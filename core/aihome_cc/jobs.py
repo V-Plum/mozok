@@ -38,6 +38,8 @@ _LOGS = paths.LOGS / "jobs"
 _NO_WINDOW = 0x08000000
 _LOG_KEEP = 256 * 1024          # байт журналу на завдання
 _WIN_REFRESH = 120              # с між опитуваннями Планувальника
+KICK_GRACE = 30                 # с після «запустити» / «перезапустити» / зняття паузи: служба ще піднімається
+STARTUP_GRACE = 300             # с після старту ядра: те, що ще не піднялось, — «запускається», а не збій
 CATCHUP_DELAY = 420             # с після старту ядра чи кінця паузи до першого надолуження
 CATCHUP_GRACE = 2 * 3600        # наскільки останній вдалий запуск може бути старшим за період
 LATE_OK = 300                   # запізнення, яке ще вважається «вчасно» (ядро щойно стартувало)
@@ -142,6 +144,8 @@ class JobRegistry:
                  logs: pathlib.Path = _LOGS, now=time.time):
         self.log = log
         self._now = now
+        self._kicked: dict[str, float] = {}        # служба → коли її щойно запустили чи зняли з паузи
+        self._born = now()                         # старт ядра: до STARTUP_GRACE служба «ще запускається», а не «збій»
         self.services = None                       # services.ServiceSupervisor — ставить ядро
         self.hold_fn = None                        # () → bool: пауза всього (lifecycle)
         self.last_ok_fn = None                     # (id) → час останнього вдалого запуску з іншого джерела
@@ -467,6 +471,7 @@ class JobRegistry:
             if self.services is None:
                 raise JobError("Наглядач служб не працює.")
             self.services.restart(jid)
+            self._kicked[jid] = self._now()
             return "Службу перезапущено."
         if d["kind"] == "native":
             self.start(jid, manual=True)
@@ -483,6 +488,7 @@ class JobRegistry:
                 st["paused"] = paused
                 st.pop("catchup", None)
                 if not paused:
+                    self._kicked[jid] = self._now()
                     st.pop("next", None)
                     self._catchup_scan = True
                 self._save()
@@ -532,11 +538,18 @@ class JobRegistry:
                 st = self._st.get(jid) or {}
                 sv = (self.services.status(jid) if self.services else None) or {}
                 paused = bool(st.get("paused"))
+                # Одразу після старту ядра служба, яка ще не падала, — «запускається», а не збій.
+                # Те саме кілька секунд після «запустити», «перезапустити» чи зняття паузи. Помилка запуску — збій одразу.
+                fresh = self._now() - self._born < STARTUP_GRACE and not sv.get("crashes")
+                kicked = 0 <= self._now() - self._kicked.get(jid, float("-inf")) < KICK_GRACE
+                warming = not sv.get("running") and not sv.get("note") and (fresh or kicked)
                 base.update(kind="service", schedule=self._schedule_text(d, None), paused=paused,
                             running=False, alive=bool(sv.get("running")), last=sv.get("started"), last_ms=None,
                             next=None, runs=sv.get("starts", 0), fails=sv.get("crashes", 0), has_log=True,
-                            state="unknown" if paused else "ok" if sv.get("running") else "warn",
-                            result="" if paused else sv.get("note") or ("ok" if sv.get("running") else "не запущено"))
+                            starting=warming and not paused,
+                            state="unknown" if paused or warming else "ok" if sv.get("running") else "warn",
+                            result="" if paused else "запускається" if warming else
+                            sv.get("note") or ("ok" if sv.get("running") else "не запущено"))
             elif d["kind"] == "native":
                 st = self._st.get(jid) or {}
                 running = jid in self._running

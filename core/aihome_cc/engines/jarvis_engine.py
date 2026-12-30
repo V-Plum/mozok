@@ -17,12 +17,16 @@ from __future__ import annotations
 import importlib
 import os
 import sys
+import threading
 import time
 
 from .. import paths
 from .base import Engine
 
 _WATCHDOG_DIR = str(paths.house("watchdog"))
+
+
+RECHECK_SEC = 30     # після спроби підняти сесію — позачергова перевірка, чи вона з'явилась
 
 
 class JarvisSupervisorEngine(Engine):
@@ -32,6 +36,7 @@ class JarvisSupervisorEngine(Engine):
         super().__init__(facade, log, interval_sec, interval_key=interval_key)
         self._js = None
         self._js_mtime = None
+        self._launching = False
 
     def _load(self):
         """Імпортувати наглядач; ПЕРЕЧИТАТИ, якщо файл змінився з часу імпорту.
@@ -67,8 +72,19 @@ class JarvisSupervisorEngine(Engine):
         js.main()   # lock + перевірка сесії + heartbeat/зомбі + спавн за потреби
         pids = js.session_pids()
         age = js.hb_age()
+        paused = bool(getattr(js, "KILL", None) and js.KILL.exists())
+        # Сесії немає, і її щойно піднімали: процес з'являється за секунди, тож це «запускається», а не збій.
+        # Позачергова перевірка за пів хвилини скаже правду; двічі поспіль «запускається» не буває.
+        launching = not pids and not paused and not self._launching
+        self._launching = launching
+        if launching:
+            t = threading.Timer(RECHECK_SEC, self.request_run)
+            t.daemon = True
+            t.start()
         return {
             "jarvis_alive": bool(pids),
+            "launching": launching,
+            "paused": paused,
             "pids": pids,
             "heartbeat_age_min": round(age / 60, 1) if age is not None else None,
             "checked_at": time.strftime("%Y-%m-%d %H:%M:%S"),

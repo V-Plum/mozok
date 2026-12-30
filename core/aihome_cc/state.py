@@ -9,6 +9,7 @@ from __future__ import annotations
 import time
 
 from .checks import GROUPS
+from .jobs import STARTUP_GRACE
 
 _RANK = {"ok": 0, "unknown": 1, "warn": 2, "crit": 3}
 
@@ -116,16 +117,25 @@ def build(facade) -> dict:
     jv = tel.get("jarvis_supervisor") or {}
     jv_alive = jv.get("jarvis_alive")
     age = jv.get("heartbeat_age_min")
+    # Одразу після старту ядра те, що ще не піднялось, — «запускається», а не проблема.
+    up_s = status.get("uptime_sec")
+    warming = up_s is not None and up_s < STARTUP_GRACE
+    # Jarvis: «запускається» каже сам наглядач (щойно піднімав сесію) або ще не було жодної перевірки.
+    jv_held = bool(jv.get("paused")) and not jv_alive
+    jv_start = not jv_alive and not jv_held and (bool(jv.get("launching")) or (warming and jv_alive is None))
     jarvis = _item("agents:jarvis",
-                   "Jarvis працює" if jv_alive else "Jarvis не запущений" if jv_alive is False
-                   else "Jarvis ще не перевірено",
-                   "ok" if jv_alive else "warn" if jv_alive is False else "unknown",
-                   f"остання дія {round(age)} хв тому" if age is not None else "")
+                   "Jarvis працює" if jv_alive else "Jarvis на паузі" if jv_held else "Jarvis запускається" if jv_start else
+                   "Jarvis не запущений" if jv_alive is False else "Jarvis ще не перевірено",
+                   "ok" if jv_alive else "unknown" if jv_held or jv_start else "warn" if jv_alive is False else "unknown",
+                   "файл аварійної паузи на місці" if jv_held else
+                   f"остання дія {round(age)} хв тому" if age is not None and not jv_start else "")
 
     helper = tel.get("assistant") or {}
     if helper.get("configured"):
         up = helper.get("alive")
-        jarvis = _item("agents:jarvis", f"{helper['name']} працює" if up else f"{helper['name']} не запущений", "ok" if up or helper.get("paused") else "warn", helper.get("error") or "")
+        late = not up and not helper.get("paused") and not helper.get("error") and warming
+        jarvis = _item("agents:jarvis", f"{helper['name']} працює" if up else f"{helper['name']} запускається" if late else f"{helper['name']} не запущений",
+                       "ok" if up or helper.get("paused") else "unknown" if late else "warn", helper.get("error") or "")
 
     col = tel.get("collector") or {}
     engines = []
@@ -140,9 +150,11 @@ def build(facade) -> dict:
     if col:
         live = col.get("live")
         held = col.get("paused")
+        wait = not live and not held and warming
         data.append(_item("collector:stream",
-                          "Колектор на паузі" if held else "Колектор отримує події" if live else "Колектор не отримує подій",
-                          "ok" if live and not held else "warn",
+                          "Колектор на паузі" if held else "Колектор отримує події" if live else
+                          "Колектор запускається" if wait else "Колектор не отримує подій",
+                          "ok" if live and not held else "unknown" if wait else "warn",
                           f"записано {col.get('written', 0)} з {col.get('events_in', 0)} подій, "
                           f"розривів {col.get('gaps', 0)}", ["collector.restart"] if col.get("pid") else ()))
 
