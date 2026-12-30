@@ -1,0 +1,164 @@
+"""Голосові звернення (AH-196): налаштування, шлях до помічника й до розмови, хук сесії, текст для озвучення, API."""
+import io, json, logging, pathlib, tempfile, threading, time, types, wave
+import _env  # noqa: F401
+from aihome_cc import voice as v, speech, agent_status
+
+ok = fail = 0
+def check(name, cond):
+    global ok, fail
+    if cond: ok += 1
+    else: fail += 1; print("FAIL", name)
+def refuses(fn, *a, has="", **kw):
+    try: fn(*a, **kw)
+    except (v.VoiceError, speech.SpeechError) as e: return has.lower() in str(e).lower()
+    return False
+
+log = logging.getLogger("t"); log.addHandler(logging.NullHandler()); log.propagate = False
+tmp = pathlib.Path(tempfile.mkdtemp())
+def wav(sec=1.0, rate=16000, width=2):
+    b = io.BytesIO()
+    with wave.open(b, "wb") as w: w.setnchannels(1); w.setsampwidth(width); w.setframerate(rate); w.writeframes(b"\0" * int(sec * rate) * width)
+    return b.getvalue()
+
+# ---- підставні сервіси ----
+class Stt(speech.Provider):
+    id, title = "fake", "Підставний"; heard = "яка погода надворі"; calls = []
+    def engines(self, lang): return [{"id": "e1", "title": "Перший"}]
+    def hear(self, wav, lang, engine, hints): Stt.calls.append((len(wav), lang, engine, hints)); return Stt.heard
+class Keyed(Stt):
+    id, title, needs_key = "keyed", "З ключем", True
+class Tts(speech.Provider):
+    id, title = "fake", "Підставний"; said = []; broken = False
+    def engines(self, lang): return [{"id": "t1", "title": "Голос"}]
+    def voices(self, engine, lang): return [{"id": "polina", "title": "Поліна"}]
+    def say(self, text, lang, engine, voice):
+        if Tts.broken: raise speech.SpeechError("Сервіс мови не відповідає.")
+        Tts.said.append((text, lang, engine, voice)); return b"RIFFaudio", "audio/wav"
+speech.STT.clear(); speech.TTS.clear(); speech.STT.update(fake=Stt, keyed=Keyed); speech.TTS.update(fake=Tts)
+
+class Keys:
+    def __init__(self): self.d = {}
+    def set_password(self, s, a, p): self.d[a] = p
+    def get_password(self, s, a): return self.d.get(a)
+    def delete_password(self, s, a): del self.d[a]
+class Conf:
+    def __init__(self): self.d = {}
+    def get(self, k, d=None):
+        cur = self.d
+        for p in k.split("."):
+            if not isinstance(cur, dict) or p not in cur: return d
+            cur = cur[p]
+        return cur
+    def set(self, k, val):
+        cur = self.d; parts = k.split(".")
+        for p in parts[:-1]: cur = cur.setdefault(p, {})
+        cur[parts[-1]] = val
+class Agents:
+    def __init__(self): self.name, self.alive, self.typed, self.answer = "Jarvis", True, [], "Надворі **мінус два**."
+    def helper_name(self): return self.name
+    def jarvis_alive(self): return self.alive
+    def _call(self, path, body=None):
+        self.typed.append(body["data"])
+        if body["data"] == "\r" and self.answer is not None:      # сесія відповіла: Claude Code викликає хук Stop
+            threading.Timer(0.05, lambda: agent_status.voice_reply("jarvis", {"hook_event_name": "Stop", "last_assistant_message": self.answer}, time.time())).start()
+class Chat:
+    def __init__(self): self.lock = threading.Condition(); self.seq = 0; self.busy = False; self.events = []; self.sent = []; self.meta = {"id": "c1"}; self.script = None; self.pending = []
+    def send(self, text, by):
+        self.sent.append((text, by)); self.seq += 1
+        for kind, kw in self.script or [("text", {"text": "Чернетка"}), ("tool", {"name": "x"}), ("text", {"text": "У вітальні 21 градус."}), ("result", {"ok": True})]:
+            self.seq += 1; self.events.append({"seq": self.seq, "kind": kind, **kw})
+    def wait(self, after, rev, timeout): return {"rev": self.seq, "events": [e for e in self.events if e["seq"] > after], "pending": self.pending}
+class Chats:
+    def __init__(self): self.chats = {}; self.made = []
+    def create(self, title): c = Chat(); self.chats["c1"] = c; self.made.append(title); return c
+class Journal:
+    def __init__(self): self.rows = []
+    def add(self, *a): self.rows.append(a)
+
+agent_status.DIR = tmp / "agents"; agent_status.DIR.mkdir()
+f = types.SimpleNamespace(config=Conf(), agents=Agents(), chats=Chats(), journal=Journal(), home=types.SimpleNamespace(configured=lambda: False))
+keys = Keys()
+vo = v.Voice(f, log, keyring_fn=lambda: keys, state=tmp / "agents")
+def done(t, limit=5):
+    end = time.time() + limit; st = t.state if hasattr(t, "state") else t["state"]; tid = t.id if hasattr(t, "id") else t["id"]
+    while time.time() < end:
+        p = vo.turn(tid, st, 1)
+        if p["state"] in ("done", "failed"): return p
+        st = p["state"]
+    return p
+
+# ---- налаштування ----
+check("типово вимкнено", refuses(vo.submit, "ПК", "ui", text="привіт", has="вимкнено"))
+d = vo.save({"enabled": True, "stt": {"provider": "fake"}, "tts": {"provider": "fake", "engine": "t1", "voice": "polina"}, "words": [" Znimok ", ""]}, True)
+check("збережено", d["enabled"] and d["target"] == "helper" and d["stt"]["provider"] == "fake" and d["tts"]["voice"] == "polina" and d["words"] == ["Znimok"])
+check("адресати й сервіси", [t["id"] for t in d["targets"]] == ["helper", "chat"] and d["stt"]["providers"][0]["engines"][0]["id"] == "e1" and d["tts"]["providers"][-1]["id"] == "none" and d["tts"]["providers"][0]["voices"][0]["id"] == "polina")
+check("ключ лише з сервера", refuses(vo.save, {"provider": "keyed", "key": "sk-secret"}, False, has="на сервері") and not keys.d)
+vo.save({"provider": "keyed", "key": " sk-secret "}, True)
+blob = json.dumps(vo.describe(), ensure_ascii=False) + json.dumps(f.config.d)
+check("ключ у сховищі й ніде більше", keys.d == {"speech:keyed": "sk-secret"} and "sk-secret" not in blob and next(p for p in vo.describe()["stt"]["providers"] if p["id"] == "keyed")["has_key"])
+check("ключ не тому сервісу", refuses(vo.save, {"provider": "fake", "key": "x"}, True, has="не потрібен"))
+check("погані значення", refuses(vo.save, {"target": "root"}, True) and refuses(vo.save, {"stt": {"provider": "nope"}}, True) and refuses(vo.save, {"reply_chars": 5}, True) and refuses(vo.save, {"language": "ukr"}, True))
+check("зміна сервісу скидає рушій і голос", vo.save({"tts": {"provider": "none"}}, True)["tts"]["engine"] == "" and vo.save({"tts": {"provider": "fake", "engine": "t1", "voice": "polina"}}, True)["tts"]["voice"] == "polina")
+check("словник для розпізнавання", vo.hints()[:3] == ["Mozok", "Home Assistant", "Jarvis"] and "Znimok" in vo.hints())
+
+# ---- помічник у терміналі ----
+t = vo.submit("OFFICE-PC\x1b[2J", "web:OFFICE-PC", audio=wav()); p = done(t)
+check("запис → текст → помічник → голос", p["state"] == "done" and p["heard"] == "яка погода надворі" and p["reply"] == "Надворі мінус два." and p["audio"] and vo.audio(t.id) == (b"RIFFaudio", "audio/wav"))
+line = f.agents.typed[0]
+check("у термінал — один рядок із позначкою", f.agents.typed[1] == "\r" and line.startswith("яка погода надворі") and "not verified" in line and "OFFICE-PC" in line and not any(ord(c) < 32 for c in line))
+check("розпізнаванню передано мову, рушій і словник", Stt.calls[-1][1:3] == ("uk-UA", "e1") and "Jarvis" in Stt.calls[-1][3])
+check("озвучено обраним голосом", Tts.said[-1] == ("Надворі мінус два.", "uk-UA", "t1", "polina"))
+check("позначку прибрано, у журналі без тексту", not (tmp / "agents" / "jarvis.voice.json").exists() and f.journal.rows[-1][1] == "voice.turn" and "погода" not in json.dumps(f.journal.rows[-1], ensure_ascii=False))
+agent_status.voice_reply("jarvis", {"hook_event_name": "Stop", "last_assistant_message": "таємне"}, time.time())
+check("поза зверненням хук нічого не пише", not list((tmp / "agents").glob("*.voice.json")))
+f.agents.alive = False; check("помічник не запущений", done(vo.submit("ПК", "ui", text="агов"))["error"].startswith("Jarvis зараз не запущений")); f.agents.alive = True
+f.agents.answer = None; f.config.set("voice.timeout", 0.6); p = done(vo.submit("ПК", "ui", text="агов"))
+check("не відповів вчасно", p["state"] == "failed" and "не відповів" in p["error"]); f.config.set("voice.timeout", 120)
+f.agents.answer = "  "; check("порожня відповідь", "без відповіді" in done(vo.submit("ПК", "ui", text="агов"))["error"]); f.agents.answer = "Так."
+Stt.heard = "  "; check("тиша", "Не розчув" in done(vo.submit("ПК", "ui", audio=wav()))["error"]); Stt.heard = "увімкни світло"
+check("не WAV, задовгий, порожній", refuses(vo.submit, "ПК", "ui", audio=b"mp3...", has="WAV") and refuses(vo.submit, "ПК", "ui", audio=wav(95, 8000), has="задовгий") and refuses(vo.submit, "ПК", "ui", text=" ", has="Порожнє")
+      and refuses(vo.submit, "ПК", "ui", audio=wav(1, 16000, 1), has="16 біт"))
+Tts.broken = True; p = done(vo.submit("ПК", "ui", text="агов")); check("голос не вдався — текст лишається", p["state"] == "done" and p["reply"] == "Так." and not p["audio"] and p["error"]); Tts.broken = False
+# одне звернення за раз
+f.agents.answer = None; f.config.set("voice.timeout", 1.0); t1 = vo.submit("ПК", "ui", text="перше")
+check("друге чекає на перше", refuses(vo.submit, "ПК", "ui", text="друге", has="попереднє")); done(t1); f.config.set("voice.timeout", 120); f.agents.answer = "Так."
+p = done(vo.submit("ПК", "ui", text="скажи без голосу", speak=False)); check("лише текст (для Home Assistant)", p["state"] == "done" and p["reply"] == "Так." and not p["audio"])
+n = len(f.agents.typed); p = done(vo.submit("ПК", "ui", say="Перевірка **голосу**")); check("перевірка голосу агента не турбує", p["audio"] and p["reply"] == "Перевірка голосу" and len(f.agents.typed) == n)
+
+# ---- розмова ----
+vo.save({"target": "chat"}, True); p = done(vo.submit("Ноутбук", "web:Ноутбук", text="скільки у вітальні"))
+c = f.chats.chats["c1"]
+check("розмова «Голос»: остання відповідь ходу", p["reply"] == "У вітальні 21 градус." and f.chats.made == ["Голос"] and f.config.get("voice.chat") == "c1" and c.sent[0][1] == "voice:Ноутбук" and "not verified" in c.sent[0][0])
+done(vo.submit("Ноутбук", "ui", text="ще раз")); check("та сама розмова вдруге", f.chats.made == ["Голос"] and len(c.sent) == 2)
+c.script = [("error", {"text": "Claude Code завершився посеред ходу (код 1)."})]; check("помилка агента", "завершився" in done(vo.submit("ПК", "ui", text="х"))["error"])
+c.script = [("tool", {"name": "mozok_restart"})]; c.pending = ["r1"]; check("агент просить дозволу", "просить дозволу" in done(vo.submit("ПК", "ui", text="х"))["error"]); c.pending = []; c.script = None
+c.busy = True; check("агент зайнятий", "зайнятий" in done(vo.submit("ПК", "ui", text="х"))["error"]); c.busy = False
+f.agents.name = None; vo.save({"target": "chat"}, True); check("без помічника адресат — розмова", [t["id"] for t in vo.describe()["targets"]] == ["chat"])
+
+# ---- текст для озвучення ----
+s = v.spoken("## Стан\n- **Світло** у `kitchen` увімкнено\n- Див. [журнал](http://x/y) та https://example.com/z\n```\ncode\n```\nУсе гаразд!", 500)
+check("без розмітки", s == "Стан. Світло у kitchen увімкнено. Див. журнал та. Усе гаразд!")
+long = "Перше речення. " * 40; s = v.spoken(long, 120); check("обрізано по реченню", len(s) <= 120 and s.endswith("речення."))
+check("одне довге слово-речення", v.spoken("а" * 50 + " " + "б" * 300, 100).endswith("…"))
+check("немає такого звернення", refuses(vo.turn, "vt_nope") and refuses(vo.audio, "vt_nope"))
+
+# ---- постачальники: формат запитів ----
+import importlib; importlib.reload(speech)
+sent = {}
+def fake_http(method, url, headers, body, timeout=45, who=""):
+    sent.update(method=method, url=url, headers=headers, body=body)
+    return (json.dumps({"text": "привіт", "result": "success", "steps": [{"type": "model_output", "content": [{"type": "text", "text": "привіт Mozok"}]}]}).encode(), "application/json")
+speech._http = fake_http
+link = types.SimpleNamespace(configured=lambda: True, url=lambda: "http://ha:8123", token=lambda: "TOKEN")
+ha = speech.HaStt(types.SimpleNamespace(home=link))
+check("HA: заголовок запису", ha.hear(wav(), "uk-UA", "stt.google_ai_stt", []) == "привіт" and sent["url"] == "http://ha:8123/api/stt/stt.google_ai_stt"
+      and sent["headers"]["X-Speech-Content"] == "format=wav; codec=pcm; sample_rate=16000; bit_rate=16; channel=1; language=uk-UA")
+g = speech.GeminiStt(None, "KEY"); r = g.hear(wav(), "uk-UA", "", ["Вітальня"]); b = json.loads(sent["body"])
+check("Gemini: словник і мови", r == "привіт Mozok" and sent["headers"]["x-goog-api-key"] == "KEY" and b["store"] is False and b["input"][0]["mime_type"] == "audio/wav"
+      and b["generation_config"]["transcription_config"] == {"language_codes": ["uk-UA", "en-US"], "custom_vocabulary": ["Вітальня"]})
+o = speech.OpenAiStt(None, "KEY"); r = o.hear(wav(), "uk-UA", "", ["Вітальня", "зло<b>"]); body = sent["body"]
+check("OpenAI: поля форми", r == "привіт" and b'name="model"\r\n\r\ngpt-transcribe' in body and body.count(b'name="languages[]"') == 2 and "Вітальня".encode() in body and b"<b>" not in body and body.rstrip().endswith(b"--"))
+check("не під'єднаний HA", refuses(speech.HaStt(types.SimpleNamespace(home=types.SimpleNamespace(configured=lambda: False))).hear, wav(), "uk-UA", "x", [], has="не під'єднано"))
+
+import shutil; shutil.rmtree(tmp, ignore_errors=True)
+print(f"{ok} ok, {fail} fail"); raise SystemExit(bool(fail))

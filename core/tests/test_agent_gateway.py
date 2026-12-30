@@ -1,0 +1,294 @@
+"""Тести шлюзу агентів і запитів на схвалення (AH-164). Фасад — заступник: нічого справжнього не запускається."""
+import sys, json, logging, pathlib, tempfile, types
+import _env  # noqa: F401 — ізольована тека даних
+from aihome_cc import agent_gateway as g
+from aihome_cc.actions import ActionError
+
+ok = fail = 0
+def check(name, cond):
+    global ok, fail
+    if cond: ok += 1
+    else: fail += 1; print("FAIL", name)
+
+def refused(fn, *a, part=""):
+    try:
+        fn(*a)
+    except g.GatewayError as e:
+        return part in str(e)
+    return False
+
+tmp = pathlib.Path(tempfile.mkdtemp())
+clock = [1000.0]
+ran = []                                   # усе, що «виконалось»
+
+class Actions:
+    A = [{"id": "safe.one", "title": "Безпечна", "risk": "safe", "summary": "s", "target": ""},
+         {"id": "plex.restart", "title": "Перезапустити Plex", "risk": "confirm", "summary": "Plex зупиниться", "target": "Plex"},
+         {"id": "boom", "title": "Небезпечна", "risk": "dangerous", "summary": "d", "target": "X"},
+         {"id": "bad", "title": "Відмовна", "risk": "safe", "summary": "", "target": ""}]
+    def list(self): return [dict(a) for a in self.A]
+    def run(self, aid, actor, params=None, confirmed=False):
+        a = next(a for a in self.A if a["id"] == aid)
+        if a["risk"] != "safe" and not confirmed: raise PermissionError
+        ran.append(("action", aid, params, actor))
+        return {"ok": aid != "bad", "result": "готово" if aid != "bad" else "не вийшло"}
+
+class Jobs:
+    J = [{"id": "j.safe", "title": "Збір", "summary": "", "risk": "safe"},
+         {"id": "j.conf", "title": "Бекап", "summary": "Запуститься бекап", "risk": "confirm"},
+         {"id": "j.dang", "title": "Ребут", "summary": "", "risk": "dangerous"}]
+    def list(self): return [dict(j) for j in self.J]
+    def run_now(self, jid): ran.append(("job", jid)); return "Завдання запущено."
+    def set_paused(self, jid, p): ran.append(("pause", jid, p))
+    def log_tail(self, jid, lines):
+        if jid not in [j["id"] for j in self.J]: raise KeyError(jid)
+        return f"log {jid} {lines}"
+
+class Journal:
+    def __init__(self): self.rows = []
+    def add(self, actor, action, okk, result, params=None): self.rows.append((actor, action, okk, result)); return {"ok": okk, "result": result}
+    def tail(self, n): return self.rows[-n:]
+
+class Checks:
+    def get(self, cid):
+        if cid != "frigate": raise KeyError(cid)
+        return types.SimpleNamespace(id="frigate", title="Frigate", public=lambda: {"id": "frigate", "title": "Frigate"})
+    def all(self): return [self.get("frigate")]
+    def enabled(self, cid): return True
+    def set_enabled(self, cid, on): ran.append(("check", cid, on))
+
+class Agents:
+    def __init__(self): self.sent = []
+    def describe(self):
+        return {"sessions": [{"id": "jarvis", "title": "Jarvis", "provider": "claude", "alive": True, "status": {"working": True, "model": {"name": "Opus"}}},
+                             {"id": "t2", "title": "Спить", "provider": "claude", "alive": False}]}
+    def _call(self, path, body=None, timeout=6.0): self.sent.append((path, body))
+
+class Tg:
+    def __init__(self): self.msgs = []
+    def send(self, text): self.msgs.append(text)
+
+cfg = {}
+f = types.SimpleNamespace(actions=Actions(), jobs=Jobs(), journal=Journal(), checks=Checks(), agents=Agents(), telegram=Tg(),
+                          config=types.SimpleNamespace(get=lambda k, d=None: cfg.get(k, d)),
+                          set_mute=lambda m: ran.append(("mute", m)), run_engine_now=lambda n: ran.append(("engine", n)),
+                          telemetry=lambda: {"watchdog": {"checks": {"frigate": {"ok": True}}}})
+store = tmp / "approvals.json"
+ap = g.Approvals(store, ttl=900, now=lambda: clock[0])
+rules = g.Rules(tmp / "rules.json")
+gw = g.AgentGateway(f, logging.getLogger("t"), ap, rules)
+g.time.sleep = lambda s: None
+
+# ---- каталог і читання ----
+names = [t["name"] for t in gw.tools()]
+check("catalogue", "action_run" in names and "state" in names and all(t["description"] for t in gw.tools()))
+check("no approve tool", not any("approve" in n or "decide" in n or "setting" in n or ("config" in n and not n.startswith("ha_config")) for n in names))
+check("actions_list", len(gw.call("actions_list", None, "mcp:a")["result"]["actions"]) == 4)
+check("checks_list", gw.call("checks_list", {}, "mcp:a")["result"]["checks"][0]["last"] == {"ok": True})
+check("agents_list", gw.call("agents_list", {}, "mcp:a")["result"]["sessions"][0] ==
+      {"id": "jarvis", "title": "Jarvis", "provider": "claude", "alive": True, "working": True, "model": "Opus"})
+check("job_log clamp", gw.call("job_log", {"id": "j.safe", "lines": 9999}, "mcp:a")["result"]["log"] == "log j.safe 500")
+check("job_log unknown", refused(gw.call, "job_log", {"id": "nope"}, "mcp:a"))
+check("unknown tool", refused(gw.call, "rm_rf", {}, "mcp:a"))
+check("extra params", refused(gw.call, "job_run", {"id": "j.safe", "force": True}, "mcp:a", part="Зайві"))
+check("args not object", refused(gw.call, "job_run", [1], "mcp:a"))
+
+# ---- safe одразу ----
+r = gw.call("action_run", {"id": "safe.one"}, "mcp:a")
+check("safe runs at once", r == {"status": "ok", "result": "готово"} and ran[-1][:2] == ("action", "safe.one"))
+check("safe failure reaches agent", refused(gw.call, "action_run", {"id": "bad"}, "mcp:a", part="не вийшло"))
+check("safe job", gw.call("job_run", {"id": "j.safe"}, "mcp:a")["status"] == "ok" and ran[-1] == ("job", "j.safe"))
+check("unmute is safe", gw.call("notifications_mute", {"minutes": None}, "mcp:a")["status"] == "ok" and ran[-1] == ("mute", None))
+check("check on is safe", gw.call("check_set", {"id": "frigate", "enabled": True}, "mcp:a")["status"] == "ok" and ("check", "frigate", True) in ran)
+check("unpause safe job is safe", gw.call("job_pause", {"id": "j.safe", "paused": False}, "mcp:a")["status"] == "ok")
+check("unknown action", refused(gw.call, "action_run", {"id": "zzz"}, "mcp:a"))
+check("unknown check", refused(gw.call, "check_set", {"id": "zzz", "enabled": True}, "mcp:a"))
+check("bad minutes", refused(gw.call, "notifications_mute", {"minutes": True}, "mcp:a") and refused(gw.call, "notifications_mute", {"minutes": 99999}, "mcp:a")
+      and refused(gw.call, "notifications_mute", {}, "mcp:a") is False)   # без minutes = null = зняти
+
+# ---- dangerous ніколи ----
+n = len(ran)
+check("dangerous action refused", refused(gw.call, "action_run", {"id": "boom"}, "mcp:a", part="небезпечна"))
+check("dangerous job refused", refused(gw.call, "job_run", {"id": "j.dang"}, "mcp:a") and refused(gw.call, "job_pause", {"id": "j.dang", "paused": False}, "mcp:a"))
+check("dangerous: nothing ran, nothing pending", len(ran) == n and ap.pending() == [])
+check("dangerous journaled", any(r[1].startswith("mcp.") and r[2] is False for r in f.journal.rows))
+
+# ---- confirm → запит ----
+n = len(ran)
+r = gw.call("action_run", {"id": "plex.restart", "params": {"x": 1}}, "mcp:Jarvis")
+rid = r["approval_id"]
+check("confirm → approval_required", r["status"] == "approval_required" and r["title"] == "Перезапустити Plex" and r["target"] == "Plex")
+check("nothing ran yet", len(ran) == n)
+check("no telegram by default", f.telegram.msgs == [])
+check("same request → same record", gw.call("action_run", {"id": "plex.restart", "params": {"x": 1}}, "mcp:Jarvis")["approval_id"] == rid and len(ap.pending()) == 1)
+check("other args → other record", gw.call("action_run", {"id": "plex.restart"}, "mcp:Jarvis")["approval_id"] != rid)
+check("other actor → other record", gw.call("action_run", {"id": "plex.restart", "params": {"x": 1}}, "mcp:b")["approval_id"] != rid and len(ap.pending()) == 3)
+check("status pending", gw.call("approval_status", {"id": rid}, "mcp:Jarvis")["result"]["status"] == "pending")
+check("persisted", any(x["id"] == rid for x in json.loads(store.read_text(encoding="utf-8"))))
+check("request journaled once per record", sum(r[1] == "mcp.request" for r in f.journal.rows) == 3)
+
+# рішення: виконується рівно збережене, один раз
+rec = gw.decide(rid, True, "ui")
+check("approved → done", rec["state"] == "done" and rec["ok"] is True and rec["result"] == "готово" and rec["decided_by"] == "ui")
+check("exact stored args", ran[-1][:3] == ("action", "plex.restart", {"x": 1}) and "mcp:Jarvis" in ran[-1][3] and "ui" in ran[-1][3] and len(ran) == n + 1)
+check("second decision refused", refused(gw.decide, rid, True, "ui") and refused(gw.decide, rid, False, "ui") and len(ran) == n + 1)
+check("status done for agent", gw.call("approval_status", {"id": rid}, "mcp:Jarvis")["result"] == dict(
+      approval_id=rid, status="done", title="Перезапустити Plex", target="Plex", expires_in_sec=0, ok=True, result="готово"))
+check("after decision a repeat is a NEW request", gw.call("action_run", {"id": "plex.restart", "params": {"x": 1}}, "mcp:Jarvis")["approval_id"] != rid)
+
+# відхилення
+other = [p for p in ap.pending() if p["actor"] == "mcp:b"][0]["id"]
+n = len(ran)
+check("deny", gw.decide(other, False, "web:Phone")["state"] == "denied" and len(ran) == n)
+try:
+    gw.decide("ap_nope", True, "ui"); check("unknown id → KeyError", False)
+except KeyError:
+    check("unknown id → KeyError", True)
+
+# інші інструменти з confirm
+check("mute needs approval", gw.call("notifications_mute", {"minutes": 60}, "mcp:a")["status"] == "approval_required" and ("mute", 60) not in ran)
+check("check pause needs approval", gw.call("check_set", {"id": "frigate", "enabled": False}, "mcp:a")["status"] == "approval_required")
+check("job pause needs approval", gw.call("job_pause", {"id": "j.safe", "paused": True}, "mcp:a")["status"] == "approval_required")
+check("confirm job needs approval", gw.call("job_run", {"id": "j.conf"}, "mcp:a")["status"] == "approval_required" and ("job", "j.conf") not in ran)
+
+# написати в сесію
+check("send to dead session refused", refused(gw.call, "agent_send", {"session": "t2", "text": "hi"}, "mcp:a", part="не запущена"))
+check("send to unknown refused", refused(gw.call, "agent_send", {"session": "zz", "text": "hi"}, "mcp:a"))
+check("send too long refused", refused(gw.call, "agent_send", {"session": "jarvis", "text": "x" * 5000}, "mcp:a"))
+r = gw.call("agent_send", {"session": "jarvis", "text": "рядок 1\r\nрядок 2\x1b[2J\x03"}, "mcp:a")
+srec = ap.get(r["approval_id"])
+check("send: control chars stripped, full text shown", srec["args"]["text"] == "рядок 1 рядок 2 [2J" and srec["args"]["text"] in srec["summary"] and f.agents.sent == [])
+gw.decide(r["approval_id"], True, "ui")
+check("send executed after approval", f.agents.sent == [("/sessions/jarvis/input", {"data": "рядок 1 рядок 2 [2J"}), ("/sessions/jarvis/input", {"data": "\r"})])
+
+# виконання після дозволу впало → failed, текст агентові
+f.jobs.run_now = lambda jid: (_ for _ in ()).throw(RuntimeError("schtasks: відмовлено"))
+jr = [p for p in ap.pending() if p["tool"] == "job_run"][0]["id"]
+rec = gw.decide(jr, True, "ui")
+check("failed execution", rec["state"] == "failed" and rec["ok"] is False and "відмовлено" in rec["result"])
+
+# ---- термін дії ----
+r = gw.call("notifications_mute", {"minutes": 0}, "mcp:c")
+clock[0] += 901
+check("expired", ap.get(r["approval_id"])["state"] == "expired" and refused(gw.decide, r["approval_id"], True, "ui") and ("mute", 0) not in ran)
+check("pending empty after expiry", ap.pending() == [])
+
+# ---- межа кількості ----
+for i in range(g.MAX_PENDING):
+    gw.call("notifications_mute", {"minutes": i + 1}, "mcp:flood")
+check("flood limited", refused(gw.call, "notifications_mute", {"minutes": 500}, "mcp:flood", part="Забагато") and len(ap.pending()) == g.MAX_PENDING)
+
+# ---- Telegram лише за налаштуванням ----
+clock[0] += 901
+cfg["approvals.telegram"] = True
+gw.call("action_run", {"id": "plex.restart"}, "mcp:Jarvis")
+gw.call("action_run", {"id": "plex.restart"}, "mcp:Jarvis")
+check("telegram once when enabled", len(f.telegram.msgs) == 1 and "Plex" in f.telegram.msgs[0])
+f.telegram.send = lambda t: (_ for _ in ()).throw(RuntimeError("no net"))
+check("telegram failure does not break the request", gw.call("job_run", {"id": "j.conf"}, "mcp:Jarvis")["status"] == "approval_required")
+
+# ---- перезапуск ядра ----
+p1 = ap.pending()[0]["id"]
+raw = json.loads(store.read_text(encoding="utf-8"))
+stuck = dict(raw[-1], id="ap_stuck", state="approved")
+store.write_text(json.dumps(raw + [stuck], ensure_ascii=False), encoding="utf-8")
+ap2 = g.Approvals(store, ttl=900, now=lambda: clock[0])
+check("pending survives restart", any(p["id"] == p1 for p in ap2.pending()))
+check("approved-but-not-run → failed, not re-run", ap2.get("ap_stuck")["state"] == "failed")
+store.write_text("{broken", encoding="utf-8")
+check("broken store → empty", g.Approvals(store).pending() == [])
+
+# ---- історія обрізається ----
+ap3 = g.Approvals(tmp / "h.json", ttl=900, now=lambda: clock[0])
+for i in range(g.KEEP_DECIDED + 8):
+    rec, new = ap3.request("a", "t", {"i": i}, "T", "x", "", "confirm"); ap3.decide(rec["id"], False, "ui")
+check("history trimmed", len(ap3.recent(999)) == g.KEEP_DECIDED and ap3.recent(1)[0]["args"] == {"i": g.KEEP_DECIDED + 7})
+
+# ---- сталі дозволи (AH-168) ----
+f.telegram.send = lambda t: None
+clock[0] += 901
+n = len(ran)
+r = gw.call("action_run", {"id": "plex.restart", "params": {"x": 2}}, "mcp:Jarvis")
+check("request carries a rule", ap.get(r["approval_id"])["rule"]["key"] == "action_run:plex.restart")
+check("always needs approve", refused(gw.decide, r["approval_id"], False, "ui", True) and ap.get(r["approval_id"])["state"] == "pending" and rules.list() == [])
+rec = gw.decide(r["approval_id"], True, "ui", True)
+check("always: runs this request and stores the rule", rec["state"] == "done" and len(ran) == n + 1 and [x["key"] for x in rules.list()] == ["action_run:plex.restart"])
+r = gw.call("action_run", {"id": "plex.restart"}, "mcp:other")
+check("rule: runs at once for any agent and args", r == {"status": "ok", "result": "готово"} and "сталий дозвіл" in ran[-1][3] and ap.pending() == [])
+check("rule does not cover other actions", gw.call("job_run", {"id": "j.conf"}, "mcp:a")["status"] == "approval_required")
+f.actions.A[1]["risk"] = "dangerous"
+check("rule never opens a dangerous action", refused(gw.call, "action_run", {"id": "plex.restart"}, "mcp:a", part="небезпечна"))
+f.actions.A[1]["risk"] = "confirm"
+r = gw.call("agent_send", {"session": "jarvis", "text": "hi"}, "mcp:a")
+check("no rule for agent_send", ap.get(r["approval_id"])["rule"] is None and refused(gw.decide, r["approval_id"], True, "ui", True, part="щоразу")
+      and ap.get(r["approval_id"])["state"] == "pending")
+gw.decide(r["approval_id"], False, "ui")
+r = gw.call("notifications_mute", {"minutes": 30}, "mcp:a"); gw.decide(r["approval_id"], True, "ui", True)
+check("mute rule covers any duration", gw.call("notifications_mute", {"minutes": 0}, "mcp:a")["status"] == "ok" and ran[-1] == ("mute", 0))
+r = gw.call("check_set", {"id": "frigate", "enabled": False}, "mcp:a")
+check("check pause rule key", ap.get(r["approval_id"])["rule"]["key"] == "check_pause:frigate")
+r2 = gw.call("job_pause", {"id": "j.safe", "paused": True}, "mcp:a")
+check("job pause rule key", ap.get(r2["approval_id"])["rule"]["key"] == "job_pause:j.safe")
+check("rules survive restart", g.Rules(tmp / "rules.json").has("action_run:plex.restart"))
+check("describe has rules", len(gw.describe()["rules"]) == 2)
+gw.revoke("action_run:plex.restart", "ui")
+check("revoked → asks again", gw.call("action_run", {"id": "plex.restart"}, "mcp:other")["status"] == "approval_required")
+try:
+    gw.revoke("nope", "ui"); check("revoke unknown → KeyError", False)
+except KeyError:
+    check("revoke unknown → KeyError", True)
+check("rule journaled", sum(r[1] == "mcp.rule" for r in f.journal.rows) == 3)
+
+# ---- токен агента ----
+g.TOKEN_FILE = tmp / "agent_token"
+t1 = g.load_agent_token()
+check("agent token created and stable", len(t1) >= 32 and g.load_agent_token() == t1)
+
+# ---- AH-240: тимчасові дозволи ----
+t_rules = g.Rules(tmp / "rules240.json", now=lambda: clock[0])
+gw2 = g.AgentGateway(f, logging.getLogger("t"), ap, t_rules)
+r = gw2.call("job_pause", {"id": "j.safe", "paused": True}, "mcp:a")
+check("minutes never come with always, need approve and a sane range", refused(gw2.decide, r["approval_id"], True, "ui", True, 60)
+      and refused(gw2.decide, r["approval_id"], False, "ui", False, 60) and refused(gw2.decide, r["approval_id"], True, "ui", False, 0)
+      and refused(gw2.decide, r["approval_id"], True, "ui", False, 100000) and refused(gw2.decide, r["approval_id"], True, "ui", False, True)
+      and refused(gw2.decide, r["approval_id"], True, "ui", False, 60.0) and t_rules.list() == [] and ap.get(r["approval_id"])["state"] == "pending")
+t0 = clock[0]
+rec = gw2.decide(r["approval_id"], True, "ui", False, 60)
+check("a one-hour permission is stored with its end time and journaled as temporary", t_rules.list()[0]["until"] == t0 + 3600 and any("на 60 хв" in row[3] for row in f.journal.rows[-4:])
+      and rec["granted"] == {"until": t0 + 3600})
+check("while it lasts the action runs without asking and is labelled temporary", gw2.call("job_pause", {"id": "j.safe", "paused": False}, "mcp:b")["status"] == "ok")
+check("it covers only that very action", t_rules.has("job_pause:j.safe") and not t_rules.has("job_pause:j.other") and not t_rules.has("action_run:plex.restart")
+      and t_rules.temporary("job_pause:j.safe") and not rules.temporary("action_run:plex.restart"))
+t_rules.add({"key": "job_pause:j.safe", "title": "t", "target": "x"}, "ui", 10)
+check("a shorter temporary permission does not shorten it", t_rules.list()[0]["until"] == t0 + 3600)
+clock[0] += 3601
+check("after the hour it is gone and the agent asks again", t_rules.list() == [] and gw2.call("job_pause", {"id": "j.safe", "paused": True}, "mcp:a")["status"] == "approval_required"
+      and json.loads((tmp / "rules240.json").read_text(encoding="utf-8")) == [])
+t_rules.add({"key": "k", "title": "t", "target": "x"}, "ui", 5); t_rules.add({"key": "k", "title": "t", "target": "x"}, "web:P")
+check("a permanent permission replaces a temporary one, and a later temporary one does not weaken it", "until" not in t_rules.list()[0] and t_rules.list()[0]["by"] == "web:P")
+t_rules.add({"key": "k", "title": "t", "target": "x"}, "ui", 5); clock[0] += 9999
+check("permanent stays", t_rules.has("k"))
+(tmp / "bad240.json").write_text(json.dumps([{"key": "a", "title": "t", "target": "x", "until": "soon"}, {"key": "b", "title": "t", "target": "x", "until": 0},
+    {"key": "c", "title": "t", "target": "x", "until": None}, {"key": "d", "title": "t", "target": "x", "until": clock[0] + 10 * 86400},
+    {"key": "e", "title": "t", "target": "x", "until": clock[0] - 5}, {"key": "f", "title": "t", "target": "x", "until": clock[0] + 600},
+    {"key": "g", "title": "t", "target": "x"}]), encoding="utf-8")
+bad = g.Rules(tmp / "bad240.json", now=lambda: clock[0])
+check("a broken, expired or impossibly long end time never makes a permission, let alone a permanent one",
+      [x["key"] for x in bad.list()] == ["f", "g"] and not any(bad.has(k) for k in "abcde"))
+clock[0] -= 100000
+check("a clock set far back does not revive or stretch a temporary permission", [x["key"] for x in bad.list()] == ["g"])
+clock[0] += 100000
+r = gw2.call("job_pause", {"id": "j.safe", "paused": True}, "mcp:a"); gw2.decide(r["approval_id"], True, "ui", False, 30)
+n_j = len(f.journal.rows); gw2.revoke("job_pause:j.safe", "ui")
+check("revoking a temporary permission is journaled as such and the agent asks again", "тимчасовий" in f.journal.rows[-1][3] and len(f.journal.rows) == n_j + 1
+      and gw2.call("job_pause", {"id": "j.safe", "paused": True}, "mcp:a")["status"] == "approval_required")
+
+# AH-209: вхідна скринька власника (назви розмов, дані інструментів, слова агентів) агентам не віддається
+_build = g.state_mod.build
+g.state_mod.build = lambda fac: {"state": "ok", "approvals": [], "inbox": [{"kind": "ask", "input": {"command": "secret"}}]}
+got = gw._read("state", {})
+g.state_mod.build = _build
+check("the state tool does not hand the owner's inbox to agents", "inbox" not in got and got["state"] == "ok")
+
+print(f"{ok} ok, {fail} fail")
+sys.exit(1 if fail else 0)

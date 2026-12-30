@@ -1,0 +1,42 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Capability for the main window",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "allow-core-info",
+    "allow-launch-intent",
+    "allow-set-shell",
+    "allow-set-tray",
+    "allow-set-tray-labels",
+    "allow-set-hold",
+    "allow-notify",
+    "allow-ui-alive",
+    "allow-quit-all",
+    "allow-shell-mode",
+    "allow-find-servers",
+    "allow-probe-server",
+    "allow-set-role",
+    "allow-open-server",
+    "allow-open-setup",
+    "allow-voice-info",
+    "allow-voice-set",
+    "allow-voice-listen",
+    "allow-voice-play",
+    "allow-voice-stop",
+    "allow-voice-cue",
+    "core:default",
+    "core:window:allow-show",
+    "core:window:allow-set-focus",
+    "core:window:allow-request-user-attention",
+    "core:window:allow-set-theme",
+    "core:window:allow-set-effects",
+    "autostart:allow-enable",
+    "autostart:allow-disable",
+    "autostart:allow-is-enabled",
+    "updater:default",
+    "process:allow-restart"
+  ]
+}

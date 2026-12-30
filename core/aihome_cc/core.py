@@ -1,0 +1,235 @@
+"""AppCore — головний async-раннер: конфіг+лог+фасад, двигуни, адаптери, heartbeat."""
+from __future__ import annotations
+import asyncio
+import pathlib
+import threading
+import time
+
+from . import paths
+from . import APP_NAME, __version__
+from .config import Config
+from .logging_setup import setup as setup_log
+from .events import AlertBus, NEW, RESOLVED
+from .facade import ServiceFacade
+from .notifier import Notifier
+from . import checks as checks_mod
+from . import generic_watch
+from . import radio
+from . import network as network_mod
+from . import voice as voice_mod
+from .home import link
+from .plugins import Plugins
+from .telegram import TelegramSettings
+from .actions import Action, ActionRegistry, Journal
+from . import builtin_actions
+from .engines.watchdog_engine import WatchdogEngine
+from .engines.collector_client import CollectorClient
+from .engines.jarvis_engine import JarvisSupervisorEngine
+from .engines.jobs_engine import JobsEngine
+from .jobs import JobRegistry
+from .services import ServiceSupervisor
+from .lifecycle import Lifecycle
+from .web_access import WebAccess
+from .agents import AgentRegistry
+from .mcp_servers import McpRegistry
+from .agent_gateway import AgentGateway, load_agent_token
+from .mcp_http import Links
+from . import backups as backups_mod
+from .backups import Backups
+from .updates import Updates
+from .errands import Errands
+from . import snapshot as snapshot_mod
+from .ha_ops import HaOps
+from . import ha_ops as ha_ops_mod
+from .data import BehaviorData, HouseModel
+from .vitals import Vitals
+from .chats import ChatRegistry
+from .skills import AgentKit
+from .beat import Beat
+from .assistant import Assistant, AssistantEngine
+from .onboarding import Onboarding
+from .engines.agents_engine import AgentsEngine
+from .adapters.http_api import HttpApi, load_token
+from .adapters.mqtt_adapter import MqttAdapter
+from .adapters.mcp_server import McpServer
+
+
+
+def _web_dir() -> str | None:
+    """Сторінки застосунку для браузера: поруч із кодом в інсталяторі або збірка в репозиторії."""
+    return next((str(p) for p in (paths.CODE / "web", paths.CODE.parent / "app" / "build") if (p / "index.html").is_file()), None)
+
+
+class AppCore:
+    def __init__(self, config_path: pathlib.Path | None = None):
+        paths.ensure()
+        self.config = Config(config_path or paths.CONFIG)
+        load_token()                          # файл потрібен хосту терміналів ще до старту HTTP
+        self.log = setup_log(paths.LOGS, self.config.get("core.log_level", "INFO"))
+        self.bus = AlertBus(self.log)
+        self.facade = ServiceFacade(self.config, self.bus, self.log)
+
+        # підписники шини: лог + нотифікатор (гейт notify читається ЖИВЦЕМ з конфіга).
+        self.bus.subscribe(self._log_alert)
+        self.facade.telegram = TelegramSettings()
+        self.facade.checks = checks_mod.CheckRegistry()
+        link.bind(self.config)
+        generic_watch.telegram = self.facade.telegram
+        if not paths.house("watchdog", "watchdog.py").is_file():
+            generic_watch.register(self.facade.checks)
+        self.facade.jobs = JobRegistry(self.log)
+        self.facade.services = self.facade.jobs.services = ServiceSupervisor(self.log)      # AH-177
+        self.facade.lifecycle = Lifecycle(self.facade, self.log)
+        self.facade.jobs.hold_fn = self.facade.lifecycle.held
+        self.facade.web = WebAccess(self.log)
+        self.facade.agents = AgentRegistry(self.log, self.config.get("agents.host_port", 8791))
+        self.facade.mcp = McpRegistry(self.log)
+        self.notifier = Notifier(self.log, self.config, self.facade.mute_until, self.facade.telegram)
+        self.facade.journal = Journal()
+        self.facade.actions = ActionRegistry(self.facade.journal, self.log)
+        builtin_actions.register(self.facade)
+        self.facade.gateway = AgentGateway(self.facade, self.log)
+        self.facade.links = Links()
+        self.facade.backups = Backups(self.facade, self.log)
+        backups_mod.register(self.facade.checks, self.facade.backups)
+        self.facade.jobs.last_ok_fn = self.facade.backups.last_ok_for_job      # AH-177: надолуження за журналами копій
+        self.facade.updates = Updates(self.log)
+        self.facade.ops = HaOps(self.facade, self.log)
+        ha_ops_mod.jobs_registry = self.facade.jobs      # AH-177: плановий перезапуск ПК — завдання ядра після міграції
+        self.facade.model = HouseModel(self.facade, self.log)
+        self.facade.behavior = BehaviorData(self.facade, self.log)
+        self.facade.vitals = Vitals(self.facade, self.log)
+        self.facade.chats = ChatRegistry(self.log, f"http://127.0.0.1:{self.config.get('http.port', 8787)}")
+        self.facade.errands = Errands(self.facade, self.log)                         # AH-203
+        self.facade.chats.snapshot_fn = lambda: snapshot_mod.build(self.facade)      # AH-229
+        self.facade.chats.limits_fn = lambda: self.facade.agents.limits() if self.facade.agents else None   # AH-176
+        self.facade.kit = AgentKit(self.config, self.log, f"http://127.0.0.1:{self.config.get('http.port', 8787)}")      # AH-184
+        self.facade.agents.kit = self.facade.chats.kit = self.facade.kit
+        self.facade.beat = Beat(self.config, self.log)                        # AH-183: серцебиття в HA без MQTT
+        self.facade.assistant = Assistant(self.facade, self.log)
+        self.facade.mqtt_connected = lambda: False
+        self.facade.setup = Onboarding(self.facade, self.log)
+        load_agent_token()                    # файл має існувати до першого виклику MCP-проксі
+        self.bus.subscribe(self.notifier.on_alert)
+
+        self.engines = [JobsEngine(self.facade, self.log)]
+        if self.config.get("agents.enabled", True):
+            self.engines.append(AgentsEngine(self.facade, self.log))
+        if self.config.get("engines.watchdog.enabled"):
+            self.engines.append(WatchdogEngine(
+                self.facade, self.log,
+                interval_sec=self.config.get("engines.watchdog.interval_sec", 900),
+                interval_key="engines.watchdog.interval_sec"))
+        if self.config.get("engines.collector.enabled") and paths.house("behavior", "collector.py").is_file():
+            collector = CollectorClient(self.facade, self.log)            # AH-182: збирає окремий процес
+            self.engines.append(collector)
+            self.facade.actions.register(Action("collector.restart", "Перезапустити колектор", "confirm",
+                                                "Процес колектора запише буфер, завершиться й стартує знову. Пропущене за цей час він "
+                                                "дочитає з історії Home Assistant.", lambda _p: collector.restart(), target="Колектор подій"))
+        if self.config.get("engines.jarvis_supervisor.enabled") and paths.house("watchdog", "jarvis_mark2_supervisor.py").is_file():
+            self.engines.append(JarvisSupervisorEngine(
+                self.facade, self.log,
+                interval_sec=self.config.get("engines.jarvis_supervisor.interval_sec", 300),
+                interval_key="engines.jarvis_supervisor.interval_sec"))
+        else:
+            self.engines.append(AssistantEngine(self.facade, self.log))
+            self.facade.agents.helper_name = lambda: self.facade.assistant.conf().get("name") if self.facade.assistant.conf().get("enabled") else None
+
+        self.radio = radio.RadioWatch(self.facade, self.log)          # AH-180: ланцюг MQTT → Zigbee → Thread
+        radio.register(self.facade.checks, self.radio)
+        self.engines.append(self.radio)
+        self.facade.network = network_mod.Network(self.facade, self.log)      # AH-181: роутер, точки, клієнти
+        from . import home as home_mod
+        self.facade.home = home_mod.link                                          # з'єднання з Home Assistant — одне на ядро
+        self.facade.voice = voice_mod.Voice(self.facade, self.log)                # AH-196: голосові звернення
+        network_mod.register(self.facade.checks, self.facade.network)
+        self.engines.append(self.facade.network)
+        self.facade.plugins = Plugins(self.facade, self.log)          # AH-159: останніми — їм потрібен увесь фасад
+        self.facade.plugins.load_all()
+        self.engines += self.facade.plugins.engines
+
+        for e in self.engines:
+            self.facade.register_engine(e.name, e)
+
+        self.http = HttpApi(self.facade, self.log,
+                            self.config.get("http.host", "127.0.0.1"),
+                            self.config.get("http.port", 8787),
+                            self.config.get("http.web_dir") or _web_dir()) \
+            if self.config.get("http.enabled") else None
+        self.mqtt = MqttAdapter(self.facade, self.log, self.config.get("mqtt", {}))
+        self.radio.mqtt, self.mqtt.tap = self.mqtt, self.radio
+        self.mcp = McpServer(self.facade, self.log, self.config.get("mcp.enabled", False))
+        self.facade.mqtt_connected = lambda: self.mqtt._connected
+        self.facade.lifecycle.publish_state = lambda v: (self.mqtt.publish_life(v), self.facade.beat.close(v))
+        self._stop = None
+        self._loop = None
+        self.facade.lifecycle.stop_core = self._request_stop
+
+    def _learn_home(self):
+        """Вид і версія Home Assistant могли змінитись або ще не відомі (дім, під'єднаний до AH-159)."""
+        try:
+            if link.configured():
+                link.refresh()
+        except Exception as e:               # noqa: BLE001 — недоступний HA покаже вартовий
+            self.log.info("Home Assistant: вид установки поки не визначено (%s)", e)
+
+    def _request_stop(self):
+        if self._loop is not None and self._stop is not None:
+            self._loop.call_soon_threadsafe(self._stop.set)
+
+    def _log_alert(self, alert):
+        tag = "НОВА" if alert.kind == NEW else "відновлено"
+        self.log.info("[alert:%s/%s] %s: %s", tag, alert.severity, alert.source, alert.message)
+
+    async def _heartbeat_loop(self, stop: asyncio.Event):
+        alive_tick = float(self.config.get("core.alive_tick_sec", 5))
+        last_hb = 0.0
+        while not stop.is_set():
+            self.facade.mark_alive()       # anti-zombie: живе, поки цикл крутиться
+            hb_period = float(self.config.get("mqtt.heartbeat_sec", 30))  # живцем
+            now = time.time()
+            if now - last_hb >= hb_period:
+                try:
+                    self.mqtt.publish_heartbeat()
+                except Exception as e:
+                    self.log.warning("heartbeat publish впав: %r", e)
+                last_hb = now
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=alive_tick)
+            except asyncio.TimeoutError:
+                pass
+
+    async def run(self):
+        self.log.info("=== %s v%s стартує ===", APP_NAME, __version__)
+        self.mqtt.start()
+        self.mcp.start()
+        self.facade.beat.start()
+        threading.Thread(target=self._learn_home, daemon=True).start()
+
+        stop = self._stop = asyncio.Event()
+        self._loop = asyncio.get_running_loop()
+        tasks = [asyncio.create_task(e.run(stop)) for e in self.engines]
+        tasks.append(asyncio.create_task(self._heartbeat_loop(stop)))
+        if self.http:
+            tasks.append(asyncio.create_task(self.http.serve(stop)))
+        self.log.info("двигунів активно: %d; адаптери піднято", len(self.engines))
+
+        try:
+            await asyncio.gather(*tasks)
+        except asyncio.CancelledError:
+            pass
+        finally:
+            stop.set()
+            for t in tasks:
+                t.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            self.facade.services.stop_all()
+            self.mqtt.stop()
+            self.mcp.stop()
+            self.log.info("=== %s зупинено ===", APP_NAME)
+
+    def run_forever(self):
+        try:
+            asyncio.run(self.run())
+        except KeyboardInterrupt:
+            self.log.info("отримано KeyboardInterrupt — вихід")

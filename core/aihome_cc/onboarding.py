@@ -1,0 +1,509 @@
+"""Майстер першого запуску (AH-183): перелік кроків від агента до повністю налаштованого дому.
+
+Хто що робить. Розмову веде агент, показує й натискає людина, а «готово» ставить ЛИШЕ перевірка ядра: агент не може
+оголосити крок зробленим. Стан кроків не зберігається, а щоразу визначається наново, тож перерваний майстер продовжується
+з того місця, де справи стоять насправді. Зберігаються лише рішення людини: що пропустити, чи сховати майстер.
+
+Токени вводять у поля Mozok і вони йдуть у сховище облікових даних Windows. Ні стан, ні інструменти агента їх не містять.
+Перший крок (агент) навмисно обходиться без ШІ: доки в Claude Code не ввійшли, допомагати нема кому.
+"""
+from __future__ import annotations
+import json
+import os
+import pathlib
+import re
+import subprocess
+import threading
+import time
+from xml.sax.saxutils import escape
+
+from . import beat as beat_mod
+from . import ha_tools, paths
+from .agents import AgentError, _claude_exe
+from .assistant import AssistantError, FOLDER
+from .home import HomeError, link
+from .telegram import TelegramError
+from .tg_pair import Pairing
+from .vmware import VmError, Vmware
+
+STATE = paths.STATE / "setup.json"
+TASK = "Mozok"
+_NW = 0x08000000
+
+# id → (назва, навіщо, чи необов'язковий)
+STEPS = {
+    "agent": ("Агент", "Далі він допомагатиме з кожним кроком. Працює під вашою підпискою, ключі API не потрібні.", False),
+    "home": ("Home Assistant", "Адреса й токен, з якими Mozok бачить дім.", False),
+    "vm": ("Віртуальна машина", "Якщо Home Assistant не відповідатиме, Mozok побачить, що з його машиною у VMware.", True),
+    "heartbeat": ("Серцебиття", "Home Assistant попередить, якщо Mozok перестане працювати.", False),
+    "autostart": ("Запуск разом із Windows", "Windows запускає Mozok після входу й піднімає його після збою.", False),
+    "alerts": ("Сповіщення в Telegram", "Окремий чат або канал для проблем удома. Без нього вони приходять у Home Assistant.", True),
+    "assistant": ("Помічник у Telegram", "З ним можна говорити з телефону. Ім'я обираєте ви.", True),
+}
+# Встановлення відкриває видимий термінал з офіційною командою: людина бачить, що запускається.
+TERMINALS = {
+    "claude_install": ("Встановлення Claude Code", 'powershell.exe -NoProfile -NoExit -Command "irm https://claude.ai/install.ps1 | iex"'),
+    "claude_login": ("Вхід у Claude Code", None),
+    "bun_install": ("Встановлення Bun", 'powershell.exe -NoProfile -NoExit -Command "irm https://bun.sh/install.ps1 | iex"'),
+}
+
+
+class SetupError(Exception):
+    """Текст для людини."""
+
+
+ERRORS = (SetupError, VmError, HomeError, TelegramError, AssistantError, AgentError, ha_tools.HaToolError)
+
+
+def _exe() -> pathlib.Path:
+    return pathlib.Path(os.environ.get("LOCALAPPDATA", "")) / "Mozok" / "mozok.exe"
+
+
+def task_xml(exe: str, user: str) -> str:
+    """Задача Windows: при вході та кожні 5 хвилин; працює лише в сеансі цього користувача, без прав адміністратора."""
+    return f"""<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>Keeps Mozok running: start at logon, restart after a crash.</Description></RegistrationInfo>
+  <Triggers>
+    <LogonTrigger><UserId>{escape(user)}</UserId></LogonTrigger>
+    <TimeTrigger><StartBoundary>2026-01-01T00:00:00</StartBoundary><Repetition><Interval>PT5M</Interval></Repetition></TimeTrigger>
+  </Triggers>
+  <Principals><Principal id="Author"><UserId>{escape(user)}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><StartWhenAvailable>true</StartWhenAvailable><ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+  </Settings>
+  <Actions Context="Author"><Exec><Command>{escape(exe)}</Command><Arguments>--hidden --watchdog</Arguments></Exec></Actions>
+</Task>"""
+
+
+class Onboarding:
+    def __init__(self, facade, log, vm: Vmware | None = None, run=subprocess.run, path: pathlib.Path = STATE):
+        self.facade, self.log, self._run, self._path = facade, log, run, path
+        self.vm, self.pair = vm or Vmware(), Pairing()
+        self._lock = threading.Lock()
+        self._memo: dict[str, tuple[float, object]] = {}
+        self.terminal: str | None = None                # разовий термінал майстра (встановлення, вхід)
+        self.focus: str | None = None                   # крок, який агент просить відкрити у вікні
+        try:
+            self.saved = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            self.saved = {}
+
+    # ---- рішення людини ----
+    def _save(self, **kw) -> None:
+        with self._lock:
+            self.saved.update(kw)
+            self._path.write_text(json.dumps(self.saved, ensure_ascii=False), encoding="utf-8")
+
+    def active(self) -> bool:
+        """Чи показувати майстер у меню. Дім, налаштований раніше, він не чіпляє."""
+        if self.saved.get("hidden"):
+            return False
+        return bool(self.saved.get("started")) or not link.configured()
+
+    def _cached(self, key: str, ttl, fn):
+        hit = self._memo.get(key)
+        if hit and time.time() < hit[0]:
+            return hit[1]
+        v = fn()
+        self._memo[key] = (time.time() + (ttl(v) if callable(ttl) else ttl), v)
+        return v
+
+    # ---- перевірки ----
+    def _login(self) -> dict:
+        """Чи встановлено Claude Code і чи ввійшли. Пошту й назву облікового запису далі не передаємо."""
+        def ask():
+            exe = _claude_exe()
+            if not exe:
+                return {"installed": False, "signed_in": False, "plan": ""}
+            try:
+                r = self._run([exe, "auth", "status"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, creationflags=_NW)
+                d = json.loads(r.stdout or "{}")
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                d = {}
+            return {"installed": True, "signed_in": bool(d.get("loggedIn")), "plan": str(d.get("subscriptionType") or "")}
+        return self._cached("login", lambda v: 600 if v["signed_in"] else 6, ask)
+
+    def _agent(self) -> dict:
+        v = self._login()
+        if v["signed_in"]:
+            return {"state": "done", "detail": "Claude Code готовий", **v}
+        return {"state": "todo", "detail": "Claude Code встановлено, лишилось увійти" if v["installed"] else "Claude Code ще не встановлено", **v}
+
+    def _home(self) -> dict:
+        d = link.describe()
+        if not d["configured"]:
+            return {"state": "todo", "detail": "Ще не під'єднано"}
+        if d["admin"] is False:
+            return {"state": "error", "detail": "Токен звичайного користувача: автоматизації й оновлення недоступні. Потрібен токен адміністратора."}
+        return {"state": "done", "detail": " · ".join(x for x in (d["kind_title"] or "Home Assistant", d["version"]) if x)}
+
+    def _vms(self) -> list[dict]:
+        def ask():
+            try:
+                return self.vm.list()
+            except VmError as e:
+                self.log.info("майстер: %s", e)
+                return []
+        return self._cached("vms", 10, ask)
+
+    def _vm(self) -> dict:
+        extra = {"vms": self._vms(), "job": self.vm.job and {"state": self.vm.job["state"], "pct": self.vm.job["pct"], "detail": self.vm.job["text"]}, "found": self.vm.folder is not None}
+        chosen = self.facade.config.get("ha.vm")
+        mine = next((m for m in extra["vms"] if m["path"] == chosen), None)
+        if mine:
+            return {"state": "done" if mine["running"] else "error", "detail": mine["name"] + (" працює" if mine["running"] else " вимкнена"), "chosen": chosen, **extra}
+        if chosen:
+            return {"state": "error", "detail": "Обраної машини у VMware вже немає", **extra}
+        if not extra["found"]:
+            return {"state": "na", "detail": "VMware на цьому комп'ютері немає", **extra}
+        return {"state": "todo", "detail": "Оберіть машину з Home Assistant" if extra["vms"] else "Віртуальних машин у VMware ще немає", **extra}
+
+    def _automation(self) -> str | None:
+        """Стан автоматизації серцебиття в HA: on, off або None."""
+        cid = self.facade.config.get("ha.heartbeat_automation") or beat_mod.AUTOMATION
+        return self._cached("automation", 10, lambda: self._find_automation(cid))
+
+    @staticmethod
+    def _find_automation(cid: str) -> str | None:
+        try:
+            return next((s["state"] for s in link.states() if s["entity_id"].startswith("automation.") and str(s["attributes"].get("id")) == cid), None)
+        except Exception:                       # noqa: BLE001 — HA мовчить: про це скаже крок «Home Assistant»
+            return None
+
+    def _notify_options(self) -> list[str]:
+        def ask():
+            try:
+                rows = link.request("GET", "/api/services", timeout=15)
+                names = next((d["services"] for d in rows if d["domain"] == "notify"), {})
+            except Exception:                   # noqa: BLE001
+                return []
+            return ["notify." + n for n in names if n not in ("persistent_notification", "send_message", "notify")]
+        return self._cached("notify", 60, ask)
+
+    def _heartbeat(self) -> dict:
+        if not link.configured():
+            return {"state": "wait", "detail": "Спершу під'єднайте Home Assistant", "options": []}
+        st, sends = self._automation(), self.facade.beat.fresh() or self.facade.mqtt_connected()
+        extra = {"options": self._notify_options()}
+        if st == "on" and sends:
+            return {"state": "done", "detail": "Home Assistant стежить за Mozok", **extra}
+        if st == "on":
+            return {"state": "error", "detail": "Автоматизація є, але сигнал до Home Assistant не доходить", **extra}
+        if st is not None:
+            return {"state": "error", "detail": "Автоматизацію в Home Assistant вимкнено", **extra}
+        return {"state": "todo", "detail": "Ще не налаштовано", **extra}
+
+    def _task(self) -> bool:
+        def ask():
+            try:
+                r = self._run(["schtasks", "/query", "/tn", TASK, "/xml"], capture_output=True, text=True, errors="replace", timeout=15, creationflags=_NW)
+            except (OSError, subprocess.TimeoutExpired):
+                return False
+            return r.returncode == 0 and "mozok.exe" in r.stdout.lower() and "<enabled>false" not in r.stdout.lower().split("<triggers")[0]
+        return self._cached("task", 30, ask)
+
+    def _autostart(self) -> dict:
+        ok = self._task()
+        return {"state": "done" if ok else "todo", "detail": "Задача Windows «Mozok» працює" if ok else "Ще не налаштовано"}
+
+    def _alerts(self) -> dict:
+        d = self.facade.telegram.describe()
+        return {"state": "done", "detail": d["bot"] or "Telegram під'єднано"} if d["configured"] else {"state": "todo", "detail": "Ще не під'єднано"}
+
+    def _assistant(self) -> dict:
+        eng = self.facade.telemetry()
+        jv = eng.get("jarvis_supervisor")
+        if jv is not None:                       # дім зі своїм наглядачем (Jarvis)
+            return {"state": "done" if jv.get("jarvis_alive") else "error", "detail": "Jarvis працює" if jv.get("jarvis_alive") else "Jarvis не запущений", "missing": []}
+        a = self.facade.assistant
+        lack = a.missing()
+        if not a.ready():
+            return {"state": "todo", "detail": "Ще не налаштовано", "missing": lack}
+        name, extra = a.conf()["name"], {"missing": lack, "name": a.conf()["name"], "ready": True}
+        if not a.alive():
+            return {"state": "error", "detail": "Сесія помічника не запущена", **extra}
+        if not a.connected():                    # перший запуск: Claude Code питає в терміналі, чи довіряти теці
+            return {"state": "todo", "detail": "Чекає вашої відповіді в терміналі", **extra}
+        return {"state": "done", "detail": f"{name} працює", **extra}
+
+    def describe(self) -> dict:
+        skipped, rows = self.saved.get("skipped") or [], []
+        for sid, (title, why, optional) in STEPS.items():
+            try:
+                r = getattr(self, "_" + sid)()
+            except Exception as e:               # noqa: BLE001 — один крок не ховає решту
+                self.log.warning("майстер: крок %s: %r", sid, e)
+                r = {"state": "error", "detail": "Не вдалося перевірити"}
+            if sid in skipped and r["state"] in ("todo", "wait"):
+                r["state"] = "skipped"
+            rows.append({"id": sid, "title": title, "summary": why, "optional": optional, **r})
+        left = [r["id"] for r in rows if r["state"] in ("todo", "error", "wait") and not (r["optional"] and r["state"] == "wait")]
+        return {"active": self.active(), "steps": rows, "next": left[0] if left else None, "left": len(left), "focus": self.focus,
+                "chat": self.saved.get("chat") if self.saved.get("chat") in self.facade.chats.chats else None, "pair": self.pair.public(),
+                "tested": self.saved.get("tested"), "terminal": self.terminal}
+
+    # ---- дії ----
+    def do(self, action: str, p: dict, actor: str) -> str:
+        """Виконати дію. Згода вже є: натиснула людина у вікні або схвалила запит агента."""
+        fn = getattr(self, "do_" + action, None)
+        if fn is None or not re.fullmatch(r"[a-z_]+", action):
+            raise SetupError("Такої дії немає.")
+        self._memo.clear()
+        try:
+            text = fn(p, actor)
+        except (OSError, TimeoutError) as e:             # мережа: HTTPError і URLError теж тут
+            self.log.info("майстер: %s: %r", action, e)
+            raise SetupError("Home Assistant не відповідає або відмовив. Перевірте крок «Home Assistant».") from None
+        self._memo.clear()
+        self.facade.journal.add(actor, "setup." + action, True, text)
+        return text
+
+    def _step(self, p: dict) -> str:
+        if p.get("step") not in STEPS:
+            raise SetupError("Такого кроку немає.")
+        return p["step"]
+
+    def do_start(self, p, actor):
+        self._save(started=True, hidden=False)
+        return "Майстер відкрито"
+
+    def do_hide(self, p, actor):
+        self._save(hidden=True)
+        return "Майстер сховано"
+
+    def do_skip(self, p, actor):
+        sid = self._step(p)
+        if sid == "agent":
+            raise SetupError("Цей крок потрібен: без агента майстер не допоможе. Решту можна налаштувати й самостійно.")
+        self._save(skipped=sorted({*(self.saved.get("skipped") or []), sid}))
+        return f"Крок «{STEPS[sid][0]}» пропущено"
+
+    def do_unskip(self, p, actor):
+        sid = self._step(p)
+        self._save(skipped=[s for s in self.saved.get("skipped") or [] if s != sid])
+        return f"Крок «{STEPS[sid][0]}» повернуто"
+
+    def do_open(self, p, actor):
+        sid = self.focus = self._step(p)
+        return f"Крок «{STEPS[sid][0]}» відкрито у вікні Mozok"
+
+    def do_terminal(self, p, actor):
+        what = p.get("what")
+        if what not in TERMINALS:
+            raise SetupError("Такої команди немає.")
+        title, command = TERMINALS[what]
+        if command is None:
+            exe = _claude_exe()
+            if not exe:
+                raise SetupError("Спершу встановіть Claude Code.")
+            command = f'"{exe}" auth login'
+        agents = self.facade.agents
+        if self.terminal:                        # попередній разовий термінал уже не потрібен
+            try:
+                agents.close(self.terminal)
+            except AgentError:
+                pass
+            self.terminal = None
+        self.terminal = agents.open("custom", title=title, cwd=str(pathlib.Path.home()), command=command, once=True)["id"]
+        return f"Відкрито термінал: {title}"
+
+    def do_terminal_close(self, p, actor):
+        tid, self.terminal = self.terminal, None
+        if tid:
+            try:
+                self.facade.agents.close(tid)
+            except AgentError:
+                pass
+        return "Термінал закрито"
+
+    def do_chat(self, p, actor):
+        """Розмова з агентом про налаштування: одна, її ж і продовжуємо."""
+        if not self._login()["signed_in"]:
+            raise SetupError("Спершу увійдіть у Claude Code.")
+        chats = self.facade.chats
+        self._save(started=True, hidden=False)
+        if self.saved.get("chat") in chats.chats:
+            return "Розмову продовжено"
+        FOLDER.mkdir(parents=True, exist_ok=True)
+        c = chats.create(title="Mozok setup" if p.get("lang") == "en" else "Налаштування Mozok", cwd=str(FOLDER))
+        self._save(chat=c.meta["id"])
+        return "Розмову з агентом почато"
+
+    def do_heartbeat(self, p, actor):
+        notify = p.get("notify") or []
+        if not isinstance(notify, list) or len(notify) > 10 or not all(isinstance(n, str) for n in notify):
+            raise SetupError("Параметр notify: перелік служб notify.*")
+        bad = [n for n in notify if n not in self._notify_options()]
+        if bad:
+            raise SetupError("Такої служби сповіщень у Home Assistant немає: " + ", ".join(bad)[:200])
+        if self.facade.config.get("ha.heartbeat_automation"):
+            raise SetupError("Серцебиття цього дому вже веде власна автоматизація.")
+        was = bool(self.facade.config.get("ha.beat", False))
+        self.facade.config.set("ha.beat", True)
+        try:
+            if not self.facade.beat.send("running"):
+                raise SetupError("Home Assistant не прийняв сигнал. Перевірте, що токен належить адміністраторові.")
+            cid = beat_mod.AUTOMATION
+            old = ha_tools._config("automation", cid)
+            cfg = beat_mod.automation(notify, "en" if p.get("lang") == "en" else "uk")
+            if {k: v for k, v in (old or {}).items() if k != "id"} != cfg:
+                ha_tools.mcp_execute(self.facade, "ha_config_save", {"kind": "automation", "id": cid, "config": cfg, "base": ha_tools._hash(old)}, actor)
+        except Exception:
+            self.facade.config.set("ha.beat", was)
+            raise
+        return "Home Assistant тепер стежить за Mozok"
+
+    def do_autostart(self, p, actor):
+        exe = _exe()
+        if not exe.is_file():
+            raise SetupError("Встановлений Mozok не знайдено: запуск разом із Windows налаштовується лише для нього.")
+        if self._task():
+            return "Запуск разом із Windows уже налаштовано"
+        user = f"{os.environ.get('USERDOMAIN', '')}\\{os.environ.get('USERNAME', '')}"
+        xml = paths.STATE / "mozok_task.xml"
+        xml.write_text(task_xml(str(exe), user), encoding="utf-16")
+        try:
+            r = self._run(["schtasks", "/create", "/tn", TASK, "/xml", str(xml), "/f"], capture_output=True, text=True, errors="replace", timeout=30, creationflags=_NW)
+        finally:
+            xml.unlink(missing_ok=True)
+        if r.returncode:
+            raise SetupError("Windows не дозволила створити задачу. Увімкніть «Запускати разом із Windows» у налаштуваннях.")
+        return "Mozok запускатиметься разом із Windows і повертатиметься після збою"
+
+    def do_vm_pick(self, p, actor):
+        m = self.vm.find(str(p.get("vm") or ""))
+        self.facade.config.set("ha.vm", m["path"])
+        return f"Home Assistant працює в машині «{m['name']}»"
+
+    def do_vm_start(self, p, actor):
+        return self.vm.start(str(p.get("vm") or ""))
+
+    def do_vm_restart(self, p, actor):
+        return self.vm.restart(str(p.get("vm") or ""))
+
+    def do_vm_console(self, p, actor):
+        return self.vm.console(str(p.get("vm") or ""))
+
+    def do_vm_create(self, p, actor):
+        plan = self.vm.plan_create(str(p.get("folder") or ""))
+
+        def done(ok, text):
+            self._memo.clear()
+            if ok:
+                self.facade.config.set("ha.vm", str(pathlib.Path(plan["folder"]) / "home-assistant.vmx"))
+            self.facade.journal.add(actor, "setup.vm_create", ok, text)
+        self.vm.create(plan, done)
+        return f"Створюю віртуальну машину в {plan['folder']}"
+
+    def do_assistant_plugin(self, p, actor):
+        self.facade.assistant.install_plugin()
+        return "Плагін Telegram для Claude Code встановлено"
+
+    def do_test(self, p, actor):
+        text = "Mozok is set up. This is a test notification." if p.get("lang") == "en" else "Mozok налаштовано. Це пробне сповіщення."
+        if self.facade.telegram.describe()["configured"]:
+            self.facade.telegram.send(text)
+        else:
+            link.request("POST", "/api/services/persistent_notification/create", {"title": "Mozok", "message": text, "notification_id": "mozok_test"})
+        self._save(tested=round(time.time()))
+        return "Пробне сповіщення надіслано"
+
+    # ---- Telegram: лише з вікна, бо тут токен ----
+    def telegram(self, body: dict, actor: str) -> dict:
+        if body.get("cancel"):
+            self.pair.cancel()
+        elif isinstance(body.get("token"), str):
+            self.pair.begin(body["token"], private=body.get("purpose") == "assistant")
+        elif body.get("save"):
+            name = body.get("name")
+            pub = self.pair.public() or {}
+            if pub.get("private"):
+                from .assistant import clean_name
+                clean_name(name)                 # хибне ім'я не має з'їсти вже отриманий код
+                c = self.pair.take()
+                self.facade.assistant.save(name, c["token"], c["chat"]["id"])
+                self.facade.run_engine_now("assistant")
+                self.facade.journal.add(actor, "setup.assistant", True, f"Помічника «{name}» під'єднано до бота {c['bot']}")
+            else:
+                c = self.pair.take()
+                self.facade.telegram.save(token=c["token"], chat_id=c["chat"]["id"], route="direct")
+                self.facade.journal.add(actor, "setup.alerts", True, f"Сповіщення йдуть у «{c['chat']['title']}» через {c['bot']}")
+        else:
+            self.pair.poll()
+        return self.describe()
+
+
+# ---- інструменти агента ----
+_DO = {"heartbeat": "Налаштувати серцебиття в Home Assistant", "autostart": "Запускати Mozok разом із Windows", "vm_pick": "Запам'ятати віртуальну машину Home Assistant",
+       "vm_start": "Запустити віртуальну машину", "vm_restart": "Перезапустити віртуальну машину", "vm_console": "Відкрити консоль віртуальної машини",
+       "vm_create": "Створити віртуальну машину з Home Assistant OS", "assistant_plugin": "Встановити плагін Telegram для Claude Code",
+       "test": "Надіслати пробне сповіщення", "skip": "Пропустити крок майстра"}
+MCP_TOOLS: dict[str, dict] = {
+    "setup_status": {"read": True, "description": "Майстер налаштування Mozok: кроки, їхній справжній стан (перевіряє ядро) і що лишилось. find=true — ще й пошукати Home Assistant у мережі.",
+                     "params": {"find": "boolean?"}},
+    "setup_vm": {"read": True, "description": "Віртуальні машини VMware на цьому комп'ютері: стан, пам'ять, мережа; з параметром vm — ще й кінець журналу vmware.log.",
+                 "params": {"vm": "string?"}},
+    "setup_open": {"read": True, "description": "Показати людині крок майстра у вікні Mozok (step: " + ", ".join(STEPS) + "). Токени вона вводить лише там.",
+                   "params": {"step": "string"}},
+    "setup_do": {"description": "Дія майстра (потрібна згода людини). action: " + ", ".join(_DO) + ". params: heartbeat — {notify: [служби notify.*]}; "
+                                "vm_* — {vm: назва}; vm_create — {folder: порожня тека}; skip — {step}. Решта без параметрів.",
+                 "params": {"action": "string", "params": "object?"}},
+}
+
+
+def _guard(fn, *a):
+    try:
+        return fn(*a)
+    except ERRORS as e:
+        raise SetupError(str(e)) from None
+
+
+def mcp_read(facade, tool: str, args: dict):
+    ob: Onboarding = facade.setup
+    if tool == "setup_status":
+        out = ob.describe()
+        out.pop("pair", None)                    # код для бота — справа людини
+        if args.get("find"):
+            from .home import find
+            out["found_in_network"] = find()
+        return out
+    if tool == "setup_vm":
+        return _guard(ob.vm.log, args["vm"]) if args.get("vm") else {"vmware": ob.vm.folder is not None, "machines": _guard(ob.vm.list)}
+    return {"result": _guard(ob.do_open, {"step": args.get("step")}, "agent")}
+
+
+def mcp_plan(facade, tool: str, args: dict) -> tuple[dict, str, str, str, str]:
+    ob: Onboarding = facade.setup
+    action, p = args.get("action"), args.get("params") or {}
+    if action not in _DO:
+        raise SetupError("action: " + ", ".join(_DO))
+    if not isinstance(p, dict):
+        raise SetupError("params: потрібен об'єкт.")
+    target, note, clean = "Mozok", "", {}
+    if action.startswith("vm_") and action != "vm_create":
+        m = _guard(ob.vm.find, str(p.get("vm") or ""))
+        clean, target, note = {"vm": m["path"]}, m["name"], m["path"]
+        if action == "vm_restart":
+            note += "\nHome Assistant не працюватиме кілька хвилин."
+    elif action == "vm_create":
+        plan = _guard(ob.vm.plan_create, str(p.get("folder") or ""))
+        clean, target = {"folder": plan["folder"]}, plan["folder"]
+        note = f"Завантажить близько 550 МБ із сайту Home Assistant, створить машину ({plan['cpus']} ядра, {plan['memory_mb'] >> 10} ГБ пам'яті, диск до 32 ГБ) і запустить її."
+    elif action == "heartbeat":
+        n = p.get("notify") or []
+        if not isinstance(n, list) or any(x not in ob._notify_options() for x in n):
+            raise SetupError("notify: служби з options кроку heartbeat.")
+        clean, target = {"notify": n}, "Home Assistant"
+        note = "Створить автоматизацію «Mozok: серцебиття». Попередження: у Home Assistant" + "".join(", " + x for x in n) + "."
+    elif action == "skip":
+        clean = {"step": _guard(ob._step, p)}
+        target = STEPS[clean["step"]][0]
+    elif action == "assistant_plugin":
+        target, note = "Claude Code", "Офіційний плагін Anthropic. Для інших сесій він лишиться вимкненим."
+    return {"action": action, "params": clean}, "confirm", _DO[action], target, note
+
+
+def mcp_execute(facade, tool: str, args: dict, actor: str) -> str:
+    return _guard(facade.setup.do, args["action"], args["params"], actor)

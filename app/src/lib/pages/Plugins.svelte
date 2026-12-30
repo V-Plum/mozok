@@ -1,0 +1,98 @@
+<script lang="ts">
+  // Налаштування → Плагіни (AH-159): перевірки, дії й завдання, написані для конкретного дому.
+  import { onMount } from "svelte";
+  import { core, isWeb, plugins, pluginSet, shutdownCore, why } from "$lib/core.svelte";
+  import { t } from "$lib/i18n.svelte";
+  import type { PluginRow, PluginsInfo } from "$lib/types";
+  import Button from "$lib/ui/Button.svelte";
+  import Dot from "$lib/ui/Dot.svelte";
+
+  let { toast }: { toast: (ok: boolean, text: string) => void } = $props();
+
+  let info = $state<PluginsInfo | null>(null);
+  let busy = $state<string | null>(null);
+  let ask = $state<PluginRow | null>(null); // код плагіна вмикається лише після попередження
+  let restarting = $state(false);
+  const restart = $derived(!!info?.plugins.some((p) => p.restart));
+
+  const load = async () => (info = await plugins().catch(() => null));
+  onMount(load);
+  // Ядро перезапустилось — перелік уже інший.
+  let was = true;
+  $effect(() => {
+    const on = core.online;
+    if (on && !was) { restarting = false; load(); }
+    was = on;
+  });
+
+  async function set(p: PluginRow, on: boolean) {
+    ask = null;
+    busy = p.id;
+    try {
+      info = await pluginSet(p.id, on);
+    } catch (e) {
+      toast(false, why(e, t("Ядро не відповіло.")));
+    } finally {
+      busy = null;
+    }
+  }
+  async function apply() {
+    restarting = true;
+    await shutdownCore(false).catch(() => {});
+  }
+  function parts(p: PluginRow): string {
+    const xs: [number | undefined, (n: number) => string][] = [
+      [p.checks, (n) => t("перевірок: {n}", { n })], [p.actions, (n) => t("дій: {n}", { n })],
+      [p.jobs, (n) => t("завдань: {n}", { n })], [p.engines, (n) => t("двигунів: {n}", { n })],
+    ];
+    return xs.filter(([n]) => n).map(([n, f]) => f(n!)).join(" · ");
+  }
+</script>
+
+{#if info}
+  <article class="card glass-2 rise form">
+    <h3>{t("Плагіни")}</h3>
+    <p class="muted">{t("Додають перевірки, дії й завдання для вашого дому. Плагін — тека з описом; кладуть її сюди:")} <code class="selectable">{info.folder}</code></p>
+    {#each info.plugins as p (p.id)}
+      <div class="plugin">
+        <div class="field">
+          <span class="name"><Dot state={p.error ? "warn" : p.enabled && !p.restart ? "ok" : "unknown"} size="s" />
+            {p.name} <span class="muted num">{p.version}</span></span>
+          {#if !isWeb && !p.trusted}
+            {#if p.enabled && p.changed}<Button kind="accent" busy={busy === p.id} disabled={busy !== null} onclick={() => (ask = p)}>{t("Підтвердити зміни…")}</Button>{/if}
+            {#if p.enabled}<Button busy={busy === p.id} disabled={busy !== null} onclick={() => set(p, false)}>{t("Вимкнути")}</Button>
+            {:else}<Button busy={busy === p.id} disabled={busy !== null || !!p.error} onclick={() => (p.has_code ? (ask = p) : set(p, true))}>{t("Увімкнути")}</Button>{/if}
+          {/if}
+        </div>
+        {#if p.summary}<p class="muted">{p.summary}</p>{/if}
+        {#if p.error}<p class="error">{p.error}</p>
+        {:else if parts(p)}<p class="muted num">{parts(p)}</p>{/if}
+        {#if ask?.id === p.id}
+          <div class="ask" role="alertdialog" aria-label={p.name}>
+            <p>{t("У плагіні є програмний код. Він працюватиме з правами Mozok: бачитиме Home Assistant, файли й мережу. Вмикайте лише те, чому довіряєте.")}</p>
+            <div class="row"><Button onclick={() => (ask = null)}>{t("Скасувати")}</Button>
+              <Button kind="danger" onclick={() => set(p, true)}>{t("Довіряю, увімкнути")}</Button></div>
+          </div>
+        {/if}
+      </div>
+    {:else}
+      <p class="muted">{t("Плагінів поки немає.")}</p>
+    {/each}
+    {#if restart && !isWeb}
+      <div class="field"><span>{t("Зміни діятимуть після перезапуску ядра (кілька секунд, агенти теж перезапустяться).")}</span>
+        <Button kind="accent" busy={restarting} onclick={apply}>{t("Перезапустити ядро")}</Button></div>
+    {/if}
+  </article>
+{/if}
+
+<style>
+  .card { border-radius: var(--r-m); }
+  .form { display: grid; gap: var(--s3); padding: var(--s4); }
+  h3 { font-size: var(--f-m); font-weight: 600; }
+  .plugin { display: grid; gap: var(--s1); }
+  .field, .row { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); min-height: 32px; flex-wrap: wrap; }
+  .name { display: inline-flex; align-items: center; gap: var(--s2); margin-right: auto; }
+  .row { justify-content: flex-end; }
+  .ask { display: grid; gap: var(--s2); padding: var(--s3); border-radius: var(--r-s); background: var(--hover); }
+  .error { color: var(--warn); }
+</style>

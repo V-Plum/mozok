@@ -1,0 +1,383 @@
+<script lang="ts">
+  // Майстер першого запуску (AH-183): ліворуч кроки, праворуч агент, який допомагає їх пройти.
+  // «Готово» ставить лише ядро після перевірки; ця сторінка показує стан і передає натискання людини.
+  import { onMount } from "svelte";
+  import { slide } from "svelte/transition";
+  import { agents, chatPost, core, home, isWeb, setup, setupDo, setupTelegram, why } from "$lib/core.svelte";
+  import { lang, t } from "$lib/i18n.svelte";
+  import { prefs } from "$lib/prefs.svelte";
+  import type { ActionDef, SetupInfo, SetupStep, SetupVm } from "$lib/types";
+  import Button from "$lib/ui/Button.svelte";
+  import Dialog from "$lib/ui/Dialog.svelte";
+  import Seg from "$lib/ui/Seg.svelte";
+  import Mark from "$lib/ui/Mark.svelte";
+  import Term from "$lib/ui/Term.svelte";
+  import Chats from "./Chats.svelte";
+  import HomeLink from "./HomeLink.svelte";
+
+  let { toast, onclose }: { toast: (ok: boolean, text: string) => void; onclose: () => void } = $props();
+
+  type Id = SetupStep["id"];
+  let data = $state<SetupInfo | null>(null);
+  let opened = $state<Id | null>(null);
+  let busy = $state("");                          // яка дія зараз виконується
+  let side = $state<"steps" | "agent">("steps");  // вузьке вікно: щось одне
+  let ask = $state<{ def: ActionDef; run: () => void } | null>(null);
+  let host = $state("");                          // адреса хоста терміналів
+  let failed = $state<Partial<Record<Id, string>>>({});
+
+  const settled = (s: SetupStep | undefined) => !!s && (s.state === "done" || s.state === "skipped" || s.state === "na");
+  const step = (id: Id) => data?.steps.find((s) => s.id === id);
+  const ready = $derived(data ? data.steps.filter(settled).length : 0);
+  const agentReady = $derived(step("agent")?.state === "done");
+
+  let seenFocus: string | null = null;
+  function apply(next: SetupInfo) {
+    const was = opened ? step(opened) : undefined, now = next.steps.find((s) => s.id === opened);
+    if (!data) opened = next.next;
+    else if (next.focus && next.focus !== seenFocus) { opened = next.focus; side = "steps"; }     // агент показує крок
+    else if (was && !settled(was) && settled(now)) opened = next.next;                              // крок щойно завершився
+    seenFocus = next.focus;
+    if (next.steps[0].state === "done" && data && data.steps[0].state !== "done" && next.terminal) setupDo("terminal_close").catch(() => {});
+    data = next;
+  }
+  let gen = 0; // відповідь, що запізнилась після дії, не повертає старий стан
+  async function refresh() {
+    if (!core.online || busy) return;
+    const mine = gen;
+    try {
+      const next = await setup();
+      if (mine === gen) apply(next);
+    } catch {}
+  }
+  async function act(id: Id | null, name: string, fn: () => Promise<SetupInfo>, quiet = false): Promise<boolean> {
+    busy = name;
+    gen++;
+    if (id) delete failed[id];
+    try {
+      const r = await fn();
+      apply(r);
+      if (!quiet && r.result) toast(true, r.result);
+      return true;
+    } catch (e) {
+      const text = why(e, t("Ядро не відповіло."));
+      if (id) failed[id] = text;
+      else toast(false, text);
+      return false;
+    } finally {
+      busy = "";
+    }
+  }
+  const go = (id: Id | null, action: string, params: Record<string, unknown> = {}, quiet = false) => act(id, action, () => setupDo(action, params), quiet);
+
+  // ---- агент ----
+  async function terminal(id: Id, what: string) {
+    if (!(await go(id, "terminal", { what }, true))) return;
+    host = (await agents().catch(() => null))?.host.url ?? "";
+  }
+  let starting = $state(false);
+  async function startChat() {
+    starting = true;
+    const fresh = !data?.chat;
+    if (await go(null, "chat", { lang: lang() }, true)) {
+      side = "agent";
+      if (fresh && data?.chat)
+        await chatPost(data.chat, { send: t("Допоможи мені налаштувати Mozok крок за кроком. Подивись, що вже зроблено, і скажи, з чого почати.") })
+          .catch((e) => toast(false, why(e, t("Ядро не відповіло."))));
+    }
+    starting = false;
+  }
+
+  // ---- віртуальна машина ----
+  let folder = $state("");
+  const mine = $derived.by((): SetupVm | undefined => { const s = step("vm"); return s?.vms?.find((m) => m.path === s.chosen); });
+  function restartVm(m: SetupVm) {
+    ask = {
+      def: { id: "setup.vm_restart", title: t("Перезапустити віртуальну машину"), target: m.name, risk: "confirm", running: false, summary: t("Home Assistant не працюватиме кілька хвилин.") },
+      run: () => { ask = null; go("vm", "vm_restart", { vm: m.path }); },
+    };
+  }
+
+  // ---- серцебиття ----
+  let notify = $state<string[]>([]);
+  const nice = (s: string) => s.replace(/^notify\./, "").replace(/^mobile_app_/, "").replace(/_/g, " ");
+
+  // ---- Telegram ----
+  let token = $state("");
+  let name = $state("");
+  async function begin(id: "alerts" | "assistant") {
+    if (await act(id, "pair", () => setupTelegram({ token: token.trim(), purpose: id }), true)) token = "";
+  }
+  async function saveBot(id: "alerts" | "assistant") {
+    if (await act(id, "save", () => setupTelegram({ save: true, name: name.trim() || undefined }), true)) toast(true, t("Збережено."));
+  }
+  const pairOf = (id: Id) => (data?.pair && data.pair.private === (id === "assistant") ? data.pair : null);
+
+  let showTerm = $state(false); // термінал помічника: перша відповідь Claude Code
+  async function helperTerm() {
+    showTerm = !showTerm;
+    if (showTerm && !host) host = (await agents().catch(() => null))?.host.url ?? "";
+  }
+
+  onMount(() => {
+    refresh();
+    const a = setInterval(refresh, 4000);
+    const b = setInterval(async () => {         // чекаємо на код у Telegram
+      if (!data?.pair || data.pair.found || busy || isWeb) return;
+      const mine = gen;
+      try {
+        const next = await setupTelegram({});
+        if (mine === gen) apply(next);
+      } catch (e) {
+        if (mine !== gen || !data) return;
+        failed[data.pair?.private ? "assistant" : "alerts"] = why(e, t("Ядро не відповіло."));
+        data = { ...data, pair: null };
+      }
+    }, 3000);
+    return () => { clearInterval(a); clearInterval(b); home().catch(() => {}); };
+  });
+  $effect(() => {
+    if (core.online && !data) refresh();
+  });
+</script>
+
+{#snippet botForm(id: "alerts" | "assistant")}
+  {const p = $derived(pairOf(id))}
+  {#if p?.found}
+    <p>{t("Код прийшов: {who}, бот {bot}.", { who: p.found, bot: p.bot })}</p>
+    <div class="row">
+      <Button kind="accent" busy={busy === "save"} disabled={id === "assistant" && !name.trim()} onclick={() => saveBot(id)}>{t("Зберегти")}</Button>
+      <Button kind="ghost" onclick={() => act(id, "cancel", () => setupTelegram({ cancel: true }), true)}>{t("Скасувати")}</Button>
+    </div>
+  {:else if p}
+    <p>{id === "assistant" ? t("Надішліть боту {bot} особистим повідомленням цей код:", { bot: p.bot }) : t("Надішліть цей код боту {bot}, у групу з ним або в канал, де він адміністратор:", { bot: p.bot })}</p>
+    <div class="row"><code class="code num selectable">{p.code}</code><span class="muted">{t("Чекаю на код…")}</span></div>
+    <div class="row bare"><Button kind="ghost" onclick={() => act(id, "cancel", () => setupTelegram({ cancel: true }), true)}>{t("Скасувати")}</Button></div>
+  {:else}
+    <form class="stack" onsubmit={(e) => { e.preventDefault(); if (token.trim()) begin(id); }}>
+      <p class="muted">{t("У Telegram відкрийте @BotFather, надішліть /newbot і скопіюйте токен, який він дасть.")}</p>
+      <label class="field"><span>{t("Токен бота")}</span>
+        <input type="password" bind:value={token} autocomplete="off" spellcheck="false" placeholder="123456789:AA…" /></label>
+      <p class="muted">{t("Токен зберігається у сховищі облікових даних Windows; агенти його не бачать.")}</p>
+      <div class="row"><Button kind="accent" busy={busy === "pair"} disabled={!token.trim()}>{t("Далі")}</Button></div>
+    </form>
+  {/if}
+{/snippet}
+
+{#snippet stepTerm()}
+  {#if data?.terminal && host}
+    <div class="term">{#key data.terminal}<Term id={data.terminal} url={host} onexit={refresh} />{/key}</div>
+    <div class="row bare"><Button kind="ghost" onclick={() => go(null, "terminal_close", {}, true)}>{t("Закрити термінал")}</Button></div>
+  {/if}
+{/snippet}
+
+{#snippet body(s: SetupStep)}
+  {#if isWeb}
+    <p class="muted">{t("Кроки виконують у вікні Mozok на сервері; тут видно лише їхній стан.")}</p>
+  {:else if s.id === "agent"}
+    {#if !s.installed}
+      <p>{t("Встановіть Claude Code: відкриється термінал з офіційною командою Anthropic. Потрібна підписка Claude.")}</p>
+      <div class="row"><Button kind="accent" busy={busy === "terminal"} onclick={() => terminal("agent", "claude_install")}>{t("Встановити Claude Code")}</Button></div>
+    {:else if !s.signed_in}
+      <p>{t("Увійдіть у свій обліковий запис Claude: відкриється сторінка в браузері.")}</p>
+      <div class="row"><Button kind="accent" busy={busy === "terminal"} onclick={() => terminal("agent", "claude_login")}>{t("Увійти")}</Button></div>
+    {:else}
+      <p class="muted">{t("Агент питає вашої згоди перед кожною зміною.")}</p>
+    {/if}
+    {@render stepTerm()}
+  {:else if s.id === "home"}
+    <HomeLink {toast} bare />
+    {#if s.state !== "done"}
+      <p class="muted">{t("Home Assistant ще немає? Попросіть агента: він допоможе обрати, де його тримати, і встановити.")}</p>
+    {/if}
+  {:else if s.id === "vm"}
+    {#if s.job?.state === "running"}
+      <p>{s.job.detail}</p>
+      <div class="bar" role="progressbar" aria-valuenow={s.job.pct} aria-valuemin="0" aria-valuemax="100" aria-label={t("Створення віртуальної машини")}><i style:width={s.job.pct + "%"}></i></div>
+    {:else}
+      {#if s.job}<p class={{ error: s.job.state === "failed" }}>{s.job.detail}</p>{/if}
+      {#if !s.found}
+        <p class="muted">{t("Якщо Home Assistant працює на окремому пристрої, цей крок не потрібен.")}</p>
+      {:else}
+        {#each s.vms ?? [] as m (m.path)}
+          <div class={["vm", { on: m.path === s.chosen }]}>
+            <div class="it"><span class="selectable">{m.name}</span><span class="muted" title={m.path}>{m.running ? t("працює") : t("вимкнена")}</span></div>
+            {#if m.path !== s.chosen}<Button busy={busy === "vm_pick"} onclick={() => go("vm", "vm_pick", { vm: m.path }, true)}>{t("Тут Home Assistant")}</Button>{/if}
+          </div>
+        {/each}
+        {#if mine}
+          <div class="row">
+            {#if !mine.running}<Button kind="accent" busy={busy === "vm_start"} onclick={() => go("vm", "vm_start", { vm: mine.path })}>{t("Запустити")}</Button>
+            {:else}<Button busy={busy === "vm_restart"} onclick={() => restartVm(mine)}>{t("Перезапустити")}</Button>{/if}
+            <Button busy={busy === "vm_console"} onclick={() => go("vm", "vm_console", { vm: mine.path }, true)}>{t("Відкрити консоль")}</Button>
+          </div>
+        {:else}
+          <form class="stack" onsubmit={(e) => { e.preventDefault(); go("vm", "vm_create", { folder: folder.trim() }, true); }}>
+            <label class="field"><span>{t("Створити нову в теці")}</span>
+              <input type="text" bind:value={folder} autocomplete="off" spellcheck="false" placeholder="D:\VM\HomeAssistant" /></label>
+            <p class="muted">{t("Mozok завантажить офіційний образ Home Assistant OS (близько 550 МБ), створить машину й запустить її. Потрібно 40 ГБ вільного місця.")}</p>
+            <div class="row"><Button busy={busy === "vm_create"} disabled={!folder.trim()}>{t("Створити й запустити")}</Button></div>
+          </form>
+        {/if}
+      {/if}
+    {/if}
+  {:else if s.id === "heartbeat"}
+    {#if s.state === "wait"}
+      <p class="muted">{t("Стане доступним, коли Home Assistant буде під'єднано.")}</p>
+    {:else if s.state !== "done"}
+      <p>{t("Mozok щохвилини подає сигнал. Якщо сигналу немає 5 хвилин, Home Assistant покаже попередження.")}</p>
+      {#if s.options?.length}
+        <p class="muted">{t("Куди ще надіслати попередження:")}</p>
+        <div class="row">
+          {#each s.options as o (o)}
+            <button class={["chip", { on: notify.includes(o) }]} aria-pressed={notify.includes(o)} title={o}
+                    onclick={() => (notify = notify.includes(o) ? notify.filter((x) => x !== o) : [...notify, o])}>{nice(o)}</button>
+          {/each}
+        </div>
+      {/if}
+      <p class="muted">{t("У Home Assistant з'явиться автоматизація «Mozok: серцебиття».")}</p>
+      <div class="row"><Button kind="accent" busy={busy === "heartbeat"} onclick={() => go("heartbeat", "heartbeat", { notify, lang: lang() })}>{t("Налаштувати")}</Button></div>
+    {/if}
+  {:else if s.id === "autostart"}
+    {#if s.state !== "done"}
+      <p class="muted">{t("Mozok створить задачу «Mozok» у Планувальнику Windows. Прав адміністратора не треба.")}</p>
+      <div class="row"><Button kind="accent" busy={busy === "autostart"} onclick={() => go("autostart", "autostart")}>{t("Увімкнути")}</Button></div>
+    {/if}
+  {:else if s.id === "alerts"}
+    {#if s.state !== "done"}{@render botForm("alerts")}{/if}
+  {:else if s.id === "assistant"}
+    {#if s.ready && s.state !== "done"}
+      <p>{t("Першого разу Claude Code питає, чи довіряти теці помічника. Відкрийте термінал і дайте відповідь.")}</p>
+      <div class="row"><Button kind={showTerm ? "plain" : "accent"} onclick={helperTerm}>{showTerm ? t("Сховати термінал") : t("Відкрити термінал")}</Button></div>
+      {#if showTerm && host && s.state !== "error"}<div class="term"><Term id="jarvis" url={host} onexit={refresh} /></div>{/if}
+    {:else if s.state !== "done"}
+      <p class="muted">{t("Бере інформацію про дім і просить змін так само, як агент у вікні: змінює щось лише після вашого схвалення. Потрібен окремий бот, не той, що надсилає сповіщення.")}</p>
+      {#if s.missing?.includes("bun")}
+        <div class="field"><span>{t("Для зв'язку з Telegram потрібен Bun")}</span><Button busy={busy === "terminal"} onclick={() => terminal("assistant", "bun_install")}>{t("Встановити Bun")}</Button></div>
+        {@render stepTerm()}
+      {/if}
+      {#if s.missing?.includes("plugin")}
+        <div class="field"><span>{t("Потрібен офіційний плагін Telegram для Claude Code")}</span><Button busy={busy === "assistant_plugin"} onclick={() => go("assistant", "assistant_plugin")}>{t("Встановити плагін")}</Button></div>
+      {/if}
+      {#if !s.missing?.length}
+        <label class="field"><span>{t("Ім'я помічника")}</span>
+          <input type="text" bind:value={name} maxlength="24" autocomplete="off" spellcheck="false" placeholder="Jarvis" /></label>
+        {@render botForm("assistant")}
+      {/if}
+    {/if}
+  {/if}
+  {#if failed[s.id]}<p class="error" role="alert">{failed[s.id]}</p>{/if}
+  {#if !isWeb && s.id !== "agent" && (s.state === "todo" || s.state === "wait")}
+    <div class="row bare"><Button kind="ghost" onclick={() => go(s.id, "skip", { step: s.id }, true)}>{t("Пропустити")}</Button></div>
+  {:else if !isWeb && s.state === "skipped"}
+    <div class="row"><Button onclick={() => go(s.id, "unskip", { step: s.id }, true)}>{t("Повернути крок")}</Button></div>
+  {/if}
+{/snippet}
+
+{#if !data}
+  <p class="muted empty">{core.online ? t("Завантажую…") : t("Ядро не відповідає")}</p>
+{:else}
+  <div class="narrow"><Seg bind:value={side} label={t("Майстер")} options={[["steps", t("Кроки")], ["agent", t("Агент")]]} /></div>
+  <div class="wiz">
+    <div class={["steps", { away: side !== "steps" }]}>
+      <div class="top glass-2 rise">
+        <div class="it">
+          <h2>{data.left ? t("Налаштуймо ваш дім") : t("Усе налаштовано")}</h2>
+          <p class="muted">{data.left ? t("Готово кроків: {a} з {b}. Перервати можна будь-коли: Mozok пам'ятає, де ви зупинились.", { a: ready, b: data.steps.length }) : t("Надішліть пробне сповіщення, щоб переконатись, що воно доходить.")}</p>
+        </div>
+        {#if !isWeb}
+          <div class="row">
+            {#if !data.left}<Button kind="accent" busy={busy === "test"} onclick={() => go(null, "test", { lang: lang() })}>{t("Надіслати пробне")}</Button>{/if}
+            <Button kind="ghost" onclick={async () => { if (data?.left || (await go(null, "hide", {}, true))) onclose(); }}>{data.left ? t("Закінчити пізніше") : t("Закрити майстер")}</Button>
+          </div>
+        {/if}
+      </div>
+      {#each data.steps as s, i (s.id)}
+        <article class={["step", "glass-2", "rise", s.state, { on: opened === s.id }]} style:--i={i + 1}>
+          <button class="head" aria-expanded={opened === s.id} onclick={() => (opened = opened === s.id ? null : s.id)}>
+            <span class="mark num" aria-hidden="true">{s.state === "done" ? "✓" : s.state === "error" ? "!" : s.state === "skipped" || s.state === "na" ? "–" : i + 1}</span>
+            <span class="it"><b>{s.title}{#if s.optional && !settled(s)}<small class="muted">{" " + t("необов'язково")}</small>{/if}</b>
+              <span class="muted">{s.state === "skipped" ? t("Пропущено") : s.detail}</span></span>
+          </button>
+          {#if opened === s.id}
+            <div class="body" transition:slide={{ duration: prefs.motion ? 180 : 0 }}>
+              <p class="muted">{s.summary}</p>
+              {@render body(s)}
+            </div>
+          {/if}
+        </article>
+      {/each}
+    </div>
+    <div class={["agent", { away: side !== "agent" }]}>
+      {#if data.chat && !isWeb}
+        {#key data.chat}<Chats {toast} lock={data.chat} />{/key}
+      {:else}
+        <div class="invite glass-2 rise" style:--i={2}>
+          <Mark kind="random3d" size={180} steady />
+          <h3>{t("Агент проведе вас по кроках")}</h3>
+          <p class="muted">{agentReady ? t("Він бачить, що вже готово, шукає Home Assistant у мережі, пояснює незрозуміле. Кожну зміну підтверджуєте ви.") : t("Спершу підготуйте агента: це перший крок ліворуч. Решту кроків можна пройти й без нього.")}</p>
+          {#if !isWeb}<Button kind="accent" disabled={!agentReady} busy={starting} onclick={startChat}>{t("Почати з агентом")}</Button>{/if}
+        </div>
+      {/if}
+    </div>
+  </div>
+{/if}
+
+{#if ask}
+  <Dialog action={ask.def} onconfirm={() => ask?.run()} oncancel={() => (ask = null)} />
+{/if}
+
+<style>
+  .empty { padding: var(--s6); text-align: center; }
+  .narrow { display: none; }
+  .wiz { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s4); }
+  /* Рядки — за вмістом: інакше картки з overflow: hidden стискаються й ховають форму. Поле з боків — щоб не різати тіні. */
+  .steps { overflow-y: auto; min-height: 0; display: grid; grid-auto-rows: max-content; gap: var(--s3); align-content: start; margin: 0 -12px; padding: 0 12px var(--s3); }
+  .agent { min-height: 0; display: flex; flex-direction: column; }
+  .top, .step, .invite { border-radius: var(--r-m); }
+  .top { padding: var(--s4); display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; }
+  .top .it { flex: 1 1 240px; }
+  h2 { font-size: var(--f-l); font-weight: 500; letter-spacing: -0.02em; }
+  h3 { font-size: var(--f-m); font-weight: 600; }
+  .it { flex: 1; min-width: 0; display: grid; }
+  .step { overflow: hidden; }
+  .head { display: flex; align-items: center; gap: var(--s3); width: 100%; padding: var(--s3) var(--s4); border: 0; background: none; text-align: left; transition: background var(--t-fast) var(--ease); }
+  .head:hover { background: var(--hover); }
+  .head b { font-weight: 600; }
+  .head small { font-weight: 400; font-size: var(--f-xs); margin-left: var(--s1); }
+  .head .it > .muted { font-size: var(--f-xs); }
+  .mark { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--hover); color: var(--muted); font-weight: 600; font-size: var(--f-s); }
+  .on .mark { background: var(--accent); color: var(--on-accent); }
+  .done .mark { background: color-mix(in oklch, var(--ok) 24%, transparent); color: var(--ok); }
+  .error .mark { background: color-mix(in oklch, var(--crit) 22%, transparent); color: var(--crit); }
+  .body { display: grid; gap: var(--s3); padding: 0 var(--s4) var(--s4) calc(var(--s4) + 28px + var(--s3)); }
+  .stack { display: grid; gap: var(--s3); }
+  .row { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }
+  .row.bare { margin-left: calc(-1 * var(--s4)); }  /* текст кнопки без тла — по лівому краю тексту кроку */
+  .field { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); min-height: 32px; flex-wrap: wrap; }
+  p.error { color: var(--crit); }
+  input {
+    width: min(300px, 100%); min-height: 32px; padding: var(--s1) var(--s4); border: 0; border-radius: 999px;
+    background: var(--hover); color: var(--text); box-shadow: inset 0 0 0 1px var(--line); font: inherit; user-select: text; -webkit-user-select: text;
+  }
+  input:focus { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
+  input::placeholder { color: var(--faint); }
+  .code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 26px; letter-spacing: 0.18em; padding: var(--s1) var(--s4); border-radius: var(--r-s); background: var(--accent-soft); color: var(--text); }
+  .chip { padding: var(--s1) var(--s3); min-height: 32px; border: 0; border-radius: 999px; background: var(--hover); color: var(--muted); }
+  .chip.on { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+  .vm { display: flex; align-items: center; gap: var(--s3); padding: var(--s2) var(--s3); border-radius: var(--r-s); background: var(--hover); }
+  .vm.on { box-shadow: inset 0 0 0 2px var(--accent); }
+  .vm .muted { font-size: var(--f-xs); }
+  .bar { height: 6px; border-radius: 999px; background: var(--hover); overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--accent); border-radius: 999px; transition: width 400ms var(--ease); }
+  .term { --term-h: 260px; border-radius: var(--r-s); overflow: hidden; box-shadow: inset 0 0 0 1px var(--line); }
+  .invite { flex: 1; padding: var(--s6); display: grid; gap: var(--s3); align-content: center; justify-items: center; text-align: center; }
+  .invite p { max-width: 42ch; }
+
+  @media (max-width: 1000px) {
+    .narrow { display: block; }
+    .wiz { grid-template-columns: minmax(0, 1fr); }
+    .away { display: none; }
+    .body { padding-left: var(--s4); }
+  }
+</style>

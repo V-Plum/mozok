@@ -1,0 +1,17 @@
+id: low_batteries
+name: Низький заряд батарейок
+version: "1.0"
+summary: Попереджає, коли в датчика чи вимикача сідає батарейка.
+checks:
+  - id: low
+    title: Батарейки пристроїв
+    group: ha
+    device_class: battery
+    below: 15
+    minutes: 60
+    message: "{name}: заряд {state}{unit}"
+    ok: Батарейки в нормі
+en:
+  Низький заряд батарейок: Low batteries
+  Батарейки пристроїв: Device batteries
+  Батарейки в нормі: Batteries are fine

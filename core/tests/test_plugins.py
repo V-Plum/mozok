@@ -1,0 +1,125 @@
+"""Плагіни (AH-159): довіра й відбиток, описові перевірки й дії, межі безпеки, код plugin.py."""
+import json, logging, shutil, time, types
+import _env
+from aihome_cc import i18n, paths, plugins as pl, state
+from aihome_cc.actions import ActionRegistry, ActionError, Journal
+from aihome_cc.checks import CheckRegistry, GROUPS
+from aihome_cc.config import Config
+from aihome_cc.jobs import JobRegistry
+
+ok = fail = 0
+def check(name, cond):
+    global ok, fail
+    if cond: ok += 1
+    else: fail += 1; print("FAIL", name)
+
+log = logging.getLogger("t"); log.addHandler(logging.NullHandler()); log.propagate = False
+cfg = Config(paths.CONFIG)
+def facade():
+    f = types.SimpleNamespace(config=cfg, checks=CheckRegistry(_env.DATA / "c.json"), journal=Journal(_env.DATA / "j.jsonl"), log=log,
+                              jobs=JobRegistry(log, _env.DATA / "none.yaml", _env.DATA / "js.json", _env.DATA / "jl"))
+    f.actions = ActionRegistry(f.journal, log); return f
+def put(pid, yaml, code=None):
+    d = paths.PLUGINS / pid; d.mkdir(parents=True, exist_ok=True); (d / "plugin.yaml").write_text(yaml, encoding="utf-8")
+    if code: (d / "plugin.py").write_text(code, encoding="utf-8")
+    return d
+def load(): f = facade(); p = pl.Plugins(f, log); p.load_all(); return f, p
+def row(p, pid): return next(r for r in p.describe()["plugins"] if r["id"] == pid)
+
+GOOD = '''
+name: Батарейки
+version: "1.2"
+en: {Батарейки: Batteries, "Низький заряд": Low battery}
+checks:
+  - {id: low, title: Низький заряд, device_class: battery, below: 15, except: [sensor.phone_battery], message: "{name}: {state}{unit}"}
+actions:
+  - {id: lamp, title: Лампа, service: light.turn_on, risk: safe, data: {entity_id: light.a}}
+  - {id: scr, title: Скрипт, service: script.turn_on, risk: safe, data: {entity_id: script.open_gate}}
+jobs:
+  - {id: nightly, title: Нічне, command: [python, '{plugin}/x.py'], daily: "03:00"}
+'''
+d = put("batteries", GOOD)
+f, p = load()
+check("found but off until a person enables it", row(p, "batteries")["enabled"] is False and not f.checks.all() and p.loaded == {})
+p.set_enabled("batteries", True, "ui")
+check("enable asks for a restart and is journaled", row(p, "batteries")["restart"] and f.journal.tail(1)[0]["action"] == "plugin.set" if hasattr(f.journal, "tail") else row(p, "batteries")["restart"])
+f, p = load(); r = row(p, "batteries")
+check("loaded after restart", (r["checks"], r["actions"], r["jobs"], r["error"], r["restart"], r["version"]) == (1, 2, 1, None, False, "1.2"))
+check("english merged", i18n.tr("Батарейки", "en") == "Batteries")
+job = {j["id"]: j for j in f.jobs.list()}["batteries.nightly"]
+check("job is namespaced and scheduled", job["schedule"] == "щодня о 03:00" and f.jobs._defs["batteries.nightly"]["command"][1] == str(d) + "/x.py")
+acts = {a["id"]: a for a in f.actions.list()} if hasattr(f.actions, "list") else {}
+check("script action never runs without confirmation", acts["batteries.lamp"]["risk"] == "safe" and acts["batteries.scr"]["risk"] == "confirm")
+
+# ---- умови ----
+S = lambda e, v, dc=None, **a: {"entity_id": e, "state": v, "last_changed": "2026-12-26T00:00:00+00:00", "attributes": {"device_class": dc, "friendly_name": e.upper(), "unit_of_measurement": "%", **a}}
+pl.link = types.SimpleNamespace(states=lambda: [S("sensor.a", "9", "battery"), S("sensor.b", "90", "battery"), S("sensor.c", "unknown", "battery"), S("sensor.phone_battery", "3", "battery"), S("sensor.t", "2", "temperature")])
+res = f.checks.get("batteries.low").run(None, {}, True)
+check("below + device_class + except", res == [("batteries.low:sensor.a", "SENSOR.A: 9 %")])
+now = time.mktime(time.strptime("2026-12-27", "%Y-%m-%d"))
+E = pl.entity_problems
+check("state on/off without quotes in YAML", [k for k, _ in E("x", {"title": "t", "entity": "binary_sensor.*", "state": True}, [S("binary_sensor.leak", "on"), S("binary_sensor.ok", "off")], now)] == ["x:binary_sensor.leak"])
+check("minutes: too fresh is not a problem", E("x", {"title": "t", "entity": "a.b", "state": "on", "minutes": 99999}, [S("a.b", "on")], now) == [] and len(E("x", {"title": "t", "entity": "a.b", "state": "on", "minutes": 5}, [S("a.b", "on")], now)) == 1)
+check("not_state list, above", len(E("x", {"title": "t", "entity": ["a.*"], "not_state": ["on", "idle"]}, [S("a.1", "on"), S("a.2", "dead")], now)) == 1 and len(E("x", {"title": "t", "entity": "a.*", "above": 5}, [S("a.1", "5"), S("a.2", "5.1")], now)) == 1)
+check("must_exist", E("x", {"title": "t", "entity": "zz.*", "state": "on", "must_exist": True}, [], now)[0][0] == "x:missing")
+check("message braces from HA are not formatted", E("x", {"title": "t", "entity": "a.b", "state": "{0}"}, [S("a.b", "{0}")], now)[0][1] == "A.B: {0} %")
+check("tcp closed port", pl.tcp_problem("x", {"title": "Порт", "tcp": "127.0.0.1:1", "timeout": 0.3})[0][0] == "x:tcp")
+
+# ---- межі ----
+def guard(**a):
+    try: pl.service_guard({"id": "z", **a}); return False
+    except pl.PluginError: return True
+check("dangerous domains refused", all(guard(service=s) for s in ("lock.unlock", "cover.open_cover", "valve.open_valve", "alarm_control_panel.alarm_disarm", "siren.turn_on", "nodot")))
+check("dangerous targets refused through generic services", guard(service="homeassistant.toggle", data={"entity_id": "cover.gate"}) and guard(service="homeassistant.turn_on", target={"entity_id": ["light.a", "lock.b"]}) and guard(service="light.turn_on", data={"entity_id": "all"}))
+check("areas and system services refused", guard(service="light.turn_on", target={"area_id": "k"}) and guard(service="homeassistant.restart") and not guard(service="light.turn_on", data={"entity_id": "light.a"}))
+
+put("batteries", GOOD + "\n# правка\n"); f, p = load()
+check("changed files → not loaded, asks again", not f.checks.all() and "змінились" in row(p, "batteries")["error"] and row(p, "batteries")["changed"])
+p.set_enabled("batteries", True, "ui"); r = row(p, "batteries")
+check("confirmed again → restart offered", r["restart"] and not r["changed"])
+f, p = load(); check("works after confirmation", row(p, "batteries")["error"] is None)
+
+put("bad_yaml", "name: [x"); put("no_cond", "name: N\nchecks: [{id: a, title: A, entity: sensor.x}]"); put("gate", "name: G\nactions: [{id: g, title: G, service: cover.open_cover, data: {entity_id: cover.gate}}]")
+put("newer", "name: N\napi: 99"); put("boom", "name: B", "def setup(api):\n    raise RuntimeError('ой')\n"); put("nosetup", "name: B", "x = 1\n"); put("BadId", "name: X")
+p2 = pl.Plugins(facade(), log)
+refused = 0
+for x in ("bad_yaml", "newer"):
+    try: p2.set_enabled(x, True, "ui")
+    except pl.PluginError: refused += 1
+for x in ("../x", "nope", "BadId"):
+    try: p2.set_enabled(x, True, "ui")
+    except pl.PluginError: refused += 1
+check("cannot enable a broken or unknown plugin", refused == 5)
+for x in ("no_cond", "gate", "boom", "nosetup"): p2.set_enabled(x, True, "ui")
+f, p = load(); err = {k: v["error"] for k, v in p.loaded.items()}
+check("one broken plugin does not stop the others", err["batteries"] is None and "умови" in err["no_cond"] and "замки" in err["gate"] and "ой" in err["boom"] and "setup" in err["nosetup"])
+check("problems are visible on the overview", {x["id"] for x in p.problems()} == {"plugin:no_cond", "plugin:gate", "plugin:boom", "plugin:nosetup"} and all(x["state"] == "warn" for x in p.problems()))
+for x in ("no_cond", "gate", "boom", "nosetup"): p.set_enabled(x, False, "ui")
+
+# ---- plugin.py ----
+put("coded", "name: Код\ngroups: [{id: media, title: Медіа}]", '''
+from .helper import VALUE
+def setup(api):
+    class E(api.Engine):
+        name = "coded_engine"
+        def tick(self): return {"v": VALUE}
+    api.engine(E, "Мій двигун", interval_sec=60)
+    api.check("mine", "Моя", "media", ("mine:",), "добре", lambda wd, mem, auth: [("mine:1", "погано")])
+    api.status("media", lambda tel: [{"id": "m", "title": str((tel.get("coded_engine") or {}).get("v")), "state": "ok"}])
+    api.action("mine.go", "Дія", "confirm", "пояснення", lambda params: "ok")
+''')
+(paths.PLUGINS / "coded" / "helper.py").write_text("VALUE = 7\n", encoding="utf-8")
+p.set_enabled("coded", True, "ui"); f, p = load()
+check("code plugin: engine, check, group, status, relative import", p.loaded["coded"]["error"] is None and p.engines[0].tick() == {"v": 7} and "media" in GROUPS and p.items({"coded_engine": {"v": 7}})["media"][0]["title"] == "7" and state.ENGINE_TITLES["coded_engine"] == "Мій двигун")
+p.status.append(("coded", "media", lambda tel: 1 / 0)); check("failing status row is shown, not raised", any("не віддав стан" in x["title"] for x in p.items({})["media"]))
+put("clash", "name: C", "def setup(api):\n    api.check('other', 'x', 'media', ('mine:',), 'k', lambda *a: [])\n"); cfg.set("plugins.trusted", ["clash", "coded"]); f, p = load()
+check("trusted runs without the switch; prefix clash refused", "зайнятий" in (p.loaded["coded"]["error"] or "") and row(p, "coded")["trusted"])
+try: p.set_enabled("coded", False, "ui"); check("trusted cannot be switched here", False)
+except pl.PluginError: check("trusted cannot be switched here", True)
+# ---- приклади з документації ----
+cfg.set("plugins.trusted", [])
+for ex in (_env.CORE.parent / "docs" / "examples").iterdir():
+    shutil.copytree(ex, paths.PLUGINS / ex.name); p.set_enabled(ex.name, True, "ui")
+f, p = load(); pl.link.states = lambda max_age=20: [S("light.a", "on")]
+check("documentation examples load", p.loaded["low_batteries"]["error"] is None and p.loaded["hello_code"]["error"] is None and f.checks.get("hello_many").run(None, {}, True) == [])
+print(f"{ok} ok, {fail} fail")

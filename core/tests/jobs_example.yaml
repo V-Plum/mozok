@@ -1,0 +1,115 @@
+# Приклад списку завдань Mozok для тестів (AH-156): назви й шляхи вигадані. Перечитується без рестарту ядра.
+#
+# kind: native  — запускає ядро: без вікна, вивід у logs\jobs\<id>.log.
+#                 command — список аргументів; "python" = той самий Python, що в ядра.
+#                 Розклад: every_sec (кожні N секунд), daily ("HH:MM"), weekly ("sun 05:30") або manual: true.
+# kind: wintask — задача Планувальника Windows: ядро показує її стан, уміє запустити й
+#                 поставити на паузу. Після AH-177 бекапи й служби веде ядро (блок native).
+# category: trap (пастка) | schedule (за розкладом) | service (працює постійно)
+# risk: safe | confirm | dangerous — рівень підтвердження для «Запустити зараз» (dangerous = не запускати з застосунку).
+# watch: false — збій не показувати як проблему на огляді.
+jobs:
+  - id: host_load_probe
+    title: Пастка навантаження хоста Home Assistant
+    summary: Щохвилини пише load хоста; на сплеску збирає, хто саме їсть процесор. Лише читання.
+    kind: native
+    category: trap
+    command: [python, '{house}\watchdog\host_load_probe.py']
+    every_sec: 60
+    timeout_sec: 50
+    risk: safe
+
+  # AH-177: задачі Планувальника з блоком native — ту саму роботу може вести ядро. Хто веде, вирішує
+  # tools\migrate_tasks.py (--apply вимикає задачу Windows і перемикає завдання на ядро; --revert — назад).
+  # Поки не перемкнено, діє задача Windows, а блок native нічого не запускає.
+  #   catch_up: true — пропущений запуск (Mozok не працював або стояла пауза) надолужується один раз;
+  #   manual: true   — без розкладу, лише кнопкою чи дією ядра;
+  #   service: true  — постійна служба під наглядом ядра; match — частина командного рядка, за якою
+  #                    ядро впізнає копію, що вже працює поза ним (тоді другої не стартує).
+  - id: backup_ha
+    title: Бекап на Home Assistant
+    kind: wintask
+    task: Home Backup
+    category: schedule
+    risk: confirm
+    native: {command: [pythonw, '{house}\backup\backup_to_ha.py'], daily: "03:30", timeout_sec: 14400, catch_up: true}
+
+  - id: backup_nas
+    title: Дзеркало на NAS
+    kind: wintask
+    task: Home NAS Backup
+    category: schedule
+    risk: confirm
+    native:
+      command: [powershell.exe, -NoProfile, -WindowStyle, Hidden, -NonInteractive, -ExecutionPolicy, Bypass, -File, '{house}\backup\backup_to_nas.ps1']
+      daily: "03:00"
+      timeout_sec: 7200
+      catch_up: true
+
+  - id: backup_restic
+    title: Бекап restic на NAS
+    kind: wintask
+    task: Home Restic Backup
+    category: schedule
+    risk: confirm
+    native: {command: [pythonw, '{house}\backup\backup_restic.py'], daily: "04:00", timeout_sec: 7200, catch_up: true}
+
+  - id: disk_cleanup
+    title: Чищення диска
+    kind: wintask
+    task: Home Disk Cleanup
+    category: schedule
+    risk: confirm
+    native: {command: [pythonw, '{house}\watchdog\disk_cleanup.py'], cwd: '{house}\watchdog', daily: "02:00", timeout_sec: 7200, catch_up: true}
+
+  # У Планувальнику — разовий тригер у минулому: запускається лише вручну.
+  - id: recordings_cleanup
+    title: Чищення записів камер
+    kind: wintask
+    task: Home Frigate Media Cleanup
+    category: schedule
+    risk: confirm
+    native: {command: [pythonw, '{house}\watchdog\recordings_cleanup.py'], manual: true, timeout_sec: 7200}
+
+  # Теж разовий тригер: стартує лише дією «Перезапустити цей комп'ютер» (ha_ops) — із застосунку кнопкою не запускається.
+  - id: planned_reboot
+    title: Плановий перезапуск комп'ютера
+    kind: wintask
+    task: Home Planned Reboot
+    category: schedule
+    risk: dangerous
+    native:
+      command: [powershell.exe, -NoProfile, -ExecutionPolicy, Bypass, -WindowStyle, Hidden, -File, '{house}\watchdog\planned_reboot.ps1']
+      manual: true
+      timeout_sec: 3600
+
+  - {id: maint_on_shutdown, title: Вікно тиші при вимкненні, kind: wintask, task: Home Maint on Shutdown, category: schedule, risk: dangerous, watch: false}
+
+  - id: energy_monitor
+    title: Монітор споживання
+    kind: wintask
+    task: Home Load Monitor
+    category: service
+    risk: confirm
+    native: {service: true, command: [pythonw, '{house}\energy\energy_monitor.py', record], match: 'energy_monitor.py'}
+
+  - id: camera_proxy
+    title: Прокладка камери
+    kind: wintask
+    task: Home ONVIF G3 Proxy
+    category: service
+    risk: confirm
+    native: {service: true, command: [pythonw, '{house}\network\camera_proxy.py'], cwd: '{house}\network', match: 'camera_proxy.py'}
+
+  # AH-171: перевірка цілості сховища restic. Типово на паузі (start_paused) — вмикає власник на сторінці «Завдання».
+  - id: restic_check
+    title: Перевірка сховища restic
+    summary: restic перечитує структуру сховища на NAS і перевіряє, що знімки цілі. Нічого не змінює; кілька хвилин.
+    kind: native
+    category: schedule
+    command: [python, -m, aihome_cc.backups, check]
+    cwd: '{code}'
+    weekly: "sun 05:30"
+    timeout_sec: 7500
+    start_paused: true
+    risk: confirm

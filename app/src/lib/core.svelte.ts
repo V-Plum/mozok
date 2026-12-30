@@ -1,0 +1,637 @@
+// Зв'язок з ядром: стан приходить живим каналом (WebSocket), дії йдуть запитами.
+import { invoke } from "@tauri-apps/api/core";
+import { lang, t } from "./i18n.svelte";
+import { inShell, isClient } from "./shell.svelte";
+import type { ErrandsInfo, ActionDef, AgentLink, AgentLinksInfo, AgentsInfo, AgentSkills, Approval, ApprovalRule, BackupSnapshot, BackupsInfo, CollectorInfo, Job, JournalEntry, McpInfo, ModelEntity, ModelInfo, OpPlan, OpRequest, OpsInfo, OpsTargets, PatternsInfo, SliceInfo, ChatsInfo, ChatView, HeatInfo, StoreInfo, SystemState, TelegramInfo, UpdatesInfo, VitalsInfo, WebAccessInfo, ActivityInfo, ServicesInfo } from "./types";
+
+/** Вікно застосунку на самому сервері: токен ядра дає оболонка. */
+export const inTauri = inShell && !isClient;
+// Три способи запуску: вікно застосунку (токен дає оболонка), розробка (?core=…&token=…)
+// і пристрій домашньої мережі (браузер або вікно клієнта) — сторінку роздає саме ядро, вхід за сеансом (cookie).
+const devCore = typeof location !== "undefined" ? new URLSearchParams(location.search).get("core") : null;
+export const isWeb = typeof window !== "undefined" && !inTauri && devCore === null;
+
+/** Відмова ядра з текстом для людини (code: view_only, local_only…). */
+export class ApiError extends Error {
+  constructor(public status: number, public text: string, public code = "", public data: Record<string, unknown> = {}) {
+    super(text || String(status));
+  }
+}
+/** Текст помилки для підказки: відповідь ядра, а якщо її немає — запасний текст. */
+export function why(e: unknown, fallback: string): string {
+  return e instanceof ApiError && e.text ? e.text : fallback;
+}
+
+export const core = $state({
+  online: false,
+  seen: false, // чи було хоч одне з'єднання
+  state: null as SystemState | null,
+  actions: {} as Record<string, ActionDef>,
+  running: {} as Record<string, boolean>,
+  features: null as import("./types").Features | null, // null — ще не знаємо: показуємо все
+  info: { url: "", token_file: "" },
+  // Браузер у мережі: paired null — ще не знаємо, false — потрібен код під'єднання.
+  web: { paired: null as boolean | null, name: "", can_act: false, host: "" },
+});
+
+/** Що зараз перед очима: відкрита розмова (її запити видно в самій стрічці) і прохання відкрити іншу. */
+export const ui = $state({ chat: "", openChat: "" });
+
+let base = "";
+let token = "";
+
+const LINK_MS = 8000; // на під'єднання; далі — нова спроба
+const SILENCE_MS = 20000; // ядро озивається щонайменше раз на 10 с; довша тиша — з'єднання мертве
+const GRACE_MS = 5000; // короткий обрив не показуємо
+let uiSeen = "";
+/** На сервері оновили інтерфейс — після відновлення зв'язку сторінка перечитується сама. */
+async function sameUi(): Promise<boolean> {
+  const { ui } = await call<{ ui: string }>("/api/v1/web/hello", undefined, LINK_MS).catch(() => ({ ui: "" }));
+  if (ui && uiSeen && ui !== uiSeen) {
+    location.reload();
+    return false;
+  }
+  uiSeen = ui || uiSeen;
+  return true;
+}
+
+async function loadInfo() {
+  if (isWeb) {
+    if (!(await sameUi())) return;
+    base = "";
+    token = "";
+    core.info = { url: location.origin, token_file: "" };
+    const me = await call<{ name: string; can_act: boolean; host: string }>("/api/v1/web/me", undefined, LINK_MS);
+    core.web = { paired: true, ...me };
+  } else if (inTauri) {
+    const i = await invoke<{ url: string; token: string; token_file: string }>("core_info");
+    base = i.url;
+    token = i.token;
+    core.info = { url: i.url, token_file: i.token_file };
+  } else {
+    // Перегляд у браузері під час розробки: ?core=http://127.0.0.1:8787&token=…
+    const q = new URLSearchParams(location.search);
+    base = devCore ?? "http://127.0.0.1:8787";
+    token = q.get("token") ?? "";
+    core.info = { url: base, token_file: "" };
+  }
+}
+
+/** Заголовки запиту до ядра; мовою з Accept-Language ядро відповідає. */
+function headers(): Record<string, string> {
+  const h: Record<string, string> = { "Content-Type": "application/json", "Accept-Language": lang() };
+  if (!isWeb) h.Authorization = "Bearer " + token;
+  return h;
+}
+
+/** `ms` — скільки чекати: без межі запит, що пішов у мертве з'єднання (телефон змінив мережу), висить хвилинами. */
+async function call<T>(path: string, body?: unknown, ms = 0): Promise<T> {
+  const r = await fetch(base + path, {
+    method: body === undefined ? "GET" : "POST",
+    headers: headers(),
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: ms ? AbortSignal.timeout(ms) : undefined,
+  });
+  if (!r.ok) {
+    const data = await r.json().catch(() => ({}));
+    throw new ApiError(r.status, typeof data.error === "string" && r.status !== 401 ? data.error : "", data.code ?? "", data);
+  }
+  return r.json();
+}
+
+async function loadActions() {
+  const { actions } = await call<{ actions: ActionDef[] }>("/api/v1/actions", undefined, LINK_MS);
+  core.actions = Object.fromEntries(actions.map((a) => [a.id, a]));
+}
+
+let reopen: (() => void) | null = null;
+
+/** Мову змінено: перечитати дії й відкрити живий канал заново, щоб ядро відповідало новою мовою. */
+export function relang(): void {
+  reopen?.();
+}
+
+export function connect(): () => void {
+  let ws: WebSocket | null = null;
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout>; // наступна спроба
+  let dog: ReturnType<typeof setTimeout>; // тиша в каналі
+  let grace: ReturnType<typeof setTimeout> | undefined;
+  let heard = 0; // коли ядро озивалося востаннє
+  let gen = 0; // покоління з'єднання: відповіді й закриття старого каналу ігноруються
+
+  const open = async () => {
+    if (stopped) return;
+    clearTimeout(timer);
+    const mine = ++gen;
+    try {
+      await loadInfo(); // токен перечитується щоразу: ядро могло створити його наново
+      await loadActions();
+      if (stopped || mine !== gen) return;
+      const sock = new WebSocket(
+        isWeb
+          ? location.origin.replace(/^http/, "ws") + "/api/v1/events?lang=" + lang()
+          : base.replace(/^http/, "ws") + "/api/v1/events?token=" + encodeURIComponent(token) + "&lang=" + lang(),
+      );
+      ws = sock;
+      // Мертвий канал сам не закриється: «close» чекає на відповідь, якої не буде. Тому не чекаємо onclose.
+      const listen = (ms: number) => {
+        clearTimeout(dog);
+        dog = setTimeout(() => { if (mine === gen) lost(); }, ms);
+      };
+      listen(LINK_MS);
+      sock.onmessage = (e) => {
+        if (mine !== gen) return;
+        heard = Date.now();
+        listen(SILENCE_MS);
+        const m = JSON.parse(e.data);
+        if (m.type === "state") {
+          clearTimeout(grace);
+          grace = undefined;
+          core.state = m.state;
+          core.online = true;
+          core.seen = true;
+        }
+      };
+      sock.onclose = () => {
+        if (mine === gen) lost();
+      };
+    } catch (e) {
+      if (mine !== gen) return;
+      if (isWeb && e instanceof ApiError && e.status === 401) {
+        // Пристрій не під'єднано (або його відкликали): показуємо екран з кодом і чекаємо.
+        clearTimeout(grace);
+        grace = undefined;
+        core.web.paired = false;
+        core.online = false;
+        core.state = null;
+        return;
+      }
+      lost();
+    }
+  };
+  /** З'єднання втрачено: пробуємо знову, а «не відповідає» показуємо, лише якщо це не минуло за кілька секунд. */
+  const lost = () => {
+    const old = ws;
+    ws = null;
+    gen++;
+    clearTimeout(dog);
+    clearTimeout(timer);
+    old?.close();
+    if (stopped) return;
+    if (!core.online) core.seen = true;
+    else grace ??= setTimeout(() => { grace = undefined; core.online = false; }, GRACE_MS);
+    timer = setTimeout(open, core.online ? 300 : 2000);
+  };
+  reopen = () => {
+    if (stopped) return;
+    clearTimeout(timer);
+    clearTimeout(dog);
+    const old = ws;
+    ws = null;
+    open(); // нове покоління; старий канал закриється тихо, без «ядро не відповідає»
+    old?.close();
+  };
+  // Вкладка прокинулась або телефон змінив мережу: не чекаємо, поки тиша стане підозрілою.
+  const wake = () => {
+    if (document.visibilityState === "visible" && core.web.paired !== false && Date.now() - heard > 5000) reopen?.();
+  };
+  const switched = () => { if (core.web.paired !== false) reopen?.(); };
+  document.addEventListener("visibilitychange", wake);
+  addEventListener("online", switched);
+  open();
+  return () => {
+    stopped = true;
+    reopen = null;
+    gen++;
+    clearTimeout(timer);
+    clearTimeout(dog);
+    clearTimeout(grace);
+    document.removeEventListener("visibilitychange", wake);
+    removeEventListener("online", switched);
+    ws?.close();
+  };
+}
+
+export interface RunResult {
+  ok: boolean;
+  result: string;
+}
+
+export async function runAction(id: string, confirmed: boolean, params?: Record<string, unknown>, confirm?: string): Promise<RunResult> {
+  core.running[id] = true;
+  try {
+    return await call<RunResult>(`/api/v1/actions/${id}/run`, { confirmed, ...(params ? { params } : {}), ...(confirm ? { confirm } : {}) });
+  } catch (e) {
+    return { ok: false, result: why(e, t("Ядро не відповіло ({e}).", { e: e instanceof Error ? e.message : String(e) })) };
+  } finally {
+    core.running[id] = false;
+  }
+}
+
+/** minutes: null — зняти, 0 — до скасування, N — на N хвилин. */
+export async function setMute(minutes: number | null): Promise<void> {
+  const mute = await call<SystemState["mute"]>("/api/v1/notifications/mute", { minutes });
+  if (core.state) core.state.mute = mute;
+}
+
+/** Рішення щодо запиту агента. Дозволене ядро виконує саме й повертає підсумок. */
+export async function decideApproval(id: string, approve: boolean, always = false, minutes?: number): Promise<Approval> {
+  const r = await call<{ pending: Approval[]; decided: Approval }>(`/api/v1/approvals/${encodeURIComponent(id)}`, minutes ? { approve, minutes } : { approve, always });
+  if (core.state) core.state.approvals = r.pending;
+  return r.decided;
+}
+
+export async function updates(refresh = false): Promise<UpdatesInfo> {
+  return call<UpdatesInfo>("/api/v1/updates" + (refresh ? "?refresh=1" : ""));
+}
+export async function updateNotes(entity: string): Promise<string> {
+  return (await call<{ notes: string }>("/api/v1/updates/notes?entity=" + encodeURIComponent(entity))).notes;
+}
+
+export async function vitals(): Promise<VitalsInfo> {
+  return call<VitalsInfo>("/api/v1/vitals");
+}
+export async function dataModel(): Promise<ModelInfo> {
+  return call<ModelInfo>("/api/v1/data/model");
+}
+export async function dataEntities(q: string, zone: string, role: string): Promise<{ total: number; items: ModelEntity[] }> {
+  const p = new URLSearchParams({ q, zone, role, limit: "200" });
+  return call("/api/v1/data/model/entities?" + p);
+}
+export async function dataModelCheck(): Promise<ModelInfo> {
+  return call<ModelInfo>("/api/v1/data/model/check", {});
+}
+export async function dataModelRegenerate(): Promise<ModelInfo> {
+  return call<ModelInfo>("/api/v1/data/model/regenerate", { confirmed: true });
+}
+export async function dataCollector(): Promise<CollectorInfo> {
+  return call<CollectorInfo>("/api/v1/data/collector");
+}
+export async function dataCollectorPause(paused: boolean): Promise<CollectorInfo> {
+  return call<CollectorInfo>("/api/v1/data/collector/pause", { paused, confirmed: true });
+}
+export async function dataStore(): Promise<StoreInfo> {
+  return call<StoreInfo>("/api/v1/data/store");
+}
+export async function home(): Promise<import("./types").HomeInfo> {
+  const h = await call<import("./types").HomeInfo>("/api/v1/home");
+  core.features = h.features;
+  return h;
+}
+export async function homeFind(): Promise<import("./types").FoundHome[]> {
+  return (await call<{ found: import("./types").FoundHome[] }>("/api/v1/home/find", {})).found;
+}
+export async function homeConnect(body: { url?: string; token?: string; forget?: boolean }): Promise<import("./types").HomeInfo> {
+  const h = await call<import("./types").HomeInfo>("/api/v1/home", body);
+  core.features = h.features;
+  return h;
+}
+/** Мережа (AH-181): роутери, точки, клієнти. Пароль роутера йде лише в один бік. */
+export async function network(): Promise<import("./types").NetInfo> {
+  return call("/api/v1/network");
+}
+export async function networkSet(body: { type?: string; url?: string; user?: string; password?: string; id?: string; forget?: string }): Promise<import("./types").NetInfo> {
+  const n = await call<import("./types").NetInfo>("/api/v1/network", body);
+  if (n.features) core.features = n.features;
+  return n;
+}
+export async function networkFind(): Promise<{ url: string; type: string | null }[]> {
+  return (await call<{ found: { url: string; type: string | null }[] }>("/api/v1/network/find", {})).found;
+}
+export async function networkClient(id: string, days = 3): Promise<import("./types").NetDiagnosis> {
+  return call(`/api/v1/network/client?id=${encodeURIComponent(id)}&days=${days}`);
+}
+export async function networkReconnect(client: string): Promise<string> {
+  return (await call<{ result: string }>("/api/v1/network/reconnect", { client })).result;
+}
+export async function networkIgnore(client: string, ignore: boolean, comment = ""): Promise<import("./types").NetInfo> {
+  return call("/api/v1/network/ignore", { client, ignore, comment });
+}
+export async function networkRestart(router: string, device: string): Promise<string> {
+  return (await call<{ result: string }>("/api/v1/network/restart", { router, device })).result;
+}
+/** Майстер першого запуску (AH-183): стан кроків визначає ядро, вікно лише показує й передає натискання. */
+export async function setup(): Promise<import("./types").SetupInfo> {
+  return call("/api/v1/setup");
+}
+export async function setupDo(action: string, params: Record<string, unknown> = {}): Promise<import("./types").SetupInfo> {
+  return call("/api/v1/setup", { action, params });
+}
+/** Під'єднання бота: token + purpose → код; порожнє — перевірити, чи код прийшов; save — зберегти. */
+export async function setupTelegram(body: { token?: string; purpose?: "alerts" | "assistant"; save?: boolean; name?: string; cancel?: boolean }): Promise<import("./types").SetupInfo> {
+  return call("/api/v1/setup", { telegram: body });
+}
+export async function plugins(): Promise<import("./types").PluginsInfo> {
+  return call("/api/v1/plugins");
+}
+export async function pluginSet(id: string, enabled: boolean): Promise<import("./types").PluginsInfo> {
+  return call("/api/v1/plugins/" + encodeURIComponent(id), { enabled });
+}
+export async function chats(): Promise<ChatsInfo> {
+  return call<ChatsInfo>("/api/v1/chats");
+}
+/** Що зараз працює в ядрі й до якого часу система на паузі (AH-177). */
+export async function activity(): Promise<ActivityInfo> {
+  return call<ActivityInfo>("/api/v1/activity");
+}
+/** Пауза всієї системи: завдання не стартують, сповіщення мовчать; 0 — зняти. */
+export async function setHold(minutes: number): Promise<ActivityInfo> {
+  return call<ActivityInfo>("/api/v1/hold", { minutes });
+}
+/** Просить ядро коректно завершитись: deliberate — «вийшли свідомо», інакше оболонка підніме його знову. */
+export async function shutdownCore(deliberate: boolean): Promise<void> {
+  await call("/api/v1/shutdown", { deliberate });
+}
+/** Доручення агентам за розкладом (AH-203). */
+export async function errandsGet(): Promise<ErrandsInfo> {
+  return call<ErrandsInfo>("/api/v1/errands");
+}
+export async function errandsPost(body: Record<string, unknown>): Promise<ErrandsInfo> {
+  return call<ErrandsInfo>("/api/v1/errands", body);
+}
+export async function chatNew(body: { title?: string; cwd?: string; model?: string; effort?: string; mode?: string; snapshot?: boolean }): Promise<ChatsInfo> {
+  return call<ChatsInfo>("/api/v1/chats", body);
+}
+/** «Спитати агента про це» (AH-212): ядро відкриває розмову з довідкою й першим питанням. */
+export async function chatAbout(kind: "alert" | "journal", id: string): Promise<ChatsInfo & { opened: string }> {
+  return call("/api/v1/chats/about", { kind, id });
+}
+/** Підказки згадок через @ (AH-226): сутності дому й файли робочої теки розмови. */
+export async function mentions(q: string, chat: string): Promise<import("./types").MentionItem[]> {
+  return (await call<{ items: import("./types").MentionItem[] }>(`/api/v1/mentions?q=${encodeURIComponent(q)}&chat=${encodeURIComponent(chat)}`)).items;
+}
+export async function chatView(id: string, after: number, rev?: number, wait = 0): Promise<ChatView> {
+  return call<ChatView>(`/api/v1/chats/${id}?after=${after}` + (rev === undefined ? "" : `&rev=${rev}&wait=${wait}`));
+}
+export async function chatPost(id: string, body: Record<string, unknown>): Promise<ChatView & ChatsInfo> {
+  return call<ChatView & ChatsInfo>(`/api/v1/chats/${id}`, body);
+}
+/** Вкладене зображення розмови (AH-176) — для мініатюри; посилання живе, поки його не відкличуть. */
+export async function chatFile(id: string, name: string): Promise<string> {
+  const h = headers();
+  delete h["Content-Type"];
+  const r = await fetch(base + `/api/v1/chats/${id}/files/${encodeURIComponent(name)}`, { headers: h });
+  if (!r.ok) throw new ApiError(r.status, "", "");
+  return URL.createObjectURL(await r.blob());
+}
+export async function dataHeat(days = 7): Promise<HeatInfo> {
+  return call<HeatInfo>(`/api/v1/data/heat?days=${days}`);
+}
+export async function dataSlice(dimension: string, hours: number, zone = "", role = ""): Promise<SliceInfo> {
+  return call<SliceInfo>(`/api/v1/data/slice?dimension=${dimension}&hours=${hours}&top=20&zone=${encodeURIComponent(zone)}&role=${encodeURIComponent(role)}`);
+}
+// AH-172: зона з пристроями, налаштування колектора, цілість і експорт бази
+export async function dataZone(id: string): Promise<import("./types").ModelZone> {
+  return call(`/api/v1/data/model/zone?id=${encodeURIComponent(id)}`);
+}
+export async function dataSettings(): Promise<import("./types").CollectorSettings> {
+  return call("/api/v1/data/collector/settings");
+}
+/** Без згоди: або зміну застосовано (applied), або ядро повертає план — що зміниться й що потребує підтвердження. */
+export async function dataSettingsTry(patch: import("./types").CollectorPatch): Promise<
+  { applied: import("./types").CollectorSettingsResult } | { plan: import("./types").CollectorPlan }> {
+  const r = await fetch(base + "/api/v1/data/collector/settings", { method: "POST", headers: headers(), body: JSON.stringify({ patch }) });
+  const data = await r.json().catch(() => ({}));
+  if (r.ok) return { applied: data };
+  if (r.status === 409 && data.plan) return { plan: data.plan };
+  throw new ApiError(r.status, typeof data.error === "string" && r.status !== 401 ? data.error : "", data.code ?? "");
+}
+/** Після згоди в діалозі; для скорочення терміну ядро звіряє введене число днів. */
+export async function dataSettingsApply(patch: import("./types").CollectorPatch, plan: import("./types").CollectorPlan): Promise<import("./types").CollectorSettingsResult> {
+  return call("/api/v1/data/collector/settings", { patch, confirmed: true, confirm: String(plan.retention.now) });
+}
+export async function dataVerify(): Promise<import("./types").StoreVerify> {
+  return call("/api/v1/data/store/verify", {});
+}
+export async function dataExport(hours: number, zone: string, role: string, format: "csv" | "parquet"): Promise<import("./types").StoreExport> {
+  return call("/api/v1/data/store/export", { hours, zone, role, format });
+}
+export async function dataPatterns(hours: number, automated: boolean, refresh = false): Promise<PatternsInfo> {
+  return call<PatternsInfo>(`/api/v1/data/patterns?hours=${hours}${automated ? "&automated=1" : ""}${refresh ? "&refresh=1" : ""}`);
+}
+
+export async function ops(): Promise<OpsInfo> {
+  return call<OpsInfo>("/api/v1/ops");
+}
+export async function opsTargets(): Promise<OpsTargets> {
+  return call<OpsTargets>("/api/v1/ops/targets");
+}
+/** План дії без запуску: ядро відповідає 409 і описує, що саме зробить і який це рівень ризику. */
+/** Попросити операцію без підтвердження (AH-242): лагодження ядро починає одразу (ops), решта повертає план для діалогу. */
+export async function opAsk(req: OpRequest): Promise<{ plan: OpPlan; ops?: undefined } | { ops: OpsInfo; plan?: undefined }> {
+  const r = await fetch(base + "/api/v1/ops", { method: "POST", headers: headers(), body: JSON.stringify({ ...req, start: true }) });
+  const data = await r.json().catch(() => ({}));
+  if (r.status === 409 && data.plan) return { plan: data.plan as OpPlan };
+  if (r.ok && Array.isArray(data.runs)) return { ops: data as OpsInfo };
+  throw new ApiError(r.status, typeof data.error === "string" && r.status !== 401 ? data.error : "", data.code ?? "");
+}
+/** Запуск після згоди людини в діалозі; для небезпечних дій ядро звіряє введену назву цілі. */
+export async function opStart(req: OpRequest, plan: OpPlan): Promise<OpsInfo> {
+  return call<OpsInfo>("/api/v1/ops", { ...req, confirmed: true, confirm: plan.target });
+}
+
+export async function backups(): Promise<BackupsInfo> {
+  return call<BackupsInfo>("/api/v1/backups");
+}
+export async function backupSnapshots(target: string, refresh = false): Promise<BackupSnapshot[]> {
+  return (await call<{ snapshots: BackupSnapshot[] }>(`/api/v1/backups/snapshots?target=${encodeURIComponent(target)}${refresh ? "&refresh=1" : ""}`)).snapshots;
+}
+/** Відновлення в нову теку; confirm — id знімка, який людина ввела в діалозі. */
+/** Архіви на Home Assistant (AH-171): лише перелік. */
+export async function backupArchives(target: string, refresh = false): Promise<import("./types").BackupArchive[]> {
+  return (await call<{ archives: import("./types").BackupArchive[] }>(`/api/v1/backups/archives?target=${encodeURIComponent(target)}${refresh ? "&refresh=1" : ""}`)).archives;
+}
+export async function backupRestore(target: string, snapshot: string, path: string): Promise<BackupsInfo> {
+  return call<BackupsInfo>("/api/v1/backups/restore", { target, snapshot, path, confirm: snapshot });
+}
+/** Налаштування копій (AH-179). Послаблення захисту без confirmed повертає перелік наслідків замість зміни. */
+export async function backupsSet(body: Record<string, unknown>): Promise<{ info?: BackupsInfo; reasons?: string[] }> {
+  try {
+    return { info: await call<BackupsInfo>("/api/v1/backups", body) };
+  } catch (e) {
+    if (e instanceof ApiError && e.data.needs_confirmation) return { reasons: (e.data.reasons as { title: string }[]).map((x) => x.title) };
+    throw e;
+  }
+}
+export async function backupProbe(dest: import("./types").BackupDest): Promise<{ ok: boolean; result: string }> {
+  return call<{ ok: boolean; result: string }>("/api/v1/backups", { probe: dest });
+}
+
+export async function agentLinks(): Promise<AgentLinksInfo> {
+  return call<AgentLinksInfo>("/api/v1/agent-links");
+}
+/** Токен у відповіді — єдиний раз, коли його видно. */
+export async function createAgentLink(name: string): Promise<AgentLinksInfo & { created: AgentLink; token: string }> {
+  return call("/api/v1/agent-links", { name });
+}
+export async function revokeAgentLink(id: string): Promise<AgentLinksInfo> {
+  return call<AgentLinksInfo>(`/api/v1/agent-links/${encodeURIComponent(id)}`, { revoke: true });
+}
+
+export async function agentSkills(): Promise<AgentSkills> {
+  return call<AgentSkills>("/api/v1/skills");
+}
+export async function setAgentSkills(enabled: boolean): Promise<AgentSkills> {
+  return call<AgentSkills>("/api/v1/skills", { enabled });
+}
+export async function approvalRules(): Promise<ApprovalRule[]> {
+  return (await call<{ rules: ApprovalRule[] }>("/api/v1/approvals")).rules;
+}
+export async function revokeRule(key: string): Promise<ApprovalRule[]> {
+  return (await call<{ rules: ApprovalRule[] }>("/api/v1/approvals/rules", { revoke: key })).rules;
+}
+
+export async function journal(limit = 200): Promise<JournalEntry[]> {
+  return (await call<{ entries: JournalEntry[] }>(`/api/v1/journal?limit=${limit}`)).entries;
+}
+
+export async function telegram(): Promise<TelegramInfo> {
+  return call<TelegramInfo>("/api/v1/notifications/telegram");
+}
+
+/** Зміна налаштувань Telegram. Помилка — з текстом для людини (його дає ядро). */
+export async function saveTelegram(
+  body: { token?: string; chat_id?: string; route?: string; reset?: boolean },
+): Promise<TelegramInfo> {
+  let r: Response;
+  try {
+    r = await fetch(base + "/api/v1/notifications/telegram", {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new Error(t("Ядро не відповіло."));
+  }
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error ?? t("Помилка {n}", { n: r.status }));
+  return data;
+}
+
+/** Пауза або ввімкнення перевірки вартового. */
+export async function setCheck(id: string, enabled: boolean): Promise<void> {
+  core.state = await call<SystemState>(`/api/v1/checks/${id}`, { enabled });
+}
+
+export async function jobs(): Promise<Job[]> {
+  return (await call<{ jobs: Job[] }>("/api/v1/jobs")).jobs;
+}
+
+/** Запуск ({run: true, confirmed}) або пауза ({paused}) завдання. */
+export async function jobAction(
+  id: string, body: { run?: boolean; paused?: boolean; confirmed?: boolean },
+): Promise<{ ok: boolean; result: string; jobs?: Job[] }> {
+  return call(`/api/v1/jobs/${id}`, body);
+}
+
+// AH-177 core: постійні служби під наглядом ядра.
+export async function services(): Promise<ServicesInfo> {
+  return call<ServicesInfo>("/api/v1/services");
+}
+export async function serviceDo(id: string, op: "start" | "stop" | "restart"): Promise<ServicesInfo> {
+  return call<ServicesInfo>("/api/v1/services", { id, op });
+}
+
+export async function jobLog(id: string): Promise<string> {
+  return (await call<{ log: string }>(`/api/v1/jobs/${id}/log?lines=200`)).log;
+}
+
+// ---- Доступ із домашньої мережі ----
+
+/** Браузер: обмін коду з вікна застосунку на сеанс цього пристрою. */
+export async function pair(code: string, name: string): Promise<void> {
+  await call("/api/v1/web/pair", { code, name });
+  core.web.paired = null;
+  reopen?.();
+}
+
+/** Браузер: від'єднати цей пристрій. */
+export async function logout(): Promise<void> {
+  await call("/api/v1/web/logout", {}).catch(() => {});
+  core.web.paired = false;
+  core.online = false;
+  core.state = null;
+  reopen?.();
+}
+
+/** Вікно застосунку: стан доступу, адреси, чинний код, під'єднані пристрої. */
+export async function webAccess(): Promise<WebAccessInfo> {
+  return call<WebAccessInfo>("/api/v1/web");
+}
+export async function setWebAccess(body: { enabled?: boolean; port?: number }): Promise<WebAccessInfo> {
+  return call<WebAccessInfo>("/api/v1/web", body);
+}
+export async function webCode(): Promise<WebAccessInfo> {
+  return call<WebAccessInfo>("/api/v1/web/code", {});
+}
+export async function webSession(id: string, body: { revoke?: boolean; can_act?: boolean }): Promise<WebAccessInfo> {
+  return call<WebAccessInfo>(`/api/v1/web/sessions/${id}`, body);
+}
+
+// ---- Сторонні сервери MCP ----
+
+export async function mcpList(refresh = false): Promise<McpInfo> {
+  return call<McpInfo>("/api/v1/mcp" + (refresh ? "?refresh=1" : ""));
+}
+export async function mcpAdd(body: Record<string, unknown>): Promise<McpInfo> {
+  return call<McpInfo>("/api/v1/mcp", body);
+}
+export async function mcpAction(
+  name: string, body: { remove?: boolean; login?: boolean; logout?: boolean; update?: Record<string, unknown> },
+): Promise<McpInfo> {
+  return call<McpInfo>("/api/v1/mcp/" + name.split("/").map(encodeURIComponent).join("/"), body);
+}
+
+// ---- Агенти: сесії в хості терміналів ----
+
+export async function agents(): Promise<AgentsInfo> {
+  return call<AgentsInfo>("/api/v1/agents");
+}
+export async function openAgent(body: {
+  provider: string; title?: string; cwd?: string; command?: string; model?: string; effort?: string; mode?: string;
+}): Promise<AgentsInfo> {
+  return call<AgentsInfo>("/api/v1/agents", body);
+}
+export async function agentAction(
+  id: string,
+  body: { close?: boolean; reopen?: boolean; restart?: boolean; paused?: boolean;
+          set?: { model?: string; effort?: string; mode?: string } },
+): Promise<AgentsInfo> {
+  return call<AgentsInfo>(`/api/v1/agents/${id}`, body);
+}
+/** Живий канал термінала: вікно під'єднується до хоста напряму, тим самим токеном. */
+export function agentSocket(hostUrl: string, id: string): WebSocket {
+  // У браузері хоста не видно (він слухає лише сам комп'ютер): канал іде через ядро, під сеансом пристрою.
+  if (isWeb) return new WebSocket(location.origin.replace(/^http/, "ws") + `/api/v1/agents/${id}/io`);
+  return new WebSocket(hostUrl.replace(/^http/, "ws") + `/sessions/${id}/io?token=` + encodeURIComponent(token));
+}
+
+/** Голос (AH-196): розпізнавання й відповідь веде сервер; ключі сервісів мови йдуть лише в один бік. */
+export async function voiceInfo(): Promise<import("./types").VoiceInfo> {
+  return call("/api/v1/voice");
+}
+export async function voiceSet(body: Record<string, unknown>): Promise<import("./types").VoiceInfo> {
+  return call("/api/v1/voice", body);
+}
+/** Нове звернення: запис (WAV) або текст; `say` — лише озвучити (перевірка голосу). */
+export async function voiceTurn(what: Blob | { text?: string; say?: string; speak?: boolean }, device: string): Promise<import("./types").VoiceTurn> {
+  if (!(what instanceof Blob)) return call("/api/v1/voice/turn", { ...what, device });
+  const h = headers();
+  h["Content-Type"] = "audio/wav";
+  const r = await fetch(base + "/api/v1/voice/turn?device=" + encodeURIComponent(device), { method: "POST", headers: h, body: what, signal: AbortSignal.timeout(30000) });
+  if (!r.ok) {
+    const data = await r.json().catch(() => ({}));
+    throw new ApiError(r.status, typeof data.error === "string" && r.status !== 401 ? data.error : "", data.code ?? "", data);
+  }
+  return r.json();
+}
+/** Чекає, доки стан звернення зміниться з `state` (сервер тримає запит до 25 с). */
+export async function voiceWait(id: string, state: string): Promise<import("./types").VoiceTurn> {
+  return call(`/api/v1/voice/turn/${encodeURIComponent(id)}?state=${encodeURIComponent(state)}&wait=25`, undefined, 40000);
+}
+export async function voiceAudio(id: string): Promise<{ data: ArrayBuffer; type: string }> {
+  const r = await fetch(`${base}/api/v1/voice/turn/${encodeURIComponent(id)}/audio`, { headers: headers(), signal: AbortSignal.timeout(30000) });
+  if (!r.ok) throw new ApiError(r.status, "");
+  return { data: await r.arrayBuffer(), type: r.headers.get("Content-Type") ?? "audio/mpeg" };
+}

@@ -1,0 +1,76 @@
+<script lang="ts">
+  // Налаштування → сталі дозволи агентам (AH-168): дії, які агенти виконують без запиту.
+  import { onMount } from "svelte";
+  import { approvalRules, core, isWeb, revokeRule, why } from "$lib/core.svelte";
+  import { locale, t } from "$lib/i18n.svelte";
+  import type { ApprovalRule } from "$lib/types";
+  import Button from "$lib/ui/Button.svelte";
+
+  let { toast }: { toast: (ok: boolean, text: string) => void } = $props();
+
+  let rules = $state<ApprovalRule[] | null>(null);
+  let busy = $state<string | null>(null);
+  const canAct = $derived(!isWeb || core.web.can_act);
+
+  async function load() {
+    try {
+      rules = await approvalRules();
+    } catch {
+      rules = null;
+    }
+  }
+  onMount(load);
+  // Дозвіл дають рішенням на картці запиту: коли запит зник зі стану, перелік перечитується.
+  let count = 0;
+  $effect(() => {
+    const n = core.state?.approvals?.length ?? 0;
+    if (n < count) load();
+    count = n;
+  });
+
+  const clock = (ts: number) => new Date(ts * 1000).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
+  // Тимчасовий дозвіл зникає сам: перелік перечитується, коли спливає найближчий термін.
+  $effect(() => {
+    const next = Math.min(...(rules ?? []).filter((r) => r.until).map((r) => r.until!));
+    if (!Number.isFinite(next)) return;
+    // Годинник пристрою може поспішати проти ядра: не частіше ніж раз на 20 с.
+    const timer = setTimeout(load, Math.max(20000, next * 1000 - Date.now() + 1500));
+    return () => clearTimeout(timer);
+  });
+  function day(ts: number): string {
+    return new Date(ts * 1000).toLocaleDateString(locale(), { day: "numeric", month: "short" });
+  }
+  async function revoke(r: ApprovalRule) {
+    busy = r.key;
+    try {
+      rules = await revokeRule(r.key);
+      toast(true, t("Дозвіл відкликано. Агенти знову питатимуть."));
+    } catch (e) {
+      toast(false, why(e, t("Не вдалося відкликати дозвіл: ядро не відповіло.")));
+    } finally {
+      busy = null;
+    }
+  }
+</script>
+
+<article class="card glass-2 rise form" style:--i={4}>
+  <h3>{t("Дозволи агентам")}</h3>
+  <p class="muted">{t("Дії, які агенти виконують без запиту. Дозвіл з'являється, коли на картці запиту ви натискаєте «Завжди дозволяти» або «На годину».")}</p>
+  {#if rules && rules.length}
+    {#each rules as r (r.key)}
+      <div class="field">
+        <span>{r.title}: {r.target} <span class="muted num">· {r.until ? t("тимчасово, до {t}", { t: clock(r.until) }) : t("з {d}", { d: day(r.created) })}</span></span>
+        {#if canAct}<Button busy={busy === r.key} disabled={busy !== null} onclick={() => revoke(r)}>{t("Відкликати")}</Button>{/if}
+      </div>
+    {/each}
+  {:else if rules}
+    <p class="muted">{t("Сталих дозволів немає: кожну дію з підтвердженням агенти просять окремо.")}</p>
+  {/if}
+</article>
+
+<style>
+  .card { border-radius: var(--r-m); }
+  .form { display: grid; gap: var(--s3); padding: var(--s4); }
+  h3 { font-size: var(--f-m); font-weight: 600; }
+  .field { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); min-height: 32px; flex-wrap: wrap; }
+</style>

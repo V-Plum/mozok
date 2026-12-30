@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="uk">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Mozok</title>
+    <link rel="icon" href="%sveltekit.assets%/favicon.png" />
+    <meta name="theme-color" content="#0e1013" />
+    <script>
+      // Тема до першого кадру, щоб вікно не блимало білим у темній темі.
+      try {
+        const t = localStorage.getItem("cc.theme");
+        if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+      } catch {}
+    </script>
+    %sveltekit.head%
+  </head>
+  <body>
+    <div style="display: contents">%sveltekit.body%</div>
+  </body>
+</html>

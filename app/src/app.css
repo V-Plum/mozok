@@ -1,0 +1,281 @@
+/* Система дизайну «Тихе скло» — токени. Опис і правила: docs/DESIGN.md */
+:root {
+  color-scheme: light dark;
+
+  /* відступи, радіуси, шрифт, рух */
+  --k: 1;
+  --s1: calc(4px * var(--k));
+  --s2: calc(8px * var(--k));
+  --s3: calc(12px * var(--k));
+  --s4: calc(16px * var(--k));
+  --s5: calc(24px * var(--k));
+  --s6: calc(32px * var(--k));
+  --r-s: 12px;
+  --r-m: 22px;
+  --r-l: 28px;
+  --f-xs: 12px;
+  --f-s: 13px;
+  --f-m: 15px;
+  --f-l: 26px;
+  --f-xl: 32px;
+  --t-fast: 140ms;
+  --t-med: 220ms;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+
+  /* акцент — з одного відтінку */
+  --hue: 245;
+  --accent: oklch(0.56 0.11 var(--hue));
+  --accent-soft: oklch(0.56 0.11 var(--hue) / 0.13);
+  --on-accent: #fff;
+
+  /* ряди на графіках: порядок сталий, перевірено на розрізнення при дальтонізмі (docs/DESIGN.md) */
+  --viz-1: #257de0;
+  --viz-2: #f47230;
+  --viz-3: #00b894;
+
+  /* стан — не залежить від акценту */
+  --ok: oklch(0.6 0.14 152);
+  --warn: oklch(0.66 0.15 70);
+  --crit: oklch(0.58 0.2 22);
+  --unknown: oklch(0.62 0.02 255);
+
+  /* світла тема */
+  --base: 246 247 250;
+  --surface: 255 255 255;
+  --text: #14171c;
+  --muted: #566070;
+  --faint: #8a93a1;
+  --edge: rgb(255 255 255 / 0.9);
+  --line: rgb(20 30 50 / 0.09);
+  --hover: rgb(20 30 50 / 0.05);
+  --scrim: rgb(20 26 38 / 0.32);
+  --shadow: 0 1px 1px rgb(16 24 40 / 0.04), 0 8px 24px rgb(16 24 40 / 0.07);
+  --shadow-l: 0 24px 64px rgb(16 24 40 / 0.22);
+
+  /* шари скла: панель, картка, діалог */
+  --a0: 0.62;
+  --a1: 0.5;
+  --a2: 0.6;
+  --a3: 0.9;
+  --blur: 32px;
+  --glow: 0.22;
+
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  font-size: var(--f-s);
+  line-height: 1.45;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --accent: oklch(0.8 0.11 var(--hue));
+    --accent-soft: oklch(0.8 0.11 var(--hue) / 0.14);
+    --on-accent: #0b1014;
+    --viz-1: #338ced;
+    --viz-2: #e76624;
+    --viz-3: #00a888;
+    --ok: oklch(0.78 0.15 152);
+    --warn: oklch(0.8 0.14 75);
+    --crit: oklch(0.7 0.19 22);
+    --unknown: oklch(0.65 0.02 255);
+    --base: 12 14 16;
+    --surface: 40 46 50;
+    --text: #eceff4;
+    --muted: #a3acba;
+    --faint: #707a89;
+    --edge: rgb(255 255 255 / 0.08);
+    --line: rgb(255 255 255 / 0.07);
+    --hover: rgb(255 255 255 / 0.06);
+    --scrim: rgb(0 0 0 / 0.5);
+    --shadow: 0 1px 1px rgb(0 0 0 / 0.25), 0 8px 24px rgb(0 0 0 / 0.22);
+    --shadow-l: 0 24px 64px rgb(0 0 0 / 0.55);
+    --a0: 0.72;
+    --a1: 0.4;
+    --a2: 0.46;
+    --a3: 0.88;
+    --glow: 0.3;
+  }
+}
+:root[data-theme="dark"] {
+  --viz-1: #338ced;
+  --viz-2: #e76624;
+  --viz-3: #00a888;
+  --accent: oklch(0.8 0.11 var(--hue));
+  --accent-soft: oklch(0.8 0.11 var(--hue) / 0.14);
+  --on-accent: #0b1014;
+  --ok: oklch(0.78 0.15 152);
+  --warn: oklch(0.8 0.14 75);
+  --crit: oklch(0.7 0.19 22);
+  --unknown: oklch(0.65 0.02 255);
+  --base: 12 14 16;
+  --surface: 40 46 50;
+  --text: #eceff4;
+  --muted: #a3acba;
+  --faint: #707a89;
+  --edge: rgb(255 255 255 / 0.08);
+  --line: rgb(255 255 255 / 0.07);
+  --hover: rgb(255 255 255 / 0.06);
+  --scrim: rgb(0 0 0 / 0.5);
+  --shadow: 0 1px 1px rgb(0 0 0 / 0.25), 0 8px 24px rgb(0 0 0 / 0.22);
+  --shadow-l: 0 24px 64px rgb(0 0 0 / 0.55);
+  --a0: 0.72;
+  --a1: 0.4;
+  --a2: 0.46;
+  --a3: 0.88;
+  --glow: 0.3;
+}
+
+/* Прозорість вимкнено: ті самі шари, але суцільні */
+:root[data-glass="off"] {
+  --a0: 1;
+  --a1: 1;
+  --a2: 1;
+  --a3: 1;
+  --blur: 0px;
+}
+:root[data-density="compact"] {
+  --k: 0.8;
+}
+:root[data-motion="off"] {
+  --t-fast: 0ms;
+  --t-med: 0ms;
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+/* Світіння під склом: дві м'які плями кольору акценту. Скло карток розмиває їх і бере відтінок. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(52vw 46vh at 88% 4%, oklch(0.7 0.13 var(--hue) / var(--glow)), transparent 70%),
+    radial-gradient(44vw 50vh at 30% 108%, oklch(0.62 0.12 calc(var(--hue) + 70) / calc(var(--glow) * 0.6)), transparent 70%);
+}
+:root[data-glass="off"] body::before {
+  display: none;
+}
+body {
+  background: rgb(var(--base) / var(--a0));
+  color: var(--text);
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+.num {
+  font-variant-numeric: tabular-nums;
+}
+.muted {
+  color: var(--muted);
+}
+.selectable {
+  user-select: text;
+  -webkit-user-select: text;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* шари скла */
+.glass-1,
+.glass-2,
+.glass-3 {
+  backdrop-filter: blur(var(--blur)) saturate(1.5);
+  -webkit-backdrop-filter: blur(var(--blur)) saturate(1.5);
+  box-shadow: inset 0 1px 0 var(--edge);
+}
+.glass-1 {
+  background: rgb(var(--surface) / var(--a1));
+}
+.glass-2 {
+  background: rgb(var(--surface) / var(--a2));
+  box-shadow: inset 0 1px 0 var(--edge), 0 0 0 1px var(--line), var(--shadow);
+}
+.glass-3 {
+  background: rgb(var(--surface) / var(--a3));
+  box-shadow: inset 0 1px 0 var(--edge), 0 0 0 1px var(--line), var(--shadow-l);
+}
+
+/* поява вмісту: підйом на 6 px з кроком між картками */
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.rise {
+  animation: rise var(--t-med) var(--ease) both;
+  animation-delay: calc(var(--i, 0) * 28ms);
+}
+@keyframes breathe {
+  50% {
+    box-shadow: 0 0 0 9px color-mix(in oklch, currentColor 8%, transparent);
+  }
+}
+:root[data-motion="off"] .rise {
+  animation: none;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--line);
+  border-radius: 5px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+/* графіки: поява лінії, зростання стовпців, живе світіння */
+@keyframes draw {
+  from { stroke-dashoffset: 1; }
+}
+@keyframes grow {
+  from { transform: scaleY(0); }
+}
+@keyframes fadein {
+  from { opacity: 0; }
+}
+@keyframes glowpulse {
+  50% { opacity: 0.35; }
+}
+
+/* Зведення на сторінках (AH-173): ряд кілець із підписами та картка зведення. */
+.tiles { display: flex; flex-wrap: wrap; justify-content: space-around; gap: var(--s4) var(--s6); align-items: flex-start; }
+.tile { display: grid; justify-items: center; gap: var(--s2); text-align: center; min-width: 96px; flex: 1 1 96px; max-width: 220px; }
+.tile > b { font-size: var(--f-s); font-weight: 600; }
+.tile > span { font-size: var(--f-xs); }
+.tile .in-num { font-size: 20px; font-weight: 650; line-height: 1; }
+.tile .in-num small { font-size: 11px; font-weight: 500; opacity: 0.7; margin-left: 2px; }
+.summary { display: grid; gap: var(--s4); grid-template-columns: minmax(0, 1fr); }
+.summary.two { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--s6); }
+@media (max-width: 720px) { .summary.two { grid-template-columns: minmax(0, 1fr); } }
+
+/* Списки вибору: власна стрілка з відступом від краю поля (системна стоїть упритул) */
+select {
+  appearance: none; -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238a93a1' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important; background-position: right 14px center !important;
+  padding-right: 36px !important; text-overflow: ellipsis;
+}
+select.chip { background-position: right 9px center !important; padding-right: 26px !important; }

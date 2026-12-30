@@ -1,0 +1,62 @@
+<script lang="ts">
+  import { fade, scale } from "svelte/transition";
+  import { t } from "$lib/i18n.svelte";
+  import type { ActionDef } from "$lib/types";
+  import Button from "./Button.svelte";
+
+  let { action, onconfirm, oncancel }: {
+    action: ActionDef; onconfirm: () => void; oncancel: () => void;
+  } = $props();
+
+  let typed = $state("");
+  const dangerous = $derived(action.risk === "dangerous");
+  // Телефон сам ставить велику літеру й «розумний» апостроф — порівнюємо без цього.
+  const norm = (s: string) => s.trim().toLowerCase().replace(/[’ʼ`‘]/g, "'").replace(/\s+/g, " ");
+  const allowed = $derived(!dangerous || norm(typed) === norm(action.target));
+
+  function key(e: KeyboardEvent) {
+    if (e.key === "Escape") oncancel();
+  }
+</script>
+
+<svelte:window onkeydown={key} />
+
+<div class="scrim" transition:fade={{ duration: 140 }} onclick={oncancel} role="presentation"></div>
+<div class="wrap">
+  <div class="dialog glass-3" role="alertdialog" aria-modal="true" aria-labelledby="dlg-title"
+       transition:scale={{ duration: 180, start: 0.96 }}>
+    <h2 id="dlg-title">{action.title}?</h2>
+    {#if action.target}<p class="target">{action.target}</p>{/if}
+    <p class="muted">{action.summary}</p>
+    {#if dangerous}
+      <label>
+        <span class="muted">{t("Щоб підтвердити, введіть «{target}»", { target: action.target })}</span>
+        <!-- svelte-ignore a11y_autofocus -->
+        <input bind:value={typed} autofocus spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off" />
+      </label>
+    {/if}
+    <div class="row">
+      <Button kind="ghost" onclick={oncancel}>{t("Скасувати")}</Button>
+      <Button kind={dangerous ? "danger" : "accent"} disabled={!allowed} onclick={onconfirm}>
+        {action.title}
+      </Button>
+    </div>
+  </div>
+</div>
+
+<style>
+  .scrim { position: fixed; inset: 0; background: var(--scrim); z-index: 10; }
+  .wrap { position: fixed; inset: 0; display: grid; place-items: center; z-index: 11; pointer-events: none; }
+  .dialog {
+    pointer-events: auto; width: min(440px, calc(100vw - 48px)); padding: var(--s5);
+    border-radius: var(--r-l); display: grid; gap: var(--s3);
+  }
+  h2 { font-size: var(--f-l); font-weight: 600; letter-spacing: -0.01em; }
+  .target { font-weight: 600; }
+  label { display: grid; gap: var(--s2); margin-top: var(--s1); }
+  input {
+    padding: var(--s2) var(--s3); border-radius: var(--r-s); border: 0; background: var(--hover);
+    box-shadow: inset 0 0 0 1px var(--line); user-select: text; -webkit-user-select: text;
+  }
+  .row { display: flex; justify-content: flex-end; gap: var(--s2); margin-top: var(--s3); }
+</style>

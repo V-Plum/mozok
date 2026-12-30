@@ -1,0 +1,407 @@
+"""Плагіни (AH-159): перевірки, дії, завдання, двигуни й рядки стану, що належать конкретному дому.
+
+Плагін — тека DATA\\plugins\\<id> з plugin.yaml (опис; перевірки, дії й завдання без коду) і, за потреби,
+plugin.py з функцією setup(api). Документація — docs/PLUGINS.md.
+
+Довіра: код плагіна працює в процесі ядра з усіма його правами. Тому знайдений плагін вимкнений, доки
+людина не ввімкне його в застосунку; разом із увімкненням запам'ятовується відбиток файлів. Змінились
+файли — плагін не завантажиться до нового підтвердження (крім перелічених у config.yaml → plugins.trusted).
+Зміни діють після перезапуску ядра.
+"""
+from __future__ import annotations
+import fnmatch
+import hashlib
+import importlib.util
+import json
+import pathlib
+import re
+import socket
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+
+import yaml
+
+from . import paths
+from .home import HomeError, link
+
+API = 1
+_ID = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
+# Фізично небезпечне: описом без коду не вмикається взагалі, хоч би який ризик записано.
+FORBIDDEN = ("lock", "alarm_control_panel", "valve", "cover", "siren", "lawn_mower")
+OPAQUE = ("script", "scene", "automation", "group", "python_script", "shell_command", "rest_command", "pyscript")
+
+
+class PluginError(Exception):
+    """Причина, чому плагін не працює; показується людині."""
+
+
+def fingerprint(folder: pathlib.Path) -> str:
+    h = hashlib.sha256()
+    for p in sorted(folder.rglob("*")):
+        if p.is_file() and "__pycache__" not in p.parts:
+            h.update(p.relative_to(folder).as_posix().encode() + b"\0" + hashlib.sha256(p.read_bytes()).digest())
+    return h.hexdigest()
+
+
+# ---- описові перевірки ----
+def _num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _match(c: dict, s: dict) -> bool:
+    eid, attrs = s["entity_id"], s.get("attributes") or {}
+    pats = c.get("entity") or c.get("entities") or "*"
+    pats = [pats] if isinstance(pats, str) else pats
+    if not any(fnmatch.fnmatchcase(eid, p) for p in pats) or eid in (c.get("except") or []):
+        return False
+    return not c.get("device_class") or attrs.get("device_class") == c["device_class"]
+
+
+def entity_problems(cid: str, c: dict, states: list[dict], now: float) -> list[tuple[str, str]]:
+    """Сутності, що порушують умову. Кілька умов — досить однієї."""
+    import datetime
+    out = []
+    for s in states:
+        if not _match(c, s):
+            continue
+        v, n = s["state"], _num(s["state"])
+        bad = ((c.get("below") is not None and n is not None and n < float(c["below"]))
+               or (c.get("above") is not None and n is not None and n > float(c["above"]))
+               or (c.get("state") is not None and v in _strs(c["state"]))
+               or (c.get("not_state") is not None and v not in _strs(c["not_state"])))
+        if bad and c.get("minutes"):
+            try:
+                since = datetime.datetime.fromisoformat(s["last_changed"]).timestamp()
+                bad = now - since >= float(c["minutes"]) * 60
+            except (KeyError, ValueError):
+                pass
+        if bad:
+            a = s.get("attributes") or {}
+            text = str(c.get("message") or "{name}: {state}{unit}")
+            for k, x in (("name", a.get("friendly_name") or s["entity_id"]), ("state", v),
+                         ("unit", (" " + a["unit_of_measurement"]) if a.get("unit_of_measurement") else ""), ("entity", s["entity_id"])):
+                text = text.replace("{" + k + "}", str(x))
+            out.append((f"{cid}:{s['entity_id']}", text))
+    if not out and c.get("must_exist") and not any(_match(c, s) for s in states):
+        out.append((f"{cid}:missing", f"Сутностей для перевірки «{c['title']}» немає в Home Assistant"))
+    return out
+
+
+def _strs(v) -> list[str]:
+    conv = {True: "on", False: "off"}            # YAML читає on/off без лапок як логічні значення
+    return [conv.get(x, str(x)) if isinstance(x, bool) else str(x) for x in (v if isinstance(v, list) else [v])]
+
+
+def http_problem(cid: str, c: dict) -> list[tuple[str, str]]:
+    want, why = int(c.get("expect", 200)), ""
+    for _ in range(2):
+        try:
+            with urllib.request.urlopen(c["http"], timeout=float(c.get("timeout", 8))) as r:
+                got = r.status
+        except urllib.error.HTTPError as e:
+            got = e.code
+        except Exception:                # noqa: BLE001
+            got, why = None, "не відповідає"
+        if got == want:
+            return []
+        why = why if got is None else f"відповів кодом {got}"
+        time.sleep(1)
+    return [(f"{cid}:http", str(c.get("message") or f"{c['title']}: {why}"))]
+
+
+def tcp_problem(cid: str, c: dict) -> list[tuple[str, str]]:
+    host, _, port = str(c["tcp"]).rpartition(":")
+    for _ in range(2):
+        try:
+            socket.create_connection((host, int(port)), timeout=float(c.get("timeout", 5))).close()
+            return []
+        except OSError:
+            time.sleep(1)
+    return [(f"{cid}:tcp", str(c.get("message") or f"{c['title']}: не відповідає"))]
+
+
+def service_guard(a: dict) -> None:
+    """Описова дія не може торкатись фізично небезпечного — навіть за підтвердженням."""
+    dom = str(a.get("service") or "").partition(".")[0]
+    data = {**(a.get("data") or {}), **(a.get("target") or {})}
+    if "." not in str(a.get("service") or ""):
+        raise PluginError(f"дія «{a.get('id')}»: service має вигляд домен.послуга")
+    ids = data.get("entity_id") or []
+    ids = [x.strip() for x in ids.split(",")] if isinstance(ids, str) else list(ids)
+    if dom in FORBIDDEN or any(str(i).partition(".")[0] in FORBIDDEN or str(i) == "all" for i in ids):
+        raise PluginError(f"дія «{a.get('id')}»: замки, ворота, клапани, сигналізація й сирени описом не вмикаються")
+    if dom == "homeassistant" and str(a["service"]).partition(".")[2] not in ("turn_on", "turn_off", "toggle", "update_entity", "reload_config_entry"):
+        raise PluginError(f"дія «{a.get('id')}»: службові дії Home Assistant виконує сам Mozok")
+    if any(k in data for k in ("area_id", "device_id", "label_id", "floor_id")):
+        raise PluginError(f"дія «{a.get('id')}»: вкажіть сутності поіменно, без кімнат і міток")
+
+
+class Api:
+    """Те, що отримує setup(api) у plugin.py."""
+
+    version = API
+
+    def __init__(self, host: "Plugins", rec: dict, folder: pathlib.Path):
+        self._host, self._rec, self.dir, self.id = host, rec, folder, rec["id"]
+        self.facade, self.log, self.ha = host.facade, host.log, link
+        self.data_dir = paths.STATE / "plugins" / rec["id"]
+        self.house = paths.HOUSE
+
+    @property
+    def settings(self) -> dict:
+        """Налаштування плагіна: config.yaml → plugins.settings.<id>."""
+        return self.facade.config.get(f"plugins.settings.{self.id}", {}) or {}
+
+    def group(self, id: str, title: str) -> None:
+        from .checks import GROUPS
+        GROUPS.setdefault(id, title)
+
+    def check(self, id, title, group, prefixes, ok_text, run, summary="") -> None:
+        """run(wd, memory, authoritative) → [(ключ, текст)] | None. Ключі мають починатись з одного з prefixes."""
+        from .checks import Check
+        reg = self.facade.checks
+        if any(c.id == id for c in reg.all()):
+            raise PluginError(f"перевірка «{id}» уже є")
+        for p in prefixes:
+            if any(p.startswith(q) or q.startswith(p) for c in reg.all() for q in c.prefixes):
+                raise PluginError(f"префікс «{p}» перевірки «{id}» уже зайнятий")
+        reg.register(Check(id, title, group, tuple(prefixes), ok_text, run, summary))
+        self._rec["checks"] += 1
+
+    def action(self, id, title, risk, summary, run, target="") -> None:
+        from .actions import Action
+        self.facade.actions.register(Action(id, title, risk, summary, run, target=target))
+        self._rec["actions"] += 1
+
+    def job(self, definition: dict) -> None:
+        self.facade.jobs.add_defs(self.id, [definition])
+        self._rec["jobs"] += 1
+
+    def engine(self, cls, title: str, interval_sec: int = 300, **kw) -> None:
+        """Двигун: клас від api.Engine із методом tick(), що повертає телеметрію."""
+        from . import state
+        key = f"engines.{cls.name}.interval_sec"
+        e = cls(self.facade, self.log, interval_sec=self.facade.config.get(key, interval_sec), interval_key=key, **kw)
+        state.ENGINE_TITLES[cls.name] = title
+        self._host.engines.append(e)
+        self._rec["engines"] += 1
+
+    @property
+    def Engine(self):
+        from .engines.base import Engine
+        return Engine
+
+    def router(self, cls) -> None:
+        """Вид роутера: клас від api.Router (docs/ROUTERS.md)."""
+        from . import routers
+        try:
+            routers.register(cls)
+        except routers.RouterError as e:
+            raise PluginError(f"роутер: {e}") from None
+        self._rec["routers"] = self._rec.get("routers", 0) + 1
+
+    @property
+    def Router(self):
+        from .routers import Router
+        return Router
+
+    def status(self, group: str, fn) -> None:
+        """fn(телеметрія) → [{id, title, state: ok|warn|crit|unknown, detail, actions}] — рядки в групі огляду."""
+        self._host.status.append((self.id, group, fn))
+
+    def english(self, texts: dict) -> None:
+        from . import i18n
+        for k, v in (texts or {}).items():
+            i18n.EN.setdefault(str(k), str(v))
+
+
+class Plugins:
+    def __init__(self, facade, log, root: pathlib.Path | None = None, state_file: pathlib.Path | None = None):
+        self.facade, self.log = facade, log
+        self.root = root or paths.PLUGINS
+        self.file = state_file or paths.STATE / "plugins.json"
+        self._lock = threading.Lock()
+        self.engines: list = []
+        self.status: list[tuple] = []
+        self.loaded: dict[str, dict] = {}
+        try:
+            self._on: dict[str, str] = {str(k): str(v) for k, v in json.loads(self.file.read_text(encoding="utf-8")).items()}
+        except (OSError, ValueError, AttributeError):
+            self._on = {}
+
+    def _manifest(self, folder: pathlib.Path) -> dict:
+        try:
+            m = yaml.safe_load((folder / "plugin.yaml").read_text(encoding="utf-8"))
+        except OSError:
+            raise PluginError("немає plugin.yaml") from None
+        except yaml.YAMLError as e:
+            raise PluginError("plugin.yaml не читається: " + str(e).splitlines()[0]) from None
+        if not isinstance(m, dict) or not m.get("name"):
+            raise PluginError("у plugin.yaml має бути name")
+        if m.get("id", folder.name) != folder.name or not _ID.match(folder.name):
+            raise PluginError("id плагіна має збігатися з назвою теки: малі латинські літери, цифри, підкреслення")
+        if int(m.get("api", 1)) > API:
+            raise PluginError("плагін потребує новішої версії Mozok")
+        return m
+
+    def _scan(self) -> list[pathlib.Path]:
+        try:
+            return sorted(p for p in self.root.iterdir() if p.is_dir() and not p.name.startswith((".", "_")))
+        except OSError:
+            return []
+
+    def _trusted(self, pid: str) -> bool:
+        return pid in (self.facade.config.get("plugins.trusted", []) or [])
+
+    def load_all(self) -> None:
+        for folder in self._scan():
+            pid = folder.name
+            if pid not in self._on and not self._trusted(pid):
+                continue
+            rec = {"id": pid, "checks": 0, "actions": 0, "jobs": 0, "engines": 0, "error": None}
+            self.loaded[pid] = rec
+            try:
+                if not self._trusted(pid) and self._on[pid] != fingerprint(folder):
+                    raise PluginError("файли змінились після ввімкнення — перегляньте й підтвердьте ще раз")
+                self._load(folder, rec)
+                self.log.info("плагін «%s»: перевірок %d, дій %d, завдань %d, двигунів %d", pid, rec["checks"], rec["actions"], rec["jobs"], rec["engines"])
+            except PluginError as e:
+                rec["error"] = str(e)
+            except Exception as e:           # noqa: BLE001 — чужий код: помилка одного не зупиняє ядро
+                self.log.exception("плагін «%s» не завантажився", pid)
+                rec["error"] = f"{type(e).__name__}: {e}"[:300]
+            if rec["error"]:
+                self.log.warning("плагін «%s»: %s", pid, rec["error"])
+
+    def _load(self, folder: pathlib.Path, rec: dict) -> None:
+        m, api = self._manifest(folder), Api(self, rec, folder)
+        api.english(m.get("en"))
+        for g in m.get("groups") or []:
+            api.group(str(g["id"]), str(g["title"]))
+        for c in m.get("checks") or []:
+            self._yaml_check(api, c)
+        for a in m.get("actions") or []:
+            self._yaml_action(api, a)
+        for j in m.get("jobs") or []:
+            api.job(json.loads(json.dumps(j, default=str).replace("{plugin}", json.dumps(str(folder))[1:-1])))
+        code = folder / "plugin.py"
+        if code.is_file():
+            name = f"mozok_plugin_{folder.name}"
+            spec = importlib.util.spec_from_file_location(name, code, submodule_search_locations=[str(folder)])
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[name] = mod
+            spec.loader.exec_module(mod)
+            if not callable(getattr(mod, "setup", None)):
+                raise PluginError("у plugin.py немає функції setup(api)")
+            mod.setup(api)
+
+    @staticmethod
+    def _yaml_check(api: Api, c: dict) -> None:
+        for k in ("id", "title"):
+            if not c.get(k):
+                raise PluginError(f"у перевірці немає поля {k}")
+        cid = f"{api.id}.{c['id']}"
+        kinds = [k for k in ("http", "tcp") if c.get(k)]
+        ent = any(c.get(k) is not None for k in ("entity", "entities", "device_class"))
+        if len(kinds) + ent != 1:
+            raise PluginError(f"перевірка «{c['id']}»: потрібне рівно одне з entity / device_class, http, tcp")
+        if ent:
+            if all(c.get(k) is None for k in ("above", "below", "state", "not_state")):
+                raise PluginError(f"перевірка «{c['id']}»: немає умови above, below, state або not_state")
+            run = lambda _w, _m, _a: entity_problems(cid, c, link.states(), time.time())
+        else:
+            fn = http_problem if kinds[0] == "http" else tcp_problem
+            run = lambda _w, _m, _a: fn(cid, c)
+        try:
+            api.check(cid, str(c["title"]), str(c.get("group") or "ha"), (cid + ":",), str(c.get("ok") or c["title"]), run, str(c.get("summary") or ""))
+        except ValueError as e:
+            raise PluginError(str(e)) from None
+
+    @staticmethod
+    def _yaml_action(api: Api, a: dict) -> None:
+        from .actions import ActionError
+        if not a.get("id") or not a.get("title"):
+            raise PluginError("у дії немає поля id або title")
+        service_guard(a)
+        dom, _, srv = str(a["service"]).partition(".")
+        risk = str(a.get("risk") or "confirm")
+        if risk not in ("safe", "confirm"):
+            raise PluginError(f"дія «{a['id']}»: ризик — safe або confirm")
+        ids = str((a.get("data") or {}).get("entity_id") or (a.get("target") or {}).get("entity_id") or "")
+        if dom in OPAQUE or any(x + "." in ids for x in OPAQUE):
+            risk = "confirm"                  # що саме робить скрипт, звідси не видно: лише за підтвердженням
+
+        def run(_params):
+            try:
+                link.request("POST", f"/api/services/{dom}/{srv}", {**(a.get("data") or {}), **(a.get("target") or {})}, timeout=60)
+            except (HomeError, OSError) as e:
+                raise ActionError(f"Home Assistant не виконав дію: {e}") from None
+            return str(a.get("done") or "Виконано.")
+        api.action(f"{api.id}.{a['id']}", str(a["title"]), risk, str(a.get("summary") or f"Викличе {a['service']} у Home Assistant."),
+                   run, target=str(a.get("target_name") or ids or a["service"]))
+
+    # ---- рядки огляду ----
+    def items(self, telemetry: dict) -> dict[str, list]:
+        out: dict[str, list] = {}
+        for pid, group, fn in self.status:
+            try:
+                rows = [{"id": r["id"], "title": r["title"], "state": r.get("state", "unknown"), "detail": r.get("detail", ""),
+                         "actions": list(r.get("actions", ())), "check": None, "paused": False} for r in fn(telemetry) or []]
+            except Exception as e:           # noqa: BLE001
+                rows = [{"id": f"plugin:{pid}:status", "title": f"Плагін «{pid}» не віддав стан", "state": "unknown",
+                         "detail": repr(e)[:200], "actions": [], "check": None, "paused": False}]
+            out.setdefault(group, []).extend(rows)
+        return out
+
+    def problems(self) -> list[dict]:
+        return [{"id": f"plugin:{pid}", "title": f"Плагін «{pid}» не працює", "state": "warn", "detail": r["error"],
+                 "actions": [], "check": None, "paused": False} for pid, r in self.loaded.items() if r["error"]]
+
+    # ---- для інтерфейсу ----
+    def describe(self) -> dict:
+        rows = []
+        for folder in self._scan():
+            pid, live = folder.name, self.loaded.get(folder.name)
+            row = {"id": pid, "name": pid, "version": "", "summary": "", "author": "", "has_code": (folder / "plugin.py").is_file(),
+                   "trusted": self._trusted(pid), "enabled": pid in self._on or self._trusted(pid), "error": None}
+            try:
+                m = self._manifest(folder)
+                row.update(name=str(m["name"]), version=str(m.get("version") or ""), summary=str(m.get("summary") or ""), author=str(m.get("author") or ""))
+                row["changed"] = pid in self._on and not self._trusted(pid) and self._on[pid] != fingerprint(folder)
+            except (PluginError, OSError, ValueError) as e:
+                row.update(error=str(e), changed=False)
+            if live:
+                row.update({k: live[k] for k in ("checks", "actions", "jobs", "engines")}, error=live["error"] or row["error"])
+            row["restart"] = row["enabled"] != bool(live) or bool(live and live["error"] and not row["changed"] and self._confirmed_since(pid))
+            rows.append(row)
+        return {"folder": str(self.root), "api": API, "plugins": rows}
+
+    def _confirmed_since(self, pid: str) -> bool:
+        return pid in getattr(self, "_fresh", set())
+
+    def set_enabled(self, pid: str, on: bool, by: str) -> dict:
+        folder = self.root / pid
+        if not _ID.match(pid) or not folder.is_dir():
+            raise PluginError("Такого плагіна немає.")
+        if self._trusted(pid):
+            raise PluginError("Цей плагін увімкнено в config.yaml (plugins.trusted).")
+        m = self._manifest(folder)
+        with self._lock:
+            if on:
+                self._on[pid] = fingerprint(folder)
+                self._fresh = getattr(self, "_fresh", set()) | {pid}
+            else:
+                self._on.pop(pid, None)
+            self.file.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self._on), encoding="utf-8")
+            tmp.replace(self.file)
+        if self.facade.journal is not None:
+            self.facade.journal.add(by, "plugin.set", True, f"Плагін «{m['name']}» " + ("увімкнено" if on else "вимкнено"))
+        return self.describe()

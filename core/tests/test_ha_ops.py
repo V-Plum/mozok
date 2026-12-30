@@ -1,0 +1,371 @@
+"""Тести оркестратора оновлень і перезапусків HA (AH-158). Home Assistant — заступник: нічого справжнього не змінюється."""
+import sys, json, logging, pathlib, tempfile, time, types, datetime
+import _env  # noqa: F401 — ізольована тека даних
+from aihome_cc import ha_ops as o
+
+ok = fail = 0
+def check(name, cond):
+    global ok, fail
+    if cond: ok += 1
+    else: fail += 1; print("FAIL", name)
+
+# ---- знімок і порівняння ----
+A = {"version": "1", "os": "18.4", "states": 10, "unavailable": ["a", "b"], "automations": {"automation.x": "on", "automation.y": "off", "automation.z": "on"},
+     "entries": {"e1": {"name": "mqtt: M", "state": "loaded"}, "e2": {"name": "dlna: D", "state": "setup_retry"}, "e3": {"name": "zha: Z", "state": "loaded"}},
+     "addons": {"z2m": {"name": "Zigbee2MQTT", "state": "started", "version": "1"}, "ssh": {"name": "SSH", "state": "stopped", "version": "1"}}}
+B = json.loads(json.dumps(A)); B.update(version="2", states=11, unavailable=["b", "c"])
+B["automations"].update({"automation.x": "unavailable", "automation.y": "on"}); del B["automations"]["automation.z"]
+B["entries"]["e1"]["state"] = "setup_error"; B["entries"]["e2"]["state"] = "loaded"; del B["entries"]["e3"]
+B["addons"]["z2m"].update(state="error", version="2")
+d = o.diff(A, B)
+check("diff: versions", d["version"] == ["1", "2"] and d["states"] == [10, 11])
+check("diff: newly unavailable and came back", d["newly_unavailable"] == ["c"] and d["came_back"] == 1)
+check("diff: only regressions of entries", d["entries"] == [{"name": "mqtt: M", "was": "loaded", "now": "setup_error"}, {"name": "zha: Z", "was": "loaded", "now": "немає"}])
+check("diff: automations that were on", d["automations"] == [{"name": "automation.x", "was": "on", "now": "unavailable"}, {"name": "automation.z", "was": "on", "now": "немає"}])
+check("diff: add-ons", d["addons"] == [{"name": "Zigbee2MQTT", "was": "started", "now": "error"}] and d["addon_versions"] == [{"name": "Zigbee2MQTT", "was": "1", "now": "2"}])
+check("diff: worse count; no change → 0", d["worse"] == 6 and o.diff(A, A)["worse"] == 0)
+
+# ---- заступник Home Assistant ----
+class FakeHa:
+    def __init__(self):
+        self.t = 0.0                      # «час» рухає sleep
+        self.boot = -1000.0               # коли HA стартував востаннє (для last_updated)
+        self.down_until = -1.0
+        self.version = "2026.12.3"
+        self.calls = []
+        self.unavail = 5
+        self.upd = {"state": "on", "installed": "2.14.4", "latest": "2.15.0", "in_progress": False}
+        self.entry_state = "loaded"; self.addon_state = "started"
+        self.check = {"result": "valid"}
+        self.install_fails = None; self.install_noop = False; self.never_down = False; self.after_unavail = None
+    def _up(self):
+        if self.t < self.down_until: raise ConnectionError("down")
+    def get(self, path, timeout=30):
+        self._up()
+        if path == "/api/config": return {"version": self.version, "state": "RUNNING"}
+        if path == "/api/states":
+            lu = datetime.datetime.fromtimestamp(self.boot, datetime.timezone.utc).isoformat()
+            return [{"entity_id": f"sensor.s{i}", "state": "unavailable" if i < self.unavail else "1", "last_updated": lu} for i in range(20)] + [{"entity_id": "automation.a", "state": "on", "last_updated": lu}]
+        if path == "/api/config/config_entries/entry":
+            return [{"entry_id": "e1", "domain": "mqtt", "title": "Broker", "state": self.entry_state, "supports_unload": True, "disabled_by": None},
+                    {"entry_id": "e2", "domain": "upnp", "title": "Router", "state": "loaded", "supports_unload": False, "disabled_by": None},
+                    {"entry_id": "e3", "domain": "zha", "title": "Off", "state": "not_loaded", "supports_unload": True, "disabled_by": "user"}]
+        if path.startswith("/api/states/update."):
+            return {"state": self.upd["state"], "attributes": {"installed_version": self.upd["installed"], "in_progress": self.upd["in_progress"]}}
+        raise KeyError(path)
+    def post(self, path, body=None, timeout=30):
+        self._up(); self.calls.append((path, body))
+        if path == "/api/config/core/check_config": return self.check
+        if path == "/api/services/update/install":
+            if self.install_fails: raise o.OpsError(self.install_fails)
+            if not self.install_noop:
+                self.upd.update(installed=self.upd["latest"], state="off")
+                if body["entity_id"] == o.CORE:
+                    self.down_until = self.t + 40; self.version = self.upd["latest"]; raise ConnectionError("reset")
+        if path in ("/api/services/homeassistant/restart", "/api/services/hassio/host_reboot") and not self.never_down:
+            self.down_until = self.t + 35
+            if self.after_unavail is not None: self.unavail = self.after_unavail
+        return []
+    def sup(self, endpoint, timeout=30):
+        self._up()
+        if endpoint == "/os/info": return {"version": "18.4"}
+        if endpoint == "/addons": return {"addons": [{"slug": "z2m", "name": "Zigbee2MQTT", "state": self.addon_state, "version": "2.14.4"}]}
+        if endpoint == "/addons/z2m/info": return {"state": self.addon_state}
+        raise KeyError(endpoint)
+
+def make(ha=None, items=None):
+    ha = ha or FakeHa()
+    tmp = pathlib.Path(tempfile.mkdtemp())
+    journal, quiet, pc = [], [], []
+    items = items if items is not None else [
+        {"id": "update.zigbee2mqtt_update", "name": "Zigbee2MQTT", "kind": "software", "available": True, "in_progress": False, "installed": "2.14.4", "latest": "2.15.0", "backup": True},
+        {"id": o.CORE, "name": "Home Assistant Core", "kind": "system", "available": True, "in_progress": False, "installed": "2026.12.3", "latest": "2.15.0", "backup": True},
+        {"id": "update.lock_firmware", "name": "Замок", "kind": "firmware", "available": True, "in_progress": False, "installed": "1", "latest": "2", "backup": False},
+        {"id": "update.fresh", "name": "Fresh", "kind": "software", "available": False, "in_progress": False, "installed": "1", "latest": "1", "backup": False}]
+    facade = types.SimpleNamespace(journal=types.SimpleNamespace(add=lambda *a, **k: journal.append(a)),
+                                   updates=types.SimpleNamespace(describe=lambda refresh=False: {"items": items}))
+    def sleep(s): ha.t += s
+    ops = o.HaOps(facade, logging.getLogger("t"), ha, tmp, quiet=lambda m: quiet.append(m), pc_reboot=lambda: pc.append(1),
+                  sleep=sleep, now=lambda: ha.t, poll=10, settle_gap=30, settle_max=600)
+    return ops, ha, types.SimpleNamespace(journal=journal, quiet=quiet, pc=pc, tmp=tmp)
+def read_runs(tmp):
+    for _ in range(50):                   # прогін щойно завершився й ще дописує файл — Windows не дає читати під час заміни
+        try: return json.loads((tmp / "runs.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError): time.sleep(0.02)
+    raise AssertionError("runs.json не читається")
+def done_(ops, journal=None):
+    """Стан «завершено» видно раніше, ніж допишеться файл і журнал: дочекатися обох."""
+    with ops._lock: pass
+    for _ in range(100):
+        if journal is None or journal: break
+        time.sleep(0.01)
+ALL = []                                  # усі завершені прогони — наприкінці перевіряється англійська
+def run(ops, plan):
+    r = ops.start(plan, "ui")
+    for _ in range(400):
+        cur = next(x for x in ops.runs if x["id"] == r["id"])
+        if cur["state"] != "running": done_(ops); ALL.append(cur); return cur
+        time.sleep(0.01)
+    raise AssertionError("прогін не завершився")
+def refused(fn, *a, part=""):
+    try: fn(*a)
+    except o.OpsError as e: return part in str(e)
+    return False
+steps = lambda r: [(s["id"], s["state"]) for s in r["steps"]]
+
+# ---- плани ----
+ops, ha, x = make()
+p = ops.plan_update("update.zigbee2mqtt_update")
+check("plan: add-on update is confirm, with backup", p["risk"] == "confirm" and p["kind"] == "software" and p["backup"] and p["to"] == "2.15.0")
+check("plan: Core update is dangerous", ops.plan_update(o.CORE)["risk"] == "dangerous" and ops.plan_update(o.CORE)["kind"] == "core")
+check("plan: firmware refused (locks never)", refused(ops.plan_update, "update.lock_firmware", part="Прошивки"))
+check("plan: nothing to install / unknown", refused(ops.plan_update, "update.fresh") and refused(ops.plan_update, "update.nope"))
+check("plan: restarts", ops.plan_restart("core")["risk"] == "confirm" and ops.plan_restart("host")["risk"] == "dangerous" and ops.plan_restart("pc")["risk"] == "dangerous"
+      and ops.plan_restart("addon", "z2m")["target"] == "Zigbee2MQTT" and ops.plan_restart("entry", "e1")["target"] == "mqtt: Broker")
+check("plan: how to ask a person — fixes at once, updates and Core restart one click, machine reboots by typed name (AH-242)",
+      [ops.plan_restart(k, x)["ask"] for k, x in (("addon", "z2m"), ("entry", "e1"), ("core", ""), ("host", ""), ("pc", ""))] == ["none", "none", "click", "type", "type"]
+      and ops.plan_update(o.CORE)["ask"] == "click" and ops.plan_update("update.zigbee2mqtt_update")["ask"] == "click")
+check("plan: risk for agents is unchanged by the way a person is asked", ops.plan_restart("addon", "z2m")["risk"] == "confirm" and ops.plan_restart("entry", "e1")["risk"] == "confirm")
+check("plan: unknown targets", refused(ops.plan_restart, "addon", "x") and refused(ops.plan_restart, "entry", "e2") and refused(ops.plan_restart, "entry", "e3") and refused(ops.plan_restart, "boom"))
+t = ops.targets()
+check("targets: only reloadable, enabled entries", [e["id"] for e in t["entries"]] == ["e1"] and t["addons"][0]["slug"] == "z2m")
+
+# ---- оновлення додатка ----
+r = run(ops, p)
+check("add-on update: all steps done", r["state"] == "done" and steps(r) == [(s, "done") for s in ("snapshot", "quiet", "act", "wait", "settle", "compare")])
+check("install call with backup", ("/api/services/update/install", {"entity_id": "update.zigbee2mqtt_update", "backup": True}) in ha.calls)
+check("quiet window before the install", x.quiet == [10] and r["report"]["worse"] == 0 and r["from"] == "2.14.4" and r["to"] == "2.15.0")
+check("snapshots saved, journal start+finish", (x.tmp / f"{r['id']}-before.json").is_file() and (x.tmp / f"{r['id']}-after.json").is_file() and len(x.journal) == 2)
+check("persisted", read_runs(x.tmp)[-1]["state"] == "done")
+check("describe: nothing running, history", ops.describe()["current"] is None and ops.describe()["runs"][0]["id"] == r["id"])
+
+# ---- оновлення Core: з'єднання рветься, HA лягає й повертається ----
+ops, ha, x = make()
+r = run(ops, ops.plan_update(o.CORE))
+check("core update through a restart", r["state"] == "done" and "обірвалось" in r["steps"][2]["note"] and x.quiet == [20] and r["report"]["version"] == ["2026.12.3", "2.15.0"])
+
+# ---- HA відмовив в оновленні ----
+ops, ha, x = make(); ha.install_fails = "Home Assistant відповів 500: AppManager.update blocked"
+r = run(ops, ops.plan_update("update.zigbee2mqtt_update"))
+check("install refused → failed at act, later steps skipped", r["state"] == "failed" and "blocked" in r["result"] and steps(r)[2:] == [("act", "failed"), ("wait", "skipped"), ("settle", "skipped"), ("compare", "skipped")])
+
+# ---- оновлення нічого не зробило ----
+ops, ha, x = make(); ha.install_noop = True
+r = run(ops, ops.plan_update("update.zigbee2mqtt_update"))
+check("version did not change → failed at wait", r["state"] == "failed" and "лишилась 2.14.4" in r["result"] and steps(r)[3] == ("wait", "failed"))
+
+# ---- перезапуск Core ----
+ops, ha, x = make()
+r = run(ops, ops.plan_restart("core"))
+check("core restart: check → quiet → restart → back", r["state"] == "done" and [s for s, _ in steps(r)] == ["snapshot", "check", "quiet", "act", "wait", "settle", "compare"]
+      and [c[0] for c in ha.calls] == ["/api/config/core/check_config", "/api/services/homeassistant/restart"])
+ops, ha, x = make(); ha.check = {"result": "invalid", "errors": "bad yaml in packages/x.yaml"}
+r = run(ops, ops.plan_restart("core"))
+check("bad config → restart never sent", r["state"] == "failed" and "bad yaml" in r["result"] and [c[0] for c in ha.calls] == ["/api/config/core/check_config"] and x.quiet == [])
+ops, ha, x = make(); ha.never_down = True
+r = run(ops, ops.plan_restart("core"))
+check("HA never went down → failed", r["state"] == "failed" and "не пішов" in r["result"])
+ops, ha, x = make(); ha.after_unavail = 8
+r = run(ops, ops.plan_restart("core"))
+check("worse after restart → warn with the list", r["state"] == "warn" and r["report"]["newly_unavailable"] == ["sensor.s5", "sensor.s6", "sensor.s7"] and "далі не чекаю" not in r["steps"][5]["note"])
+
+# ---- хост, додаток, інтеграція, комп'ютер ----
+ops, ha, x = make()
+r = run(ops, ops.plan_restart("host"))
+check("host reboot", r["state"] == "done" and x.quiet == [30] and ha.calls[-1][0] == "/api/services/hassio/host_reboot")
+r = run(ops, ops.plan_restart("addon", "z2m"))
+check("add-on restart", r["state"] == "done" and ha.calls[-1] == ("/api/services/hassio/addon_restart", {"addon": "z2m"}))
+r = run(ops, ops.plan_restart("entry", "e1"))
+check("integration reload: no quiet window", r["state"] == "done" and ha.calls[-1][0] == "/api/config/config_entries/entry/e1/reload" and "quiet" not in [s for s, _ in steps(r)] and x.quiet == [30, 10])
+ha.entry_state = "setup_error"
+r = run(ops, ops.plan_restart("entry", "e1"))
+check("integration did not load → failed", r["state"] == "failed" and "інтеграцію завантажено" in r["result"])
+ha.entry_state = "loaded"
+r = run(ops, ops.plan_restart("pc"))
+check("this PC: only the planned-reboot task", r["state"] == "done" and x.pc == [1] and steps(r) == [("act", "done")] and ha.calls[-1][0].endswith("/reload"))
+
+# ---- одночасно один; перезапуск ядра посеред прогону ----
+import threading
+ops, ha, x = make(); gate = threading.Event()
+ops._quiet = lambda m: gate.wait(2)
+ops.start(ops.plan_restart("addon", "z2m"), "ui")
+check("second run refused while one runs", refused(ops.start, ops.plan_restart("core"), "ui", part="Інший прогін"))
+check("describe shows the current run", ops.describe()["current"]["state"] == "running")
+raw = read_runs(x.tmp)
+gate.set(); time.sleep(0.1)
+(x.tmp / "runs.json").write_text(json.dumps(raw), encoding="utf-8")          # файл, яким його застав би збій ядра
+ops2 = o.HaOps(types.SimpleNamespace(), logging.getLogger("t"), ha, x.tmp)
+check("interrupted run → failed with an explanation", ops2.runs[-1]["state"] == "failed" and "Ядро перезапустилось" in ops2.runs[-1]["result"] and ops2.describe()["current"] is None)
+
+# ---- поновлення після перезапуску ядра (AH-171) ----
+def crashed(kind_plan, cut, act_state="done", t_act=100.0, mutate=None):
+    """Прогін, який ядро покинуло на кроці `cut`: готовий запис + знімок «до», як їх лишив би збій."""
+    ops, ha, x = make()
+    plan = kind_plan(ops)
+    r = run(ops, plan)
+    calls = len(ha.calls)
+    rec = read_runs(x.tmp)[-1]
+    seen = False
+    for s_ in rec["steps"]:
+        if s_["id"] == cut: seen = True
+        if s_["id"] == "act": s_["at"] = t_act
+        if seen: s_.update(state="running" if s_["id"] == cut else "pending", note="")
+    if cut != "act" and act_state != "done": raise AssertionError
+    if cut == "act": rec["steps"][[s_["id"] for s_ in rec["steps"]].index("act")]["state"] = act_state
+    rec.update(state="running", finished=None, result="", report=None)
+    if mutate: mutate(rec, x, ha)
+    (x.tmp / "runs.json").write_text(json.dumps([rec]), encoding="utf-8")
+    (x.tmp / f"{rec['id']}-after.json").unlink(missing_ok=True)
+    return ha, x, rec, calls
+def reopen(ha, x):
+    journal = []
+    facade = types.SimpleNamespace(journal=types.SimpleNamespace(add=lambda *a, **k: journal.append(a)))
+    def sleep(s_): ha.t += s_
+    ops = o.HaOps(facade, logging.getLogger("t"), ha, x.tmp, sleep=sleep, now=lambda: ha.t, poll=10, settle_gap=30, settle_max=600)
+    for _ in range(400):
+        if ops.runs[-1]["state"] != "running": break
+        time.sleep(0.01)
+    done_(ops, journal if ops.runs[-1].get("resumed") else None)
+    ALL.append(ops.runs[-1])
+    return ops, ops.runs[-1], journal
+
+upd = lambda ops: ops.plan_update("update.zigbee2mqtt_update")
+ha, x, rec, calls = crashed(upd, "wait")
+ops2, r, j = reopen(ha, x)
+check("resume at wait: finished with a report, nothing sent twice", r["state"] == "done" and r.get("resumed") and r["report"]["worse"] == 0
+      and len(ha.calls) == calls and steps(r)[-3:] == [("wait", "done"), ("settle", "done"), ("compare", "done")] and (x.tmp / f"{r['id']}-after.json").is_file())
+check("resume: journal gets the outcome; the plan stays out of the API", len(j) == 1 and "plan" not in ops2.describe()["runs"][0] and "plan" in ops2.runs[-1])
+check("resume: persisted as done", read_runs(x.tmp)[-1]["state"] == "done")
+
+ha, x, rec, calls = crashed(upd, "compare")
+ops2, r, j = reopen(ha, x)
+check("resume at compare: only the comparison is redone", r["state"] == "done" and len(ha.calls) == calls and r["report"] is not None)
+
+def not_installed(rec, x, ha): ha.upd.update(installed="2.14.4", state="on")
+ha, x, rec, calls = crashed(upd, "act", "running", mutate=not_installed)
+ops2, r, j = reopen(ha, x)
+check("resume, command never arrived: honest failure, not sent again", r["state"] == "failed" and "лишилась 2.14.4" in r["result"] and len(ha.calls) == calls)
+
+core = lambda ops: ops.plan_restart("core")
+def booted_after(rec, x, ha): ha.boot = 130.0
+ha, x, rec, calls = crashed(core, "act", "running", mutate=booted_after)
+ops2, r, j = reopen(ha, x)
+check("resume core restart: HA came back while the core was down", r["state"] == "done" and "поки ядро не працювало" in r["steps"][4]["note"] and len(ha.calls) == calls)
+ha, x, rec, calls = crashed(core, "act", "running")            # HA не перезапускався: last_updated старий
+ops2, r, j = reopen(ha, x)
+check("resume core restart: HA never restarted → failed, restart not re-sent", r["state"] == "failed" and "не пішов" in r["result"] and len(ha.calls) == calls)
+def down_now(rec, x, ha): ha.down_until = ha.t + 60; ha.boot = ha.t + 60
+ha, x, rec, calls = crashed(core, "wait", mutate=down_now)
+ops2, r, j = reopen(ha, x)
+check("resume core restart: HA still down → waits for it", r["state"] == "done" and r["steps"][4]["note"] == "Home Assistant знову працює")
+
+addon = lambda ops: ops.plan_restart("addon", "z2m")
+ha, x, rec, calls = crashed(addon, "act", "running")
+ops2, r, j = reopen(ha, x)
+check("resume add-on restart mid-command: says it is unsure", r["state"] == "done" and "невідомо" in r["steps"][3]["note"])
+
+ha, x, rec, calls = crashed(upd, "quiet")
+ops2, r, j = reopen(ha, x)
+check("interrupted before the action → closed as not sent", r["state"] == "failed" and "команду не надіслано" in r["result"] and len(ha.calls) == calls
+      and steps(r)[1:] == [("quiet", "failed"), ("act", "skipped"), ("wait", "skipped"), ("settle", "skipped"), ("compare", "skipped")] and not r.get("resumed"))
+def no_plan(rec, x, ha): rec.pop("plan")
+ha, x, rec, calls = crashed(upd, "wait", mutate=no_plan)
+ops2, r, j = reopen(ha, x)
+check("old record without a plan → failed with the old explanation", r["state"] == "failed" and "міг завершити сам" in r["result"])
+def no_before(rec, x, ha): (x.tmp / f"{rec['id']}-before.json").unlink()
+ha, x, rec, calls = crashed(upd, "settle", mutate=no_before)
+ops2, r, j = reopen(ha, x)
+check("no «before» snapshot → failed, says why", r["state"] == "failed" and "не зберігся" in r["result"])
+def as_pc(rec, x, ha): rec["plan"]["kind"] = "pc"
+ha, x, rec, calls = crashed(upd, "act", "running", mutate=as_pc)
+ops2, r, j = reopen(ha, x)
+check("this PC is never resumed", r["state"] == "failed" and x.pc == [])
+
+# ---- інструменти для агентів через шлюз (AH-171) ----
+from aihome_cc import agent_gateway as g
+def gateway():
+    ops, ha, x = make()
+    f = ops.facade
+    f.ops = ops
+    f.journal.rows = x.journal
+    gw = g.AgentGateway(f, logging.getLogger("t"), g.Approvals(x.tmp / "approvals.json"), g.Rules(x.tmp / "rules.json"))
+    return gw, ops, ha, x
+def denied(gw, tool, args, part=""):
+    try: gw.call(tool, args, "mcp:a")
+    except g.GatewayError as e: return part in str(e)
+    return False
+def settle(ops):
+    for _ in range(400):
+        if ops.runs and ops.runs[-1]["state"] != "running": return ops.runs[-1]
+        time.sleep(0.01)
+    raise AssertionError("прогін не завершився")
+
+gw, ops, ha, x = gateway()
+names = {t["name"]: t for t in gw.tools()}
+check("mcp: catalogue has the tools; reads marked read-only", all(n in names for n in o.MCP_TOOLS) and names["updates_list"]["read_only"] and names["ops_status"]["read_only"]
+      and names["restart_targets"]["read_only"] and not names["update_install"]["read_only"] and not names["restart"]["read_only"])
+r = gw.call("updates_list", {}, "mcp:a")["result"]
+check("mcp: updates_list hides firmware entirely", [i["id"] for i in r["items"]] == ["update.zigbee2mqtt_update", o.CORE, "update.fresh"] and r["firmware_hidden"] == 1 and r["available"] == 2)
+check("mcp: restart_targets and empty ops_status", gw.call("restart_targets", {}, "mcp:a")["result"]["addons"][0]["slug"] == "z2m" and gw.call("ops_status", {}, "mcp:a")["result"] == {"current": None, "runs": []})
+check("mcp: firmware install refused (never opened)", denied(gw, "update_install", {"entity": "update.lock_firmware"}, "Прошивки") and ha.calls == [])
+check("mcp: dangerous refused — Core update, host, this PC", denied(gw, "update_install", {"entity": o.CORE}, "небезпечна") and denied(gw, "restart", {"kind": "host"}, "небезпечна")
+      and denied(gw, "restart", {"kind": "pc"}, "небезпечна") and ha.calls == [] and x.pc == [] and gw.approvals.pending() == [])
+check("mcp: bad params", denied(gw, "update_install", {}, "entity") and denied(gw, "update_install", {"entity": "update.nope"}, "немає") and denied(gw, "restart", {"kind": "addon"}, "target")
+      and denied(gw, "restart", {"kind": "addon", "target": "x"}, "Такого додатка") and denied(gw, "restart", {"kind": "boom"}, "Невідомий")
+      and denied(gw, "restart", {"kind": "core", "force": True}, "Зайві") and denied(gw, "ops_status", {"limit": "5"}, "limit"))
+r = gw.call("update_install", {"entity": "update.zigbee2mqtt_update"}, "mcp:a")
+check("mcp: add-on update → approval, nothing sent yet", r["status"] == "approval_required" and r["title"] == "Оновити Zigbee2MQTT" and ha.calls == [] and ops.runs == [])
+ap = gw.approvals.pending()[0]
+check("mcp: approval is one-off (no standing rule), same level as the app", ap["rule"] is None and ap["risk"] == "confirm" and ap["args"] == {"entity": "update.zigbee2mqtt_update"} and "2.14.4 → 2.15.0" in ap["summary"])
+done = gw.decide(ap["id"], True, "ui")
+run_ = settle(ops)
+check("mcp: after approval the supervised run starts and finishes", done["state"] == "done" and "ops_status" in done["result"] and run_["state"] == "done" and run_["by"].startswith("mcp:a")
+      and ("/api/services/update/install", {"entity_id": "update.zigbee2mqtt_update", "backup": True}) in ha.calls)
+st = gw.call("ops_status", {"limit": 1}, "mcp:a")["result"]
+check("mcp: ops_status shows the run with its report, without the plan", st["current"] is None and st["runs"][0]["id"] == run_["id"] and st["runs"][0]["report"]["worse"] == 0 and "plan" not in st["runs"][0])
+r = gw.call("restart", {"kind": "core"}, "mcp:a"); ap = gw.approvals.pending()[0]
+check("mcp: Core restart → approval", r["status"] == "approval_required" and ap["args"] == {"kind": "core"} and ap["title"] == "Перезапустити Home Assistant")
+gw.decide(ap["id"], False, "ui")
+check("mcp: denied → nothing sent", not any(c[0].endswith("/restart") for c in ha.calls))
+r = gw.call("restart", {"kind": "entry", "target": "e1"}, "mcp:a"); ap = gw.approvals.pending()[0]
+ha.entry_state = "gone"; ops._targets = None
+ha_get = ha.get
+ha.get = lambda path, timeout=30: [] if path == "/api/config/config_entries/entry" else ha_get(path, timeout)
+done = gw.decide(ap["id"], True, "ui")
+check("mcp: target vanished before approval → fails cleanly, nothing sent", done["state"] == "failed" and "Такої інтеграції" in done["result"] and not any(c[0].endswith("/reload") for c in ha.calls))
+ha.get = ha_get
+gw, ops, ha, x = gateway(); gate = threading.Event(); ops._quiet = lambda m: gate.wait(2)
+gw.call("restart", {"kind": "addon", "target": "z2m"}, "mcp:a"); a1 = gw.approvals.pending()[0]
+gw.call("restart", {"kind": "core"}, "mcp:a"); a2 = [p_ for p_ in gw.approvals.pending() if p_["id"] != a1["id"]][0]
+d1 = gw.decide(a1["id"], True, "ui"); d2 = gw.decide(a2["id"], True, "ui")
+check("mcp: one run at a time also for agents", d1["state"] == "done" and d2["state"] == "failed" and "Інший прогін" in d2["result"])
+gate.set(); settle(ops)
+
+# ---- англійська: у прогонах не лишається українських рядків (AH-171) ----
+from aihome_cc import i18n
+cyr = lambda v: isinstance(v, str) and any("а" <= ch.lower() <= "я" or ch in "іїєґІЇЄҐ" for ch in v)
+left = set()
+for r_ in ALL:
+    en = i18n.localize(o.HaOps._public(r_), "en")
+    for k in ("title", "target", "result"):
+        if cyr(en[k]): left.add(en[k])
+    for s_ in en["steps"]:
+        for k in ("title", "note"):
+            if cyr(s_[k]): left.add(s_[k])
+if left: print("не перекладено:", *sorted(left), sep="\n  ")
+check(f"english: every text of {len(ALL)} runs is translated", len(ALL) > 25 and not left)
+check("english: Ukrainian stays as it was", i18n.localize(o.HaOps._public(ALL[0]), "uk") == o.HaOps._public(ALL[0]))
+ops, ha, x = make()
+plans = [ops.plan_update("update.zigbee2mqtt_update"), ops.plan_restart("core"), ops.plan_restart("host"), ops.plan_restart("pc"), ops.plan_restart("addon", "z2m"), ops.plan_restart("entry", "e1")]
+en = i18n.localize(plans, "en")
+check("english: plans (dialog title and target)", not any(cyr(p_["title"]) or cyr(p_["target"]) for p_ in en) and en[0]["title"] == "Update Zigbee2MQTT" and en[2]["target"] == "the Home Assistant host")
+for fn, a_ in ((ops.plan_update, ("update.lock_firmware",)), (ops.plan_update, ("update.fresh",)), (ops.plan_update, ("update.nope",)), (ops.plan_restart, ("addon", "x")), (ops.plan_restart, ("entry", "x")), (ops.plan_restart, ("boom",))):
+    try: fn(*a_)
+    except o.OpsError as e: check("english: refusal " + str(e)[:30], not cyr(i18n.tr(str(e), "en")))
+for text in (o.INTERRUPTED_NOT_SENT, o.INTERRUPTED_UNKNOWN, "Вікно тиші не ввімкнулось: boom", "Задача планового перезапуску не стартувала.", "Не дочекався: додаток запущено (понад 5 хв).",
+             "Недоступних сутностей: ? (було 5) — далі не чекаю", "Варто глянути: 3", "Розпочато: Перезапустити додаток — Zigbee2MQTT", "щотижня, нд о 05:30",
+             "Home Assistant відповів 500: AppManager.update blocked", "Конфігурація з помилками, перезапуск скасовано: bad\nyaml"):
+    check("english: " + text[:40], not cyr(i18n.tr(text, "en")))
+
+print(f"{ok} ok, {fail} fail")
+sys.exit(1 if fail else 0)

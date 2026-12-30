@@ -1,0 +1,12 @@
+# Mozok — залежності ядра. Точні версії всього дерева — requirements.lock (його ставить інсталятор).
+pyyaml
+paho-mqtt
+starlette
+uvicorn
+websockets
+mcp
+keyring
+pywinpty
+duckdb
+zeroconf
+pywhispercpp

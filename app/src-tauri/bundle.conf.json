@@ -1,0 +1,12 @@
+{
+  "build": {
+    "beforeBuildCommand": ""
+  },
+  "bundle": {
+    "resources": {
+      "target/stage/python/": "python/",
+      "target/stage/core/": "core/",
+      "resources/kws/": "kws/"
+    }
+  }
+}

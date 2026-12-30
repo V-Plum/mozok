@@ -1,0 +1,703 @@
+export type Health = "ok" | "warn" | "crit" | "unknown";
+export type Risk = "safe" | "confirm" | "dangerous";
+
+export interface Item {
+  id: string;
+  title: string;
+  state: Health;
+  detail: string;
+  actions: string[];
+  check: string | null; // перевірка з реєстру, якій належить рядок
+  paused: boolean;
+}
+export interface Group {
+  id: string;
+  title: string;
+  state: Health;
+  items: Item[];
+  metrics: { label: string; value: number | string }[];
+}
+/** Рядок вхідної скриньки (AH-209). name і body — чужий вміст (назва розмови, слова агента), без перекладу. */
+export interface InboxItem {
+  id: string;
+  kind: "approval" | "ask" | "done" | "failed" | "alert";
+  since?: number;
+  approval?: string;
+  chat?: string; req?: string; seq?: number; name?: string; body?: string; tool?: string; input?: unknown; question?: boolean; plan?: boolean; diff?: FileDiff; budget?: BudgetStop;
+  state?: Health; title?: string; detail?: string; group?: string;
+}
+export interface SystemState {
+  state: Health;
+  problems: number;
+  groups: Group[];
+  core: { uptime_sec: number };
+  mute: { active: boolean; until: number | null };
+  approvals?: Approval[];
+  inbox?: InboxItem[]; // AH-209: усе, що чекає на людину
+  at: number;
+}
+/** Оновлення в Home Assistant (AH-158): сутність update.*. */
+export interface UpdateItem {
+  id: string;
+  name: string;
+  kind: "system" | "software" | "firmware";
+  available: boolean;
+  unavailable: boolean;
+  installed: string | null;
+  latest: string | null;
+  skipped: string | null;
+  auto: boolean;
+  in_progress: boolean;
+  percent: number | null;
+  url: string;
+  summary: string;
+  has_notes: boolean;
+  backup: boolean;
+}
+export interface UpdatesInfo {
+  items: UpdateItem[];
+  available: number;
+  at: number | null;
+  error: string;
+}
+/** Ціль бекапу (AH-158): стан із журналу скрипта, розклад — із завдання. */
+export interface BackupTarget {
+  id: string;
+  title: string;
+  job: string;
+  where: string;
+  keeps: string;
+  restorable: boolean;
+  state: Health;
+  last_ok: number | null;
+  age_h: number | null;
+  detail: string;
+  lines: string[];
+  schedule: string;
+  paused: boolean;
+  running: boolean;
+  next: number | null;
+  can_run: boolean;
+  /** AH-171: сховище можна перевірити (`restic check`); на цілі є перелік архівів. */
+  checkable?: boolean;
+  has_archives?: boolean;
+  type?: BackupRecord["type"] | null;
+  check?: BackupCheck | null;
+}
+/** Налаштування копії (AH-179). */
+export type BackupDest = { kind: "path"; path: string } | { kind: "ssh"; host: string; path: string };
+export interface BackupRecord {
+  id?: string;
+  title: string;
+  type: "archive" | "mirror" | "restic";
+  sources: string[];
+  dest: BackupDest;
+  schedule: { daily?: string; weekly?: string };
+  exclude: string[];
+  keep: Record<string, number>;
+  max_gb: number;
+}
+/** Архів (AH-171): назва, розмір, дата. */
+export interface BackupArchive {
+  name: string;
+  bytes: number;
+  time: number;
+}
+/** Остання перевірка сховища restic (AH-171). */
+export interface BackupCheck {
+  state: "running" | "done" | "failed";
+  started: number;
+  finished: number | null;
+  ok: boolean | null;
+  result: string;
+  by: string;
+}
+export interface BackupSnapshot {
+  id: string;
+  time: number;
+  files: number | null;
+  bytes: number | null;
+  added: number | null;
+  paths: string[];
+}
+export interface BackupRestore {
+  state: "running" | "done" | "failed";
+  snapshot: string;
+  snapshot_time: number;
+  path: string;
+  target: string;
+  started: number;
+  finished: number | null;
+  ok: boolean | null;
+  result: string;
+}
+export interface BackupsInfo {
+  targets: BackupTarget[];
+  restore: BackupRestore | null;
+  restore_root: string;
+  check?: BackupCheck | null;
+  records?: BackupRecord[];
+  exclude?: string[];
+  defaults?: { keep: Record<BackupRecord["type"], Record<string, number>>; max_gb: Record<BackupRecord["type"], number>; source: string };
+}
+/** Під'єднання агента з іншого комп'ютера: MCP по HTTP (AH-169). */
+export interface AgentLink {
+  id: string;
+  name: string;
+  created: number;
+  used: number | null;
+  ip: string | null;
+}
+export interface AgentLinksInfo {
+  links: AgentLink[];
+  enabled: boolean;
+  urls: string[];
+}
+/** Сталий дозвіл агентам на дію (AH-168). */
+export interface AgentSkills {
+  enabled: boolean;
+  folder: string;
+  skills: { id: string; title: string; summary: string; own: boolean; replaces: boolean; error: string | null }[];
+}
+export interface ApprovalRule {
+  key: string;
+  title: string;
+  target: string;
+  by: string;
+  created: number;
+  until?: number; // AH-240: тимчасовий дозвіл діє до цього часу
+}
+/** Запит агента, що чекає рішення власника (AH-164). */
+export interface Approval {
+  granted?: { until?: number; always?: boolean };   // AH-240: що ядро запам'ятало разом із рішенням
+  id: string;
+  created: number;
+  expires: number;
+  actor: string;
+  tool: string;
+  title: string;
+  target: string;
+  summary: string;
+  risk: Risk;
+  rule?: { key: string; title: string; target: string } | null;
+  state: "pending" | "approved" | "done" | "failed" | "denied" | "expired";
+  ok: boolean | null;
+  result: string | null;
+}
+export interface ActionDef {
+  id: string;
+  title: string;
+  risk: Risk;
+  summary: string;
+  target: string;
+  running: boolean;
+}
+export interface TelegramInfo {
+  configured: boolean;
+  source: "app" | "legacy" | "none";
+  token_hint: string;
+  chat_id: string;
+  route: "ha" | "direct";
+  bot: string | null;
+  secure_store: boolean;
+}
+export interface Job {
+  id: string;
+  title: string;
+  summary: string;
+  kind: "native" | "wintask" | "service"; // AH-177 core: service — постійна служба, яку тримає ядро
+  /** Хто веде завдання з двома подобами: ядро чи Планувальник Windows; null — подоба одна. */
+  mode?: "native" | "wintask" | null;
+  /** Служба: процес зараз живий. */
+  alive?: boolean;
+  /** Пропущений запуск стоїть у черзі на надолуження. */
+  catch_up?: boolean;
+  category: "trap" | "schedule" | "service";
+  risk: Risk;
+  watch: boolean;
+  can_run: boolean;
+  schedule: string;
+  paused: boolean;
+  running: boolean;
+  last: number | null;
+  last_ms: number | null;
+  next: number | null;
+  state: Health;
+  result: string;
+  has_log: boolean;
+}
+// AH-177 core: служби, які може вести ядро (рядки завдань категорії service з двома подобами).
+export interface ServicesInfo {
+  services: (Job & { enabled: boolean })[];
+  ok?: boolean;
+  result?: string;
+}
+export interface JournalEntry {
+  ts: number;
+  actor: string;
+  action: string;
+  ok: boolean;
+  result: string;
+}
+export interface WebSession {
+  id: string;
+  name: string;
+  created: number;
+  seen: number;
+  ip: string;
+  agent: string;
+  can_act: boolean;
+}
+export interface WebAccessInfo {
+  enabled: boolean;
+  port: number;
+  listening: boolean;
+  error: string;
+  host: string;
+  urls: string[];
+  code: { code: string; until: number } | null;
+  sessions: WebSession[];
+}
+export interface McpServer {
+  name: string;
+  state: "ok" | "auth" | "fail" | "off" | "pending" | "unknown";
+  status: string; // текст стану від CLI
+  transport: string;
+  target: string;
+  scope: "user" | "local" | "project" | "plugin" | null;
+  editable: boolean;
+  removable: boolean;
+  can_login: boolean;
+  command: string;
+  args: string[];
+  url: string;
+  env: string[]; // лише назви; значень інтерфейс не отримує
+  headers: string[];
+  args_hidden?: boolean;
+  url_hidden?: boolean;
+  login?: { started: number; done: number | null; ok: boolean | null; text: string };
+}
+export interface McpInfo {
+  available: boolean;
+  servers: McpServer[];
+  checked: number | null;
+  transports: string[];
+  scopes: string[];
+  cwd: string;
+}
+export interface AgentProvider {
+  id: "claude" | "codex" | "shell" | "custom";
+  title: string;
+  available: boolean;
+  restores: boolean;
+  summary: string;
+}
+/** Стан сесії Claude Code, як його повідомляє сам CLI (рядок стану й хуки). */
+export interface AgentStatus {
+  model: { id: string | null; name: string | null } | null;
+  effort: string | null;
+  mode: string | null; // режим дозволів
+  fast: boolean;
+  context: { pct: number | null; size: number | null; tokens: number | null } | null;
+  working: boolean;
+  since: number | null;
+  attention: { text: string; type: string; at: number } | null;
+  subagents: { id: string; type: string; started: number }[];
+  tasks: number; // інші фонові завдання
+  updated: number | null;
+}
+export interface AgentLimit {
+  id: string; // five_hour, seven_day, …
+  used: number;
+  resets_at: number | null;
+  expired: boolean;
+}
+export interface AgentSession {
+  id: string;
+  title: string;
+  kind: "jarvis" | "tab";
+  provider: string;
+  cwd: string;
+  session: string | null; // сталий id розмови (Claude Code)
+  alive: boolean;
+  missing?: boolean;
+  pid: number | null;
+  started: number;
+  ended: number | null;
+  exit_code: number | null;
+  last_output?: number;
+  restores?: boolean;
+  model?: string; // вибране для запуску; "" — типове
+  effort?: string;
+  mode?: string;
+  status?: AgentStatus | null;
+}
+export interface AgentsInfo {
+  host: { ok: boolean; url: string; pid: number | null; started: number | null };
+  providers: AgentProvider[];
+  sessions: AgentSession[];
+  max_tabs: number;
+  jarvis: { paused: boolean; in_host: boolean; name?: string | null };
+  options: { models: string[]; efforts: string[]; modes: string[]; cwd?: string };
+  limits: { items: AgentLimit[]; updated: number | null } | null;
+  opened?: string;
+  changed?: string[];
+}
+
+// Контрольовані оновлення й перезапуски (AH-158).
+export interface OpStep {
+  id: "snapshot" | "check" | "quiet" | "act" | "wait" | "settle" | "compare";
+  title: string;
+  state: "pending" | "running" | "done" | "failed" | "skipped";
+  note: string;
+  at: number | null;
+}
+export interface OpChange {
+  name: string;
+  was: string;
+  now: string;
+}
+export interface OpReport {
+  version: [string, string];
+  os: [string | null, string | null];
+  states: [number, number];
+  newly_unavailable: string[];
+  came_back: number;
+  entries: OpChange[];
+  automations: OpChange[];
+  addons: OpChange[];
+  addon_versions: OpChange[];
+  worse: number;
+}
+export type OpKind = "core" | "os" | "supervisor" | "software" | "host" | "addon" | "entry" | "pc";
+export interface OpRun {
+  id: string;
+  op: "update" | "restart";
+  kind: OpKind;
+  title: string;
+  target: string;
+  by: string;
+  started: number;
+  finished: number | null;
+  state: "running" | "done" | "warn" | "failed";
+  result: string;
+  from: string | null;
+  to: string | null;
+  report: OpReport | null;
+  /** AH-171: ядро перезапускалось під час прогону, і його продовжено. */
+  resumed?: boolean;
+  steps: OpStep[];
+}
+export interface OpsInfo {
+  current: OpRun | null;
+  runs: OpRun[];
+}
+export interface OpPlan {
+  op: "update" | "restart";
+  kind: OpKind;
+  risk: Risk;
+  /** Як питати людину (AH-242): одразу, одне підтвердження чи ввести назву цілі. */
+  ask?: "none" | "click" | "type";
+  title: string;
+  target: string;
+  name: string;
+  from?: string | null;
+  to?: string | null;
+  backup?: boolean;
+}
+export interface OpsTargets {
+  addons: { slug: string; name: string; state: string; version: string }[];
+  entries: { id: string; domain: string; title: string; state: string }[];
+  supervisor: boolean; pc: boolean;
+}
+// Профіль дому й плагіни (AH-159)
+export interface Features { home?: boolean; supervisor: boolean; collector: boolean; jarvis: boolean; model: boolean; backups: boolean; jobs: boolean; setup?: boolean; network?: boolean; helper?: string | null }
+// Мережа (AH-181): поля, яких роутер не знає, — null
+export interface NetRadio { band: string; channel: number | null; width: number | null; power: number | null; power_mode: string | null; min_signal: number | null; busy: number | null; clients: number | null }
+export interface NetDevice {
+  id: string; name: string; kind: "gateway" | "ap" | "switch" | "other"; model: string; ip: string | null; state: "online" | "busy" | "offline";
+  uptime: number | null; version: string; update: string | null; clients: number | null; radios: NetRadio[];
+}
+export interface NetClient {
+  id: string; name: string; ip: string | null; wired: boolean; device: string | null; port: string | null; band: string | null; channel: number | null;
+  signal: number | null; uptime: number | null; pinned: string | null; network: string | null; vendor: string; device_name?: string | null;
+}
+export interface NetWan { id: string; name: string; up: boolean; ip: string | null; latency: number | null; availability: number | null; speed: number | null }
+export interface NetRouter {
+  id: string; type: string; type_title: string; url: string; user: string; name: string; model: string; version: string; caps: string[];
+  error: string; at: number | null; plain: boolean; devices: NetDevice[]; clients: NetClient[]; wan: NetWan[];
+}
+export interface NetTrouble { id: string; router: string; name: string; drops: number; weak: number; online: boolean; signal: number | null; reason: string }
+export interface NetIgnored { id: string; name: string; comment: string; at: number | null; by: string; drops: number; dropping: boolean; online: boolean | null }
+export interface NetType { id: string; title: string; fields: string[]; hint: string }
+export interface NetInfo { routers: NetRouter[]; types: NetType[]; trouble: NetTrouble[]; ignored?: NetIgnored[]; trouble_at: number | null; features?: Features }
+export interface NetEvent { at: string; kind: "connected" | "disconnected" | "roamed" | "device" | "other"; device_name?: string; to_name?: string; signal?: number; lasted?: number }
+export interface NetDiagnosis {
+  client: NetClient; online: boolean; drops: number; roams: number; days: number; own_log: boolean;
+  findings: { level: "cause" | "warn" | "info" | "ok"; title: string; detail: string }[]; events: NetEvent[]; ignored?: NetIgnored | null;
+}
+// Майстер першого запуску (AH-183)
+export interface SetupVm { path: string; name: string; running: boolean; ha: boolean; memory_mb: string; network: string }
+export interface SetupStep {
+  id: "agent" | "home" | "vm" | "heartbeat" | "autostart" | "alerts" | "assistant";
+  title: string; summary: string; detail: string; optional: boolean;
+  state: "done" | "todo" | "error" | "skipped" | "wait" | "na";
+  installed?: boolean; signed_in?: boolean;                                   // агент
+  vms?: SetupVm[]; chosen?: string; found?: boolean; job?: { state: "running" | "done" | "failed"; detail: string; pct: number } | null; // машина
+  options?: string[];                                                           // серцебиття: служби notify.*
+  missing?: string[]; name?: string; ready?: boolean;                          // помічник
+}
+export interface SetupInfo {
+  active: boolean; steps: SetupStep[]; next: SetupStep["id"] | null; left: number; focus: SetupStep["id"] | null;
+  chat: string | null; terminal: string | null; tested: number | null; result?: string;
+  pair: { bot: string; code: string; private: boolean; found: string | null } | null;
+}
+export interface HomeInfo {
+  configured: boolean; url: string; kind: "os" | "supervised" | "container" | "core" | null; kind_title: string; name: string;
+  version: string; admin: boolean | null; own_token: boolean; supervisor: boolean; token_page: string; features: Features;
+}
+export interface FoundHome { url: string; name: string; version: string }
+export interface PluginRow {
+  id: string; name: string; version: string; summary: string; author: string; has_code: boolean; trusted: boolean; enabled: boolean;
+  changed: boolean; restart: boolean; error: string | null; checks?: number; actions?: number; jobs?: number; engines?: number;
+}
+export interface PluginsInfo { folder: string; api: number; plugins: PluginRow[] }
+export type OpRequest = { update: string } | { restart: "core" | "host" | "addon" | "entry" | "pc"; target?: string };
+
+// Дані (AH-160): модель будинку, колектор, база.
+export interface ModelArea {
+  id: string;
+  name: string;
+  kind: string;
+  risk: string;
+  devices: number;
+  entities: number;
+  roles: Record<string, number>;
+}
+export interface ModelDiffItem {
+  id: string;
+  name: string;
+  zone?: string;
+  role?: string;
+  was?: string;
+  now?: string;
+}
+export interface ModelCheck {
+  at: number;
+  total: number;
+  added: ModelDiffItem[];
+  removed: ModelDiffItem[];
+  moved: ModelDiffItem[];
+  rerole: ModelDiffItem[];
+  areas_new: string[];
+  areas_gone: string[];
+  devices_added: number;
+  devices_removed: number;
+}
+export interface ModelInfo {
+  available: boolean;
+  root: string;
+  changed?: number | null;
+  floors: { id: string; name: string; level: number | null; areas: ModelArea[] }[];
+  presence?: { ok: number; unavailable: number; missing: number } | null;
+  totals: { areas?: number; devices?: number; entities?: number; roles?: Record<string, number> };
+  check: ModelCheck | null;
+  busy: boolean;
+}
+export interface ModelEntity {
+  id: string;
+  name: string;
+  zone: string;
+  zone_name: string;
+  role: string;
+  dc: string | null;
+  device: string;
+  ha: "ok" | "unavailable" | "missing" | "unknown";
+}
+export interface CollectorInfo {
+  enabled: boolean;
+  health: string | null;
+  last_error: string | null;
+  telemetry: Record<string, number | boolean | null | Record<string, number>>; // skips — причини відсіву: причина → скільки
+  paused: { paused: boolean; by: string; at: number } | null;
+  settings: {
+    retention_days: number | null; cap_gb: number | null; free_floor_gb: number | null; heartbeat_sec: number | null;
+    flush_sec: number | null; backfill_max_sec: number | null; roles: string[]; energy: number; extra_domains: string[];
+    bands?: Record<string, number>;
+  };
+  hourly: { t: number; n: number }[];
+}
+export interface StoreInfo {
+  dir: string;
+  files: number;
+  bytes: number;
+  other_bytes: number;
+  oldest: string | null;
+  newest: string | null;
+  days_count: number;
+  today_bytes: number;
+  avg_day_bytes: number;
+  days: { day: string; bytes: number }[];
+  free_bytes: number | null;
+  disk_bytes: number | null;
+  retention_days: number | null;
+  cap_bytes: number | null;
+  free_floor_bytes: number | null;
+  year_bytes: number | null;
+  verified?: StoreVerify | null;
+  verifying?: boolean;
+  export_dir?: string;
+}
+// AH-172
+export interface StoreVerify {
+  at: number; files: number; records: number; bytes: number; ok: boolean;
+  bad: { file: string; error: "read" | "json" | "empty"; detail?: string }[];
+  missing_days: string[];
+}
+export interface StoreExport { file: string; dir: string; records: number; bytes: number }
+export interface ZoneEntity { id: string; name: string; role: string; ha: "ok" | "unavailable" | "missing" | "unknown" }
+export interface ModelZone {
+  id: string; name: string; kind: string; risk: string;
+  devices: { name: string; model: string; entities: ZoneEntity[] }[];
+  loose: ZoneEntity[];
+}
+export interface CollectorTunables { roles: string[]; extra_domains: string[]; retention_days: number | null; bands: Record<string, number> }
+export interface CollectorSettings {
+  current: CollectorTunables; defaults: CollectorTunables; changed: string[];
+  roles_known: string[]; domains_known: string[];
+  limits: { retention_days: [number, number]; bands: Record<string, [number, number]> };
+}
+export type CollectorPatch = Partial<CollectorTunables> | { reset: true };
+export interface CollectorPlan {
+  clean: Partial<CollectorTunables>; risk: "safe" | "confirm" | "dangerous"; dropped: string[];
+  purge: { files: number; bytes: number; of_files: number; keeps_from: string | null } | null;
+  retention: { was: number | null; now: number | null };
+}
+export interface CollectorSettingsResult { settings: CollectorSettings; collector: CollectorInfo }
+/** Розмова з агентом у власній оболонці (AH-174). */
+export interface ChatMeta {
+  id: string; title: string; cwd: string; model: string; effort: string; mode: string;
+  created: number; last: number | null; alive: boolean; busy: boolean; waiting: number; unread?: boolean;
+  allow?: string[]; allow_until?: Record<string, number>; budget?: ChatBudget; budget_blind?: boolean; files_bytes?: number; // AH-176: правила «завжди дозволяти», обсяг вкладень
+}
+export interface ChatEvent {
+  seq: number; t: number;
+  kind: "user" | "text" | "tool" | "tool_result" | "ask" | "answer" | "auto" | "result" | "error" | "note" | "thought" | "taken" | "dropped" | "snapshot";
+  queued?: boolean; context?: string; stopped?: boolean; of?: number | number[]; tokens?: number;
+  always?: boolean;
+  question?: boolean; answers?: Record<string, string>; // AH-222: питання агента з варіантами
+  plan?: boolean; plan_text?: string; plan_cut?: boolean; // AH-223: план агента на затвердження
+  diff?: FileDiff;
+  text?: string; by?: string; parent?: string; tool_id?: string; name?: string; input?: unknown;
+  ok?: boolean; more?: number; req?: string; allow?: boolean; message?: string; stale?: boolean; temp?: boolean; until?: number; budget?: BudgetStop;
+  ms?: number; turns?: number; out_tokens?: number; subtype?: string;
+  files?: { name: string; bytes: number; image: boolean; path: string; file?: string; thumb?: boolean }[];
+}
+/** Зміни файла для показу (AH-224): рядки дифу з «+», «-», пробілом або «@@ -a +b @@» на початку. */
+export interface FileDiff { path: string; lines: string[]; added: number; removed: number; more: number; new: boolean; cut?: boolean; replaces?: boolean; everywhere?: number }
+/** Питання агента (інструмент AskUserQuestion). */
+export interface AgentQuestion { question: string; header?: string; multiSelect?: boolean; options: { label: string; description?: string }[] }
+export function questionsOf(input: unknown): AgentQuestion[] {
+  const qs = (input as { questions?: unknown } | null)?.questions;
+  return Array.isArray(qs) ? qs.filter((q): q is AgentQuestion => !!q && typeof q.question === "string" && Array.isArray(q.options)) : [];
+}
+/** Доручення агентові за розкладом (AH-203). */
+export interface Errand {
+  id: string; title: string; prompt: string; daily?: string | null; weekly?: string | null; cwd: string; model: string; effort: string;
+  budget: ChatBudget; next?: number | null; paused: boolean; running: boolean; chat: string | null; by?: string | null;
+  last?: { at: number; ok: boolean | null; note: string; chat?: string } | null;
+}
+export interface ErrandsInfo {
+  items: Errand[]; max: number; models: string[]; efforts: string[]; default_cwd: string;
+  budget_max: Required<ChatBudget>; default_budget: ChatBudget; max_prompt: number; keep: number; opened?: string | null;
+}
+/** Підказка згадки через @ (AH-226): id — те, що піде агентові; name і where — чужий текст, без перекладу. */
+export interface MentionItem { kind: "entity" | "automation" | "file"; id: string; name: string; where: string }
+/** Бюджет ходу (AH-239): хвилин на хід, викликів інструментів на хід, частка п'ятигодинного ліміту підписки у %. */
+export interface ChatBudget { minutes?: number; steps?: number; limit?: number }
+/** Яку межу бюджету перевищено. */
+export interface BudgetStop { kind: "minutes" | "steps" | "limit"; n: number; used?: number }
+export interface ChatsInfo {
+  budget_max?: Required<ChatBudget>;
+  chats: ChatMeta[]; models: string[]; efforts: string[]; modes: string[]; max: number;
+  available: boolean; default_cwd: string; opened?: string;
+  limits?: { items: AgentLimit[]; updated: number | null } | null; max_chat_bytes?: number; // AH-176
+}
+export interface ChatView {
+  chat: ChatMeta; rev: number; partial: string; events: ChatEvent[]; pending: string[];
+  phase?: { what?: "waiting" | "thinking" | "writing" | "tool" | "stopping"; since?: number; name?: string; tokens?: number };
+  turn_since?: number; now?: number;
+  info: { model?: string; mode?: string; version?: string; commands?: string[]; context_tokens?: number; context_window?: number;
+          mcp?: { name: string; status: string }[] };
+}
+export interface HeatInfo {
+  days: number[];
+  values: (number | null)[][];
+}
+export interface SliceInfo {
+  dimension: string;
+  hours: number;
+  total: number;
+  top: { key: string | null; count: number }[];
+}
+export interface PatternSide {
+  eid: string;
+  state: string;
+  name: string | null;
+  zone: string | null;
+  role: string | null;
+}
+export interface PatternsInfo {
+  at: number;
+  hours: number;
+  candidates: {
+    a: PatternSide; b: PatternSide; support: number; p_b_given_a: number; lift: number; median_lag_s: number;
+    spatial: string; already_automated: boolean | null;
+  }[];
+}
+
+// «Пульс дому» (AH-173).
+export type Series = (number | null)[] | null;
+export interface VitalsInfo {
+  at: number;
+  t0: number;
+  step: number;
+  ha: boolean;
+  power: {
+    unit: string; load: number | null; grid: number | null; solar: number | null; has_solar: boolean;
+    load_series: Series; grid_series: Series; solar_series: Series; load_kwh_24h: number | null;
+  } | null;
+  battery: { soc: number | null; power: number | null; series: Series } | null;
+  car: { name: string; level: number | null; charging: string | null; series: Series } | null;
+  weather: { condition: string; temp: number | null; humidity: number | null } | null;
+  people: { name: string; home: boolean }[];
+  lights_on: { on: number; total: number } | null;
+  machine: {
+    cpu: number | null; mem: number | null; mem_total: number | null; disk: number | null; disk_free: number | null;
+    disk_total: number | null; t0: number; step: number; cpu_series: Series; mem_series: Series;
+  } | null;
+  health: { t0: number; t1: number; state: string; problems: number }[];
+}
+
+/** Що зараз працює і чи система на паузі (AH-177) — для вікна виходу й меню трея. */
+export interface ActivityInfo {
+  busy: { kind: string; title: string }[];
+  hold_until: number | null;
+}
+
+/** Голос (AH-196). */
+export interface VoiceProvider {
+  id: string; title: string; needs_key: boolean; has_key: boolean; note: string; error: string;
+  engines: { id: string; title: string }[]; voices?: { id: string; title: string }[];
+}
+export interface VoiceInfo {
+  enabled: boolean; target: string; targets: { id: string; title: string }[]; language: string; reply_chars: number; words: string[];
+  stt: { provider: string; engine: string; providers: VoiceProvider[] };
+  tts: { provider: string; engine: string; voice?: string; providers: VoiceProvider[] };
+}
+export interface VoiceTurn { id: string; state: "hearing" | "thinking" | "speaking" | "done" | "failed"; heard: string; reply: string; error: string; audio: boolean; cut: boolean }
+/** Налаштування голосу на цьому комп'ютері: їх тримає оболонка, не сервер. */
+export interface VoiceLocal {
+  settings: { hotkey: { enabled: boolean; keys: string; mode: "hold" | "toggle" }; wake: { enabled: boolean; phrase: string; sensitivity: number }; mic: string; sounds: boolean };
+  mics: string[]; mic_default: string | null; hotkey_error: string; wake_available: boolean; wake_error: string; phase: string;
+}

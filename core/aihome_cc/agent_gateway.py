@@ -1,0 +1,641 @@
+"""Шлюз агентів (AH-164): інструменти MCP Mozok і запити на схвалення.
+
+Агент (Claude Code, Codex, Jarvis) бачить Mozok через MCP-проксі `mcp_server.py`, а той ходить сюди:
+`GET /api/agent/tools`, `POST /api/agent/call` з окремим токеном агента (`state/agent_token`).
+Цей токен діє ЛИШЕ на ці два маршрути: схвалити запит, змінити налаштування чи рівні ризику ним
+не можна — це робить власник у вікні застосунку (або з під'єднаного пристрою).
+
+Рівні ризику ті самі, що в застосунку, і беруться з реєстрів ядра (дії, завдання):
+  safe      — виконується одразу;
+  confirm   — створюється запит на схвалення; після «Дозволити» ядро саме виконує САМЕ ТЕ, що
+              було в запиті (інструмент і параметри зафіксовані), один раз;
+  dangerous — через MCP не виконується ніколи.
+Запити лежать у `state/approvals.json` і переживають перезапуск ядра; несхвалений за 15 хв — згорає.
+Фізично небезпечних пристроїв (замки, ворота, клапани) тут немає й не буде.
+"""
+from __future__ import annotations
+import json
+import pathlib
+import re
+import secrets
+import threading
+import time
+
+from . import paths
+from . import data as data_mod
+from . import ha_ops as ops_mod
+from . import ha_tools as ha_mod
+from . import network as net_mod
+from . import skills as skills_mod
+from . import onboarding as setup_mod
+from . import state as state_mod
+from .actions import ActionError
+
+_STORE = paths.STATE / "approvals.json"
+_RULES = paths.STATE / "approval_rules.json"
+MAX_RULES = 100
+TOKEN_FILE = paths.STATE / "agent_token"
+TTL_SEC = 15 * 60
+KEEP_DECIDED = 30
+MAX_PENDING = 12
+MAX_TEXT = 4000
+
+
+class GatewayError(Exception):
+    """Відмова з текстом для агента (і людини)."""
+
+
+def load_agent_token() -> str:
+    try:
+        tok = TOKEN_FILE.read_text(encoding="ascii").strip()
+        if len(tok) >= 32:
+            return tok
+    except OSError:
+        pass
+    tok = secrets.token_urlsafe(32)
+    TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+    TOKEN_FILE.write_text(tok, encoding="ascii")
+    return tok
+
+
+class Approvals:
+    """Запити на схвалення. Стан: pending → approved → done | failed; pending → denied | expired."""
+
+    def __init__(self, path: pathlib.Path = _STORE, ttl: float = TTL_SEC, now=time.time):
+        self.path, self.ttl, self._now = path, ttl, now
+        self._lock = threading.RLock()
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            self._items: list[dict] = [r for r in raw if isinstance(r, dict) and r.get("id")]
+        except (OSError, ValueError):
+            self._items = []
+        changed = False
+        for r in self._items:               # ядро впало між «дозволено» й виконанням — удруге не запускаємо
+            if r.get("state") == "approved":
+                r.update(state="failed", ok=False, result="Ядро перезапустилось до виконання. Запит треба повторити.")
+                changed = True
+        if changed:
+            self._save()
+
+    def _save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self._items, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(self.path)
+
+    def _sweep(self) -> None:
+        now, changed = self._now(), False
+        for r in self._items:
+            if r["state"] == "pending" and now > r["expires"]:
+                r.update(state="expired", decided_at=now)
+                changed = True
+        decided = [r for r in self._items if r["state"] != "pending"]
+        if len(decided) > KEEP_DECIDED:
+            drop = {r["id"] for r in decided[:-KEEP_DECIDED]}
+            self._items = [r for r in self._items if r["id"] not in drop]
+            changed = True
+        if changed:
+            self._save()
+
+    def request(self, actor: str, tool: str, args: dict, title: str, target: str, summary: str,
+                risk: str, rule: dict | None = None) -> tuple[dict, bool]:
+        """Повертає (запис, чи він новий)."""
+        with self._lock:
+            self._sweep()
+            for r in self._items:           # той самий запит повторно — той самий запис, без дублів
+                if r["state"] == "pending" and (r["actor"], r["tool"], r["args"]) == (actor, tool, args):
+                    return dict(r), False
+            if sum(r["state"] == "pending" for r in self._items) >= MAX_PENDING:
+                raise GatewayError("Забагато запитів чекає на схвалення. Дочекайтеся рішення власника.")
+            now = self._now()
+            rec = {"id": "ap_" + secrets.token_hex(6), "created": now, "expires": now + self.ttl, "actor": actor,
+                   "tool": tool, "args": args, "title": title, "target": target, "summary": summary, "risk": risk,
+                   "rule": rule,       # сталий дозвіл, який можна дати на цю дію; None — лише разовий
+                   "state": "pending", "decided_by": None, "decided_at": None, "ok": None, "result": None}
+            self._items.append(rec)
+            self._save()
+            return dict(rec), True
+
+    def get(self, rid: str) -> dict:
+        with self._lock:
+            self._sweep()
+            for r in self._items:
+                if r["id"] == rid:
+                    return dict(r)
+        raise KeyError(rid)
+
+    def pending(self) -> list[dict]:
+        with self._lock:
+            self._sweep()
+            return [dict(r) for r in self._items if r["state"] == "pending"]
+
+    def recent(self, limit: int = 20) -> list[dict]:
+        with self._lock:
+            self._sweep()
+            return [dict(r) for r in self._items if r["state"] != "pending"][-limit:][::-1]
+
+    def decide(self, rid: str, approve: bool, by: str) -> dict:
+        """Рішення власника. Одноразове: вирішений чи згорілий запит удруге не вирішується."""
+        with self._lock:
+            self._sweep()
+            for r in self._items:
+                if r["id"] == rid:
+                    if r["state"] != "pending":
+                        raise GatewayError("Запит уже вирішено або він згорів.")
+                    r.update(state="approved" if approve else "denied", decided_by=by, decided_at=self._now())
+                    self._save()
+                    return dict(r)
+        raise KeyError(rid)
+
+    def finish(self, rid: str, ok: bool, result: str) -> dict:
+        with self._lock:
+            for r in self._items:
+                if r["id"] == rid:
+                    r.update(state="done" if ok else "failed", ok=ok, result=result)
+                    self._save()
+                    return dict(r)
+        raise KeyError(rid)
+
+
+MAX_RULE_MINUTES = 24 * 60     # довший «тимчасовий» дозвіл — це вже сталий: його дають свідомо
+
+
+class Rules:
+    """Сталі дозволи (AH-168): дія, яку агенти виконують без запиту. Прив'язані до дії, не до агента."""
+
+    def __init__(self, path: pathlib.Path = _RULES, now=time.time):
+        self.path, self._now = path, now
+        self._lock = threading.RLock()
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            # Запис із незрозумілим терміном не стає сталим дозволом — він просто не діє.
+            self._items: list[dict] = [r for r in raw if isinstance(r, dict) and r.get("key") and ("until" not in r or self._timed(r["until"]))]
+        except (OSError, ValueError):
+            self._items = []
+
+    def _save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self._items, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(self.path)
+
+    @staticmethod
+    def _timed(v) -> bool:
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
+
+    def _sweep(self) -> None:
+        """Тимчасовий дозвіл (AH-240) зникає сам, щойно сплив його термін. Термін, довший за найбільший можливий, —
+        ознака переведеного назад годинника: такий дозвіл теж не діє."""
+        now = self._now()
+        live = [r for r in self._items if "until" not in r or now < r["until"] <= now + MAX_RULE_MINUTES * 60 + 60]
+        if len(live) != len(self._items):
+            self._items = live
+            self._save()
+
+    def has(self, key: str) -> bool:
+        with self._lock:
+            self._sweep()
+            return any(r["key"] == key for r in self._items)
+
+    def temporary(self, key: str) -> bool:
+        with self._lock:
+            return any(r["key"] == key and "until" in r for r in self._items)
+
+    def list(self) -> list[dict]:
+        with self._lock:
+            self._sweep()
+            return [dict(r) for r in self._items]
+
+    def add(self, rule: dict, by: str, minutes: int | None = None) -> dict:
+        """`minutes` — тимчасовий дозвіл. Сталий важить більше: тимчасовим його не вкоротити; повторний тимчасовий
+        лише подовжує термін. Повертає правило, яким воно стало."""
+        with self._lock:
+            self._sweep()
+            until = round(self._now() + minutes * 60) if minutes else None
+            for r in self._items:
+                if r["key"] == rule["key"]:
+                    if "until" in r and (until is None or until > r["until"]):
+                        r.update(until=until, by=by) if until else (r.pop("until"), r.update(by=by))
+                        self._save()
+                    return dict(r)
+            if len(self._items) >= MAX_RULES:
+                raise GatewayError("Забагато сталих дозволів. Відкличте зайві в налаштуваннях.")
+            self._items.append({"key": rule["key"], "title": rule["title"], "target": rule["target"],
+                                "by": by, "created": self._now(), **({"until": until} if until else {})})
+            self._save()
+            return dict(self._items[-1])
+
+    def remove(self, key: str) -> dict:
+        with self._lock:
+            for r in self._items:
+                if r["key"] == key:
+                    self._items.remove(r)
+                    self._save()
+                    return r
+        raise KeyError(key)
+
+
+def _str(args: dict, key: str, limit: int = 200) -> str:
+    v = args.get(key)
+    if not isinstance(v, str) or not v.strip() or len(v) > limit:
+        raise GatewayError(f"Параметр «{key}»: потрібен непорожній рядок.")
+    return v.strip()
+
+
+def _bool(args: dict, key: str) -> bool:
+    if not isinstance(args.get(key), bool):
+        raise GatewayError(f"Параметр «{key}»: потрібно true або false.")
+    return args[key]
+
+
+# Каталог інструментів: опис для агента й схема параметрів. Рівень ризику виклику рахує _plan().
+TOOLS: dict[str, dict] = {
+    "state": {"read": True, "description": "Загальний стан дому й системи: групи перевірок, проблеми, Mute, запити, що чекають схвалення.",
+              "params": {}},
+    "checks_list": {"read": True, "description": "Перевірки вартового: назва, чи ввімкнена, останній результат.", "params": {}},
+    "actions_list": {"read": True, "description": "Дії, які можна виконати через action_run, з рівнем ризику кожної.", "params": {}},
+    "jobs_list": {"read": True, "description": "Завдання за розкладом і пастки: стан, розклад, пауза, рівень ризику.", "params": {}},
+    "job_log": {"read": True, "description": "Останні рядки журналу завдання.",
+                "params": {"id": "string", "lines": "integer?"}},
+    "journal": {"read": True, "description": "Журнал дій: хто, що, коли, з яким результатом.", "params": {"limit": "integer?"}},
+    "agents_list": {"read": True, "description": "Сесії агентів у Mozok: назва, провайдер, чи жива, чи зайнята.", "params": {}},
+    "approval_status": {"read": True, "description": "Стан запиту на схвалення за його id: pending, done, failed, denied, expired.",
+                        "params": {"id": "string"}},
+    "action_run": {"description": "Виконати дію з реєстру (id з actions_list). safe — одразу; confirm — запит на схвалення власнику.",
+                   "params": {"id": "string", "params": "object?"}},
+    "job_run": {"description": "Запустити завдання зараз (id з jobs_list). Рівень ризику — як у завдання.",
+                "params": {"id": "string"}},
+    "job_pause": {"description": "Поставити завдання на паузу або зняти з неї. Пауза завжди потребує схвалення.",
+                  "params": {"id": "string", "paused": "boolean"}},
+    "notifications_mute": {"description": "Mute сповіщень: minutes = N хвилин (1…10080), 0 — до скасування, null — зняти. "
+                                          "Вмикання потребує схвалення, зняття — ні.",
+                           "params": {"minutes": "number|null"}},
+    "check_set": {"description": "Увімкнути перевірку вартового або поставити її на паузу (пауза потребує схвалення).",
+                  "params": {"id": "string", "enabled": "boolean"}},
+    "agent_send": {"description": "Написати в сесію агента в Mozok (id з agents_list): текст набирається в її термінал і "
+                                  "надсилається. Завжди потребує схвалення.",
+                   "params": {"session": "string", "text": "string"}},
+}
+TOOLS.update(data_mod.GATEWAY_TOOLS)      # AH-172: модель будинку, колектор, база — каталог і логіка в data.py
+TOOLS["guide"] = {"read": True, "description": "Довідник: як вести цей дім через Mozok — автоматизації, діагностика, Zigbee, оновлення, безпека. Без topic — "
+                                               "перелік тем. Читайте тему до першої дії в ній.", "params": {"topic": "string?"}}
+TOOLS.update(ha_mod.MCP_TOOLS)            # AH-184: стани, історія, автоматизації — логіка й межі в ha_tools.py
+TOOLS.update(net_mod.TOOLS)              # AH-181: мережа дому — логіка й межі в network.py
+TOOLS.update(setup_mod.MCP_TOOLS)         # AH-183: майстер першого запуску — onboarding.py
+TOOLS.update(ops_mod.MCP_TOOLS)           # AH-171: оновлення й перезапуски під наглядом — каталог і логіка в ha_ops.py
+
+
+def _ops_call(fn, *a):
+    """Виклик у ha_ops.py: його відмови мають дійти до агента звичайним текстом."""
+    try:
+        return fn(*a)
+    except ops_mod.OpsError as e:
+        raise GatewayError(str(e)) from None
+
+
+def _data_call(fn, *a):
+    """Виклик у data.py: його відмови мають дійти до агента звичайним текстом."""
+    try:
+        return fn(*a)
+    except data_mod.DataError as e:
+        raise GatewayError(str(e)) from e
+
+
+def _ha_call(fn, *a):
+    """Виклик у ha_tools.py: його відмови мають дійти до агента звичайним текстом."""
+    try:
+        return fn(*a)
+    except ha_mod.HaToolError as e:
+        raise GatewayError(str(e)) from None
+
+
+def _net_call(fn, *a):
+    """Виклик у network.py: його відмови мають дійти до агента звичайним текстом."""
+    try:
+        return fn(*a)
+    except (net_mod.NetError, net_mod.RouterError) as e:
+        raise GatewayError(str(e)) from None
+
+
+def _setup_call(fn, *a):
+    try:
+        return fn(*a)
+    except setup_mod.ERRORS as e:
+        raise GatewayError(str(e)) from None
+
+
+class AgentGateway:
+    def __init__(self, facade, log, approvals: Approvals | None = None, rules: Rules | None = None):
+        self.facade = facade
+        self.log = log
+        self.approvals = approvals or Approvals()
+        self.rules = rules or Rules()
+
+    @staticmethod
+    def _rule(tool: str, clean: dict, title: str, target: str) -> dict | None:
+        """Сталий дозвіл, який можна дати на цей виклик. «Написати в сесію» його не має: текст щоразу
+        інший, а це рівнозначно повному керуванню сесією."""
+        if tool in data_mod.GATEWAY_TOOLS:
+            return data_mod.gateway_rule(tool, clean, title, target)
+        if tool in ha_mod.MCP_TOOLS:
+            return ha_mod.mcp_rule(tool, clean, title, target)
+        if tool in net_mod.TOOLS:
+            return net_mod.rule(tool, clean, title, target)
+        if tool in ("action_run", "job_run"):
+            return {"key": f"{tool}:{clean['id']}", "title": title, "target": target}
+        if tool == "job_pause" and clean["paused"]:
+            return {"key": f"job_pause:{clean['id']}", "title": title, "target": target}
+        if tool == "check_set" and not clean["enabled"]:
+            return {"key": f"check_pause:{clean['id']}", "title": title, "target": target}
+        if tool == "notifications_mute":
+            return {"key": "notifications_mute", "title": title, "target": "на будь-який час"}
+        return None
+
+    # ---- каталог ----
+    def tools(self) -> list[dict]:
+        return [{"name": n, "description": t["description"], "params": t["params"], "read_only": bool(t.get("read"))}
+                for n, t in TOOLS.items()]
+
+    # ---- що саме просять: назва, ціль, пояснення, рівень ризику ----
+    def _action(self, aid: str) -> dict:
+        a = next((a for a in self.facade.actions.list() if a["id"] == aid), None)
+        if a is None:
+            raise GatewayError(f"Дії «{aid}» немає. Перелік — actions_list.")
+        return a
+
+    def _job(self, jid: str) -> dict:
+        j = next((j for j in self.facade.jobs.list() if j["id"] == jid), None)
+        if j is None:
+            raise GatewayError(f"Завдання «{jid}» немає. Перелік — jobs_list.")
+        return j
+
+    def _session(self, sid: str) -> dict:
+        s = next((s for s in self.facade.agents.describe()["sessions"] if s["id"] == sid), None)
+        if s is None:
+            raise GatewayError(f"Сесії «{sid}» немає. Перелік — agents_list.")
+        return s
+
+    def _plan(self, tool: str, args: dict) -> tuple[dict, str, str, str, str]:
+        """Перевірити параметри й повернути (чисті параметри, risk, назва, ціль, пояснення)."""
+        if tool in data_mod.GATEWAY_TOOLS:
+            return _data_call(data_mod.gateway_plan, self.facade, tool, args)
+        if tool == "action_run":
+            a = self._action(_str(args, "id"))
+            params = args.get("params") or {}
+            if not isinstance(params, dict):
+                raise GatewayError("Параметр «params»: потрібен об'єкт.")
+            return {"id": a["id"], "params": params}, a["risk"], a["title"], a.get("target") or a["id"], a["summary"]
+        if tool == "job_run":
+            j = self._job(_str(args, "id"))
+            return {"id": j["id"]}, j["risk"], "Запустити завдання", j["title"], j.get("summary") or "Завдання запуститься зараз, поза розкладом."
+        if tool == "job_pause":
+            j, paused = self._job(_str(args, "id")), _bool(args, "paused")
+            risk = "dangerous" if j["risk"] == "dangerous" else "confirm" if paused else j["risk"]
+            return ({"id": j["id"], "paused": paused}, risk, "Поставити завдання на паузу" if paused else "Зняти завдання з паузи",
+                    j["title"], "Завдання не запускатиметься за розкладом, доки його не ввімкнуть." if paused
+                    else "Завдання знову запускатиметься за розкладом.")
+        if tool == "notifications_mute":
+            m = args.get("minutes")
+            if m is not None and (isinstance(m, bool) or not isinstance(m, (int, float)) or not 0 <= m <= 10080):
+                raise GatewayError("Параметр «minutes»: null, 0 або 1…10080.")
+            if m is None:
+                return {"minutes": None}, "safe", "Зняти Mute сповіщень", "сповіщення", "Сповіщення знову надходитимуть."
+            return ({"minutes": m}, "confirm", "Вимкнути сповіщення", "до скасування" if m == 0 else f"на {int(m)} хв",
+                    "Пуші про проблеми в домі не надходитимуть увесь цей час.")
+        if tool == "check_set":
+            cid, enabled = _str(args, "id"), _bool(args, "enabled")
+            try:
+                title = self.facade.checks.get(cid).title
+            except KeyError:
+                raise GatewayError(f"Перевірки «{cid}» немає. Перелік — checks_list.") from None
+            return ({"id": cid, "enabled": enabled}, "safe" if enabled else "confirm",
+                    "Увімкнути перевірку" if enabled else "Поставити перевірку на паузу", title,
+                    "Вартовий знову стежитиме за цим." if enabled else "Вартовий перестане стежити за цим і не повідомить про проблему.")
+        if tool == "agent_send":
+            s = self._session(_str(args, "session"))
+            text = args.get("text")
+            if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT:
+                raise GatewayError(f"Параметр «text»: непорожній рядок до {MAX_TEXT} символів.")
+            text = re.sub(r"[\x00-\x1f\x7f]+", " ", text).strip()      # жодних керівних символів у термінал
+            if not s.get("alive"):
+                raise GatewayError(f"Сесія «{s['title']}» зараз не запущена.")
+            return ({"session": s["id"], "text": text}, "confirm", "Написати в сесію агента", s["title"],
+                    "У термінал сесії буде набрано й надіслано текст: «" + text + "»")      # повністю: власник бачить усе, що дозволяє
+        if tool in ops_mod.MCP_TOOLS:
+            return _ops_call(ops_mod.mcp_plan, self.facade, tool, args)
+        if tool in ha_mod.MCP_TOOLS:
+            return _ha_call(ha_mod.mcp_plan, self.facade, tool, args)
+        if tool in net_mod.TOOLS:
+            return _net_call(self.facade.network.plan, tool, args)
+        if tool in setup_mod.MCP_TOOLS:
+            return _setup_call(setup_mod.mcp_plan, self.facade, tool, args)
+        raise GatewayError(f"Інструмента «{tool}» немає.")
+
+    # ---- виконання ----
+    def _execute(self, tool: str, args: dict, actor: str) -> str:
+        f = self.facade
+        if tool in data_mod.GATEWAY_TOOLS:
+            return _data_call(data_mod.gateway_execute, f, tool, args, actor)
+        if tool == "action_run":
+            rec = f.actions.run(args["id"], actor, args["params"], confirmed=True)
+            if not rec["ok"]:
+                raise GatewayError(rec["result"])
+            return rec["result"]
+        if tool == "job_run":
+            j = self._job(args["id"])
+            if j["risk"] == "dangerous":
+                raise GatewayError("Це завдання запускається лише вручну на самому комп'ютері.")
+            text = f.jobs.run_now(args["id"])
+            f.journal.add(actor, "jobs.run", True, f"Запущено завдання «{j['title']}»")
+            return text
+        if tool == "job_pause":
+            j = self._job(args["id"])
+            f.jobs.set_paused(args["id"], args["paused"])
+            text = f"Завдання «{j['title']}» " + ("поставлено на паузу" if args["paused"] else "увімкнено")
+            f.journal.add(actor, "jobs.pause", True, text)
+            return text
+        if tool == "notifications_mute":
+            m = args["minutes"]
+            f.set_mute(m)
+            text = "Mute знято" if m is None else "Mute до скасування" if m == 0 else f"Mute на {int(m)} хв"
+            f.journal.add(actor, "notifications.mute", True, text)
+            return text
+        if tool == "check_set":
+            title = f.checks.get(args["id"]).title
+            f.checks.set_enabled(args["id"], args["enabled"])
+            text = f"Перевірку «{title}» " + ("увімкнено" if args["enabled"] else "поставлено на паузу")
+            f.journal.add(actor, "checks.pause", True, text)
+            if args["enabled"]:
+                f.run_engine_now("watchdog")
+            return text
+        if tool == "agent_send":
+            s = self._session(args["session"])
+            f.agents._call(f"/sessions/{s['id']}/input", {"data": args["text"]})
+            time.sleep(0.4)
+            f.agents._call(f"/sessions/{s['id']}/input", {"data": "\r"})
+            text = f"Надіслано в сесію «{s['title']}»"
+            f.journal.add(actor, "agents.send", True, text, {"chars": len(args["text"])})
+            return text
+        if tool in ops_mod.MCP_TOOLS:
+            return _ops_call(ops_mod.mcp_execute, f, tool, args, actor)
+        if tool in ha_mod.MCP_TOOLS:
+            return _ha_call(ha_mod.mcp_execute, f, tool, args, actor)
+        if tool in net_mod.TOOLS:
+            return _net_call(f.network.execute, tool, args, actor)
+        if tool in setup_mod.MCP_TOOLS:
+            return _setup_call(setup_mod.mcp_execute, f, tool, args, actor)
+        raise GatewayError(f"Інструмента «{tool}» немає.")
+
+    def _read(self, tool: str, args: dict):
+        f = self.facade
+        if tool in data_mod.GATEWAY_TOOLS:
+            return _data_call(data_mod.gateway_read, f, tool, args)
+        if tool == "state":
+            # Вхідна скринька — для власника: у ній назви розмов, дані інструментів і слова інших агентів (AH-209).
+            return {k: v for k, v in state_mod.build(f).items() if k != "inbox"}
+        if tool == "checks_list":
+            res = (f.telemetry().get("watchdog") or {}).get("checks") or {}
+            return {"checks": [dict(c.public(), enabled=f.checks.enabled(c.id), last=res.get(c.id)) for c in f.checks.all()]}
+        if tool == "actions_list":
+            return {"actions": f.actions.list()}
+        if tool == "jobs_list":
+            return {"jobs": f.jobs.list()}
+        if tool == "job_log":
+            lines = args.get("lines", 100)
+            if isinstance(lines, bool) or not isinstance(lines, int):
+                raise GatewayError("Параметр «lines»: ціле число.")
+            try:
+                return {"log": f.jobs.log_tail(_str(args, "id"), max(1, min(lines, 500)))}
+            except KeyError:
+                raise GatewayError("Такого завдання немає. Перелік — jobs_list.") from None
+        if tool == "journal":
+            limit = args.get("limit", 50)
+            if isinstance(limit, bool) or not isinstance(limit, int):
+                raise GatewayError("Параметр «limit»: ціле число.")
+            return {"entries": f.journal.tail(max(1, min(limit, 200)))}
+        if tool == "agents_list":
+            out = []
+            for s in f.agents.describe()["sessions"]:
+                st = s.get("status") or {}
+                out.append({"id": s["id"], "title": s["title"], "provider": s["provider"], "alive": bool(s.get("alive")),
+                            "working": bool(st.get("working")), "model": (st.get("model") or {}).get("name")})
+            return {"sessions": out}
+        if tool == "approval_status":
+            try:
+                return self._public(self.approvals.get(_str(args, "id")))
+            except KeyError:
+                raise GatewayError("Такого запиту немає (старі записи прибираються).") from None
+        if tool in ops_mod.MCP_TOOLS:
+            return _ops_call(ops_mod.mcp_read, f, tool, args)
+        if tool in ha_mod.MCP_TOOLS:
+            return _ha_call(ha_mod.mcp_read, f, tool, args)
+        if tool in net_mod.TOOLS:
+            return _net_call(f.network.read, tool, args)
+        if tool in setup_mod.MCP_TOOLS:
+            return _setup_call(setup_mod.mcp_read, f, tool, args)
+        if tool == "guide":
+            try:
+                return skills_mod.guide(_str(args, "topic", 64) if args.get("topic") else None)
+            except skills_mod.SkillError as e:
+                raise GatewayError(str(e)) from None
+        raise GatewayError(f"Інструмента «{tool}» немає.")
+
+    @staticmethod
+    def _public(r: dict) -> dict:
+        return {"approval_id": r["id"], "status": r["state"], "title": r["title"], "target": r["target"],
+                "expires_in_sec": max(0, int(r["expires"] - time.time())) if r["state"] == "pending" else 0,
+                "ok": r["ok"], "result": r["result"]}
+
+    # ---- вхід від агента ----
+    def call(self, tool: str, args, actor: str) -> dict:
+        if tool not in TOOLS:
+            raise GatewayError(f"Інструмента «{tool}» немає.")
+        if args is None:
+            args = {}
+        if not isinstance(args, dict):
+            raise GatewayError("Параметри: потрібен об'єкт.")
+        extra = set(args) - set(TOOLS[tool]["params"])
+        if extra:
+            raise GatewayError("Зайві параметри: " + ", ".join(sorted(extra)))
+        if TOOLS[tool].get("read"):
+            return {"status": "ok", "result": self._read(tool, args)}
+        clean, risk, title, target, summary = self._plan(tool, args)
+        if risk == "dangerous":
+            self.facade.journal.add(actor, "mcp." + tool, False, f"Відмовлено: «{title}» ({target}) — лише з вікна застосунку")
+            raise GatewayError("Ця дія небезпечна й агентам недоступна: її виконує лише власник у вікні застосунку.")
+        if risk == "safe":
+            try:
+                return {"status": "ok", "result": self._execute(tool, clean, actor)}
+            except (ActionError, GatewayError) as e:
+                raise GatewayError(str(e)) from e
+            except Exception as e:       # noqa: BLE001 — текст помилки завдання/хоста має дійти до агента
+                raise GatewayError(str(e) or repr(e)) from e
+        rule = self._rule(tool, clean, title, target)
+        if rule and self.rules.has(rule["key"]):          # власник дозволив цю дію: назавжди або на час
+            try:
+                result = self._execute(tool, clean, f"{actor} ({'тимчасовий' if self.rules.temporary(rule['key']) else 'сталий'} дозвіл)")
+            except Exception as e:       # noqa: BLE001
+                raise GatewayError(str(e) or repr(e)) from e
+            return {"status": "ok", "result": result}
+        rec, new = self.approvals.request(actor, tool, clean, title, target, summary, risk, rule)
+        if new:
+            self.facade.journal.add(actor, "mcp.request", True, f"Запит на схвалення: {title} — {target}")
+            self._notify(rec)
+        return dict(self._public(rec), status="approval_required",
+                    hint="Власник має дозволити це в Mozok. Стан — approval_status або approval_wait з цим approval_id. "
+                         "Не повторюйте запит і не шукайте обхідних шляхів.")
+
+    def _notify(self, rec: dict) -> None:
+        """За налаштуванням approvals.telegram — коротке повідомлення в Telegram (типово вимкнено)."""
+        try:
+            if self.facade.config.get("approvals.telegram", False):
+                self.facade.telegram.send(f"Mozok: {rec['actor']} просить дозволу — {rec['title']}: {rec['target']}. "
+                                          "Відкрийте Mozok, щоб дозволити або відхилити.")
+        except Exception as e:           # noqa: BLE001 — сповіщення не має ламати запит
+            self.log.warning("схвалення: сповіщення в Telegram не пішло: %r", e)
+
+    # ---- рішення власника ----
+    def decide(self, rid: str, approve: bool, by: str, always: bool = False, minutes: int | None = None) -> dict:
+        """`always` — дозволити й більше не питати про цю дію; `minutes` — дозволити й не питати цей час (AH-240).
+        Разом їх не дають: запит «на годину», який загубив хвилини, не має стати сталим дозволом."""
+        if minutes is not None and (always or isinstance(minutes, bool) or not isinstance(minutes, int) or not 1 <= minutes <= MAX_RULE_MINUTES):
+            raise GatewayError(f"Тимчасовий дозвіл: від 1 до {MAX_RULE_MINUTES} хвилин, і не разом із «завжди».")
+        keep = always or minutes is not None
+        if keep:
+            if not approve:
+                raise GatewayError("«Завжди» й «на час» можна лише разом із дозволом.")
+            rule = self.approvals.get(rid).get("rule")
+            if not rule:
+                raise GatewayError("На цю дію сталого дозволу немає: її дозволяють щоразу.")
+        rec = self.approvals.decide(rid, approve, by)
+        granted = None
+        if keep:
+            try:
+                granted = self.rules.add(rule, by, minutes)
+            except GatewayError as e:      # правил забагато: сама дія дозволена, без правила
+                self.log.warning("дозвіл для %s не збережено: %s", rule["key"], e)
+            if granted and ("until" in granted) == (minutes is not None):
+                self.facade.journal.add(by, "mcp.rule", True, (f"Дозвіл агентам на {minutes} хв" if minutes else "Сталий дозвіл агентам")
+                                        + f": {rule['title']} — {rule['target']}")
+        if not approve:
+            self.facade.journal.add(by, "mcp.deny", True, f"Відхилено запит {rec['actor']}: {rec['title']} — {rec['target']}")
+            return rec
+        self.facade.journal.add(by, "mcp.approve", True, f"Дозволено запит {rec['actor']}: {rec['title']} — {rec['target']}")
+        try:
+            # Виконується рівно те, що лежить у записі: параметри зафіксовано в момент запиту.
+            ok, result = True, self._execute(rec["tool"], rec["args"], f"{rec['actor']} (дозволив {by})")
+        except Exception as e:           # noqa: BLE001
+            ok, result = False, str(e) or repr(e)
+            self.log.warning("схвалення %s: виконання не вдалося: %s", rid, result)
+        out = self.approvals.finish(rid, ok, result)
+        if granted:                      # що саме запам'ятано — вікно показує це, а не те, що просило
+            out["granted"] = {"until": granted["until"]} if "until" in granted else {"always": True}
+        return out
+
+    def revoke(self, key: str, by: str) -> dict:
+        r = self.rules.remove(key)
+        self.facade.journal.add(by, "mcp.rule", True, f"Відкликано {'тимчасовий' if 'until' in r else 'сталий'} дозвіл агентам: {r['title']} — {r['target']}")
+        return r
+
+    def describe(self) -> dict:
+        return {"pending": self.approvals.pending(), "recent": self.approvals.recent(), "rules": self.rules.list()}

@@ -1,0 +1,192 @@
+"""Стан системи для інтерфейсу й агентів: групи → елементи стану (API v1).
+
+Збирається з того, що двигуни вже віддають у фасад. Кожен елемент має сталий id, стан
+(ok | warn | crit | unknown), назву, пояснення й перелік дій, які можуть допомогти.
+Перевірки вартового беруться з реєстру (checks.py): кожна дає один рядок «усе гаразд» або
+по рядку на проблему; перевірка на паузі показується, але на стан групи не впливає.
+"""
+from __future__ import annotations
+import time
+
+from .checks import GROUPS
+
+_RANK = {"ok": 0, "unknown": 1, "warn": 2, "crit": 3}
+
+ENGINE_TITLES = {
+    "watchdog": "Вартовий",
+    "collector": "Колектор подій",
+    "jarvis_supervisor": "Нагляд за Jarvis", "assistant": "Нагляд за помічником",
+    "jobs": "Завдання й пастки",
+    "radio": "Zigbee, Thread і MQTT",
+    "network": "Мережа",
+}
+
+def worst(states) -> str:
+    out = "ok"
+    for s in states:
+        if _RANK.get(s, 1) > _RANK[out]:
+            out = s
+    return out
+
+
+def _item(id, title, state, detail="", actions=(), check=None, paused=False):
+    return {"id": id, "title": title, "state": state, "detail": detail, "actions": list(actions),
+            "check": check, "paused": paused}
+
+
+def _group(id, title, items, metrics=()):
+    live = [i["state"] for i in items if not i["paused"]]
+    return {"id": id, "title": title, "state": worst(live) if live else "unknown",
+            "items": items, "metrics": list(metrics)}
+
+
+def check_items(reg, results: dict, problems: dict) -> dict[str, list]:
+    """Рядки огляду з реєстру перевірок: група → елементи."""
+    out: dict[str, list] = {}
+    for c in reg.all():
+        res = results.get(c.id) or {}
+        mine = {k: v for k, v in problems.items() if k.startswith(c.prefixes)}
+        at = f"перевірено о {_hhmm(res.get('ran_at'))}" if res.get("ran_at") else ""
+        cid = "check:" + c.id
+        if not reg.enabled(c.id):
+            items = [_item(cid, f"{c.title}: на паузі", "unknown", "не перевіряється, поки не ввімкнете",
+                           check=c.id, paused=True)]
+        elif c.rows is not None:         # перевірка з живим двигуном (AH-180): порожньо — цього в домі немає
+            items = [_item(x["id"], x["title"], x["state"], x["detail"],
+                           ["watchdog.run_now"] if x["state"] == "warn" else (), check=c.id) for x in c.rows()]
+        elif mine:
+            items = [_item(k, msg, "warn", f"{c.title} · {at}" if at else c.title,
+                           ["watchdog.run_now"], check=c.id) for k, msg in mine.items()]
+        elif res.get("status") == "ok":
+            items = [_item(cid, c.ok_text, "ok", at, check=c.id)]
+        elif res.get("status") == "error":
+            items = [_item(cid, f"{c.title}: перевірка не вдалась", "unknown",
+                           res.get("error") or "", ["watchdog.run_now"], check=c.id)]
+        elif res.get("status") == "skipped":
+            items = [_item(cid, f"{c.title}: не перевіряється", "unknown",
+                           "вартовий у режимі спостереження", check=c.id)]
+        else:
+            items = [_item(cid, f"{c.title}: ще не перевірено", "unknown", check=c.id)]
+        out.setdefault(c.group, []).extend(items)
+    return out
+
+
+def _hhmm(ts) -> str:
+    return str(ts)[11:16] if ts else ""
+
+
+def job_items(reg) -> list:
+    """Огляд показує лише збої завдань; увесь перелік — на сторінці «Завдання»."""
+    if reg is None:
+        return [_item("jobs:off", "Завдання вимкнено", "unknown")]
+    jobs = reg.list()
+    bad = [j for j in jobs if j["state"] == "warn" and j["watch"]]
+    if bad:
+        return [_item("job:" + j["id"], f"{j['title']}: збій", "warn", j["result"]) for j in bad]
+    active = sum(1 for j in jobs if not j["paused"])
+    return [_item("jobs:ok", "Завдання відпрацьовують без збоїв", "ok", f"активних: {active}")]
+
+
+def build(facade) -> dict:
+    status = facade.status()
+    tel = facade.telemetry()
+    wd = tel.get("watchdog") or {}
+    problems = wd.get("problems") or {}
+
+    by_group = check_items(facade.checks, wd.get("checks") or {}, problems)
+    # Проблема без власника в реєстрі (новий ключ у watchdog.py) не має загубитись.
+    for key, msg in problems.items():
+        if facade.checks.owner(key) is None:
+            by_group.setdefault("ha", []).append(_item(key, msg, "warn", key, ["watchdog.run_now"]))
+
+    checked = f"перевірено о {_hhmm(wd.get('checked_at'))}" if wd.get("checked_at") else ""
+    reach = wd.get("ha_reachable")
+    ha = [_item("ha:reachable",
+                "Home Assistant відповідає" if reach else
+                "Home Assistant не відповідає" if reach is False else "Home Assistant ще не перевірено",
+                "ok" if reach else "crit" if reach is False else "unknown",
+                checked, ["watchdog.run_now"])]
+    if wd.get("not_configured"):
+        ha = [_item("ha:setup", "Home Assistant не під'єднано", "unknown", "вкажіть адресу й токен у налаштуваннях")]
+    plugins = getattr(facade, "plugins", None)
+    for gid, rows in (plugins.items(tel) if plugins else {}).items():
+        by_group.setdefault(gid, []).extend(rows)
+    ha += by_group.get("ha", [])
+
+    jv = tel.get("jarvis_supervisor") or {}
+    jv_alive = jv.get("jarvis_alive")
+    age = jv.get("heartbeat_age_min")
+    jarvis = _item("agents:jarvis",
+                   "Jarvis працює" if jv_alive else "Jarvis не запущений" if jv_alive is False
+                   else "Jarvis ще не перевірено",
+                   "ok" if jv_alive else "warn" if jv_alive is False else "unknown",
+                   f"остання дія {round(age)} хв тому" if age is not None else "")
+
+    helper = tel.get("assistant") or {}
+    if helper.get("configured"):
+        up = helper.get("alive")
+        jarvis = _item("agents:jarvis", f"{helper['name']} працює" if up else f"{helper['name']} не запущений", "ok" if up or helper.get("paused") else "warn", helper.get("error") or "")
+
+    col = tel.get("collector") or {}
+    engines = []
+    for name, e in (status.get("engines") or {}).items():
+        h = e.get("health")
+        engines.append(_item(
+            "engine:" + name, ENGINE_TITLES.get(name, name),
+            "ok" if h == "ok" else "crit" if h == "error" else "unknown",
+            e.get("last_error") or (f"останній запуск о {_hhmm(e.get('last_run'))}"
+                                    if e.get("last_run") else "працює постійно")))
+    data = []
+    if col:
+        live = col.get("live")
+        held = col.get("paused")
+        data.append(_item("collector:stream",
+                          "Колектор на паузі" if held else "Колектор отримує події" if live else "Колектор не отримує подій",
+                          "ok" if live and not held else "warn",
+                          f"записано {col.get('written', 0)} з {col.get('events_in', 0)} подій, "
+                          f"розривів {col.get('gaps', 0)}", ["collector.restart"] if col.get("pid") else ()))
+
+    groups = [
+        *[_group(gid, title, ha if gid == "ha" else by_group.get(gid, []))
+          for gid, title in GROUPS.items() if gid == "ha" or by_group.get(gid)],
+        _group("jobs", "Завдання", job_items(facade.jobs) + [
+            _item(p["id"], p["title"], "warn", p["detail"]) for p in (facade.errands.problems() if getattr(facade, "errands", None) else [])]),
+        *([_group("agents", "Агенти", [jarvis])] if "jarvis_supervisor" in tel or helper.get("configured") else []),
+        *([_group("data", "Дані", data,
+               [{"label": "подій/с", "value": round(float(col["in_per_sec"]), 1)}]
+               if col.get("in_per_sec") is not None else ())] if data else []),
+        _group("core", "Ядро", engines + (plugins.problems() if plugins else [])),
+    ]
+    mute_until = facade.mute_until()
+    overall = worst(g["state"] for g in groups)
+    n_problems = sum(1 for g in groups for i in g["items"] if i["state"] in ("warn", "crit"))
+    if getattr(facade, "vitals", None) is not None:      # стрічка стану за добу (AH-173)
+        facade.vitals.note_health(overall, n_problems)
+    approvals = facade.gateway.approvals.pending() if getattr(facade, "gateway", None) else []
+    return {
+        "state": overall,
+        "problems": n_problems,
+        "groups": groups,
+        "core": {"uptime_sec": status.get("uptime_sec")},
+        "mute": {"active": mute_until is not None, "until": mute_until},
+        # запити агентів, що чекають рішення власника (AH-164)
+        "approvals": approvals,
+        "inbox": inbox(facade, groups, approvals),
+        "at": time.time(),
+    }
+
+
+def inbox(facade, groups: list, approvals: list) -> list[dict]:
+    """Вхідна скринька (AH-209): усе, що чекає на людину, одним списком — спершу те, що блокує агента.
+
+    Запити агентів на схвалення, запити дозволу в розмовах, завершені ходи, яких власник не бачив, і проблеми в домі.
+    Назви розмов і текст агента — чужий вміст: ідуть у полях, яких переклад не чіпає."""
+    out = [{"id": "approval:" + a["id"], "kind": "approval", "approval": a["id"], "since": a.get("created")} for a in approvals]
+    chats = getattr(facade, "chats", None)
+    talk = chats.inbox() if chats is not None else []
+    rename = {"title": "name", "text": "body"}
+    talk = [{rename.get(k, k): v for k, v in i.items()} for i in talk]
+    out += [i for i in talk if i["kind"] == "ask"] + [i for i in talk if i["kind"] != "ask"]
+    out += [{"id": "alert:" + it["id"], "kind": "alert", "state": it["state"], "title": it["title"], "detail": it.get("detail", ""),
+             "group": g["id"]} for g in groups for it in g["items"] if it["state"] in ("warn", "crit") and not it.get("paused")]
+    return out
