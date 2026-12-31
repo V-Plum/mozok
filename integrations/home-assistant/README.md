@@ -22,7 +22,8 @@ this Home Assistant: people without administrator rights, voice devices, and tho
 
 With the level Questions the agent answers in a conversation of its own. It can read what Mozok sees at home, but has no
 commands and no files on that PC, and every action it wants waits for you in the Mozok window: what you allowed for good in
-other conversations does not count here. It can still tell what it knows about your home, so choose everyone only if that is fine.
+other conversations does not count here. It can still tell the state of your home,
+so choose everyone only if that is fine.
 
 Home Assistant keeps the key of this connection in its configuration, so it is in its backups too. With the level Questions
 the key opens only the state for the sensors and the questions. With the level Full whoever holds it can use the command line

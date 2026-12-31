@@ -7,9 +7,9 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route, WebSocketRoute
 
-from .. import agent_log, agent_memory, agent_roles, safe_json
+from .. import agent_log, agent_memory, agent_roles, safe_json, voice_ask
 from ..actions import ORIGIN
-from ..agent_gateway import ASKED_IN
+from ..agent_gateway import ASKED_IN, GatewayError
 from ..facade import ServiceFacade
 from .http_base import ORIGINS, _Json
 
@@ -26,6 +26,8 @@ class _FromChat:
         return getattr(self._g, name)
 
     def call(self, tool, args, actor):
+        if self.role == voice_ask.ROLE and voice_ask.crowded(self._g, tool):
+            raise GatewayError(voice_ask.CROWDED)
         token = ORIGIN.set({"chat": self._chat})
         try:
             out = self._g.call(tool, args, actor, **({"errand": True} if self._errand else {}), **({"role": self.role} if self.role else {}))
@@ -251,7 +253,6 @@ def routes(facade: ServiceFacade, g) -> list:
         return _Json(await run_in_threadpool(links_info))
 
     async def links_post(r):
-        from ..agent_gateway import GatewayError
         try:
             body = await r.json()
         except ValueError:
@@ -342,7 +343,6 @@ def tool_routes(facade: ServiceFacade, g) -> list:
         return _Json({"tools": facade.gateway.tools()})
 
     async def agent_call(r):
-        from ..agent_gateway import GatewayError
         if not agent_authed(r):
             return _Json({"error": "unauthorized"}, status_code=401)
         try:
@@ -379,6 +379,8 @@ def tool_routes(facade: ServiceFacade, g) -> list:
         if chat is not None:
             errand = chat.is_errand()        # доручення: сталі дозволи — лише позначені для доручень (AH-244)
             gateway, client = _FromChat(facade.gateway, cid, errand, agent_roles.role_of(chat.meta)), "Доручення" if errand else client
+            if gateway.role == voice_ask.ROLE:
+                client = voice_ask.actor(chat)
         out = await run_in_threadpool(mcp_mod.handle, gateway, msg, "mcp:" + client)
         return _Json(out) if out is not None else Response(status_code=202)
 
