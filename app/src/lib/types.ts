@@ -486,7 +486,7 @@ export interface SecurityInfo {
   findings: { id: string; state: "warn" | "note" | "ok"; title: string; detail: string; device?: string }[];
   gaps: { title: string }[]; at: number | null; new: number; settle_days: number;
 }
-export interface NetType { id: string; title: string; fields: string[]; hint: string }
+export interface NetType { id: string; title: string; fields: string[]; labels?: Record<string, string>; hint: string }
 export interface NetInfo { routers: NetRouter[]; types: NetType[]; trouble: NetTrouble[]; ignored?: NetIgnored[]; trouble_at: number | null; features?: Features }
 export interface NetEvent { at: string; kind: "connected" | "disconnected" | "roamed" | "device" | "other"; device_name?: string; to_name?: string; signal?: number; lasted?: number }
 export interface NetDiagnosis {
