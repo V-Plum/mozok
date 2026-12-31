@@ -6,13 +6,13 @@ settings:
   - key: kind
     title: За чим стежити
     type: choice
-    default: window
+    default: window,door,opening,garage_door
     options:
+      - {value: "window,door,opening,garage_door", title: "Усе, що відчиняється"}
       - {value: window, title: Вікна}
       - {value: door, title: Двері}
-      - {value: opening, title: Інші датчики відчинення}
   - {key: entity, title: Лише ці датчики, type: text, default: "binary_sensor.*", required: true, hint: "Зірочка означає будь-які знаки: binary_sensor.*fridge*"}
-  - {key: minutes, title: Скільки може бути відчинено, type: number, default: 30, min: 1, max: 1440, unit: хв}
+  - {key: minutes, title: Скільки може бути відчинено, type: number, default: 30, min: 1, max: 1440, whole: true, unit: хв}
 checks:
   - id: open
     title: Відчинені вікна й двері
@@ -21,6 +21,7 @@ checks:
     device_class: "{settings.kind}"
     state: "on"
     minutes: "{settings.minutes}"
+    must_exist: true
     message: "{name}: відчинено довше, ніж {settings.minutes} хв"
     ok: Нічого не забули зачинити
 en:
@@ -29,7 +30,8 @@ en:
   За чим стежити: What to watch
   Вікна: Windows
   Двері: Doors
-  Інші датчики відчинення: Other opening sensors
+  "Усе, що відчиняється": Everything that opens
+  "{name}: відчинено довше, ніж {settings.minutes} хв": "{name}: open for more than {settings.minutes} min"
   Лише ці датчики: Only these sensors
   "Зірочка означає будь-які знаки: binary_sensor.*fridge*": "An asterisk stands for any characters: binary_sensor.*fridge*"
   Скільки може бути відчинено: How long it may stay open

@@ -27,7 +27,7 @@ import time
 
 import yaml
 
-from . import paths, plugin_early, plugin_settings, plugin_shelf
+from . import paths, plugin_early, plugin_settings, plugin_shelf, plugin_words
 from .extensions import Helper, ext
 from .home import HomeError, link
 from .plugin_checks import entity_problems, http_problem, tcp_problem
@@ -164,6 +164,11 @@ class Api:
         from . import i18n
         for k, v in (texts or {}).items():
             i18n.EN.setdefault(str(k), str(v))
+
+
+def _english(m: dict) -> dict:
+    en = m.get("en")
+    return {str(k): str(v) for k, v in en.items()} if isinstance(en, dict) else {}
 
 
 class Plugins:
@@ -354,8 +359,10 @@ class Plugins:
                 time.sleep(pause)
                 again = True                 # збій минущий: пробуємо ще, а далі — recovered()
                 try:
-                    self._manifest(folder)
+                    m = self._manifest(folder)
                     self._admit(folder)
+                    fs = self._fields(m)
+                    rec["applied"] = plugin_settings.values(fs, self.facade.config.get(f"plugins.settings.{pid}"))
                     rec["error"] = plugin_early.run(pid, folder, self._module, self.facade.config, self.log)
                     again = not str(rec["error"]).startswith(plugin_early.TAKEN)
                 except PluginError as e:     # не минуще: файли змінились або опис зламано — вирішує людина
@@ -415,7 +422,9 @@ class Plugins:
             checks = [{**plugin_settings.fill(c, vals), "id": c.get("id")} for c in m.get("checks") or []]
         except plugin_settings.SettingsError as e:
             raise PluginError(str(e)) from None
-        api.english(m.get("en"))
+        api.english(_english(m))
+        for c in m.get("checks") or []:
+            plugin_words.message(str(c.get("message") or ""), _english(m), vals)
         for g in m.get("groups") or []:
             api.group(str(g["id"]), str(g["title"]))
         for c in checks:
@@ -444,7 +453,7 @@ class Plugins:
         if ent:
             if all(c.get(k) is None for k in ("above", "below", "state", "not_state")):
                 raise PluginError(f"перевірка «{c['id']}»: немає умови above, below, state або not_state")
-            run = lambda _w, _m, _a: entity_problems(cid, c, link.states(), time.time())
+            run = lambda _w, m, _a: entity_problems(cid, c, link.states(), time.time(), m)
         else:
             fn = http_problem if kinds[0] == "http" else tcp_problem
             run = lambda _w, _m, _a: fn(cid, c)
@@ -561,10 +570,13 @@ class Plugins:
                 row.update(name=str(m["name"]), version=str(m.get("version") or ""), summary=str(m.get("summary") or ""), author=str(m.get("author") or ""))
                 fs = plugin_settings.fields(m)
                 vals = plugin_settings.values(fs, self.facade.config.get(f"plugins.settings.{pid}"))
-                row.update(settings=[{**f, "value": vals[f["key"]]} for f in fs], missing=plugin_settings.missing(fs, vals), en=m.get("en") or {})
+                row.update(settings=[{**f, "value": vals[f["key"]]} for f in fs], missing=plugin_settings.missing(fs, vals),
+                           unfit=plugin_settings.unfit(fs, self.facade.config.get(f"plugins.settings.{pid}")), en=_english(m))
                 row["changed"] = pid in self._on and not self._trusted(pid) and self._on[pid] != fingerprint(folder)
             except (PluginError, OSError, ValueError) as e:
                 row.update(error=str(e), changed=False)
+            except Exception as e:               # noqa: BLE001 — чужий опис не має ховати решту плагінів
+                row.update(error=f"{type(e).__name__}: {e}"[:300], changed=False)
             if live:
                 row.update({k: live[k] for k in ("checks", "actions", "jobs", "engines")}, error=live["error"] or row["error"])
                 row["reload"] = row["enabled"] and not row["changed"] and vals is not None and live.get("applied", vals) != vals      # форму змінено
