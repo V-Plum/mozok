@@ -43,7 +43,7 @@ try:
     real, P.ANSWER = P.ANSWER, 1.0
     q = P.Place(log, sock, str(home)); q._helper = q.launcher.popen(["/bin/sleep", "60"]); q._python = "/bin/sleep"
     t0 = time.time(); check("a silent one is not waited for", q.folder("/x") is False and time.time() - t0 < 6); P.ANSWER = real
-    q = lying('{"ok": true}'); q._helper.stdin.write('{"id": "x"}\n'); time.sleep(0.3)      # зайвий рядок у каналі: відповіді зсунулись би на одну
+    q = lying('{"ok": true}'); q._python = sys.executable; q._helper.stdin.write('{"id": "x"}\n'); time.sleep(0.3)      # зайвий рядок у каналі: відповіді зсунулись би на одну
     check("an extra line does not shift the answers", q.folder("/no/such") is False and q.inside("/etc/passwd", place.work) is False and q.folder("/") is True)
     # ---- службу зупинено (SIGSTOP): ядро живе далі ----
     import signal, threading
