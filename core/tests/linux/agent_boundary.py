@@ -198,8 +198,8 @@ def control():
     check("the service refuses to run as the core's user", refused.returncode == 2, refused)
     r = sh("runuser", "-u", "mozok", "--", str(OPT / "venv/bin/python"), "-c", PROBES, str(os.getpid()))
     got = json.loads(r.stdout or "{}").get("got") or {}
-    for name in ("reads the core's token", "lists the core's folder", "writes into the core's folder", "connects to the core's channel", "takes the core's port", "sees the core's process", "sees the core's /tmp"):
-        check(f"control: under the core's user it {name}", got.get(name) is True, r)
+    for name in ("reads the core's token", "lists the core's folder", "writes into the core's folder", "connects to the core's channel", "shares the core's port", "sees the core's process", "sees the core's /tmp"):
+        check(f"control: under the core's user it {name}", got.get(name) is True, got or r.stderr)
 
 
 if __name__ == "__main__":

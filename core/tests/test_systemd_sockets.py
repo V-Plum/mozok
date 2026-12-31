@@ -25,8 +25,8 @@ async def parked():
     server = await asyncio.start_server(lambda _r, w2: (w2.write(b"hi"), w2.close()), sock=ss.held(port)[0])
     r, w = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", port), 5); out.append(await asyncio.wait_for(r.read(10), 5)); w.close(); server.close()
     return out
-check("a parked port lets everybody go; off the parking it serves", asyncio.run(parked()) == [b"", b"hi"])
-if os.name != "nt":
+if os.name != "nt":                      # копію сокета цикл подій Windows удруге не прийме, та й systemd там немає
+    check("a parked port lets everybody go; off the parking it serves", asyncio.run(parked()) == [b"", b"hi"])
     code = "import os\nos.environ['LISTEN_PID'] = str(os.getpid())\nfrom aihome_cc import systemd_sockets as s\nprint([x.getsockname()[1] for x in s.received()], os.get_inheritable(3))"
     r = subprocess.run([sys.executable, "-c", f"import os\nos.dup2({a.fileno()}, 3)\nos.environ.update(LISTEN_FDS='1')\nos.execv({sys.executable!r}, [{sys.executable!r}, '-c', {code!r}])"],
                        pass_fds=[a.fileno()], capture_output=True, text=True)

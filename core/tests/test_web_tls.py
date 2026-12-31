@@ -174,7 +174,7 @@ async def no_finder(port, tls=lambda: False):
     return T()
 http_api.discovery.start = no_finder
 srv = http_api.HttpApi.__new__(http_api.HttpApi)
-srv.facade, srv.log, srv.static_dir = f, log, static
+srv.facade, srv.log, srv.static_dir, srv.port = f, log, static, 8787
 loop = asyncio.new_event_loop(); stop = asyncio.Event()
 def run():
     asyncio.set_event_loop(loop); loop.run_until_complete(srv._lan_loop(stop, "SHELL" * 8))
