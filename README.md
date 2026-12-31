@@ -102,6 +102,11 @@ The **Setup** page opens by itself until Home Assistant is connected, and is alw
 8. **Assistant in Telegram** (optional): talk to your home from the phone. Needs Claude Code and Bun; the wizard
    offers to install them.
 
+**Moving to another computer.** Settings → Move to another computer saves one file under a password: connections with
+their keys, backups, jobs, errands, permissions and plugins. On the new computer open it at the top of the Setup page
+before connecting anything. Jobs, backups and errands arrive paused and plugins switched off, so the two computers do
+not do the same work twice. Without the password the file is of no use, and Mozok does not keep the password.
+
 Each step is marked done only when the app has verified it, so an interrupted setup continues from where things
 really stand.
 

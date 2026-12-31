@@ -35,6 +35,7 @@
   import { initVoice, stopAudio, voice } from "$lib/voice.svelte";
   import Network from "$lib/pages/Network.svelte";
   import Plugins from "$lib/pages/Plugins.svelte";
+  import Profile from "$lib/pages/Profile.svelte";
   import NetAccess from "$lib/pages/NetAccess.svelte";
   import Pair from "$lib/pages/Pair.svelte";
   import Updates from "$lib/pages/Updates.svelte";
@@ -815,6 +816,7 @@
               <div class="field"><span>{t("Перевірить кожен крок і доведе до кінця те, що лишилось, разом з агентом.")}</span>
                 <Button onclick={openWizard}>{t("Відкрити майстер")}</Button></div>
             </article>
+            <Profile {toast} />
           {/if}
           {#if isWeb}<NetAccess {toast} />{/if}
           <AgentRules {toast} />
