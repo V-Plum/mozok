@@ -1,7 +1,7 @@
 """Очі агента (AH-230). HA — заступник на 127.0.0.1; браузер справжній (невидимий Edge), вікно — чуже власне, не Mozok."""
-import base64, http.server, json, logging, pathlib, struct, tempfile, threading, time, types, urllib.error, zlib
+import base64, http.server, json, logging, pathlib, struct, sys, tempfile, threading, time, types, urllib.error, zlib
 import _env  # noqa: F401 — ізольована тека даних
-from aihome_cc import agent_gateway as gw, agent_roles as ro, eyes, home, i18n, mcp_http as mh
+from aihome_cc import agent_gateway as gw, agent_roles as ro, eyes, eyes_browser, home, i18n, mcp_http as mh
 
 ok = fail = 0
 def check(name, cond):
@@ -122,8 +122,10 @@ said = [x for x in words(ast.parse(pathlib.Path(eyes.__file__).read_text(encodin
 said += ["Камера camera.off зараз недоступна.", "Камера не віддала кадр (код 500).", "Home Assistant не прийняв вхід Mozok для перегляду дашборда (код 401).", eyes.SENT_BOARD, eyes.SENT_WINDOW, "Зроблено знімок для агента: вікно Mozok"]
 bad = [x for x in said if any("а" <= ch <= "я" for ch in i18n.tr(x, "en").lower())]
 check("every refusal has English", len(said) > 15 and not bad or print("  ", bad))
+keep_platform, sys.platform = sys.platform, "win32"
 w = G.call("window_look", {}, "x"); w = G.approvals.get(w["approval_id"])
 check("the window is asked for every time", not w.get("rule") and "все, що відкрито" in w["summary"] and refused(G.decide, w["id"], True, "власник", always=True, part="щоразу"))
+sys.platform = keep_platform
 
 # ---- дашборд ----
 plan = lambda **a: eyes.mcp_plan(fac, "dashboard_look", a)      # noqa: E731
@@ -135,7 +137,7 @@ def size(jpeg):
         k, n = jpeg[i + 1], struct.unpack(">H", jpeg[i + 2:i + 4])[0]
         if 0xC0 <= k <= 0xC3: return struct.unpack(">HH", jpeg[i + 5:i + 9])[::-1]
         i += 2 + n
-if eyes.edge():
+if eyes.find_browser():
     eyes.SETTLE, SEEN[:] = 0.3, []
     img, mime = eyes.dashboard("lovelace", "tall", "wide")
     told = {p for _, p, _ in SEEN if p.startswith("/told")}
@@ -148,21 +150,22 @@ if eyes.edge():
     keep, eyes.link._with_token = eyes.link._with_token, lambda call, t: (_ for _ in ()).throw(urllib.error.URLError("refused"))
     check("HA is down: that is what the text says", refused(eyes.dashboard, "lovelace", "", "wide", part="Home Assistant не відповідає")); eyes.link._with_token = keep
     for _ in range(40):
-        left = list(pathlib.Path(tempfile.gettempdir()).glob(eyes._DIR + "*"))
+        left = list(pathlib.Path(tempfile.gettempdir()).glob(eyes_browser.FOLDER + "*"))
         if not left: break
         time.sleep(0.5)
     check("nothing is left on disk", not left or print("  лишилось:", [str(f)[-60:] for d in left for f in d.rglob("*")][:5]))
 else:
-    print("Edge немає: знімок дашборда не перевірено")
+    print("Браузера немає: знімок дашборда не перевірено")
 
 # ---- вікно ----
 png = eyes.png(2, 2, bytes([1, 2, 3, 0, 4, 5, 6, 0, 7, 8, 9, 0, 10, 11, 12, 0]))
 i = png.index(b"IDAT"); raw = zlib.decompress(png[i + 4:i + 4 + struct.unpack(">I", png[i - 4:i])[0]])
 check("PNG: right order of colours", raw == bytes([0, 3, 2, 1, 6, 5, 4, 0, 9, 8, 7, 12, 11, 10]))
-check("no such window", refused(eyes.window, "no-such-program.exe", part="закрите"))
+if sys.platform == "win32": check("no such window", refused(eyes.window, "no-such-program.exe", part="закрите"))
+else: check("no window pictures here: refused at once, the owner is not asked", refused(eyes.window, part="лише у Windows") and refused(eyes.mcp_plan, fac, "window_look", {}, part="лише у Windows"))
 
 keep, eyes._window, eyes.GRAB = eyes._window, lambda exe: time.sleep(3), 0.3
-check("a hung window does not hold the caller", refused(eyes.window, part="не відповідає")); eyes._window = keep
+check("a hung window does not hold the caller", sys.platform != "win32" or refused(eyes.window, part="не відповідає")); eyes._window = keep
 
 # ---- ключі камер ----
 check("a template does not hand over a camera's key", KEY not in eyes.hide_keys(f"x {KEY} /api/camera_proxy/camera.yard?token={KEY}") and "camera.yard" in eyes.hide_keys(f"/api/camera_proxy/camera.yard?token={KEY}"))

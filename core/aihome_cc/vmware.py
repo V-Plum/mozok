@@ -17,7 +17,8 @@ import threading
 import urllib.request
 import zipfile
 
-_NO_WINDOW = 0x08000000
+from .os_process import NO_WINDOW
+
 _KEYS = {"displayname": "name", "memsize": "memory_mb", "numvcpus": "cpus", "firmware": "firmware", "guestos": "guest_os",
          "ethernet0.connectiontype": "network", "ethernet0.present": "network_card"}
 STABLE = "https://version.home-assistant.io/stable.json"
@@ -73,7 +74,7 @@ class Vmware:
             raise VmError("VMware Workstation на цьому комп'ютері не знайдено.")
         try:
             r = self._run([str(d / "vmrun.exe"), "-T", "ws", *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
-                          timeout=timeout, creationflags=_NO_WINDOW if os.name == "nt" else 0)
+                          timeout=timeout, creationflags=NO_WINDOW)
         except subprocess.TimeoutExpired:
             raise VmError("VMware не відповіла вчасно.") from None
         except OSError as e:

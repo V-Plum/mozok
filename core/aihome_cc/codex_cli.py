@@ -15,6 +15,7 @@ import time
 
 from . import __version__
 from .agents import codex_exe
+from .os_process import NO_WINDOW
 
 CLIENT = {"clientInfo": {"name": "mozok", "title": "Mozok", "version": __version__}}
 FRESH, RETRY = 30 * 60, 5 * 60        # вдалі відомості живуть пів години; після невдачі наступна спроба — за п'ять хвилин
@@ -79,7 +80,7 @@ class CodexCli:
     @staticmethod
     def _popen(argv):
         return subprocess.Popen(argv, env=clean_env(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                encoding="utf-8", errors="replace", bufsize=1, creationflags=0x08000000 if os.name == "nt" else 0)
+                                encoding="utf-8", errors="replace", bufsize=1, creationflags=NO_WINDOW)
 
     def exe(self) -> str | None:
         at, found = self._exe

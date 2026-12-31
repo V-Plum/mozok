@@ -3,6 +3,7 @@ import sys, json, time, logging, pathlib, tempfile, subprocess
 import os
 import _env  # noqa: F401 — ізольована тека даних
 from aihome_cc import agents as ag, agent_status as st
+from aihome_cc.os_process import NO_WINDOW, login_shell
 
 ok = fail = 0
 def check(name, cond):
@@ -66,7 +67,7 @@ script.write_bytes(pathlib.Path(st.__file__).read_bytes())          # самос
 ENV = dict(os.environ, MOZOK_DATA=str(tmp))
 def run(mode, key, payload):
     return subprocess.run([sys.executable, str(script), mode, key], input=json.dumps(payload).encode(), env=ENV,
-                          capture_output=True, creationflags=0x08000000)
+                          capture_output=True, creationflags=NO_WINDOW)
 r = run("status", "t1", STATUS)
 check("script status prints line", r.returncode == 0 and r.stdout.decode("utf-8") == "Fable 5.2 · medium · 17%")
 r = run("hook", "t1", {"hook_event_name": "UserPromptSubmit", "permission_mode": "acceptEdits"})
@@ -76,10 +77,10 @@ check("script merges both sources", d["model"]["name"] == "Fable 5.2" and d["wor
 check("limits file", json.loads((st_dir / "_limits.json").read_text(encoding="utf-8"))["source"] == "t1")
 check("no lock left", not list(st_dir.glob("*.lock")) and not list(st_dir.glob("*.tmp")))
 check("bad key refused", run("hook", "..\\x", {}).returncode == 2 and run("oops", "t1", {}).returncode == 2)
-r = subprocess.run([sys.executable, str(script), "hook", "t1"], input=b"not json", env=ENV, capture_output=True, creationflags=0x08000000)
+r = subprocess.run([sys.executable, str(script), "hook", "t1"], input=b"not json", env=ENV, capture_output=True, creationflags=NO_WINDOW)
 check("garbage input does not fail the session", r.returncode == 0 and r.stdout == b"")
 ps = [subprocess.Popen([sys.executable, str(script), "hook" if i % 2 else "status", "t2"], stdin=subprocess.PIPE, env=ENV,
-                       stdout=subprocess.DEVNULL, creationflags=0x08000000) for i in range(12)]
+                       stdout=subprocess.DEVNULL, creationflags=NO_WINDOW) for i in range(12)]
 for i, p in enumerate(ps):
     p.communicate(json.dumps({"hook_event_name": "SubagentStart", "agent_id": f"a{i}"} if i % 2 else STATUS).encode())
 d = json.loads((st_dir / "t2.json").read_text(encoding="utf-8"))
@@ -111,7 +112,7 @@ ag._claude_exe = lambda: r"C:\x\claude.exe"
 argv = reg._argv(reg._tabs[0], False)
 check("argv options", argv[-4:] == ["--model", "opus", "--permission-mode", "plan"] and "--effort" not in argv
       and argv[argv.index("--settings") + 1].endswith("t1.settings.json"))
-check("shell argv untouched", reg._argv(reg._tabs[1], False) == ["powershell.exe", "-NoLogo"])
+check("shell argv untouched", reg._argv(reg._tabs[1], False) == (["powershell.exe", "-NoLogo"] if os.name == "nt" else [login_shell(), "-l"]))
 d = reg.describe()                                   # хоста немає: сесії не живі
 me = d["sessions"][0]
 check("describe: dead session is idle", me["status"]["working"] is False and me["status"]["model"]["name"] == "Fable 5.2"

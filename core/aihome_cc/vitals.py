@@ -9,17 +9,15 @@
 Чого немає в конфізі або в HA — того просто немає у відповіді; інтерфейс такі картки не малює.
 """
 from __future__ import annotations
-import ctypes
 import datetime
 import json
-import os
 import pathlib
-import shutil
 import threading
 import time
 import urllib.parse
 
 from . import paths
+from .machine import machine_sample
 
 STATE = paths.STATE
 BUCKETS, STEP = 96, 900                  # 24 год по 15 хв
@@ -55,45 +53,6 @@ def bucketize(rows: list, start: float, buckets: int = BUCKETS, step: int = STEP
             dur += t1 - t
         out.append(round(acc / dur, 2) if dur > 0 else None)
     return out
-
-
-class _FILETIME(ctypes.Structure):
-    _fields_ = [("lo", ctypes.c_uint32), ("hi", ctypes.c_uint32)]
-
-
-class _MEM(ctypes.Structure):
-    _fields_ = [("len", ctypes.c_uint32), ("load", ctypes.c_uint32), ("total", ctypes.c_uint64), ("avail", ctypes.c_uint64),
-                ("a", ctypes.c_uint64), ("b", ctypes.c_uint64), ("c", ctypes.c_uint64), ("d", ctypes.c_uint64), ("e", ctypes.c_uint64)]
-
-
-def _cpu_times():
-    idle, kern, user = _FILETIME(), _FILETIME(), _FILETIME()
-    if not ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kern), ctypes.byref(user)):
-        return None
-    n = lambda f: (f.hi << 32) | f.lo    # noqa: E731
-    return n(idle), n(kern) + n(user)
-
-
-def machine_sample(prev=None):
-    """(зразок, лічильники) — частка процесора між двома викликами, пам'ять і диск зараз."""
-    out = {"cpu": None, "mem": None, "mem_total": None, "disk": None, "disk_free": None, "disk_total": None}
-    cur = None
-    try:
-        cur = _cpu_times()
-        if cur and prev and cur[1] > prev[1]:
-            out["cpu"] = round(100 * (1 - (cur[0] - prev[0]) / (cur[1] - prev[1])), 1)
-        m = _MEM()
-        m.len = ctypes.sizeof(_MEM)
-        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):
-            out["mem"], out["mem_total"] = float(m.load), int(m.total)
-    except (AttributeError, OSError):
-        pass
-    try:
-        du = shutil.disk_usage(os.environ.get("SystemDrive", "C:") + "\\")
-        out["disk"], out["disk_free"], out["disk_total"] = round(100 * du.used / du.total, 1), du.free, du.total
-    except OSError:
-        pass
-    return out, cur
 
 
 class Vitals:

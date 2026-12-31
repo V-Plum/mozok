@@ -19,7 +19,8 @@ import time
 
 from .. import OWNER_KEY, collector_proc as proc
 from .. import paths
-from ..services import BACKOFF, STABLE_SEC, ServiceSupervisor, list_processes
+from ..os_process import NO_WINDOW, list_processes
+from ..services import BACKOFF, STABLE_SEC, ServiceSupervisor
 from .collector_engine import CollectorEngine
 
 POLL = 5
@@ -29,7 +30,6 @@ HUNG_SEC = 90                 # цикл процесу стоїть довше 
 _PID = paths.STATE / "collector_proc.json"
 _LOG = paths.LOGS / "jobs" / "collector.log"
 _LOG_KEEP = 256 * 1024
-_NO_WINDOW = 0x08000000
 
 
 def _terminate(pid: int) -> None:
@@ -95,7 +95,7 @@ class CollectorClient(CollectorEngine):
                 _LOG.write_bytes(_LOG.read_bytes()[-_LOG_KEEP:])
             with open(_LOG, "ab") as out:
                 self._p = subprocess.Popen(ServiceSupervisor._argv({"command": ["python", "-m", "aihome_cc.collector_proc"]}),
-                                           cwd=str(paths.CODE), creationflags=_NO_WINDOW, stdin=subprocess.DEVNULL, stdout=out,
+                                           cwd=str(paths.CODE), creationflags=NO_WINDOW, stdin=subprocess.DEVNULL, stdout=out,
                                            stderr=subprocess.STDOUT, env=self._env())
         except OSError as e:
             self._failed(f"не запустився: {e}")

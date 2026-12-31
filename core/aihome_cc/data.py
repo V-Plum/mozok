@@ -28,11 +28,11 @@ import threading
 import time
 
 from . import paths
+from .os_process import NO_WINDOW
 
 MODEL_DIR = paths.house("house-model")
 BEHAVIOR_DIR = paths.house("behavior")
 STATE = paths.STATE
-NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 DIMENSIONS = ("role", "zone", "entity", "domain", "hour", "reason", "floor", "src")
 EXPORT_DIR = pathlib.Path.home() / "Downloads" / "Mozok"      # поза AIHome: експорт не потрапляє в бекапи
 EXPORT_FORMATS = ("csv", "parquet")

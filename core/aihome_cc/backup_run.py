@@ -25,8 +25,8 @@ import time
 from . import backup_records as br
 from . import paths
 from .config import Config
+from .os_process import NO_WINDOW
 
-NO_WINDOW = 0x08000000
 GB = 2 ** 30
 MARK = "=== старт"
 OK = "копію зроблено"
@@ -83,6 +83,8 @@ def restic_exe() -> str:
 def long(p) -> str:
     """Шлях довший за 260 символів: лише з префіксом \\\\?\\."""
     p = os.path.abspath(str(p))
+    if os.name != "nt":
+        return p
     return p if p.startswith("\\\\?\\") else "\\\\?\\UNC\\" + p[2:] if p.startswith("\\\\") else "\\\\?\\" + p
 
 
@@ -106,7 +108,7 @@ def walk(source: str, ex: br.Excludes):
                 continue
             if e.is_dir(follow_symlinks=False):
                 dirs.append((full, f"{arc}/{e.name}"))
-            else:
+            elif os.name == "nt" or e.is_file(follow_symlinks=False):      # у Linux бувають канали й сокети: читання каналу чекало б вічно
                 yield full, f"{arc}/{e.name}", False
         stack.extend(reversed(dirs))
 
@@ -346,6 +348,8 @@ class Runner:
                 "/NFL", "/NDL", "/NP", "/NJH"]
 
     def mirror(self) -> None:
+        if os.name != "nt":                  # robocopy є лише у Windows; дзеркало на Linux — AH-319
+            raise Stop("дзеркало поки що працює лише у Windows; на Linux доступні архів і restic", alert=False)
         marker = self.root / "last-backup.json"
         try:
             known = json.loads(marker.read_text(encoding="utf-8-sig"))

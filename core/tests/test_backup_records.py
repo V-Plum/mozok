@@ -22,12 +22,14 @@ put("docs/нотатки.md", "привіт".encode()); put("docs/a.txt", b"a" *
 put("cache/CACHEDIR.TAG"); put("cache/big.bin"); put("app/main.py", b"print(1)"); (H / "empty").mkdir(); deep = put("/".join(["глибока-тека-номер"] * 4) + "/f.txt", b"deep")
 os.link(H / "docs/a.txt", H / "docs/hard.txt")
 
+NT = os.name == "nt"; ROOT = "C:\\" if NT else "/"
+W = lambda p: p if NT else "/" + p.replace("\\", "/").replace(":", "")      # шлях із буквою диска — шляхом Linux
 def rec(**k): return {"title": "Копія", "type": "mirror", "sources": [str(H)], "dest": {"kind": "path", "path": str(T / "nas")}, "schedule": {"daily": "03:00"}, **k}
 # ---- перевірка записів ----
 r = br.clean(rec(exclude=[" target ", "*.jsonl", "TARGET", str(H / "x/y")]))
 check("clean: defaults, exclusions deduplicated", r["max_gb"] == 5 and r["exclude"] == ["target", "*.jsonl", str(H / "x" / "y")] and r["keep"] == {})
-for name, k, part in (("no title", {"title": " "}, "Назва"), ("bad type", {"type": "zip"}, "Тип"), ("relative source", {"sources": ["docs"]}, "повний шлях"), ("whole disk", {"sources": ["C:\\"]}, "Увесь диск"),
-        ("escape", {"sources": ["C:\\a\\..\\b"]}, "повний шлях"), ("no source", {"sources": [""]}, "хоча б одну"), ("nested", {"sources": [str(H), str(H / "docs")]}, "усередині"), ("same names", {"sources": ["C:\\a\\x", "D:\\x"]}, "різні назви"),
+for name, k, part in (("no title", {"title": " "}, "Назва"), ("bad type", {"type": "zip"}, "Тип"), ("relative source", {"sources": ["docs"]}, "повний шлях"), ("whole disk", {"sources": [ROOT]}, "Увесь диск"),
+        ("escape", {"sources": [W("C:\\a\\..\\b")]}, "повний шлях"), ("no source", {"sources": [""]}, "хоча б одну"), ("nested", {"sources": [str(H), str(H / "docs")]}, "усередині"), ("same names", {"sources": [W("C:\\a\\x"), W("D:\\x")]}, "різні назви"),
         ("copy inside the source", {"dest": {"kind": "path", "path": str(H / "bk")}}, "тій самій"), ("source inside the copy", {"dest": {"kind": "path", "path": str(T)}}, "тій самій"),
         ("mirror over ssh", {"dest": {"kind": "ssh", "host": "h", "path": "/x"}}, "SSH"), ("bad time", {"schedule": {"daily": "25:00"}}, "час"), ("bad day", {"schedule": {"weekly": "some 05:00"}}, "день"),
         ("guard", {"max_gb": 0}, "Запобіжник"), ("wildcard in the middle", {"exclude": ["a*b"]}, "Виключення"), ("relative path exclusion", {"exclude": ["docs\\x"]}, "Виключення")):
@@ -39,9 +41,9 @@ check("ssh accepted", br.clean(rec(**A, dest={"kind": "ssh", "host": "homeassist
 check("restic must keep something", refused(br.clean, rec(type="restic", keep={"daily": 0, "weekly": 0, "monthly": 0}), part="хоча б одну"))
 old = br.clean(rec(type="restic")); old["id"] = "r"; old["tag"] = "mine"
 check("hidden fields survive an edit; the type does not change", br.clean(rec(type="restic", title="Нова"), old)["tag"] == "mine" and refused(br.clean, rec(), old, part="не змінюється"))
-W = lambda **k: br.weaker(old, br.clean(rec(type="restic", **k), old))
-check("weaker: nothing for a new time, longer history, higher guard", not W(schedule={"daily": "05:00"}, keep={"daily": 30, "weekly": 4, "monthly": 6}, max_gb=50))
-check("weaker: shorter history, other place, exclusions, weekly", all(len(x) == 1 for x in (W(keep={"daily": 3, "weekly": 4, "monthly": 6}), W(dest={"kind": "path", "path": "E:\\b"}), W(exclude=["docs"]), W(schedule={"weekly": "sun 05:00"}))))
+weak = lambda **k: br.weaker(old, br.clean(rec(type="restic", **k), old))
+check("weaker: nothing for a new time, longer history, higher guard", not weak(schedule={"daily": "05:00"}, keep={"daily": 30, "weekly": 4, "monthly": 6}, max_gb=50))
+check("weaker: shorter history, other place, exclusions, weekly", all(len(x) == 1 for x in (weak(keep={"daily": 3, "weekly": 4, "monthly": 6}), weak(dest={"kind": "path", "path": W("E:\\b")}), weak(exclude=["docs"]), weak(schedule={"weekly": "sun 05:00"}))))
 check("broken row is skipped, others work", [x["id"] for x in br.load([{"id": "a"}, 7, {**rec(), "id": "ok"}, {**rec(), "id": "ok"}])] == ["ok"])
 
 # ---- виконавець ----
@@ -137,7 +139,7 @@ edit = {**[x for x in d["records"] if x["id"] == "arc"][0], "schedule": {"daily"
 bk.save_record(edit); check("new time: job rescheduled at once, file saved", jr._defs["backup.arc"]["daily"] == "04:44" and "next" not in jr._st["backup.arc"] and n0 and Config(cfgp).get("backups.records")[0]["schedule"] == {"daily": "04:44"})
 check("fewer archives need a confirmation", len(reasons(bk.save_record, {**edit, "keep": {"count": 1}})) == 1 and bk.records[0]["keep"]["count"] == 2 and bk.save_record({**edit, "keep": {"count": 1}}, True) and bk.records[0]["keep"]["count"] == 1)
 check("place taken by another copy", refused(bk.save_record, rec(dest={"kind": "path", "path": str(T / "mir" / "sub")}), part="вже займає"))
-check("place that does not answer", refused(bk.save_record, rec(dest={"kind": "path", "path": "Q:\\нема\\тут"}), part="немає"))
+check("place that does not answer", refused(bk.save_record, rec(dest={"kind": "path", "path": W("Q:\\нема\\тут")}), part="немає"))
 bk.save_record(rec(title="Друге", dest={"kind": "path", "path": str(T / "two")}))
 new = bk.records[-1]; check("a second mirror is added with its own job", new["id"].startswith("mirror-") and "backup." + new["id"] in jr._defs and not list(T.glob(".mozok-*")))
 check("never made: silent at first, a problem after the limit", not bk.problems() and (setattr(bk, "_now", lambda: time.time() + 60 * 3600) or any(k == "backup:" + new["id"] for k, _ in bk.problems())))
