@@ -86,6 +86,8 @@ UNDO_MAX_TOTAL = 50 * 2 ** 20               # стеля копій на одн�
 
 _TOKEN = re.compile(r"[^\s\"'`;|&()<>=,]+")
 POSIX = os.name != "nt"
+_CD_OPTION = re.compile(r"\b(?:cd|pushd|chdir|sl|(?:set|push)-location)\s+(?:-[\w-]|/d\b)", re.I)
+LONG_TOKEN = 4000                       # довших шляхів не буває, а звіряти такий шаблон довго
 _CD = frozenset({"cd", "pushd", "chdir", "set-location", "sl", "push-location"})
 _WILD = re.compile(r"[*?\[{]")
 _SELF = frozenset(posixpath.normpath(str(pathlib.Path(__file__).resolve().with_name(n)).replace("\\", "/").lower()) for n in ("agent_guard.py", "agent_guard_posix.py", "agent_guard_wild.py", "codex_guard.py", "agent_roles.py"))
@@ -130,6 +132,8 @@ def _hit(path: str, state: str, writer: bool = False) -> bool:
         return False
     name = path.rsplit("/", 1)[-1]
     if _WILD.search(path):
+        if len(path) > LONG_TOKEN:
+            return True
         path, name = path.replace("[^", "[!"), name.replace("[^", "[!")      # в оболонці це те саме, у fnmatch — ні
         # Шаблон: чи підпадає під нього хоч один із файлів, які бережемо (зірочка тут перетинає й теки — із запасом).
         if any(fnmatch.fnmatchcase(n, name) for n in ANY_FILES):
@@ -153,16 +157,18 @@ def _hit(path: str, state: str, writer: bool = False) -> bool:
 
 def _command_hit(command: str, state: str, cwd: str, look: wild.Look) -> str:
     """"" — ключів не чіпає; "wild" — до них міг би дістати лише шаблон; "key" — адреса ключа або розбір затягнувся."""
-    if not POSIX:
-        return _says_key(command, state, cwd, look)
+    views = [command]
     # sh читає «\x» як «x», а «"a"b» як «ab»; другий погляд — текст як є: зворотна скісна там межа тек, як у Windows.
-    read = posix.command(command)
-    if any(_hit(p, state) for p in posix.written(read, state)):
-        return "key"
-    return max((_says_key(c, state, cwd, look) for c in dict.fromkeys((read, posix.as_is(command)))), key=("", "wild", "key").index)
+    if POSIX:
+        views = list(dict.fromkeys((posix.command(command), posix.as_is(command))))
+        if any(look.late() or _hit(_resolve(p), state) for p in posix.written(views[0], state)):
+            return "key"
+    # «cd -P тека»: прапорець або стоїть перед текою, або сам і є кінцем «cd» («cd -L; …»). Перевіряємо обидва прочитання.
+    ways = (False, True) if _CD_OPTION.search(command) else (False,)
+    return max((_says_key(c, state, cwd, look, w) for c in views for w in ways), key=("", "wild", "key").index)
 
 
-def _says_key(command: str, state: str, cwd: str, look: wild.Look) -> str:
+def _says_key(command: str, state: str, cwd: str, look: wild.Look, skip_option: bool) -> str:
     here, moving, found, seen = cwd, False, "", set()
     command = re.sub(r"\{[^{}\s/\\]*\}", "*", command)     # {a,b} оболонки — як будь-яка назва (до поділу за комами)
     for m in _TOKEN.finditer(command):
@@ -170,10 +176,10 @@ def _says_key(command: str, state: str, cwd: str, look: wild.Look) -> str:
             return "key"
         tok = m.group()
         if moving:                                         # «cd тека»: решта команди працює вже там
-            if len(tok) > 1 and tok[0] == "-" or tok.lower() == "/d":      # «cd -P тека», «cd /d тека»: тека ще попереду
+            if skip_option and (len(tok) > 1 and tok[0] == "-" or tok.lower() == "/d"):
                 continue
             moving = False
-            if tok != "-":
+            if tok[0] != "-" and tok.lower() != "/d":
                 here = _resolve(tok, here)
                 if _hit(here, state):
                     if not _WILD.search(here):
@@ -211,9 +217,11 @@ def _free(command: str, cwd: str, state: str, look: wild.Look) -> bool:
     return wild.names_only(rest) or wild.text_only(command, rest) or wild.stays(rest) and look.clean(here)
 
 
-def _glob_hit(glob: str, base: str, state: str) -> bool:
+def _glob_hit(glob: str, base: str, state: str, look: wild.Look) -> bool:
     """Шаблон файлів пошуку: кілька через кому чи пробіл — кожен окремо."""
     for one in {glob, *re.split(r"[,\s]+", glob)} - {""}:
+        if look.late():
+            return True
         pat = _resolve(one, base).replace("[^", "[!")
         if _hit(pat, state) or (state and any(fnmatch.fnmatchcase(s, pat) or fnmatch.fnmatchcase(s, base + "/*/" + one.lower().replace("\\", "/")) for s in _samples(state))):
             return True
@@ -252,7 +260,7 @@ def blocked(tool_input, state_dir: str = "", cwd: str = "", tool: str = "", look
             if isinstance(glob, str) and glob.strip():
                 where = value["path"] if isinstance(value.get("path"), str) and value["path"].strip() else "."
                 # rg прикладає шаблон і до теки пошуку, і до робочої
-                if any(_glob_hit(glob, b, state) for b in {_resolve(where, cwd), cwd}) and not (
+                if any(_glob_hit(glob, b, state, look) for b in {_resolve(where, cwd), cwd}) and not (
                         raw and not wild.away(glob) and look.clean(_folder(where, raw)) and look.clean(_folder(".", raw))):
                     return True
         elif key in PATH_KEYS and (_hit(_resolve(value, cwd), state, writer) or _hit(_real(value, cwd), state, writer)):
