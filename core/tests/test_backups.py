@@ -86,7 +86,7 @@ mode["code"] = 0
 
 # шлях усередині AIHome
 check("path ok", bk._rel(f" repo{os.sep}scripts/ ") == "repo/scripts" and bk._rel("") == "")
-check("include refuses escapes", all(refused(bk._rel, p) for p in ("../x", "a/../b", "C:/Windows" if os.name == "nt" else "a//"  "b", "a//b", "a/./b", "x" * 400, "a|b" if os.name == "nt" else "a\0b")))
+check("include refuses escapes", all(refused(bk._rel, p) for p in ("../x", "a/../b", "C:/Windows" if os.name == "nt" else "a/..", "a//b", "a/./b", "x" * 400, "a|b" if os.name == "nt" else "a\0b")))
 
 check("unknown snapshot", refused(bk.start_restore, "zzzz", "", part="немає"))
 r = bk.start_restore("aaaa1111", "docs", "ui")
