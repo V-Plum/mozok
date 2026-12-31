@@ -19,6 +19,7 @@
     <span class="path selectable" title={diff.path}>{diff.path}</span>
     {#if diff.new}<span class="tag">{t("новий файл")}</span>{/if}
     {#if diff.replaces}<span class="tag warn" title={t("Файл уже існує: його вміст буде замінено повністю. Старого вмісту тут не показано.")}>{t("замінює наявний файл")}</span>{/if}
+    {#if diff.unsure}<span class="tag warn" title={t("Mozok не бачить файлів агента: якщо такий файл уже є, його вміст буде замінено повністю.")}>{t("може замінити файл")}</span>{/if}
     {#if diff.everywhere !== undefined}<span class="tag warn" title={t("Заміна в усьому файлі; показано перше місце.")}>{diff.everywhere > 1 ? t("усюди: {n} місць", { n: diff.everywhere }) : t("усюди у файлі")}</span>{/if}
     <span class="num add">+{diff.added}</span><span class="num del">−{diff.removed}</span>
   </div>

@@ -73,6 +73,15 @@ EN = {
     "Дозволити": "Allow",
     "Запит уже не діє.": "The request is no longer active.",
     "пристрій": "device",
+    # служба агентів на Linux (AH-321)
+    "Служба агентів не відповідає.": "The agents' service does not answer.",
+    "Служба агентів відповіла не те.": "The agents' service gave a wrong answer.",
+    "Служба агентів відмовила.": "The agents' service refused.",
+    "Забагато процесів агентів водночас.": "Too many agent processes at once.",
+    "На Linux агенти працюють лише окремою службою mozok-agent, а її тут немає.": "On Linux agents run only in a separate service, mozok-agent, and it is not here.",
+    "Ядро ще не має перевірки власника, тож агентів не запускає.": "The core cannot check the owner yet, so it does not start agents.",
+    "Скасування правок на Linux ще недоступне: файли агента належать його власному користувачеві.": "Undoing edits is not available on Linux yet: the agent's files belong to its own user.",
+    "Mozok: перевірити цю правку не вдалося, тож її не виконано.": "Mozok: this edit could not be checked, so it was not made.",
     # друга думка (AH-236)
     "Невідоме значення: друга думка буває сама, кнопкою або вимкнена.": "Unknown value: a second opinion is automatic, by button or off.",
     "Другу думку вимкнено в налаштуваннях.": "The second opinion is off in the settings.",

@@ -68,7 +68,7 @@ class ChatSend:
             if inline:
                 blocks.append({"type": "image", "source": {"type": "base64", "media_type": kind, "data": base64.b64encode(raw).decode()}})
             else:
-                paths.append(str(path))
+                paths.append(str(path) if self.reg.place is None else self.reg.place.attach(self.meta["id"], path.name, raw))
             shown.append({"name": name, "bytes": len(raw), "image": inline, "path": str(path), "file": path.name,
                           "thumb": path.suffix.lower() in IMAGE_EXT})
         return blocks, shown, paths
@@ -168,6 +168,8 @@ class ChatSend:
 
     def undo_plan(self, seq) -> dict:
         """Що буде, якщо скасувати правки файлів, зроблені від повідомлення seq: файли й те, чого скасувати не можна."""
+        if self.reg.place is not None:
+            raise ChatError("Скасування правок на Linux ще недоступне: файли агента належать його власному користувачеві.")
         ev = self._from(seq)
         files = turn_undo.plan(self.undo_dir, ev["t"] - 0.2, str(self.reg.state))
         with self.lock:
@@ -180,6 +182,8 @@ class ChatSend:
     def undo(self, seq, by: str, confirm: str = "") -> dict:
         """Повернути файли до стану перед повідомленням seq. Лише між ходами: агент не має правити їх тієї ж миті.
         confirm — відбиток плану, який власник бачив у підтвердженні: якщо план відтоді змінився, нічого не робимо."""
+        if self.reg.place is not None:
+            raise ChatError("Скасування правок на Linux ще недоступне: файли агента належать його власному користувачеві.")
         ev = self._from(seq)
         if not isinstance(confirm, str) or not confirm:
             raise ChatError("Спершу перегляньте, що саме буде скасовано.")

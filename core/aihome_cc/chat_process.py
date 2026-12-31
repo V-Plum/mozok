@@ -62,7 +62,7 @@ class ChatProcess:
         except OSError as e:
             raise ChatError(f"Файл налаштувань розмови не записався, тож вона не запускається. Спробуйте за мить. ({e})") from e
         cwd = self.meta.get("cwd") or DEFAULT_CWD
-        if not os.path.isdir(cwd):
+        if not self.reg.is_folder(cwd):
             raise ChatError(f"Теки {cwd} немає.")
         try:
             self.proc = self.reg.spawn(argv, cwd)
@@ -262,7 +262,7 @@ class ChatProcess:
     def _diff(self, tool: str, data) -> dict:
         """Правка файла — ще й дифом «було / стало» (AH-224); помилка показу не має зупиняти розмову."""
         try:
-            d = difftext.for_tool(tool or "", data, self.meta.get("cwd") or DEFAULT_CWD)
+            d = difftext.for_tool(tool or "", data, self.meta.get("cwd") or DEFAULT_CWD, disk=self.reg.place is None)
         except Exception as e:      # noqa: BLE001
             self.reg.log.debug("розмова %s: диф не побудовано: %r", self.meta["id"], e)
             return {}

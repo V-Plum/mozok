@@ -114,6 +114,7 @@ def install():
     shutil.chown(CORE / "state/api_token", "mozok", "mozok")
     OPT.mkdir()
     shutil.copytree(REPO / "core", OPT / "core", ignore=shutil.ignore_patterns("__pycache__", "tests", "tools"))
+    shutil.copytree(REPO / "core/tests/linux", OPT / "probes")
     must(PYTHON, "-m", "venv", str(OPT / "venv"))
     must(str(OPT / "venv/bin/python"), "-m", "pip", "install", "-q", "--no-deps", "--require-hashes", "--only-binary=:all:", "-r", str(REPO / "core/requirements-linux.lock"))
     must("chown", "-R", "root:root", str(OPT))
@@ -175,6 +176,26 @@ def replaced_claude():
     check("a replaced claude runs as the agent, without the core's secrets", r.stdout.startswith("mozok-agent\n") and CANARY not in r.stdout, r)
 
 
+def conversation():
+    """Справжня розмова ядра з (вигаданим) claude через справжню службу."""
+    exe = AGENT / ".local/bin/claude"
+    shutil.copy(REPO / "core/tests/linux/fake_claude.py", exe)
+    r = core(f"""
+        import pathlib, pwd, tempfile
+        os.environ.update(MOZOK_AGENT_SOCKET='/run/mozok-agent/launch.sock', MOZOK_AGENT_HOME={str(AGENT)!r})
+        sys.path.insert(0, '/opt/mozok/probes')
+        import place_chat
+        from aihome_cc.agent_place import place
+        state = pathlib.Path('/var/lib/mozok/state/talk'); state.mkdir()
+        (state / 'api_token').write_text({CANARY!r})
+        import logging
+        print('ROWS' + json.dumps(place_chat.run(place.current(logging.getLogger('t')), state, [{CANARY!r}], pwd.getpwnam('mozok-agent').pw_uid)))""", 120)
+    rows = next((json.loads(x[4:]) for x in r.stdout.splitlines() if x.startswith("ROWS")), [])
+    check("a conversation goes through", len(rows) > 15, r)
+    for name, good, detail in rows:
+        check("chat: " + name, good, detail)
+
+
 def core_dies():
     code = "p = A.popen(['/bin/sh', '-c', 'sleep 300 & echo $!; wait']); print(p.pid, next(iter(p.stdout)).strip(), flush=True); os.kill(os.getpid(), 9)"
     pids = [int(x) for x in core(code).stdout.split()]
@@ -207,6 +228,7 @@ if __name__ == "__main__":
     boundary()
     core_ports()
     replaced_claude()
+    conversation()
     core_dies()
     sandbox()
     control()

@@ -63,9 +63,10 @@ def argv(exe: str, model: str) -> list[str]:
             "--model", model, "--system-prompt", PROMPT, "--output-format", "json", "--json-schema", json.dumps(SCHEMA)]
 
 
-def run_cli(args: list[str], data: str) -> str:
+def run_cli(args: list[str], data: str, place=None) -> str:
     # тека — нейтральна: проєктних файлів і CLAUDE.md другому агентові не треба
-    code, out, err = run_bounded(args, data, TIMEOUT, tempfile.gettempdir(), dict(os.environ, PYTHONIOENCODING="utf-8"))
+    # Агенти живуть окремо (AH-321): і другого запускає їхня служба. Його відповідь тоді — слово їхнього користувача, не більше.
+    code, out, err = place.run(args, data, TIMEOUT) if place is not None else run_bounded(args, data, TIMEOUT, tempfile.gettempdir(), dict(os.environ, PYTHONIOENCODING="utf-8"))
     if not out.strip():
         raise ValueError(f"CLI нічого не відповів, код {code}: {_cut(err, 200)}")
     return out
@@ -86,7 +87,9 @@ def parse(out: str) -> dict:
 
 
 class SecondOpinion:
-    def __init__(self, facade, log, exe=claude_exe, run=run_cli, now=time.time):
+    def __init__(self, facade, log, exe=claude_exe, run=run_cli, now=time.time, place=None):
+        if place is not None:
+            exe, run = place.claude, lambda args, data: run_cli(args, data, place)
         self.facade, self.log, self._exe, self._run, self._now = facade, log, exe, run, now
         self._slots, self._lock, self._auto = threading.BoundedSemaphore(AT_ONCE), threading.Lock(), []
         self._busy: set[str] = set()

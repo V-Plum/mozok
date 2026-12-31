@@ -206,11 +206,12 @@ class Chat(ChatProcess, ChatStream, ChatSend, ChatAsk):
 
 class ChatRegistry:
     def __init__(self, log, core_url: str = "http://127.0.0.1:8787", state: pathlib.Path = STATE, exe=_claude_exe,
-                 spawn=None, now=time.time, ask_wait: float = 3600.0, reaper: bool = True, codex=None):
+                 spawn=None, now=time.time, ask_wait: float = 3600.0, reaper: bool = True, codex=None, place=None):
+        self.place = place                               # AH-321: служба агентів, коли вони живуть під власним користувачем; None — разом з ядром
         self.codex = codex                               # AH-237: CodexCli — де codex, які моделі й ліміти; None — розмов із Codex немає
         self.kit = None                                  # AH-184: скіли й сервер MCP; ставить ядро
         self.on_rule = None                              # AH-295: доручення запам'ятовує сталий дозвіл; ставить ядро
-        self.log, self.core_url, self.exe, self.now, self.ask_wait = log, core_url, exe, now, ask_wait
+        self.log, self.core_url, self.exe, self.now, self.ask_wait = log, core_url, exe if place is None else place.claude, now, ask_wait
         self.file, self.dir = state / "agent_chats.json", state / "agent_chats"
         self.files_root = state / "agent_chat_files"   # окрема тека: її одним шляхом виключено з бекапів (AH-176)
         self.undo_root = state / agent_guard.UNDO_DIR   # копії файлів перед правками (AH-225); уся тека агентам закрита
@@ -218,7 +219,7 @@ class ChatRegistry:
         self.snapshot_fn = None                          # знімок стану дому для першого повідомлення (ставить ядро; AH-229)
         self.limits_fn = None                            # звідки брати ліміти підписки (ставить ядро)
         self.dir.mkdir(parents=True, exist_ok=True)
-        self.spawn = spawn or self._spawn
+        self.spawn = spawn or (self._spawn if place is None else self._spawn_apart)
         self.rate_limit = None
         self._lock = threading.Lock()
         self.chats: dict[str, Chat] = {}
@@ -246,7 +247,10 @@ class ChatRegistry:
         return (self.codex.models(), self.codex.efforts()) if provider == "codex" and self.codex is not None else (MODELS, EFFORTS)
 
     def _guard_check(self) -> None:
-        problem = _guard_selftest()
+        try:
+            problem = _guard_selftest() if self.place is None else self.place.ask("guard_works")
+        except OSError as e:
+            problem = str(e)
         if problem:
             self.log.warning("запобіжник ключів для агентів не працює (%s): сесії йдуть без нього", problem)
 
@@ -260,6 +264,8 @@ class ChatRegistry:
     def guard_settings(self, errand_root: str | None = None, chat_id: str = "", role: str = "") -> str:
         """Файл налаштувань із запобіжником (ключі Mozok агентові недоступні) — для кожного запуску розмови.
         chat_id — розмова зі своєю текою копій перед правками (AH-225)."""
+        if self.place is not None:
+            return self.place.guard_file(chat_id, errand_root, role)
         return _guard_settings(self.dir, errand_root, str(self.undo_root / chat_id) if chat_id else None, chat_id, **({"role": role} if role else {}))
 
     def branch(self, cid: str, seq) -> Chat:
@@ -282,6 +288,21 @@ class ChatRegistry:
         env = clean_env() if "app-server" in argv[1:2] else dict(os.environ, PYTHONIOENCODING="utf-8")   # Codex — без ключів API з оточення
         return subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 encoding="utf-8", errors="replace", bufsize=1, creationflags=NO_WINDOW)
+
+    def _spawn_apart(self, argv: list[str], cwd: str):
+        """Те саме в службі агентів: спершу їхній токен і скіли."""
+        from . import agent_gateway, skills
+        self.place.ready(agent_gateway.load_agent_token(), skills.built_files() if self.kit is not None and self.kit.enabled() else None)
+        return self.place.spawn(argv, cwd)
+
+    def is_folder(self, path: str) -> bool:
+        """Чи є така тека для агента. Коли він живе окремо, ядро в його теки не заглядає — питає службу."""
+        return os.path.isdir(path) if self.place is None else self.place.folder(path)
+
+    @property
+    def agent_state(self) -> str:
+        """Тека стану Mozok на боці агентів: її шлях знають хуки їхніх сесій."""
+        return str(paths.STATE) if self.place is None else self.place.state
 
     def _reap(self):
         while True:
@@ -321,21 +342,24 @@ class ChatRegistry:
             tmp.write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
             tmp.replace(self.file)
 
-    def perm_config(self, chat: Chat) -> pathlib.Path:
+    def perm_config(self, chat: Chat) -> pathlib.Path | str:
         """Файл `--mcp-config` для містка дозволів; ключ у ньому одноразовий, на час життя процесу."""
         p = self.dir / f"{chat.meta['id']}.mcp.json"
         extra = self.kit.servers("Claude Code") if self.kit is not None else {}
         errand = chat.errand_run or chat.meta.get("errand")
         if errand or agent_roles.role_of(chat.meta):   # Mozok для доручення й розмови з роллю — завжди наш місток, і він називає ядру цю розмову
             from . import skills
-            b = skills.bridge(self.core_url, "Доручення" if errand else "Claude Code")
+            b = skills.bridge(self.core_url, "Доручення" if errand else "Claude Code", self.place.token_file if self.place is not None else "")
             b["env"].update(MOZOK_CHAT=chat.meta["id"], MOZOK_CHAT_KEY=chat.key)
             extra = {"mozok": b}
-        p.write_text(json.dumps({"mcpServers": {"mozok_ask": {
+        text = json.dumps({"mcpServers": {"mozok_ask": {
             "command": sys.executable.replace("pythonw.exe", "python.exe"),
             "args": [str(pathlib.Path(__file__).with_name("chat_perm.py"))],
             "env": {"MOZOK_CORE": self.core_url, "MOZOK_CHAT": chat.meta["id"], "MOZOK_CHAT_KEY": chat.key}},
-            **extra}}), encoding="utf-8")
+            **extra}})
+        if self.place is not None:
+            return self.place.private_file(p.name, text)
+        p.write_text(text, encoding="utf-8")
         return p
 
     def get(self, cid: str) -> Chat:
@@ -370,7 +394,7 @@ class ChatRegistry:
             raise ChatError("Claude Code не знайдено на цьому комп'ютері.")
         models, efforts = self._offer(provider)
         cwd = (cwd or DEFAULT_CWD).strip()
-        if not os.path.isdir(cwd):
+        if not self.is_folder(cwd):
             raise ChatError(f"Теки {cwd} немає.")
         n = len(self.chats) + 1
         meta = {"id": str(uuid.uuid4()), "title": (title or "").strip()[:60] or f"Розмова {n}", "cwd": cwd,
@@ -427,6 +451,8 @@ class ChatRegistry:
                 p.unlink()
             except OSError:
                 pass
+        if self.place is not None:
+            self.place.drop(cid)
         import shutil
         shutil.rmtree(self.dir / cid, ignore_errors=True)    # вкладення цієї розмови (стара тека до AH-176)
         shutil.rmtree(self.files_root / cid, ignore_errors=True)

@@ -1,0 +1,128 @@
+"""Помічник ядра на боці агентів (AH-321): процес служби агентів, що виконує кілька відомих прохань про їхні файли.
+
+    python -m aihome_cc.agent_place.helper      # рядок JSON {"do", ...} на вході — рядок {"ok"} чи {"error"} на виході
+
+Працює користувачем агентів, у його теці даних. Ядро знає всі шляхи саме (place.py) і вірить лише в «вдалось» чи «ні».
+"""
+from __future__ import annotations
+import base64
+import json
+import os
+import pathlib
+import re
+import shutil
+import sys
+
+from .. import agent_guard, agent_roles, paths
+
+CHATS, FILES, KIT = paths.STATE / "agent_chats", paths.STATE / "agent_chat_files", paths.STATE / "agent_kit" / "mozok"
+UNDO = paths.STATE / agent_guard.UNDO_DIR
+_NAME = re.compile(r"[\w][\w .()-]{0,160}\Z")
+
+
+def _name(value) -> str:
+    if not isinstance(value, str) or not _NAME.match(value):
+        raise ValueError("негодяща назва")
+    return value
+
+
+def _put(path: pathlib.Path, raw: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(raw)
+    tmp.chmod(0o600)
+    tmp.replace(path)
+
+
+def private(name: str, text: str) -> None:
+    """Файл налаштувань розмови (сервери MCP з одноразовим ключем)."""
+    _put(CHATS / _name(name), text.encode("utf-8"))
+
+
+def token(text: str) -> None:
+    """Токен, з яким агенти звертаються до ядра: лише агентський, прав власника він не дає."""
+    _put(paths.STATE / "agent_token", text.encode("ascii"))
+
+
+def guard(chat: str, errand_root: str = "", role: str = "") -> None:
+    from ..agents import guard_settings
+    if role and not agent_roles.known(role):
+        raise ValueError("невідома роль")
+    guard_settings(CHATS, errand_root or None, undo_dir=str(UNDO / _name(chat)), chat=_name(chat), role=role)
+
+
+def guard_works() -> None:
+    from ..agents import guard_selftest
+    problem = guard_selftest()
+    if problem:
+        raise ValueError(problem)
+
+
+def attach(chat: str, name: str, data: str) -> None:
+    _put(FILES / _name(chat) / _name(name), base64.b64decode(data, validate=True))
+
+
+def drop(chat: str) -> None:
+    """Розмову закрито: її файлів у службі більше немає (сама сесія CLI лишається)."""
+    chat = _name(chat)
+    for p in CHATS.glob("*"):
+        if chat in p.name:
+            p.unlink(missing_ok=True)
+    for root in (FILES, UNDO):
+        shutil.rmtree(root / chat, ignore_errors=True)
+
+
+def kit(files: dict) -> None:
+    """Тека скілів Mozok рівно з цими файлами."""
+    want = {}
+    for rel, data in files.items():
+        parts = pathlib.PurePosixPath(rel).parts
+        if not parts or rel.startswith("/") or ".." in parts:
+            raise ValueError("негодящий шлях")
+        want[KIT.joinpath(*parts)] = base64.b64decode(data, validate=True)
+    for p in list(KIT.rglob("*")) if KIT.is_dir() else []:
+        if p.is_file() and p not in want:
+            p.unlink(missing_ok=True)
+    for p, raw in want.items():
+        if not p.is_file() or p.read_bytes() != raw:
+            _put(p, raw)
+
+
+def folder(path: str) -> bool:
+    return os.path.isdir(path)
+
+
+def inside(path: str, root: str) -> bool:
+    return agent_guard.inside(path, root)
+
+
+def refusal(tool: str, data: dict, root: str) -> str:
+    return agent_guard.errand_refusal(tool, data, root) or ""
+
+
+def programs() -> dict:
+    from .. import agent_cli
+    return {"claude": bool(agent_cli.claude_exe()), "codex": bool(agent_cli.codex_exe())}
+
+
+DO = {f.__name__: f for f in (private, token, guard, guard_works, attach, drop, kit, folder, inside, refusal, programs)}
+
+
+def answer(line: str) -> dict:
+    try:
+        ask = json.loads(line)
+        return {"ok": DO[ask.pop("do")](**ask)}
+    except Exception as e:                    # noqa: BLE001 — помічник відповідає на все й не вмирає від одного прохання
+        return {"error": f"{type(e).__name__}: {e}"[:300]}
+
+
+def main() -> None:
+    os.umask(0o077)
+    paths.ensure()
+    (pathlib.Path.home() / "work").mkdir(exist_ok=True)
+    for line in sys.stdin:
+        print(json.dumps(answer(line), ensure_ascii=False), flush=True)
+
+
+if __name__ == "__main__":
+    main()

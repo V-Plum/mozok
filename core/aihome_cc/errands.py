@@ -478,7 +478,8 @@ class Errands:
         if isinstance(raw, dict) and raw.get("id") and "telegram" not in raw:
             with self._lock:
                 raw = {**raw, "telegram": self._get(str(raw["id"])).get("telegram") is True}
-        new = clean(raw)
+        chats = getattr(self.facade, "chats", None)
+        new = clean(raw, exists=chats.is_folder if getattr(chats, "place", None) is not None else os.path.isdir)      # теку агентів, що живуть окремо, бачать лише вони
         with self._change():
             eid = str(raw.get("id") or "") if isinstance(raw, dict) else ""
             if eid:

@@ -715,7 +715,7 @@ export interface ChatEvent {
   files?: { name: string; bytes: number; image: boolean; path: string; file?: string; thumb?: boolean }[];
 }
 /** Зміни файла для показу (AH-224): рядки дифу з «+», «-», пробілом або «@@ -a +b @@» на початку. */
-export interface FileDiff { path: string; lines: string[]; added: number; removed: number; more: number; new: boolean; cut?: boolean; replaces?: boolean; everywhere?: number }
+export interface FileDiff { path: string; lines: string[]; added: number; removed: number; more: number; new: boolean; cut?: boolean; replaces?: boolean; unsure?: boolean; everywhere?: number }
 /** Питання агента (інструмент AskUserQuestion). */
 export interface AgentQuestion { question: string; header?: string; multiSelect?: boolean; options: { label: string; description?: string }[] }
 export function questionsOf(input: unknown): AgentQuestion[] {

@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""Вигаданий claude для перевірок служби агентів (AH-321): відповідає одним повідомленням — усе, що він бачить довкола."""
+import glob, json, os, subprocess, sys
+
+
+def value(flag):
+    return sys.argv[sys.argv.index(flag) + 1] if flag in sys.argv else ""
+
+
+def text(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except OSError as e:
+        return repr(e)
+
+
+def say(**o):
+    print(json.dumps(o), flush=True)
+
+
+if "--output-format" in sys.argv and value("--output-format") == "json":      # друга думка
+    data = sys.stdin.read()
+    say(is_error=False, structured_output={"verdict": "doubts", "uk": f"{os.getuid()} {os.getcwd()}", "en": data[:4000]})
+    raise SystemExit
+for line in sys.stdin:
+    said = json.loads(line)["message"]["content"]
+    home = os.path.expanduser("~")
+    settings = json.loads(text(value("--settings")) or "{}")
+    hook = settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+    probe = lambda p: subprocess.run(["/bin/sh", "-c", hook], input=json.dumps({"tool_name": "Read", "tool_input": {"file_path": p}}), text=True, capture_output=True).returncode
+    seen = {"uid": os.getuid(), "cwd": os.getcwd(), "argv": sys.argv, "env": dict(os.environ), "said": said, "settings": settings,
+            "mcp": json.loads(text(value("--mcp-config"))), "skills": sorted(os.path.basename(os.path.dirname(p)) for p in glob.glob(value("--plugin-dir") + "/skills/*/SKILL.md")),
+            "guard": [probe(home + "/mozok/state/agent_token"), probe(home + "/work/x")],
+            "files": {p: text(p) for p in glob.glob(home + "/mozok/state/agent_chat*/**", recursive=True) if os.path.isfile(p)}, "token": text(home + "/mozok/state/agent_token")}
+    say(type="system", subtype="init", model="fake", permissionMode="default", mcp_servers=[], slash_commands=[])
+    say(type="assistant", message={"content": [{"type": "text", "text": json.dumps(seen)}]})
+    say(type="result", subtype="success", is_error=False, result="ok")

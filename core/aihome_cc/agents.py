@@ -34,6 +34,7 @@ import uuid
 from . import OWNER_KEY, owner as owner_mod, paths
 from . import agent_guard, agent_roles, agent_status, os_process, ptyhost
 from .agent_cli import claude_exe as _claude_exe, codex_exe
+from .agent_place.place import work_folder
 from .extensions import ext
 
 _TABS = paths.STATE / "agent_tabs.json"
@@ -42,7 +43,7 @@ _JARVIS_STATE = paths.STATE / "agent_jarvis.json"
 JARVIS_ID = "jarvis"
 # Стоп-кран: у домі зі своїм наглядачем — його файл, інакше — у теці даних Mozok.
 PAUSE_FILE = paths.STATE / "assistant.paused"
-DEFAULT_CWD = str(paths.HOUSE or pathlib.Path.home())
+DEFAULT_CWD = work_folder() or str(paths.HOUSE or pathlib.Path.home())
 MAX_TABS = 8
 
 _STATUS_DIR = agent_status.DIR

@@ -11,6 +11,8 @@ Group=mozok
 WorkingDirectory=/opt/mozok/core
 ExecStart=/opt/mozok/venv/bin/python -X utf8 -m aihome_cc
 Environment=MOZOK_DATA=/var/lib/mozok
+Environment=MOZOK_AGENT_SOCKET=/run/mozok-agent/launch.sock
+Environment=MOZOK_AGENT_HOME=/var/lib/mozok-agent
 Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 Restart=on-failure
 RestartSec=2

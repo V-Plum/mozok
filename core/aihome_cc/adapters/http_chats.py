@@ -68,7 +68,8 @@ def routes(facade: ServiceFacade, g) -> list:
         Право «дії»: пристрій лише для перегляду агентові не пише, тож і назви файлів теки йому ні до чого."""
         from .. import mentions
         chat = facade.chats.chats.get(r.query_params.get("chat") or "") if facade.chats else None
-        cwd = chat.meta.get("cwd") if chat is not None else ""
+        # агенти живуть окремо (AH-321): у їхні теки ядро не заглядає, підказок файлів немає
+        cwd = chat.meta.get("cwd") if chat is not None and facade.chats.place is None else ""
         return _Json(await run_in_threadpool(mentions.search, r.query_params.get("q") or "", cwd or ""))
 
     async def chats_get(_r):

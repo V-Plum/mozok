@@ -173,7 +173,10 @@ def routes(facade: ServiceFacade, g) -> list:
 
     # ---- пам'ять агента (AH-231) ----
     def _memory_cwds() -> list[str]:
+        from ..agent_place.place import separate
         from ..agents import DEFAULT_CWD
+        if separate():                                           # пам'ять агентів — у теці їхнього користувача (AH-321, AH-329)
+            return []
         out = [DEFAULT_CWD] + [c.meta.get("cwd") or "" for c in list(facade.chats.chats.values())] if facade.chats else [DEFAULT_CWD]
         try:
             out += [e.get("cwd") or "" for e in facade.errands.describe()["items"]] if getattr(facade, "errands", None) is not None else []
