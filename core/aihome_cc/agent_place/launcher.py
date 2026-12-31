@@ -37,6 +37,23 @@ def peer_uid(conn: socket.socket) -> int:
     return struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))[1]
 
 
+def prepared(ask: dict, programs: dict, home: str) -> tuple[list[str], str, dict]:
+    """Що саме запустити на прохання ядра: (argv, тека, оточення). Спільне для процесів і терміналів."""
+    argv, cwd = ask.get("argv"), ask.get("cwd") or home
+    if not (isinstance(argv, list) and argv and all(isinstance(a, str) and "\0" not in a for a in argv)):
+        raise ValueError("argv: непорожній список рядків")
+    if argv[0] in programs:
+        exe = programs[argv[0]]()
+        if not exe:
+            raise ValueError(f"{argv[0]} не встановлено в користувача агентів.")
+        argv = [exe, *argv[1:]]
+    elif not os.path.isabs(argv[0]):
+        raise ValueError("програма — або claude, або codex, або повний шлях")
+    if not isinstance(cwd, str) or not os.path.isabs(cwd) or not os.path.isdir(cwd):
+        raise ValueError(f"Теки {str(cwd)[:200]} немає або агентам вона недоступна.")
+    return argv, cwd, base_env(ask.get("env"))
+
+
 class Launcher:
     def __init__(self, core_uid: int, log=lambda _text: None, programs=None, home: str | None = None):
         self.core_uid, self.log = core_uid, log
@@ -87,19 +104,8 @@ class Launcher:
         wire.send(conn, {"exit": proc.returncode})
 
     def _start(self, ask: dict) -> subprocess.Popen:
-        argv, cwd = ask.get("argv"), ask.get("cwd") or self.home
-        if not (isinstance(argv, list) and argv and all(isinstance(a, str) and "\0" not in a for a in argv)):
-            raise ValueError("argv: непорожній список рядків")
-        if argv[0] in self.programs:
-            exe = self.programs[argv[0]]()
-            if not exe:
-                raise ValueError(f"{argv[0]} не встановлено в користувача агентів.")
-            argv = [exe, *argv[1:]]
-        elif not os.path.isabs(argv[0]):
-            raise ValueError("програма — або claude, або codex, або повний шлях")
-        if not isinstance(cwd, str) or not os.path.isabs(cwd) or not os.path.isdir(cwd):
-            raise ValueError(f"Теки {str(cwd)[:200]} немає або агентам вона недоступна.")
-        return subprocess.Popen(argv, cwd=cwd, env=base_env(ask.get("env")), bufsize=0, start_new_session=True,
+        argv, cwd, env = prepared(ask, self.programs, self.home)
+        return subprocess.Popen(argv, cwd=cwd, env=env, bufsize=0, start_new_session=True,
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
     @staticmethod

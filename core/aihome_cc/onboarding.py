@@ -149,16 +149,25 @@ class Onboarding:
     def _login(self) -> dict:
         """Чи встановлено Claude Code і чи ввійшли. Пошту й назву облікового запису далі не передаємо."""
         def ask():
-            exe = _claude_exe()
+            place = self._place()
+            exe = _claude_exe() if place is None else place.claude()
             if not exe:
                 return {"installed": False, "signed_in": False, "plan": ""}
             try:
-                r = self._run([exe, "auth", "status"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, creationflags=NO_WINDOW)
-                d = json.loads(r.stdout or "{}")
+                if place is None:
+                    out = self._run([exe, "auth", "status"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, creationflags=NO_WINDOW).stdout
+                else:
+                    out = place.run([exe, "auth", "status"], "", 30)[1]
+                d = json.loads(out or "{}")
             except (OSError, ValueError, subprocess.TimeoutExpired):
                 d = {}
+            d = d if isinstance(d, dict) else {}
             return {"installed": True, "signed_in": bool(d.get("loggedIn")), "plan": str(d.get("subscriptionType") or "")}
         return self._cached("login", lambda v: 600 if v["signed_in"] else 6, ask)
+
+    def _place(self):
+        """Служба агентів, коли вони живуть окремо від ядра (AH-321); інакше None."""
+        return getattr(getattr(self.facade, "chats", None), "place", None)
 
     def _no_agents(self) -> bool:
         """Агентів вимкнено в config.yaml (і це не демо з вигаданим агентом): кроки про них робити нема чого."""
@@ -166,7 +175,7 @@ class Onboarding:
 
     def _agent(self) -> dict:
         if self._no_agents():
-            return {"state": "na", "detail": "Агентів вимкнено", "installed": False, "signed_in": False, "plan": ""}
+            return {"state": "na", "detail": getattr(self.facade, "agents_why", "") or "Агентів вимкнено", "installed": False, "signed_in": False, "plan": ""}
         v = self._login()
         if v["signed_in"]:
             return {"state": "done", "detail": "Claude Code готовий", **v}
@@ -500,8 +509,9 @@ class Onboarding:
         title, command = TERMINALS[what]
         if not WINDOWS:
             command = TERMINALS_LINUX.get(what)
+        place = self._place()
         if command is None:
-            exe = _claude_exe()
+            exe = _claude_exe() if place is None else place.claude()
             if not exe:
                 raise SetupError("Спершу встановіть Claude Code.")
             command = f'"{exe}" auth login'
@@ -512,7 +522,7 @@ class Onboarding:
             except AgentError:
                 pass
             self.terminal = None
-        self.terminal = agents.open("custom", title=title, cwd=str(pathlib.Path.home()), command=command, once=True)["id"]
+        self.terminal = agents.open("custom", title=title, cwd=str(pathlib.Path.home()) if place is None else place.home, command=command, once=True)["id"]
         return f"Відкрито термінал: {title}"
 
     def do_host_start(self, p, actor):
@@ -552,8 +562,10 @@ class Onboarding:
         self._save(started=True, hidden=False)
         if self.saved.get("chat") in chats.chats:
             return "Розмову продовжено"
-        FOLDER.mkdir(parents=True, exist_ok=True)
-        c = chats.create(title="Mozok setup" if p.get("lang") == "en" else "Налаштування Mozok", cwd=str(FOLDER))
+        place = self._place()
+        if place is None:
+            FOLDER.mkdir(parents=True, exist_ok=True)
+        c = chats.create(title="Mozok setup" if p.get("lang") == "en" else "Налаштування Mozok", cwd=str(FOLDER) if place is None else place.work)
         self._save(chat=c.meta["id"])
         return "Розмову з агентом почато"
 

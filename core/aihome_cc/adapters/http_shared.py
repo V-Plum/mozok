@@ -12,7 +12,7 @@ import time
 from .. import OWNER_KEY, i18n, owner as owner_mod, state as state_mod
 from ..facade import ServiceFacade
 from ..home import link
-from .http_base import (AGENTS_OFF, COOKIE, COOKIE_AGE, COOKIE_TLS, LOCAL_ONLY, NO_AGENTS, OPEN_READ_DAYS, OWNER_ONLY, VIEW_ONLY, _Json,
+from .http_base import (COOKIE, COOKIE_AGE, COOKIE_TLS, LOCAL_ONLY, NO_AGENTS, OPEN_READ_DAYS, OWNER_ONLY, VIEW_ONLY, _Json, agents_off,
                         agent_path)
 
 
@@ -104,7 +104,7 @@ def shared(facade: ServiceFacade, token: str, lan: bool, static_dir: pathlib.Pat
                     return deny(i18n.tr(OWNER_ONLY, lang_of(request)), "owner_key")
                 request.state.actor = "ui"
             if not getattr(facade, "agents_on", True) and agent_path(request.url.path, request.method):
-                return deny(i18n.tr(AGENTS_OFF, lang_of(request)), "agents_off")
+                return deny(i18n.tr(agents_off(facade), lang_of(request)), "agents_off")
             resp = await handler(request)
             lang = lang_of(request)
             if lang != "uk" and isinstance(resp, _Json) and resp.raw is not None:

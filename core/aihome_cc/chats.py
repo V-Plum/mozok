@@ -291,8 +291,8 @@ class ChatRegistry:
 
     def _spawn_apart(self, argv: list[str], cwd: str):
         """Те саме в службі агентів: спершу їхній токен і скіли."""
-        from . import agent_gateway, skills
-        self.place.ready(agent_gateway.load_agent_token(), skills.built_files() if self.kit is not None and self.kit.enabled() else None)
+        if self.kit is not None:
+            self.kit.make_ready()
         return self.place.spawn(argv, cwd)
 
     def is_folder(self, path: str) -> bool:

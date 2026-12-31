@@ -84,6 +84,9 @@ EN = {
     "Ядро ще не має перевірки власника, тож агентів не запускає.": "The core cannot check the owner yet, so it does not start agents.",
     "Скасування правок на Linux ще недоступне: файли агента належать його власному користувачеві.": "Undoing edits is not available on Linux yet: the agent's files belong to its own user.",
     "Mozok: перевірити цю правку не вдалося, тож її не виконано.": "Mozok: this edit could not be checked, so it was not made.",
+    "Служба агентів не відповідає. Подробиці — journalctl -u mozok-agent.": "The agents' service does not answer. Details: journalctl -u mozok-agent.",
+    "Помічник у Telegram на Linux ще недоступний.": "The Telegram assistant is not available on Linux yet.",
+    "Забагато запитів дозволу водночас. Дочекайтесь відповіді на попередні.": "Too many requests for permission at once. Wait for answers to the earlier ones.",
     # друга думка (AH-236)
     "Невідоме значення: друга думка буває сама, кнопкою або вимкнена.": "Unknown value: a second opinion is automatic, by button or off.",
     "Другу думку вимкнено в налаштуваннях.": "The second opinion is off in the settings.",
@@ -1175,6 +1178,8 @@ def _adapt_text(body: str) -> str:
 
 _PATTERNS = [
     (re.compile(r"^Було → стане:\n(.*)$", re.S), _adapt_text, ()),
+    (re.compile(r"^Mozok запускає код із теки, яку може змінити інший користувач \((.+)\)\. Виправте її права: власник — root або mozok, запис лише йому\.$"),
+     "Mozok runs code from a folder another user can change ({0}). Fix its permissions: owned by root or mozok, writable only by the owner.", ()),
     (re.compile(r"^((?:[+-] )?(?:«.*»: )?[a-z_]+\.[a-z0-9_]+ (?:вище за|нижче за|дорівнює|недоступно).*|(?:споживання|мережа|сонце|батарея дому, рівень|батарея дому, потужність|авто, рівень|авто, заряджання|авто, назва|погода|порядок|сховано, доки немає проблем): .* → .*)$"), _adapt_line, ()),
     (re.compile(r"^Адаптація: «(Показники на «Огляді»|Порядок карток|Власні перевірки)» повернуто до стандарту$"), "Adaptation: “{0}” is back to the standard", (0,)),
     (re.compile(r"^Адаптація: змінено «(Показники на «Огляді»|Порядок карток|Власні перевірки)»$"), "Adaptation: “{0}” changed", (0,)),

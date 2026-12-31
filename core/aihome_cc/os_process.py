@@ -85,6 +85,8 @@ def _list_proc(root: pathlib.Path = pathlib.Path("/proc")) -> list[tuple[int, st
         if not d.name.isdigit():
             continue
         try:
+            if d.stat().st_uid != os.getuid():       # чужий процес може назвати себе як завгодно; своїм службам він не рівня
+                continue
             raw = (d / "cmdline").read_bytes()
         except OSError:                       # процес скінчився, поки читали перелік
             continue

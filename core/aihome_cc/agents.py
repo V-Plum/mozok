@@ -186,6 +186,16 @@ def status_settings(key: str, base: dict | None = None, directory: pathlib.Path 
     return str(path)
 
 
+def renew_state(path: pathlib.Path) -> None:
+    """Новий процес: хід, субагенти й режим дозволів попереднього запуску більше не дійсні."""
+    try:
+        old = json.loads(path.read_text(encoding="utf-8"))
+        old.update(working=False, since=None, attention=None, subagents={}, tasks=[], mode=None, turns=0)
+        path.write_text(json.dumps(old, ensure_ascii=False), encoding="utf-8")
+    except (OSError, ValueError, AttributeError):
+        pass
+
+
 def _pick(value, allowed) -> str:
     v = str(value or "").strip()
     if v and v not in allowed:
@@ -219,9 +229,48 @@ class AgentRegistry:
         except (OSError, ValueError):
             self._tabs = []
 
+    # ---- місця, які інакші, коли агенти живуть окремо від ядра (agent_place/terminals.py, AH-321) ----
+    NO_HOST = "Хост терміналів не запустився. Подробиці — logs\\ptyhost.log."
+
+    def _programs(self) -> tuple[str | None, str | None]:
+        return _claude_exe(), codex_exe(wrapper=True)
+
+    def _is_folder(self, path: str) -> bool:
+        return os.path.isdir(path)
+
+    def _read_state(self, key: str) -> dict | None:
+        try:
+            st = json.loads((self._status_dir / f"{key}.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return st if isinstance(st, dict) else None
+
+    def _renew_state(self, tid: str) -> None:
+        renew_state(self._status_dir / f"{tid}.json")
+
+    def _forget_state(self, tid: str) -> None:
+        for suffix in (".json", ".settings.json", ".lock"):
+            (self._status_dir / (tid + suffix)).unlink(missing_ok=True)
+
+    async def io(self, sid: str):
+        """Канал термінала сесії для моста http_agents.py. None — хоста або сесії немає."""
+        import asyncio
+        import websockets
+        for fresh in (False, True):      # друга спроба — зі свіжою міткою запуску хоста (він міг перезапуститись)
+            sign = ""
+            try:
+                sign = await asyncio.to_thread(self.sign_host, "GET", f"/sessions/{sid}/io", b"", fresh)
+                return await websockets.connect(
+                    f"ws://127.0.0.1:{self.port}/sessions/{sid}/io?token={self._token()}" + (f"&sign={sign}" if sign else ""),
+                    max_size=None, open_timeout=5)
+            except Exception:            # noqa: BLE001 — хоста немає, сесії немає або підпис застарів
+                if not sign:
+                    break
+        return None
+
     # ---- провайдери ----
     def providers(self) -> list[dict]:
-        claude, codex = _claude_exe(), codex_exe(wrapper=True)
+        claude, codex = self._programs()
         return [
             {"id": "claude", "title": "Claude Code", "available": bool(claude), "restores": True,
              "summary": "Офіційний CLI під вашою підпискою. Розмова відновлюється після перезапуску."},
@@ -379,14 +428,7 @@ class AgentRegistry:
 
     def _start(self, tab: dict, restore: bool) -> dict:
         if tab["provider"] == "claude":
-            # Новий процес: хід, субагенти й режим дозволів попереднього запуску більше не дійсні.
-            path = self._status_dir / f"{tab['id']}.json"
-            try:
-                old = json.loads(path.read_text(encoding="utf-8"))
-                old.update(working=False, since=None, attention=None, subagents={}, tasks=[], mode=None, turns=0)
-                path.write_text(json.dumps(old, ensure_ascii=False), encoding="utf-8")
-            except (OSError, ValueError, AttributeError):
-                pass
+            self._renew_state(tab["id"])
         return self._call("/sessions", {
             "id": tab["id"], "title": tab["title"], "argv": self._argv(tab, restore),
             "cwd": tab.get("cwd") or DEFAULT_CWD,
@@ -403,13 +445,13 @@ class AgentRegistry:
         if not prov["available"]:
             raise AgentError(f"{prov['title']} не знайдено на цьому комп'ютері.")
         cwd = (cwd or DEFAULT_CWD).strip().strip('"')
-        if not os.path.isdir(cwd):
+        if not self._is_folder(cwd):
             raise AgentError("Такої теки немає.")
         with self._lock:
             if len(self._tabs) >= MAX_TABS:
                 raise AgentError("Відкрито забагато вкладок. Закрийте зайві.")
             if not self.ensure_host():
-                raise AgentError("Хост терміналів не запустився. Подробиці — logs\\ptyhost.log.")
+                raise AgentError(self.NO_HOST)
             n = 1 + sum(1 for t in self._tabs if t["provider"] == provider)
             tab = {"id": "t" + uuid.uuid4().hex[:8], "provider": provider,
                    "title": " ".join(title.split())[:40] or (prov["title"] + (f" {n}" if n > 1 else "")),
@@ -419,7 +461,6 @@ class AgentRegistry:
                 tab["once"] = True
             if provider == "claude":
                 tab.update(model=model, effort=effort, mode=mode)
-            (self._status_dir / f"{tab['id']}.json").unlink(missing_ok=True)
             sess = self._start(tab, restore=False)
             self._tabs.append(tab)
             self._save()
@@ -441,8 +482,7 @@ class AgentRegistry:
             except AgentError:
                 pass                                   # сесії в хості вже немає — лишилось забути вкладку
             self._remove_dead(tid)
-            for suffix in (".json", ".settings.json", ".lock"):
-                (self._status_dir / (tid + suffix)).unlink(missing_ok=True)
+            self._forget_state(tid)
             self._tabs.remove(tab)
             self._save()
             return tab["title"]
@@ -490,11 +530,8 @@ class AgentRegistry:
         До першого ходу після запуску CLI показує в рядку стану модель із попереднього запуску
         розмови, а режиму дозволів не повідомляє зовсім — тоді беремо те, з чим вкладку запущено.
         """
-        try:
-            st = json.loads((self._status_dir / f"{key}.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return None
-        if not isinstance(st, dict):
+        st = self._read_state(key)
+        if st is None:
             return None
         subs = st.get("subagents") if alive and isinstance(st.get("subagents"), dict) else {}
         if alive and tab and not st.get("turns"):
@@ -512,7 +549,7 @@ class AgentRegistry:
     def limits(self) -> dict | None:
         """Ліміти підписки, як їх востаннє повідомила будь-яка сесія: [{id, used, resets_at}]."""
         try:
-            d = json.loads((self._status_dir / "_limits.json").read_text(encoding="utf-8"))
+            d = self._read_state("_limits")
             now = time.time()
             order = {"five_hour": 0, "seven_day": 1}
             items = [{"id": k, "used": v["used"], "resets_at": v.get("resets_at"),
@@ -520,7 +557,7 @@ class AgentRegistry:
                      for k, v in d["limits"].items()]
             items.sort(key=lambda i: (order.get(i["id"], 9), i["id"]))
             return {"items": items, "updated": d.get("updated")} if items else None
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        except (KeyError, TypeError, AttributeError):
             return None
 
     def _remove_dead(self, sid: str):

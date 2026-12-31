@@ -4,6 +4,7 @@ Description=Mozok agents: socket for the core
 
 [Socket]
 ListenStream=/run/mozok-agent/launch.sock
+ListenStream=/run/mozok-agent/host.sock
 SocketUser=mozok
 SocketGroup=mozok
 SocketMode=0600

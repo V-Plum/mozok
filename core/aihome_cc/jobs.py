@@ -290,6 +290,9 @@ class JobRegistry:
             raise JobError("Стан завдань зіпсовано, а jobs.yaml не читається. Спершу виправте jobs.yaml.")
 
     # ---- визначення ----
+    def definitions(self) -> list[dict]:
+        return list(self._defs.values())
+
     def reload(self) -> None:
         try:
             mtime = self._defs_path.stat().st_mtime

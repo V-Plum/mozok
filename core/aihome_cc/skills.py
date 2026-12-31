@@ -150,6 +150,11 @@ class AgentKit:
         self.config, self.log, self.core_url, self._registered = config, log, core_url, is_registered
         self.place = None                        # AH-321: agent_place.Place, коли агенти живуть окремо від ядра
 
+    def make_ready(self) -> None:
+        """Перед запуском агента, що живе окремо: його токен і скіли — на його боці. OSError — служба не відповіла."""
+        from . import agent_gateway
+        self.place.ready(agent_gateway.load_agent_token(), built_files() if self.enabled() else None)
+
     def enabled(self) -> bool:
         return bool(self.config.get("agents.skills", True))
 

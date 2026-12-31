@@ -57,7 +57,15 @@ class Place:
         self._kit: dict | None = None
         self._token = ""
 
+    @property
+    def host_socket(self) -> str:
+        """Канал до хоста терміналів — поруч із каналом запуску."""
+        return os.path.join(os.path.dirname(self.launcher.path), "host.sock")
+
     # ---- шляхи на боці агентів ----
+    def terminal_file(self, name: str) -> str:
+        return f"{self.state}/agents/{name}"
+
     def chat_file(self, name: str) -> str:
         return f"{self.state}/agent_chats/{name}"
 

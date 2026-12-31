@@ -12,10 +12,12 @@ import pathlib
 import re
 import shutil
 import sys
+import uuid
 
 from .. import agent_guard, agent_roles, paths
 
 CHATS, FILES, KIT = paths.STATE / "agent_chats", paths.STATE / "agent_chat_files", paths.STATE / "agent_kit" / "mozok"
+TERMINALS = paths.STATE / "agents"
 UNDO = paths.STATE / agent_guard.UNDO_DIR
 _NAME = re.compile(r"[\w][\w .()-]{0,160}\Z")
 
@@ -105,7 +107,33 @@ def programs() -> dict:
     return {"claude": bool(agent_cli.claude_exe()), "codex": bool(agent_cli.codex_exe())}
 
 
-DO = {f.__name__: f for f in (private, token, guard, guard_works, attach, drop, kit, folder, inside, refusal, programs)}
+# ---- термінали (terminals.py) ----
+def terminal(tab: str, session: str) -> bool:
+    """Перед запуском Claude Code в терміналі: його налаштування зі збирачем стану й запобіжником. Відповідь — чи така розмова вже є."""
+    from ..agents import claude_session_args, renew_state, status_settings
+    renew_state(TERMINALS / f"{_name(tab)}.json")
+    status_settings(_name(tab), directory=TERMINALS)
+    return claude_session_args(str(uuid.UUID(session)), "")[1]
+
+
+def terminal_states(tabs: list) -> dict:
+    out = {}
+    for key in ["_limits", *map(_name, tabs)]:
+        try:
+            out[key] = json.loads((TERMINALS / f"{key}.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+    return out
+
+
+def terminal_drop(tab: str) -> bool:
+    for suffix in (".json", ".settings.json", ".lock"):
+        (TERMINALS / (_name(tab) + suffix)).unlink(missing_ok=True)
+    drop(tab)
+    return True
+
+
+DO = {f.__name__: f for f in (private, token, guard, guard_works, attach, drop, kit, folder, inside, refusal, programs, terminal, terminal_states, terminal_drop)}
 
 
 def answer(line: str) -> dict:

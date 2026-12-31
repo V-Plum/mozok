@@ -7,7 +7,7 @@ from .. import i18n, state as state_mod
 from ..actions import ORIGIN
 from ..facade import ServiceFacade
 from .http_agents import _FromChat
-from .http_base import AGENTS_OFF, DISK_FAILED, FULL_ONLY, LOCAL_ONLY, _Json
+from .http_base import DISK_FAILED, FULL_ONLY, LOCAL_ONLY, _Json, agents_off
 
 
 def routes(facade: ServiceFacade, g) -> list:
@@ -108,7 +108,7 @@ def routes(facade: ServiceFacade, g) -> list:
         """Бот для схвалень (AH-170): токен, код, затримка. Лише з вікна: хто тут власник, вирішує людина за комп'ютером."""
         from ..telegram import TelegramError
         if facade.tg_approve is None:
-            return deny(i18n.tr(AGENTS_OFF, lang_of(r)), "agents_off")
+            return deny(i18n.tr(agents_off(facade), lang_of(r)), "agents_off")
         try:
             body = await r.json()
         except ValueError:

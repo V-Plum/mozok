@@ -23,6 +23,11 @@ if "--output-format" in sys.argv and value("--output-format") == "json":      # 
     data = sys.stdin.read()
     say(is_error=False, structured_output={"verdict": "doubts", "uk": f"{os.getuid()} {os.getcwd()}", "en": data[:4000]})
     raise SystemExit
+if "--print" not in sys.argv and "-p" not in sys.argv:                     # термінал: рядок запуску й один оклик рядка стану
+    status = json.loads(text(value("--settings")))["statusLine"]["command"]
+    subprocess.run(["/bin/sh", "-c", status], input=json.dumps({"context_window": {"used_percentage": 12}, "rate_limits": {"five_hour": {"used_percentage": 34}}}), text=True, capture_output=True)
+    print(" ".join(sys.argv), "ARGS-END", flush=True)
+    sys.stdin.read()
 for line in sys.stdin:
     said = json.loads(line)["message"]["content"]
     home = os.path.expanduser("~")

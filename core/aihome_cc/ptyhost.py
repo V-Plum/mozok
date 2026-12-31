@@ -66,7 +66,7 @@ def _log(msg: str) -> None:
 
 class Session:
     def __init__(self, sid: str, title: str, argv: list[str], cwd: str | None, env: dict | None,
-                 cols: int, rows: int, meta: dict | None, loop: asyncio.AbstractEventLoop):
+                 cols: int, rows: int, meta: dict | None, loop: asyncio.AbstractEventLoop, prepare=None):
         self.id, self.title, self.argv, self.cwd = sid, title, argv, cwd
         self.meta = meta or {}
         self.cols, self.rows = cols, rows
@@ -78,9 +78,11 @@ class Session:
         self._ring: list[str] = []
         self._ring_len = 0
         self._clients: set[asyncio.Queue] = set()
-        full_env = dict(os.environ)
-        full_env.update({"COLORTERM": "truecolor", "TERM": "xterm-256color"})
-        full_env.update({str(k): str(v) for k, v in (env or {}).items()})
+        env = {"COLORTERM": "truecolor", "TERM": "xterm-256color", **{str(k): str(v) for k, v in (env or {}).items()}}
+        if prepare is None:
+            full_env = {**os.environ, **env}
+        else:
+            argv, cwd, full_env = prepare({"argv": argv, "cwd": cwd, "env": env})
         self.proc = pseudo_terminal.spawn(argv, cwd, full_env, rows, cols)
         self.pid = self.proc.pid
         threading.Thread(target=self._reader, daemon=True, name=f"pty-{sid}").start()
@@ -174,15 +176,20 @@ class Session:
                 "command": os.path.basename(self.argv[0]) if self.argv else ""}
 
 
-def build_app(token: str, owner: str = "") -> Starlette:
+def build_app(token: str | None, owner: str = "", prepare=None) -> Starlette:
     """owner — ключ власника (AH-253): з ним усе, крім читання, приймається лише з підписом (owner.py). Підписує
     лише ядро (воно отримало той самий ключ від оболонки); вікно застосунку ходить сюди через ядро. Токен із
-    файлу сам дає тільки перелік."""
+    файлу сам дає тільки перелік.
+
+    token=None — хост у службі агентів (AH-321): він слухає сокет, куди систему просили пускати лише ядро, і секретів не
+    знає; prepare тоді сам знаходить програму й вирішує, з яким оточенням її запустити."""
     sessions: dict[str, Session] = {}
     started = time.time()
     verifier = owner_mod.Verifier(owner, "host")
 
     def authed(conn) -> bool:
+        if token is None:
+            return True
         got = conn.headers.get("authorization", "")
         got = got[7:] if got.lower().startswith("bearer ") else conn.query_params.get("token", "")
         return hmac.compare_digest(got.encode(), token.encode())
@@ -229,7 +236,7 @@ def build_app(token: str, owner: str = "") -> Starlette:
                         b.get("env") if isinstance(b.get("env"), dict) else None,
                         int(b.get("cols") or 120), int(b.get("rows") or 32),
                         b.get("meta") if isinstance(b.get("meta"), dict) else None,
-                        asyncio.get_running_loop())
+                        asyncio.get_running_loop(), prepare)
         except Exception as e:              # noqa: BLE001 — немає файла, погана тека тощо
             _log(f"сесію «{b.get('title')}» не запущено: {e!r}")
             return JSONResponse({"error": f"не вдалося запустити: {e}"}, status_code=400)

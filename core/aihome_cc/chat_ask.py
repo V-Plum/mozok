@@ -51,6 +51,8 @@ class ChatAsk:
         if tool and not once and not asks and not plans and tool in self._temp():                     # тимчасовий дозвіл ще діє (AH-240)
             self.emit("auto", tool_id=tool_id, name=tool, temp=True)
             return {"allow": True, "message": ""}
+        if len(self.pending) >= 12 or sum(len(c.pending) for c in list(self.reg.chats.values())) >= 40:      # кожна картка тримає потік
+            return {"allow": False, "message": "Забагато запитів дозволу водночас. Дочекайтесь відповіді на попередні."}
         req = uuid.uuid4().hex[:12]
         diff = self._diff(tool, data)
         short = dict(diff["diff"], lines=diff["diff"]["lines"][:80], more=diff["diff"]["more"] + max(0, len(diff["diff"]["lines"]) - 80)) if diff else None

@@ -112,7 +112,6 @@ def routes(facade: ServiceFacade, g) -> list:
         лише 127.0.0.1) — його канал іде через ядро, під сеансом пристрою з правом на дії.
         Рішення власника 25.12.2026: під'єднаний кодом пристрій має повний контроль.
         """
-        import websockets
         if lan:
             sess = session_of(ws)
             if sess is None or not sess["agents"]:      # термінал — командний рядок комп'ютера: лише повний рівень (AH-257)
@@ -126,17 +125,10 @@ def routes(facade: ServiceFacade, g) -> list:
         if not sid.replace("_", "").isalnum():
             await ws.close(code=4404)
             return
-        up, sign = None, ""
-        for fresh in (False, True):      # друга спроба — зі свіжою міткою запуску хоста (він міг перезапуститись)
-            try:
-                sign = await run_in_threadpool(ag.sign_host, "GET", f"/sessions/{sid}/io", b"", fresh)
-                up = await websockets.connect(
-                    f"ws://127.0.0.1:{ag.port}/sessions/{sid}/io?token={ag._token()}" + (f"&sign={sign}" if sign else ""),
-                    max_size=None, open_timeout=5)
-                break
-            except Exception:      # noqa: BLE001 — хоста немає, сесії немає або підпис застарів
-                if not sign:
-                    break
+        try:
+            up = await ag.io(sid)
+        except Exception:      # noqa: BLE001 — хоста або сесії немає
+            up = None
         if up is None:
             await ws.close(code=4404)
             return

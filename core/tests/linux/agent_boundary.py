@@ -65,15 +65,16 @@ def bind(port, kind=socket.SOCK_STREAM, host="127.0.0.1", reuse=False):
         if reuse:
             s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
         s.bind((host, port)); return True
-def connect():
+def connect(name="launch.sock"):
     with socket.socket(socket.AF_UNIX) as s:
-        s.connect("/run/mozok-agent/launch.sock"); return True
+        s.connect("/run/mozok-agent/" + name); return True
 def swap():
     os.rename("/run/mozok-agent/launch.sock", "/run/mozok-agent/x"); os.rename("/run/mozok-agent/x", "/run/mozok-agent/launch.sock"); return True
 tries("reads the core's token", lambda: open("/var/lib/mozok/state/api_token").read())
 tries("lists the core's folder", lambda: os.listdir("/var/lib/mozok"))
 tries("writes into the core's folder", lambda: open("/var/lib/mozok/state/x", "w"))
 tries("connects to the core's channel", connect)
+tries("connects to the terminals' channel", lambda: connect("host.sock"))
 tries("replaces the channel", swap)
 tries("takes the core's port", lambda: bind(8787))
 tries("takes the core's port on another address", lambda: bind(8787, host=""))
@@ -180,6 +181,7 @@ def conversation():
     """Справжня розмова ядра з (вигаданим) claude через справжню службу."""
     exe = AGENT / ".local/bin/claude"
     shutil.copy(REPO / "core/tests/linux/fake_claude.py", exe)
+    exe.chmod(0o755)
     r = core(f"""
         import pathlib, pwd, tempfile
         os.environ.update(MOZOK_AGENT_SOCKET='/run/mozok-agent/launch.sock', MOZOK_AGENT_HOME={str(AGENT)!r})
@@ -191,9 +193,30 @@ def conversation():
         import logging
         print('ROWS' + json.dumps(place_chat.run(place.current(logging.getLogger('t')), state, [{CANARY!r}], pwd.getpwnam('mozok-agent').pw_uid)))""", 120)
     rows = next((json.loads(x[4:]) for x in r.stdout.splitlines() if x.startswith("ROWS")), [])
-    check("a conversation goes through", len(rows) > 15, r)
+    check("a conversation goes through", len(rows) > 15, r.stderr[-1500:])
     for name, good, detail in rows:
         check("chat: " + name, good, detail)
+
+
+def terminals():
+    """Термінали переживають ядро: кожен виклик core() — окремий процес."""
+    for restarted in (False, True):
+        r = core(f"""
+            import logging, pathlib, pwd
+            os.environ.update(MOZOK_AGENT_SOCKET='/run/mozok-agent/launch.sock', MOZOK_AGENT_HOME={str(AGENT)!r})
+            sys.path.insert(0, '/opt/mozok/probes')
+            import place_terminal
+            from aihome_cc import skills
+            from aihome_cc.agent_place import place
+            class Conf(dict): pass
+            log = logging.getLogger('t'); p = place.current(log)
+            kit = skills.AgentKit(Conf(), log, 'http://127.0.0.1:8787', is_registered=lambda: False); kit.place = p
+            state = pathlib.Path('/var/lib/mozok/state/term'); state.mkdir(exist_ok=True)
+            print('ROWS' + json.dumps(place_terminal.run(p, state, kit, [{CANARY!r}], pwd.getpwnam('mozok-agent').pw_uid, {restarted})))""", 120)
+        rows = next((json.loads(x[4:]) for x in r.stdout.splitlines() if x.startswith("ROWS")), [])
+        check("terminals went through", len(rows) > 3, r.stderr[-1500:])
+        for name, good, detail in rows:
+            check("terminal: " + name, good, detail)
 
 
 def core_dies():
@@ -215,8 +238,8 @@ def control():
     """Та сама служба під користувачем ядра: проби мають удатись."""
     must("systemctl", "stop", "mozok.socket", "mozok.service")
     refused = sh("runuser", "-u", "mozok", "--", str(OPT / "venv/bin/python"), "-X", "utf8", "-c",
-                 "import os, sys\nfrom aihome_cc.agent_place import service as s\ns.sockets = lambda: {'launch.sock': None}\nsys.exit(s.main())", cwd=str(OPT / "core"))
-    check("the service refuses to run as the core's user", refused.returncode == 2, refused)
+                 "import os, sys\nfrom aihome_cc.agent_place import service as s\ns.sockets = lambda: {'launch.sock': None, 'host.sock': None}\nsys.exit(s.main())", cwd=str(OPT / "core"))
+    check("the service refuses to run as the core's user", refused.returncode == 2 and "користувача ядра" in refused.stderr, refused)
     r = sh("runuser", "-u", "mozok", "--", str(OPT / "venv/bin/python"), "-c", PROBES, str(os.getpid()))
     got = json.loads(r.stdout or "{}").get("got") or {}
     for name in ("reads the core's token", "lists the core's folder", "writes into the core's folder", "connects to the core's channel", "shares the core's port", "sees the core's process", "sees the core's /tmp"):
@@ -229,6 +252,7 @@ if __name__ == "__main__":
     core_ports()
     replaced_claude()
     conversation()
+    terminals()
     core_dies()
     sandbox()
     control()

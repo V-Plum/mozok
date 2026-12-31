@@ -2,6 +2,7 @@
 from __future__ import annotations
 import asyncio
 import pathlib
+import sys
 import threading
 import time
 
@@ -104,11 +105,18 @@ class AppCore:
         # agents.enabled: false — агентів немає зовсім: хост терміналів не запускається, запити до агентів відхиляє API.
         from .agent_place import place as agent_place
         self.facade.agents_why = agent_place.refusal(bool(OWNER_KEY))          # AH-321: на Linux — лише окремим користувачем
+        if not self.facade.agents_why and agent_place.separate():              # ...і лише коли він не може підмінити код, який запускає ядро
+            from . import os_trust
+            self.facade.agents_why = os_trust.refusal((paths.CODE, sys.prefix, paths.HOUSE, paths.DATA), os_trust.programs(self.facade.jobs.definitions()))
         self.facade.agents_on = bool(self.config.get("agents.enabled", True)) and not self.facade.agents_why
         if self.facade.agents_why:
             self.log.warning("агентів вимкнено: %s", self.facade.agents_why)
         place = agent_place.current(self.log) if self.facade.agents_on else None
-        self.facade.agents = AgentRegistry(self.log, self.config.get("agents.host_port", 8791), spawn_host=self.facade.agents_on)
+        if place is None:
+            self.facade.agents = AgentRegistry(self.log, self.config.get("agents.host_port", 8791), spawn_host=self.facade.agents_on)
+        else:
+            from .agent_place.terminals import PlaceRegistry
+            self.facade.agents = PlaceRegistry(self.log, place, make_ready=lambda: self.facade.kit.make_ready())
         self.facade.mcp = McpRegistry(self.log)
         self.notifier = Notifier(self.log, self.config, self.facade.mute_until, self.facade.telegram)
         self.facade.journal = Journal()
@@ -233,8 +241,8 @@ class AppCore:
         self.engines += self.facade.plugins.engines
         if ext.helper is None:                                                   # власного наглядача помічника дім не має
             helper = self.facade.assistant.conf
-            self.facade.agents.helper_name = lambda: helper().get("name") if helper().get("enabled") else None
-            if self.facade.agents_on:                                            # без агентів помічника нема кому запускати
+            self.facade.agents.helper_name = lambda: helper().get("name") if helper().get("enabled") and place is None else None
+            if self.facade.agents_on and place is None:                                            # без агентів помічника нема кому запускати
                 self.engines.append(AssistantEngine(self.facade, self.log))
 
         for e in self.engines:
