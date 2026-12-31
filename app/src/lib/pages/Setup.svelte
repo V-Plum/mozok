@@ -6,7 +6,7 @@
   import { agents, chatPost, core, home, isWeb, setup, setupDo, setupTelegram, why } from "$lib/core.svelte";
   import { lang, t } from "$lib/i18n.svelte";
   import { prefs } from "$lib/prefs.svelte";
-  import type { ActionDef, SetupInfo, SetupStep, SetupVm } from "$lib/types";
+  import type { ActionDef, PreflightItem, SetupInfo, SetupStep, SetupVm } from "$lib/types";
   import Button from "$lib/ui/Button.svelte";
   import Dialog from "$lib/ui/Dialog.svelte";
   import Seg from "$lib/ui/Seg.svelte";
@@ -75,6 +75,17 @@
   async function terminal(id: Id, what: string) {
     if (!(await go(id, "terminal", { what }, true))) return;
     host = (await agents().catch(() => null))?.host.url ?? "";
+  }
+  // ---- перевірка перед початком (AH-216) ----
+  let checksOpen = $state<boolean | null>(null);   // null — людина ще не чіпала: відкрито, доки є проблеми
+  const pre = $derived(data?.preflight ?? null);
+  const checksShown = $derived(checksOpen ?? !!pre?.problems);
+  async function fix(it: PreflightItem) {
+    const f = it.fix;
+    if (!f) return;
+    if (f.step) { opened = f.step; side = "steps"; }
+    if (f.action === "terminal") await terminal(f.step ?? "agent", String(f.params?.what ?? ""));
+    else if (f.action) await go(null, f.action, f.params ?? {});
   }
   let starting = $state(false);
   async function startChat() {
@@ -295,6 +306,29 @@
           </div>
         {/if}
       </div>
+      {#if pre}
+        <article class={["step", "pre", "glass-2", "rise", pre.state, { on: checksShown }]}>
+          <button class="head" aria-expanded={checksShown} onclick={() => (checksOpen = !checksShown)}>
+            <span class="mark num" aria-hidden="true">{pre.state === "ok" ? "✓" : "!"}</span>
+            <span class="it"><b>{t("Перевірка перед початком")}</b>
+              <span class="muted">{pre.problems ? t("Потребує уваги: {n}", { n: pre.problems }) : t("Усе потрібне на місці")}</span></span>
+          </button>
+          {#if checksShown}
+            <ul class="checks" transition:slide={{ duration: prefs.motion ? 180 : 0 }}>
+              {#each pre.items as it (it.id)}
+                <li class={it.state}>
+                  <span class="dot" aria-hidden="true"></span>
+                  <span class="it"><b>{it.title}<span class="sr">{": " + (it.state === "bad" ? t("проблема") : it.state === "warn" ? t("увага") : it.state === "ok" ? t("гаразд") : t("до відома"))}</span></b>
+                    <span class="muted selectable">{it.detail}</span></span>
+                  {#if it.fix && (!isWeb || !it.fix.action)}
+                    <Button kind={it.state === "bad" || it.state === "warn" ? "accent" : "ghost"} busy={!!it.fix.action && busy === it.fix.action} onclick={() => fix(it)}>{it.fix.label}</Button>
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+          {/if}
+        </article>
+      {/if}
       {#each data.steps as s, i (s.id)}
         <article class={["step", "glass-2", "rise", s.state, { on: opened === s.id }]} style:--i={i + 1}>
           <button class="head" aria-expanded={opened === s.id} onclick={() => (opened = opened === s.id ? null : s.id)}>
@@ -352,7 +386,18 @@
   .mark { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--hover); color: var(--muted); font-weight: 600; font-size: var(--f-s); }
   .on .mark { background: var(--accent); color: var(--on-accent); }
   .done .mark { background: color-mix(in oklch, var(--ok) 24%, transparent); color: var(--ok); }
-  .error .mark { background: color-mix(in oklch, var(--crit) 22%, transparent); color: var(--crit); }
+  .error .mark, .pre.bad .mark { background: color-mix(in oklch, var(--crit) 22%, transparent); color: var(--crit); }
+  .pre.ok .mark { background: color-mix(in oklch, var(--ok) 24%, transparent); color: var(--ok); }
+  .pre.warn .mark { background: color-mix(in oklch, var(--warn) 26%, transparent); color: var(--warn); }
+  .checks { list-style: none; margin: 0; display: grid; gap: var(--s3); padding: 0 var(--s4) var(--s4) calc(var(--s4) + 28px + var(--s3)); }
+  .checks li { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; }
+  .checks .it { flex: 1 1 220px; }
+  .checks .it > .muted { font-size: var(--f-xs); }
+  .checks .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); align-self: start; margin-top: 7px; }
+  .checks .ok .dot { background: var(--ok); }
+  .checks .warn .dot { background: var(--warn); }
+  .checks .bad .dot { background: var(--crit); }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .body { display: grid; gap: var(--s3); padding: 0 var(--s4) var(--s4) calc(var(--s4) + 28px + var(--s3)); }
   .stack { display: grid; gap: var(--s3); }
   .row { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; }

@@ -1529,4 +1529,10 @@ export const EN: Record<string, string> = {
   "Доручення агент виконує без вас. Позначте, якщо цю дію він може робити й тоді; інакше в дорученні він попросить дозволу й чекатиме.": "An agent runs an errand without you. Tick this if it may do this action then as well; otherwise in an errand it will ask for permission and wait.",
   "і в дорученнях": "in errands too",
   "У дорученнях, які агент виконує без вас, дозвіл діє, лише якщо ви це окремо позначили.": "In errands, which an agent runs without you, a permission applies only if you ticked it separately.",
+  "Перевірка перед початком": "Check before you start",
+  "Потребує уваги: {n}": "Needs attention: {n}",
+  "Усе потрібне на місці": "Everything needed is in place",
+  "проблема": "problem",
+  "увага": "attention",
+  "до відома": "for your information",
 };

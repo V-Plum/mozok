@@ -497,7 +497,12 @@ export interface SetupStep {
   options?: string[];                                                           // серцебиття: служби notify.*
   missing?: string[]; name?: string; ready?: boolean;                          // помічник
 }
+export interface PreflightItem {
+  id: "agent" | "ports" | "home" | "disk" | "antivirus"; title: string; state: "ok" | "info" | "warn" | "bad"; detail: string;
+  fix?: { label: string; action?: string; params?: Record<string, unknown>; step?: SetupStep["id"] };
+}
 export interface SetupInfo {
+  preflight?: { state: "ok" | "warn" | "bad"; items: PreflightItem[]; problems: number };
   active: boolean; steps: SetupStep[]; next: SetupStep["id"] | null; left: number; focus: SetupStep["id"] | null;
   chat: string | null; terminal: string | null; tested: number | null; result?: string;
   pair: { bot: string; code: string; private: boolean; found: string | null } | null;

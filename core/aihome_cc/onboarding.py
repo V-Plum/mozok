@@ -12,6 +12,8 @@ import json
 import os
 import pathlib
 import re
+import shutil
+import socket
 import subprocess
 import threading
 import time
@@ -49,6 +51,25 @@ TERMINALS = {
 }
 
 
+# Передстартова перевірка (AH-216): те, без чого кроки майстра впираються в незрозумілу помилку.
+PREFLIGHT = {"agent": "Claude Code", "ports": "Порти Mozok", "home": "Зв'язок із Home Assistant", "disk": "Місце на диску", "antivirus": "Антивірус"}
+DISK_BAD, DISK_WARN = 1 << 30, 5 << 30          # вільного місця на диску з даними, байт
+_RANK = {"ok": 0, "info": 0, "warn": 1, "bad": 2}
+_AV_SCRIPT = ("$p=@(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction SilentlyContinue | ForEach-Object { $_.displayName });"
+              "$r=$null; try { $r=[bool](Get-MpComputerStatus -ErrorAction Stop).RealTimeProtectionEnabled } catch {};"
+              "@{products=$p; realtime=$r} | ConvertTo-Json -Compress")
+PROTECTION_PAGE = "windowsdefender://threatsettings"   # сторінка «Захист від вірусів і загроз» у «Безпеці Windows»
+
+
+def _port_open(port: int) -> bool:
+    """Чи слухає хтось цей порт на цьому комп'ютері."""
+    try:
+        with socket.create_connection(("127.0.0.1", port), 0.5):
+            return True
+    except OSError:
+        return False
+
+
 class SetupError(Exception):
     """Текст для людини."""
 
@@ -81,6 +102,7 @@ def task_xml(exe: str, user: str) -> str:
 class Onboarding:
     def __init__(self, facade, log, vm: Vmware | None = None, run=subprocess.run, path: pathlib.Path = STATE):
         self.facade, self.log, self._run, self._path = facade, log, run, path
+        self._port_open, self._open, self._disk = _port_open, getattr(os, "startfile", None), shutil.disk_usage
         self.vm, self.pair = vm or Vmware(), Pairing()
         self._lock = threading.Lock()
         self._memo: dict[str, tuple[float, object]] = {}
@@ -139,6 +161,110 @@ class Onboarding:
         if d["admin"] is False:
             return {"state": "error", "detail": "Токен звичайного користувача: автоматизації й оновлення недоступні. Потрібен токен адміністратора."}
         return {"state": "done", "detail": " · ".join(x for x in (d["kind_title"] or "Home Assistant", d["version"]) if x)}
+
+    # ---- передстартова перевірка (AH-216) ----
+    def _pf_agent(self) -> dict:
+        v = self._login()
+        if v["signed_in"]:
+            return {"state": "ok", "detail": "Встановлено, вхід виконано"}
+        if v["installed"]:
+            return {"state": "bad", "detail": "Встановлено, але вхід не виконано. Увійдіть у свій обліковий запис Claude самі: відкриється сторінка в браузері.",
+                    "fix": {"label": "Увійти", "action": "terminal", "params": {"what": "claude_login"}, "step": "agent"}}
+        return {"state": "bad", "detail": "Не встановлено. Встановлення йде офіційною командою Anthropic у видимому терміналі й лише після вашого натискання.",
+                "fix": {"label": "Встановити Claude Code", "action": "terminal", "params": {"what": "claude_install"}, "step": "agent"}}
+
+    def _pf_ports(self) -> dict:
+        agents, bad, fix, used = self.facade.agents, [], None, ["ядро"]
+        port = getattr(agents, "port", None)
+        if port:
+            if self._cached("host", 10, agents.host_info):
+                used.append(f"термінали агентів ({port})")
+            elif self._port_open(port):
+                bad.append(f"Порт {port} для терміналів агентів зайнятий іншою програмою: закрийте її й перезапустіть Mozok.")
+            else:
+                bad.append("Службу терміналів агентів не запущено.")
+                fix = {"label": "Запустити", "action": "host_start", "params": {}}
+        web = getattr(self.facade, "web", None)
+        d = web.describe() if web is not None else {}
+        if d.get("enabled") and d.get("listening"):
+            used.append(f"доступ із мережі ({d.get('port')})")
+        elif d.get("enabled") and d.get("error"):
+            bad.append(f"Порт {d.get('port')} для доступу з мережі не відкрився: його тримає інша програма. Закрийте її або змініть порт у налаштуваннях доступу з мережі.")
+        if bad:
+            return {"state": "bad", "detail": " ".join(bad), **({"fix": fix} if fix and len(bad) == 1 else {})}
+        return {"state": "ok", "detail": "Працюють: " + ", ".join(used)}
+
+    def _pf_home(self) -> dict:
+        open_step = {"label": "Відкрити крок", "step": "home"}
+        if not link.configured():
+            return {"state": "info", "detail": "Ще не під'єднано: це другий крок майстра.", "fix": open_step}
+        def ping():
+            try:
+                link.request("GET", "/api/", timeout=6)
+                return True
+            except Exception:               # noqa: BLE001 — мережа, відмова, зіпсована відповідь: для людини це одне й те саме
+                return False
+        url = link.describe().get("url") or ""
+        if self._cached("ha_alive", 15, ping):
+            return {"state": "ok", "detail": f"Відповідає: {url}"}
+        return {"state": "bad", "detail": f"Не відповідає або відмовляє за адресою {url}. Перевірте, чи працює Home Assistant, чи не змінилась адреса й чи чинний токен.", "fix": open_step}
+
+    def _pf_disk(self) -> dict:
+        try:
+            free = self._disk(str(paths.DATA)).free
+        except OSError:
+            return {"state": "info", "detail": "Не вдалося дізнатись, скільки місця на диску з даними Mozok."}
+        gb = f"{free / (1 << 30):.1f}".replace(".", ",")
+        fix = {"label": "Відкрити теку даних", "action": "open_folder", "params": {}}
+        if free < DISK_BAD:
+            return {"state": "bad", "detail": f"На диску з даними Mozok вільно {gb} ГБ: журнали й налаштування можуть не записатись. Звільніть місце.", "fix": fix}
+        if free < DISK_WARN:
+            return {"state": "warn", "detail": f"На диску з даними Mozok вільно {gb} ГБ: цього мало для копій і журналів. Звільніть місце.", "fix": fix}
+        return {"state": "ok", "detail": f"Вільно {gb} ГБ"}
+
+    def _antivirus(self) -> dict | None:
+        """Які антивіруси бачить Windows і чи ввімкнено захист у реальному часі. None — дізнатись не вдалося."""
+        def ask():
+            if os.name != "nt":
+                return None
+            try:
+                r = self._run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", _AV_SCRIPT], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=25, creationflags=_NW)
+                d = json.loads(r.stdout or "null")
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                return None
+            if not isinstance(d, dict):
+                return None
+            raw = d.get("products")
+            names = [raw] if isinstance(raw, str) else raw if isinstance(raw, list) else []
+            # назви дає система (їх пише встановлена програма): лише друковані знаки, коротко, без повторів
+            clean = list(dict.fromkeys("".join(ch for ch in str(n) if ch.isprintable())[:60].strip() for n in names if isinstance(n, str)))
+            return {"products": [n for n in clean if n][:5], "realtime": d.get("realtime") if isinstance(d.get("realtime"), bool) else None}
+        return self._cached("antivirus", lambda v: 900 if v else 60, ask)
+
+    def _pf_antivirus(self) -> dict:
+        v = self._antivirus()
+        advice = ("Якщо антивірус блокує Mozok чи Claude Code, додайте теку програми у винятки самі: "
+                  "Mozok цього не робить, бо виняток послаблює захист комп'ютера.")
+        if not v or (not v["products"] and v["realtime"] is None):
+            return {"state": "info", "detail": "Не вдалося дізнатись, який антивірус працює. " + advice}
+        fix = {"label": "Відкрити «Безпека Windows»", "action": "open_protection", "params": {}} if v["realtime"] is not None and self._open else None
+        names = ", ".join(f"«{n}»" for n in v["products"]) or "Захисник Windows"
+        return {"state": "info", "detail": f"Працює: {names}. " + advice, **({"fix": fix} if fix else {})}
+
+    def preflight(self) -> dict:
+        """Перевірка перед налаштуванням: що завадить крокам майстра. Кожен рядок — стан, пояснення й, де є, виправлення.
+        Виправлення лише відкривають крок або запускають дію, яку натиснула людина; нічого не ставиться саме."""
+        rows = []
+        for pid, title in PREFLIGHT.items():
+            try:
+                r = getattr(self, "_pf_" + pid)()
+            except Exception as e:               # noqa: BLE001 — одна перевірка не ховає решту
+                self.log.warning("майстер: перевірка %s: %r", pid, e)
+                r = {"state": "info", "detail": "Не вдалося перевірити"}
+            rows.append({"id": pid, "title": title, **r})
+        worst = max(rows, key=lambda r: _RANK[r["state"]])["state"]
+        return {"state": worst if _RANK[worst] else "ok", "items": rows, "problems": sum(1 for r in rows if _RANK[r["state"]])}
 
     def _vms(self) -> list[dict]:
         def ask():
@@ -258,7 +384,7 @@ class Onboarding:
         left = [r["id"] for r in rows if r["state"] in ("todo", "error", "wait") and not (r["optional"] and r["state"] == "wait")]
         return {"active": self.active(), "steps": rows, "next": left[0] if left else None, "left": len(left), "focus": self.focus,
                 "chat": self.saved.get("chat") if self.saved.get("chat") in self.facade.chats.chats else None, "pair": self.pair.public(),
-                "tested": self.saved.get("tested"), "terminal": self.terminal}
+                "tested": self.saved.get("tested"), "terminal": self.terminal, "preflight": self.preflight()}
 
     # ---- дії ----
     def do(self, action: str, p: dict, actor: str) -> str:
@@ -324,6 +450,26 @@ class Onboarding:
             self.terminal = None
         self.terminal = agents.open("custom", title=title, cwd=str(pathlib.Path.home()), command=command, once=True)["id"]
         return f"Відкрито термінал: {title}"
+
+    def do_host_start(self, p, actor):
+        if not self.facade.agents.ensure_host():
+            raise SetupError("Служба терміналів агентів не запустилась: її порт зайнятий або програму блокує антивірус.")
+        return "Службу терміналів агентів запущено"
+
+    def _show(self, target: str, done: str) -> str:
+        if not self._open:
+            raise SetupError("Це працює лише у Windows.")
+        try:
+            self._open(target)
+        except OSError:
+            raise SetupError("Windows не відкрила це вікно. Відкрийте його самі.") from None
+        return done
+
+    def do_open_folder(self, p, actor):
+        return self._show(str(paths.DATA), "Теку даних Mozok відкрито у Провіднику")
+
+    def do_open_protection(self, p, actor):
+        return self._show(PROTECTION_PAGE, "Відкрито «Безпека Windows»")
 
     def do_terminal_close(self, p, actor):
         tid, self.terminal = self.terminal, None

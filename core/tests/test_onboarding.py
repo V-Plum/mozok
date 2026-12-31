@@ -79,7 +79,7 @@ class HA:
     def __init__(self): self.posts, self.down, self.autos, self.conf_ = [], False, [], {}
     on = False
     def configured(self): return self.on
-    def describe(self): return {"configured": self.on, "admin": self.admin, "kind_title": "Home Assistant OS", "version": "2026.12"}
+    def describe(self): return {"configured": self.on, "admin": self.admin, "kind_title": "Home Assistant OS", "version": "2026.12", "url": "http://ha.test:8123"}
     admin = True
     def states(self, *a): return self.autos
     def request(self, m, p, body=None, timeout=20):
@@ -213,7 +213,82 @@ P = lambda a, **p: o.mcp_plan(f, "setup_do", {"action": a, "params": p})
 check("дія — лише зі схваленням", P("vm_restart", vm="Home Assistant")[1] == "confirm" and P("vm_restart", vm="Home Assistant")[0]["params"]["vm"] == ha_vm)
 check("агент не відкриває терміналів і не ховає майстра", all(refused(P, x) for x in ("terminal", "hide", "chat", "telegram")))
 check("агент не вигадає службу", refused(P, "heartbeat", notify=["notify.zzz"]))
+n_terms = len(terms)
 do("hide"); check("сховано", not s.active() and o.Onboarding(f, log, vm, run, T / "state" / "setup.json").active() is False)
+
+# ---- перевірка перед початком (AH-216) ----
+pf = lambda i=None: (lambda d: d if i is None else next(x for x in d["items"] if x["id"] == i))(s.preflight())
+s._memo.clear(); ha_runs["login"] = {"loggedIn": False}; o._claude_exe = lambda: None
+a = pf("agent")
+check("preflight: no CLI — a problem with the official install offered, nothing is installed by the check itself",
+      a["state"] == "bad" and a["fix"]["action"] == "terminal" and a["fix"]["params"] == {"what": "claude_install"} and a["fix"]["step"] == "agent" and len(terms) == n_terms)
+o._claude_exe = lambda: r"C:\claude.exe"; s._memo.clear(); a = pf("agent")
+check("preflight: CLI without sign-in — the person signs in themself", a["state"] == "bad" and a["fix"]["params"] == {"what": "claude_login"} and "самі" in a["detail"])
+ha_runs["login"] = {"loggedIn": True}; s._memo.clear()
+check("preflight: signed in", pf("agent")["state"] == "ok" and "fix" not in pf("agent") and "example.com" not in json.dumps(s.preflight(), ensure_ascii=False))
+f.agents.port, f.agents.host_info, started = 18791, (lambda: None), []
+f.agents.ensure_host = lambda: started.append(1) or {"started": 1}
+s._port_open = lambda port: False; s._memo.clear(); p = pf("ports")
+check("preflight: the terminal service is down and its port is free — offered to start", p["state"] == "bad" and p["fix"]["action"] == "host_start")
+s._port_open = lambda port: True; s._memo.clear(); p = pf("ports")
+check("preflight: the port is held by another program — explained, no button that cannot help", p["state"] == "bad" and "18791" in p["detail"] and "fix" not in p)
+f.agents.host_info = lambda: {"started": 1}; s._memo.clear()
+check("preflight: ports fine", pf("ports")["state"] == "ok" and "18791" in pf("ports")["detail"] and "ядро" not in i18n.tr(pf("ports")["detail"], "en"))
+f.web = types.SimpleNamespace(describe=lambda: {"enabled": True, "port": 18788, "listening": False, "error": "busy", "code": {"code": "123456"}})
+p = pf("ports"); check("preflight: the network port did not open; the pairing code stays out", p["state"] == "bad" and "18788" in p["detail"] and "123456" not in json.dumps(s.preflight()))
+f.web = types.SimpleNamespace(describe=lambda: {"enabled": True, "port": 18788, "listening": True, "error": ""})
+check("preflight: the network port is listed when it works", "18788" in pf("ports")["detail"] and pf("ports")["state"] == "ok" and "network access (18788)" in i18n.tr(pf("ports")["detail"], "en"))
+f.web = types.SimpleNamespace(describe=lambda: {"enabled": False, "port": 18788, "listening": False, "error": ""})
+check("preflight: network access turned off is not a problem", pf("ports")["state"] == "ok" and "18788" not in pf("ports")["detail"])
+was_on, was_down = ha.on, ha.down
+ha.on = False; s._memo.clear(); h = pf("home")
+check("preflight: no Home Assistant yet is not a failure, it is the next step", h["state"] == "info" and h["fix"] == {"label": "Відкрити крок", "step": "home"})
+ha.on, ha.down = True, True; s._memo.clear(); h = pf("home")
+check("preflight: Home Assistant does not answer", h["state"] == "bad" and h["fix"]["step"] == "home")
+ha.down = False; s._memo.clear(); check("preflight: Home Assistant answers", pf("home")["state"] == "ok" and i18n.tr(pf("home")["detail"], "en") == "Answers: http://ha.test:8123")
+ha.on, ha.down = was_on, was_down
+s._disk = lambda p: types.SimpleNamespace(free=300 << 20); d = pf("disk")
+check("preflight: almost no space", d["state"] == "bad" and "0,3" in d["detail"] and d["fix"]["action"] == "open_folder")
+s._disk = lambda p: types.SimpleNamespace(free=3 << 30); check("preflight: little space", pf("disk")["state"] == "warn")
+s._disk = lambda p: types.SimpleNamespace(free=80 << 30); check("preflight: enough space", pf("disk")["state"] == "ok" and "fix" not in pf("disk"))
+def bad_disk(p): raise OSError("gone")
+s._disk = bad_disk; check("preflight: an unreadable disk is said so, not shown as fine or failed", pf("disk")["state"] == "info")
+s._disk = lambda p: types.SimpleNamespace(free=80 << 30)
+av_out = {"text": ""}
+run0 = s._run
+def run_av(argv, **k):
+    if argv and "powershell" in str(argv[0]).lower(): return types.SimpleNamespace(returncode=0, stdout=av_out["text"], stderr="")
+    return run0(argv, **k)
+s._run = run_av; s._open = lambda target: shown.append(target)
+shown = []
+s._memo.clear(); v0 = pf("antivirus")
+check("preflight: antivirus unknown — advice only", v0["state"] == "info" and "fix" not in v0 and "самі" in v0["detail"])
+av_out["text"] = json.dumps({"products": ["Windows Defender", "Shield\u0007 Pro" + "x" * 90, "Windows Defender"], "realtime": True}); s._memo.clear(); v1 = pf("antivirus")
+check("preflight: antivirus named (cleaned, no repeats), never a problem, and Mozok adds no exclusion itself",
+      v1["state"] == "info" and "«Windows Defender»" in v1["detail"] and "\u0007" not in json.dumps(v1) and v1["detail"].count("Windows Defender") == 1
+      and len(v1["detail"]) < 400 and v1["fix"]["action"] == "open_protection" and "винятки самі" in v1["detail"])
+av_out["text"] = json.dumps({"products": "Other AV", "realtime": None}); s._memo.clear()
+check("preflight: a third-party antivirus alone — no Windows Security button", "«Other AV»" in pf("antivirus")["detail"] and "fix" not in pf("antivirus"))
+av_out["text"] = "not json"; s._memo.clear(); check("preflight: garbage from the system is 'unknown'", pf("antivirus")["state"] == "info")
+tot = s.preflight()
+check("preflight: the summary counts only real problems; it is part of the wizard's state", tot["state"] == "ok" and tot["problems"] == 0 and s.describe()["preflight"]["items"][0]["id"] == "agent"
+      and [x["id"] for x in tot["items"]] == list(o.PREFLIGHT))
+s._disk = lambda p: types.SimpleNamespace(free=3 << 30); ha.on, ha.down = True, True; s._memo.clear(); tot = s.preflight()
+check("preflight: the worst state wins", tot["state"] == "bad" and tot["problems"] == 2)
+ha.on, ha.down = was_on, was_down; s._disk = lambda p: types.SimpleNamespace(free=80 << 30); s._memo.clear()
+def boom(): raise RuntimeError("x")
+s._pf_disk = boom; check("preflight: one broken check does not hide the rest", pf("disk")["state"] == "info" and len(s.preflight()["items"]) == 5); del s._pf_disk
+nj = len(journal)
+check("fix: start the terminal service", "запущено" in do("host_start") and started == [1] and journal[-1][1] == "setup.host_start" and len(journal) == nj + 1)
+f.agents.ensure_host = lambda: None; check("fix: the service that will not start says why", refused(do, "host_start", part="не запустилась"))
+check("fix: open the data folder and Windows Security", "відкрито" in do("open_folder").lower() and do("open_protection") and shown == [str(paths.DATA), o.PROTECTION_PAGE])
+def no_open(t): raise OSError("x")
+s._open = no_open; check("fix: a window that will not open is a plain message, not a Home Assistant error", refused(do, "open_folder", part="Відкрийте його самі"))
+s._open = None; check("fix: not on Windows", refused(do, "open_protection", part="лише у Windows"))
+check("an agent cannot press these buttons", all(refused(P, x) for x in ("host_start", "open_folder", "open_protection")))
+pre_uk = [x for it in s.preflight()["items"] for x in (it["title"], it["detail"], (it.get("fix") or {}).get("label", ""))] + list(o.PREFLIGHT.values())
+check("preflight: titles, details and buttons have English", not [x for x in pre_uk if x and x != "Claude Code" and i18n.tr(x, "en") == x] or print("  ", [x for x in pre_uk if x and i18n.tr(x, "en") == x]))
+s._run = run0
 miss = [x for t in o.STEPS.values() for x in t[:2] if i18n.tr(x, "en") == x and x not in ("Home Assistant",)] + [x for x in o._DO.values() if i18n.tr(x, "en") == x]
 check("назви й пояснення перекладено", not miss or print("  ", miss))
 print(f"{ok} ok, {fail} fail"); raise SystemExit(fail > 0)
