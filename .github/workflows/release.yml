@@ -69,6 +69,15 @@ jobs:
       - name: The installer installs and is signed
         shell: pwsh
         run: scripts/signing.ps1 -Install app/src-tauri/target/release/bundle/nsis/*-setup.exe
+      - name: From the first start to a working overview, on a clean machine
+        run: python -X utf8 core/tools/clean_run.py --out clean-run
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: clean-run
+          path: clean-run
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Publish
         shell: bash
         env:
