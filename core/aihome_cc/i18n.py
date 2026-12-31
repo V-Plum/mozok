@@ -322,6 +322,18 @@ EN = {
         "Too many devices are connected. Revoke the ones you do not need in the app window.",
     "Доступ із мережі ввімкнено": "Network access turned on",
     "Доступ із мережі вимкнено": "Network access turned off",
+    "Доступ із мережі: з'єднання без шифрування дозволено": "Network access: unencrypted connections allowed",
+    "Доступ із мережі: приймаються лише зашифровані з'єднання": "Network access: only encrypted connections are accepted",
+    "Файл доступу з мережі, змінений не через Mozok, переглянуто: без шифрування не приймаємо":
+        "The network access file changed outside Mozok was reviewed: unencrypted connections stay off",
+    "Налаштування шифрування доступу з мережі змінено не через Mozok: з'єднання без шифрування вимкнено. Дозвольте їх заново у вікні застосунку, якщо вони потрібні":
+        "The encryption settings of network access were changed outside Mozok: unencrypted connections are off. Allow them again in the app window if you need them",
+    "Створено новий сертифікат доступу з мережі: клієнти Mozok попросять під'єднатись заново, а доданий на пристрої старий сертифікат більше не діє":
+        "A new network access certificate was created: Mozok clients will ask to connect again, and the old certificate added to devices no longer works",
+    "Шифрування ще не працює: без нього вимкнути звичайні з'єднання не можна.":
+        "Encryption is not working yet: plain connections cannot be turned off without it.",
+    "Не вдалося підготувати сертифікат: сховище паролів Windows або диск не відповідає.":
+        "Could not prepare the certificate: the Windows password store or the disk is not responding.",
     # AH-171: прогони оновлень і перезапусків — кроки, примітки, підсумки, плани
     "Знімок стану до": "State snapshot before", "Перевірка конфігурації": "Configuration check", "Вікно тиші": "Quiet window",
     "Дія": "Action", "Очікування": "Waiting", "Стабілізація": "Settling", "Порівняння «до» й «після»": "Before and after comparison",

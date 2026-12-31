@@ -16,14 +16,14 @@ PROBE = b"MOZOK-DISCOVER 1"
 SHELL_API = 1                     # яку версію договору «сторінка ↔ оболонка» чекає ця сторінка
 
 
-def hello(ui: str = "") -> dict:
-    """Представлення сервера: те саме в UDP-відповіді й у GET /api/v1/web/hello."""
-    return {"product": "mozok", "name": socket.gethostname(), "shell": SHELL_API, "ui": ui}
+def hello(ui: str = "", tls: bool = False, plain: bool = True) -> dict:
+    """Представлення сервера: те саме в UDP-відповіді й у GET /api/v1/web/hello. tls — порт приймає HTTPS, plain — і HTTP теж (AH-187)."""
+    return {"product": "mozok", "name": socket.gethostname(), "shell": SHELL_API, "ui": ui, "tls": tls, "plain": plain}
 
 
 class Responder(asyncio.DatagramProtocol):
-    def __init__(self, port: int):
-        self.port = port
+    def __init__(self, port: int, tls=lambda: False):
+        self.port, self.tls = port, tls
         self.transport = None
 
     def connection_made(self, transport):
@@ -32,14 +32,14 @@ class Responder(asyncio.DatagramProtocol):
     def datagram_received(self, data, addr):
         if data.strip() != PROBE or not is_private(addr[0]):
             return
-        self.transport.sendto(json.dumps({**hello(), "port": self.port}).encode(), addr)
+        self.transport.sendto(json.dumps({**hello(tls=self.tls()), "port": self.port}).encode(), addr)
 
     def error_received(self, exc):      # Windows: «порт недосяжний» від клієнта, що вже закрився
         pass
 
 
-async def start(port: int, listen: int = PORT):
+async def start(port: int, listen: int = PORT, tls=lambda: False):
     """Відкриває сокет; повертає транспорт (закрити — .close()) або кидає OSError."""
     transport, _ = await asyncio.get_running_loop().create_datagram_endpoint(
-        lambda: Responder(port), local_addr=("0.0.0.0", listen))
+        lambda: Responder(port, tls), local_addr=("0.0.0.0", listen))
     return transport

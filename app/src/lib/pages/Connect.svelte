@@ -3,7 +3,7 @@
   import { onMount } from "svelte";
   import { shutdownCore } from "$lib/core.svelte";
   import { t } from "$lib/i18n.svelte";
-  import { applyPrefs, wearLook } from "$lib/prefs.svelte";
+  import { applyPrefs, prefs, wearLook } from "$lib/prefs.svelte";
   import { findServers, loadMode, openServer, probeServer, setRole, shell, type FoundServer } from "$lib/shell.svelte";
   import { checkUpdate, installUpdate, upd } from "$lib/update.svelte";
   import Button from "$lib/ui/Button.svelte";
@@ -22,11 +22,15 @@
   let chosen = $state<FoundServer | null>(null); // сервер стає клієнтом: чекає підтвердження
   let down = $state(false); // сервер не озвався хоча б раз
   let newer = $state(false);
+  let refused = $state(""); // сервер відповідає, але сертифікат не той (key), не збігається час (clock) або шифрування зникло (plain)
 
   const WHY: Record<string, () => string> = {
     address: () => t("Це не схоже на адресу. Приклад: home-pc або 192.168.1.20."),
     unreachable: () => t("За цією адресою ніхто не відповідає. Перевірте, що сервер увімкнено й на ньому дозволено «Доступ із мережі»."),
     other: () => t("За цією адресою працює не Mozok."),
+    key: () => t("Ключ сервера не збігається з тим, який запам'ятав цей комп'ютер."),
+    plain: () => t("Сервер відповідає без шифрування."),
+    clock: () => t("Сертифікат сервера ще або вже не діє. Перевірте дату й час на обох комп'ютерах."),
     self: () => t("Це адреса цього самого комп'ютера."),
     save: () => t("Не вдалося зберегти вибір."),
   };
@@ -49,18 +53,26 @@
     busy = true;
     error = "";
     try {
-      const s = await probeServer(address);
+      const s = await probeServer(address, true);
       if (isSelf(s)) throw "self";
-      pick(s);
+      chosen = s;
     } catch (err) {
       error = say(err);
     } finally {
       busy = false;
     }
   }
-  function pick(s: FoundServer) {
-    if (serving) chosen = s;
-    else become(s);
+  /** Підтвердження завжди: людина бачить або ключ сервера, або що шифрування немає. Із переліку: ключ сервера дає лише пряме знайомство, відповідь на пошук його не містить. */
+  async function pick(s: FoundServer) {
+    busy = true;
+    error = "";
+    try {
+      chosen = await probeServer(s.url, true);
+    } catch (err) {
+      error = say(err);
+    } finally {
+      busy = false;
+    }
   }
   async function become(s: FoundServer) {
     busy = true;
@@ -68,8 +80,9 @@
     try {
       // Ядро завершується саме й каже Home Assistant, що його вимкнули навмисно.
       if (serving) await shutdownCore(true).catch(() => {});
-      await setRole("client", s.url, s.name);
+      await setRole("client", s.url, s.name, s.key);
       down = false;
+      refused = "";
       view = "wait";
       await loadMode();
       shell.setup = false;
@@ -100,10 +113,18 @@
     trying = true;
     try {
       const s = await probeServer(mode.url);
+      refused = "";
       newer = s.newer;
+      // Сервер навчився шифрувати: далі лише https і лише з цим ключем. Якщо сторінка ще не передала оболонці всіх
+      // налаштувань (вікно було закрите під час оновлення сервера), раз відкриваємо її за старою адресою.
+      if (s.url !== mode.url && (!s.plain || mode.look.includes('"autoUpdate"'))) {
+        await setRole("client", s.url, mode.name, s.key);
+        await loadMode();
+      }
       if (!newer) await openServer();
       else if (upd.status === "idle") checkUpdate();
-    } catch {
+    } catch (e) {
+      refused = e === "key" || e === "clock" || e === "plain" ? String(e) : "";
       down = true;
     } finally {
       trying = false;
@@ -127,7 +148,10 @@
     if (view === "find") look();
     if (serving) return;
     const visible = !mode.quiet || shell.setup;
-    if (mode.role === "client") wearLook(mode.look);
+    if (mode.role === "client") {
+      wearLook(mode.look);
+      prefs.startHidden = !!mode.start_hidden; // applyPrefs поверне це оболонці: сторінка сервера ще має його прочитати
+    }
     await applyPrefs();
     if (visible) {
       const { getCurrentWindow } = await import("@tauri-apps/api/window");
@@ -144,7 +168,17 @@
     </header>
 
     {#if chosen}
-      <h2>{t("Зробити цей комп'ютер клієнтом?")}</h2>
+      <h2>{serving ? t("Зробити цей комп'ютер клієнтом?") : t("Під'єднатись до {name}?", { name: chosen.name })}</h2>
+      {#if chosen.key}
+        <div class="key">
+          <span class="muted small">{t("Ключ сервера {name}", { name: chosen.name })}</span>
+          <span class="num selectable">{chosen.key}</span>
+          <span class="muted small">{t("Звірте його з ключем у вікні Mozok на сервері: Налаштування → Доступ із мережі. Якщо вони різні, не під'єднуйтесь: замість сервера відповідає хтось інший.")}</span>
+        </div>
+      {:else}
+        <p class="key">{t("З'єднання буде без шифрування: на сервері Mozok, який його ще не вміє, або замість сервера відповідає хтось інший. Хто слухає домашню мережу, зможе перехопити ключ цього комп'ютера. Краще спершу оновити Mozok на сервері.")}</p>
+      {/if}
+      {#if serving}
       <p class="warn">{t("{name} перестане вести дім.", { name: mode.device })}</p>
       <ul>
         <li>{t("ядро, вартовий, завдання й бекапи на ньому зупиняться")}</li>
@@ -152,9 +186,11 @@
         <li>{t("вікно показуватиме Mozok із сервера {name}", { name: chosen.name })}</li>
       </ul>
       <p class="muted small">{t("Дані лишаються на місці. Повернути роль сервера можна тут-таки.")}</p>
+      {/if}
       <div class="row">
         <Button disabled={busy} onclick={() => (chosen = null)}>{t("Скасувати")}</Button>
-        <Button kind="danger" {busy} onclick={() => become(chosen!)}>{t("Зупинити й стати клієнтом")}</Button>
+        {#if serving}<Button kind="danger" {busy} onclick={() => become(chosen!)}>{t("Зупинити й стати клієнтом")}</Button>
+        {:else}<Button kind="accent" {busy} onclick={() => become(chosen!)}>{chosen.key ? t("Ключ збігається, під'єднати") : t("Під'єднати без шифрування")}</Button>{/if}
       </div>
     {:else if view === "role"}
       <p class="muted">{t("Що робитиме цей комп'ютер?")}</p>
@@ -172,7 +208,7 @@
       <div class="head"><h2>{t("Сервери у вашій мережі")}</h2><Button busy={looking} onclick={look}>{t("Шукати ще")}</Button></div>
       {#each servers as s (s.url)}
         <button class="pick" disabled={busy} onclick={() => pick(s)}>
-          <b>{s.name}</b><span class="muted num">{s.url.replace("http://", "").replace("/", "")}</span>
+          <b>{s.name}</b><span class="muted num">{s.url.replace(/^https?:\/\//, "").replace("/", "")}</span>
         </button>
       {:else}
         <p class="muted">{looking ? t("Шукаю…") : t("Нікого не знайдено. На сервері має бути ввімкнено Налаштування → Доступ із мережі. З іншої підмережі сервер не видно — введіть його адресу.")}</p>
@@ -192,17 +228,24 @@
       </div>
     {:else}
       <div class="state">
-        <Dot state={newer ? "warn" : down ? "crit" : "unknown"} />
-        <h2>{newer ? t("Сервер новіший за цей застосунок") : down ? t("Сервер {name} не відповідає", { name: mode.name }) : t("З'єднуюсь із {name}…", { name: mode.name })}</h2>
+        <Dot state={newer || refused ? "warn" : down ? "crit" : "unknown"} />
+        <h2>{newer ? t("Сервер новіший за цей застосунок") : refused === "key" ? t("Ключ сервера {name} змінився", { name: mode.name }) : refused === "plain" ? t("Сервер {name} більше не шифрує з'єднання", { name: mode.name }) : refused ? t("Сервер {name} не пройшов перевірку", { name: mode.name }) : down ? t("Сервер {name} не відповідає", { name: mode.name }) : t("З'єднуюсь із {name}…", { name: mode.name })}</h2>
       </div>
       {#if newer}
         <p class="muted">{t("Оновіть Mozok на цьому комп'ютері, щоб відкрити сервер {name}.", { name: mode.name })}</p>
+      {:else if refused === "key"}
+        <p class="muted">{t("Mozok не відкриває його: на цій адресі може бути інший комп'ютер. Якщо Mozok на сервері перевстановили або створили новий сертифікат, виберіть сервер заново й звірте ключ.")}</p>
+      {:else if refused === "plain"}
+        <p class="muted">{t("Так буває, коли на сервері повернули старішу версію Mozok. Оновіть його — і вікно відкриється само. Якщо версію ви не повертали, на цій адресі може відповідати інший комп'ютер.")}</p>
+      {:else if refused}
+        <p class="muted">{say(refused)}</p>
       {:else if down}
         <p class="muted">{t("Можливо, комп'ютер вимкнено, він перезавантажується або з Mozok на ньому вийшли. Пробую знову кожні кілька секунд.")}</p>
       {/if}
       <p class="muted small num selectable">{mode.url}</p>
       <div class="row">
         <Button onclick={find}>{t("Вибрати інший сервер")}</Button>
+        {#if refused === "plain"}<Button {busy} onclick={() => pick({ name: mode.name, url: mode.url.replace(/^https/, "http"), key: "", newer: false })}>{t("Під'єднати без шифрування")}</Button>{/if}
         {#if newer && upd.status === "available"}<Button kind="accent" onclick={installUpdate}>{t("Оновити й перезапустити")}</Button>{/if}
       </div>
     {/if}
@@ -221,6 +264,8 @@
   ul { padding-left: 1.2em; display: grid; gap: var(--s1); font-size: var(--f-s); }
   .small { font-size: var(--f-xs); }
   .warn { font-weight: 600; }
+  .key { display: grid; gap: var(--s1); padding: var(--s3) var(--s4); border-radius: var(--r-m); background: var(--hover); }
+  .key .num { font-size: var(--f-m); font-weight: 600; letter-spacing: 0.04em; }
   .err { color: var(--crit); font-size: var(--f-s); }
   .head, .state { display: flex; align-items: center; gap: var(--s3); }
   .head { justify-content: space-between; }

@@ -193,6 +193,8 @@ export interface AgentLinksInfo {
   links: AgentLink[];
   enabled: boolean;
   urls: string[];
+  /** Порт приймає лише https: агентові потрібен сертифікат сервера. */
+  tls?: boolean;
 }
 /** Сталий дозвіл агентам на дію (AH-168). */
 export interface AgentSkills {
@@ -292,6 +294,8 @@ export interface WebSession {
   can_act: boolean;
   /** AH-257: view — перегляд; act — ще й дії; full — ще й розмови та термінал агентів. Старіше ядро поля не віддає. */
   level?: "view" | "act" | "full";
+  /** Чи востаннє пристрій прийшов шифрованим каналом; null — після запуску ядра ще не приходив. */
+  secure?: boolean | null;
 }
 export interface WebAccessInfo {
   enabled: boolean;
@@ -300,6 +304,9 @@ export interface WebAccessInfo {
   error: string;
   host: string;
   urls: string[];
+  named_url?: string;
+  /** Шифрування порту (AH-187): key — короткий ключ сервера, plain — чи приймати HTTP. */
+  tls?: { on: boolean; plain: boolean; error: string; changed: boolean; key: string; named: boolean } | null;
   code: { code: string; until: number; level?: "view" | "act" | "full" } | null;
   /** Рівень, який вікно пропонує для нового пристрою (AH-257). */
   default_level?: "view" | "act" | "full";

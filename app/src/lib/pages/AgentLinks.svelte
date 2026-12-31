@@ -13,7 +13,7 @@
   let info = $state<AgentLinksInfo | null>(null);
   let name = $state("");
   let busy = $state(false);
-  let fresh = $state<{ name: string; command: string } | null>(null); // щойно видане: команда з токеном
+  let fresh = $state<{ name: string; command: string; ca: string } | null>(null); // щойно видане: команда з токеном
 
   onMount(async () => {
     try {
@@ -35,7 +35,7 @@
       const r = await createAgentLink(name.trim());
       info = r;
       const url = r.urls[r.urls.length - 1] ?? "";
-      fresh = { name: r.created.name, command: `claude mcp add --transport http mozok ${url} --header "Authorization: Bearer ${r.token}"` };
+      fresh = { name: r.created.name, ca: r.tls ? url.replace(/\/mcp$/, "/mozok-ca.crt") : "", command: `claude mcp add --transport http mozok ${url} --header "Authorization: Bearer ${r.token}"` };
       name = "";
     } catch (e) {
       toast(false, why(e, t("Не вдалося створити під'єднання: ядро не відповіло.")));
@@ -83,6 +83,7 @@
       <div class="fresh">
         <p>{t("Виконайте цю команду на комп'ютері агента «{name}». Токен у ній показується лише зараз.", { name: fresh.name })}</p>
         <code class="selectable">{fresh.command}</code>
+        {#if fresh.ca}<p class="muted">{t("З'єднання зашифроване сертифікатом Mozok. Збережіть на тому комп'ютері файл {url} і вкажіть шлях до нього у змінній середовища NODE_EXTRA_CA_CERTS, перш ніж запускати Claude Code.", { url: fresh.ca })}</p>{/if}
         <div class="row">
           <Button onclick={() => (fresh = null)}>{t("Готово")}</Button>
           <Button kind="accent" onclick={copy}>{t("Скопіювати команду")}</Button>

@@ -31,7 +31,7 @@
 
   const left = $derived(info?.code ? Math.max(0, Math.round(info.code.until - now)) : 0);
   // Адреси за IP і за ім'ям комп'ютера (ім'я працює, якщо домашня мережа його знає).
-  const urls = $derived(info ? [...info.urls, `http://${info.host.toLowerCase()}:${info.port}`] : []);
+  const urls = $derived(info ? [...info.urls, info.named_url ?? `http://${info.host.toLowerCase()}:${info.port}`] : []);
   function copy(u: string) {
     copyText(u).then(
       () => toast(true, t("Адресу скопійовано.")),
@@ -87,6 +87,29 @@
       def: { id: "web.code", title: t("Видати код повного рівня"), risk: "dangerous", running: false, target: t("Новий пристрій"),
         summary: ABOUT.full + " " + t("Небезпечні завдання, секрети й керування доступом лишаються тільки у вікні застосунку.") },
       run: () => act(() => webCode("full")),
+    };
+  }
+  // Шифрування (AH-187): HTTP — свідомий вибір; вимкнути його можна, коли жоден пристрій ним не ходить або власник згоден.
+  const inClear = $derived(info?.sessions.filter((s) => s.secure === false).map((s) => s.name) ?? []);
+  const caUrl = $derived(info ? `${urls[0] ?? ""}/mozok-ca.crt` : "");
+  let certHelp = $state(false);
+  function plain(on: boolean) {
+    if (!info?.tls || on === info.tls.plain) return;
+    ask = {
+      def: on
+        ? { id: "web.plain", title: t("Приймати з'єднання без шифрування"), risk: "dangerous", running: false, target: t("порт {p}", { p: info.port }),
+            summary: t("Хто слухає домашню мережу, зможе прочитати сторінки Mozok і перехопити ключ пристрою, а з ключем повного рівня — керувати цим комп'ютером.") }
+        : { id: "web.plain", title: t("Приймати лише зашифровані з'єднання"), risk: "confirm", running: false, target: t("порт {p}", { p: info.port }),
+            summary: t("Браузери перейдуть на https самі й попередять про сертифікат, доки його не додано на пристрій; вигляд і мову в них доведеться вибрати ще раз. Клієнти Mozok, старіші за шифрування, і агенти, під'єднані за адресою http, зв'язок втратять, доки їх не оновити.")
+              + (inClear.length ? " " + t("Зараз без шифрування ходять: {names}.", { names: inClear.join(", ") }) : "") },
+      run: () => act(() => setWebAccess({ plain: on })),
+    };
+  }
+  function renew() {
+    ask = {
+      def: { id: "web.tls", title: t("Створити новий сертифікат"), risk: "dangerous", running: false, target: info?.host ?? "",
+        summary: t("Потрібно, якщо комп'ютер перейменовано або ключ міг потрапити до чужих. Клієнти Mozok попросять під'єднатись заново й звірити новий ключ, а на телефони й у браузери сертифікат доведеться додати ще раз; старий із пристроїв приберіть.") },
+      run: () => act(() => setWebAccess({ renew_tls: true }), t("Створено новий сертифікат.")),
     };
   }
   const RANK: Record<Level, number> = { view: 0, act: 1, full: 2 };
@@ -158,6 +181,10 @@
       <p class="err">{t("Перелік під'єднаних пристроїв змінено не через Mozok (або відновлено зі старої копії), тому жоден пристрій із нього не має доступу. Під'єднайте потрібні пристрої заново.")}
         <Button kind="ghost" {busy} onclick={() => act(() => setWebAccess({ accept: "sessions" }))}>{t("Переглянуто, почати перелік заново")}</Button></p>
     {/if}
+    {#if info.tls?.changed}
+      <p class="err">{t("Налаштування шифрування змінено не через Mozok, тому з'єднання без шифрування вимкнено. Якщо вони потрібні, дозвольте їх заново.")}
+        <Button kind="ghost" {busy} onclick={() => act(() => setWebAccess({ accept: "tls" }))}>{t("Переглянуто")}</Button></p>
+    {/if}
     {#if info.enabled}
       <div transition:slide={{ duration: prefs.motion ? 180 : 0 }} class="inner">
         {#if info.error}
@@ -190,7 +217,7 @@
                 <Dot state={now - s.seen < 60 ? "ok" : "unknown"} size="s" />
                 <div class="it">
                   <span class="selectable">{s.name}</span>
-                  <span class="muted num">{s.ip} · {t("востаннє {t}", { t: when(s.seen) })}</span>
+                  <span class="muted num">{s.ip} · {t("востаннє {t}", { t: when(s.seen) })}{s.secure === false ? " · " + t("без шифрування") : ""}</span>
                 </div>
                 <Seg value={levelOf(s)} label={t("Права пристрою")} options={LEVELS} onchange={(v: Level) => allow(s, v)} />
                 <Button kind="ghost" onclick={() => revoke(s)}>{t("Відкликати")}</Button>
@@ -198,8 +225,42 @@
             {/each}
           </ul>
         {/if}
+        {#if info.tls}
+          <h4>{t("Шифрування")}</h4>
+          {#if info.tls.error && info.tls.error !== info.error}<p class="err">{info.tls.error}</p>{/if}
+          {#if info.tls.key}
+            <div class="field">
+              <span>{t("Ключ цього сервера")}<span class="muted hint">{t("Mozok на іншому комп'ютері покаже його під час під'єднання: ключі мають збігатися.")}</span></span>
+              <span class="num selectable">{info.tls.key}</span>
+            </div>
+          {/if}
+          <div class="field"><span>{t("З'єднання без шифрування")}
+              <span class="muted hint">{info.tls.plain ? t("Приймаються разом із зашифрованими. Їх може прочитати кожен, хто слухає домашню мережу.") : t("Не приймаються: сторінка сама переходить на https.")}</span></span>
+            <Seg value={info.tls.plain} label={t("З'єднання без шифрування")} options={[[true, t("Дозволено")], [false, t("Заборонено")]]} onchange={plain} />
+          </div>
+          {#if info.tls.on}
+            <div class="field"><span>{t("Попередження браузера")}<span class="muted hint">{t("Браузер не знає цього сертифіката й попереджає, доки ви не додасте його на пристрій.")}</span></span>
+              <Button kind="ghost" onclick={() => (certHelp = !certHelp)}>{certHelp ? t("Згорнути") : t("Як додати")}</Button>
+            </div>
+            {#if certHelp}
+              <div class="help" transition:slide={{ duration: prefs.motion ? 180 : 0 }}>
+                <p>{t("Відкрийте на пристрої цю адресу — він завантажить сертифікат:")} <button class="url selectable" title={t("Скопіювати")} onclick={() => copy(caUrl)}>{caUrl}</button></p>
+                <ul class="steps">
+                  <li><b>iPhone, iPad:</b> {t("відкрийте адресу в Safari й дозвольте завантаження; Налаштування → Профіль завантажено → Встановити; потім Основні → Про пристрій → Довіра сертифікатам → увімкніть Mozok.")}</li>
+                  <li><b>Android:</b> {t("Налаштування → Безпека → Шифрування й облікові дані → Встановити сертифікат → Сертифікат ЦС, виберіть завантажений файл.")}</li>
+                  <li><b>Windows:</b> {t("відкрийте файл → Встановити сертифікат → Поточний користувач → Довірені кореневі центри сертифікації.")}</li>
+                </ul>
+                <p class="muted">{t("Перед встановленням звірте початок відбитка SHA-256 із ключем цього сервера. Сертифікат діє лише для імен цього комп'ютера й адрес домашньої мережі. Приберіть його з пристрою, якщо перестанете користуватись Mozok.")}</p>
+                {#if !info.tls.named}<p class="muted">{t("Комп'ютер перейменовано після створення сертифіката: за новим ім'ям браузер попереджатиме, за IP-адресою — ні.")}</p>{/if}
+              </div>
+            {/if}
+          {/if}
+          <div class="field"><span>{t("Сертифікат сервера")}<span class="muted hint">{t("Поновлюється сам. Новий потрібен, якщо комп'ютер перейменовано або ключ міг потрапити до чужих.")}</span></span>
+            <Button kind="ghost" {busy} onclick={renew}>{t("Створити новий")}</Button>
+          </div>
+        {/if}
         <p class="muted">
-          {t("Лише домашня мережа, без шифрування: не відкривайте цей порт в інтернет. Ззовні заходьте через VPN.")}
+          {t("Лише домашня мережа: не відкривайте цей порт в інтернет. Ззовні заходьте через VPN.")}
         </p>
       </div>
     {:else}
@@ -234,6 +295,10 @@
   ul { list-style: none; margin: 0; padding: 0; }
   li { display: flex; align-items: center; gap: var(--s3); padding: var(--s2) 0; flex-wrap: wrap; }
   li + li { box-shadow: inset 0 1px 0 var(--line); }
+  .help { display: grid; gap: var(--s3); padding: var(--s3) var(--s4); border-radius: var(--r-m); background: var(--hover); justify-items: start; }
+  .help p { margin: 0; }
+  .steps { display: grid; gap: var(--s2); }
+  .steps li { display: block; padding: 0; box-shadow: none; }
   .it { flex: 1; display: grid; min-width: 140px; }
   .it .muted { font-size: var(--f-xs); }
 </style>

@@ -212,6 +212,10 @@ export function connect(): () => void {
       };
     } catch (e) {
       if (mine !== gen) return;
+      if (isWeb && !isClient && e instanceof ApiError && e.code === "tls_only" && location.protocol === "http:") {
+        location.replace(location.href.replace(/^http/, "https")); // сервер більше не приймає з'єднань без шифрування; вікно клієнта переведе оболонка
+        return;
+      }
       if (isWeb && e instanceof ApiError && e.status === 401) {
         // Пристрій не під'єднано (або його відкликали): показуємо екран з кодом і чекаємо.
         clearTimeout(grace);
@@ -695,7 +699,7 @@ export async function logout(): Promise<void> {
 export async function webAccess(): Promise<WebAccessInfo> {
   return call<WebAccessInfo>("/api/v1/web");
 }
-export async function setWebAccess(body: { enabled?: boolean; port?: number; accept?: "sessions" | "settings" }): Promise<WebAccessInfo> {
+export async function setWebAccess(body: { enabled?: boolean; port?: number; accept?: "sessions" | "settings" | "tls"; plain?: boolean; renew_tls?: boolean }): Promise<WebAccessInfo> {
   return call<WebAccessInfo>("/api/v1/web", body);
 }
 export async function webCode(level?: "view" | "act" | "full"): Promise<WebAccessInfo> {

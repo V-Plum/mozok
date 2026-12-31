@@ -83,7 +83,7 @@ check("invalid request", h({"id": 1})["error"]["code"] == -32600 and h("x")["err
 from starlette.testclient import TestClient
 from aihome_cc.adapters import http_api
 from aihome_cc import web_access
-web = types.SimpleNamespace(auth=lambda c, ip: None, describe=lambda: {"enabled": True, "urls": ["http://192.168.1.5:8788"], "host": "HOME-PC", "port": 8788})
+web = types.SimpleNamespace(auth=lambda c, ip="", secure=None: None, plain_ok=True, describe=lambda: {"enabled": True, "urls": ["http://192.168.1.5:8788"], "host": "HOME-PC", "named_url": "http://home-pc:8788", "port": 8788})
 jr = []
 facade = types.SimpleNamespace(web=web, links=m.Links(tmp / "l2.json"), gateway=gw,
                                journal=types.SimpleNamespace(add=lambda *a, **k: jr.append(a)))

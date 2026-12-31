@@ -5,15 +5,19 @@
 //! ядро, а ключ пристрою (cookie) лежить у профілі WebView2. Сторінка сервера отримує від оболонки
 //! лише вузький перелік команд (REMOTE): трей, вікно, автозапуск, підписані оновлення.
 
-use std::io::{Read, Write};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as B64;
 use serde::{Deserialize, Serialize};
 use tauri::{ipc::CapabilityBuilder, AppHandle, Manager, Url};
+
+use crate::pin;
 
 /// Версія договору «сторінка ↔ оболонка»; сервер із новішою просить оновити клієнт.
 const SHELL_API: u64 = 1;
@@ -70,6 +74,9 @@ struct Saved {
     /// Налаштування сторінки сервера, потрібні ще до з'єднання з ним.
     start_hidden: bool,
     look: String,
+    /// Кореневий сертифікат сервера (DER, base64), якому довіряє цей клієнт (AH-187); порожньо — сервер без шифрування.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    ca: String,
     /// Власна тека ядра замість вбудованого (розробка, дім із власними скриптами).
     #[serde(skip_serializing_if = "String::is_empty")]
     core_dir: String,
@@ -91,6 +98,8 @@ pub struct Mode {
     epoch: AtomicU64,
     beat: AtomicU64,
     fresh: AtomicBool,
+    /// Корені серверів, з якими щойно знайомились: адреса → сертифікат. Сторінка бачить лише короткий ключ.
+    met: Mutex<HashMap<String, Vec<u8>>>,
 }
 
 impl Mode {
@@ -105,11 +114,21 @@ impl Mode {
             epoch: AtomicU64::new(0),
             beat: AtomicU64::new(0),
             fresh: AtomicBool::new(false),
+            met: Mutex::new(HashMap::new()),
         }
     }
 
     pub fn core_dir(&self) -> Option<String> {
         Some(self.saved.lock().unwrap().core_dir.clone())
+    }
+
+    /// Сервер, якому довіряє клієнт: (його адреса, кореневий сертифікат).
+    pub fn trusted(&self) -> Option<(Url, Vec<u8>)> {
+        let s = self.saved.lock().unwrap();
+        if s.role != Some(Role::Client) || s.ca.is_empty() {
+            return None;
+        }
+        Some((Url::parse(&s.url).ok()?, B64.decode(&s.ca).ok()?))
     }
 
     pub fn is_client(&self) -> bool {
@@ -156,6 +175,7 @@ pub struct ModeInfo {
     core: bool,
     quiet: bool,
     look: String,
+    start_hidden: bool,
 }
 
 fn device_name() -> String {
@@ -182,6 +202,7 @@ pub fn info(app: &AppHandle, intent: &crate::Intent) -> ModeInfo {
         core: app.state::<crate::supervisor::Supervisor>().managed(),
         quiet: intent.hidden || (s.start_hidden && intent.page.is_none() && intent.action.is_none()),
         look: s.look.clone(),
+        start_hidden: s.start_hidden,
     }
 }
 
@@ -198,15 +219,23 @@ pub fn go_home(app: &AppHandle, setup: bool) {
 }
 
 /// Записує роль і одразу переходить на неї: сервер запускає ядро, клієнт його не має.
-pub fn set_role(app: &AppHandle, role: Role, url: String, name: String) -> Result<(), String> {
+/// key — короткий ключ сервера, який бачила людина: запам'ятовуємо саме той сертифікат, а не будь-який новіший.
+pub fn set_role(app: &AppHandle, role: Role, url: String, name: String, key: String) -> Result<(), String> {
     let mode = app.state::<Mode>();
-    let url = if role == Role::Client { normalize(&url)?.to_string() } else { String::new() };
+    let (url, ca) = if role == Role::Client {
+        let url = normalize(&url)?;
+        let ca = if url.scheme() == "https" { mode.met(&url, &key).ok_or("key")? } else { Vec::new() };
+        (url.to_string(), B64.encode(ca))
+    } else {
+        (String::new(), String::new())
+    };
     {
         let mut s = mode.saved.lock().unwrap();
-        let next = Saved { role: Some(role), url, name: name.chars().take(80).collect(), ..s.clone() };
+        let next = Saved { role: Some(role), url, ca, name: name.chars().take(80).collect(), ..s.clone() };
         mode.store(&next).map_err(|_| "save".to_string())?;
         *s = next;
     }
+    crate::webview::forget(app);
     let sup = app.state::<crate::supervisor::Supervisor>();
     match role {
         Role::Client => {
@@ -255,6 +284,8 @@ pub fn watch(app: AppHandle) {
     std::thread::spawn(move || {
         let mode = app.state::<Mode>();
         let mut last = Instant::now();
+        let mut round = 0u32;
+        let mut lost = 0u32;
         loop {
             std::thread::sleep(Duration::from_secs(2));
             if mode.epoch.load(Ordering::Relaxed) != epoch {
@@ -271,6 +302,19 @@ pub fn watch(app: AppHandle) {
             let limit = if mode.fresh.load(Ordering::Relaxed) { FIRST_BEAT } else { SILENCE };
             if beat != 0 && crate::supervisor::now().saturating_sub(beat) > limit {
                 go_home(&app, false);
+                continue;
+            }
+            // Сторінка жива, але до сервера вже не дійде: у нього новий сертифікат або він більше не приймає http.
+            // Сама вона показувала б «не відповідає» без кінця; екран з'єднання пояснить або перейде на https.
+            round += 1;
+            // Двічі поспіль: одна обірвана чи підроблена відповідь не варта відкритої сторінки.
+            if beat != 0 && round % 15 == 0 {
+                lost = if mode.lost_trust() { lost + 1 } else { 0 };
+                last = Instant::now(); // перевірка могла тривати довго — це не сон комп'ютера
+                if lost >= 2 && mode.epoch.load(Ordering::Relaxed) == epoch {
+                    lost = 0;
+                    go_home(&app, false);
+                }
             }
         }
     });
@@ -278,16 +322,16 @@ pub fn watch(app: AppHandle) {
 
 // ---- адреса, знайомство й пошук ----
 
-/// «home-pc», «192.168.1.5:8788», «http://…» → http://хост:порт/. Лише http і лише корінь.
+/// «home-pc», «192.168.1.5:8788», «http://…», «https://…» → схема://хост:порт/. Без схеми — https; лише корінь.
 fn normalize(address: &str) -> Result<Url, String> {
     let text = address.trim();
     let bad = || "address".to_string();
-    let full = if text.contains("://") { text.to_string() } else { format!("http://{text}") };
+    let full = if text.contains("://") { text.to_string() } else { format!("https://{text}") };
     let mut url = Url::parse(&full).map_err(|_| bad())?;
-    if url.scheme() != "http" || url.host_str().is_none_or(str::is_empty) || !url.username().is_empty() {
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none_or(str::is_empty) || !url.username().is_empty() {
         return Err(bad());
     }
-    // Порт 80 парсер вважає типовим і прибирає; Mozok на ньому не живе, тож без порту — наш типовий.
+    // Типовий порт схеми (80, 443) парсер вважає типовим прибирає; Mozok на ньому не живе, тож без порту — наш типовий.
     if url.port().is_none() {
         url.set_port(Some(PORT)).map_err(|_| bad())?;
     }
@@ -313,24 +357,16 @@ fn resolve(host: &str, port: u16) -> Vec<SocketAddr> {
 pub struct Server {
     name: String,
     url: String,
+    /// Короткий ключ сервера для звірки людиною; порожньо — сервер без шифрування.
+    key: String,
     /// Сервер новіший за цю оболонку: спершу оновити клієнт.
     newer: bool,
+    /// Чи приймає сервер з'єднання без шифрування.
+    plain: bool,
 }
 
-/// GET /api/v1/web/hello: чи справді за адресою Mozok. Помилка — код: address, unreachable, other.
-pub fn probe(address: &str) -> Result<Server, String> {
-    let url = normalize(address)?;
-    let (host, port) = (url.host_str().unwrap_or_default(), url.port().unwrap_or(PORT));
-    let gone = |_| "unreachable".to_string();
-    let addr = *resolve(host, port).first().ok_or("unreachable")?;
-    let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(3)).map_err(|e| gone(e))?;
-    let _ = s.set_read_timeout(Some(Duration::from_secs(4)));
-    let _ = s.set_write_timeout(Some(Duration::from_secs(4)));
-    s.write_all(format!("GET /api/v1/web/hello HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n\r\n").as_bytes())
-        .map_err(|e| gone(e))?;
-    let mut raw = Vec::new();
-    s.take(64 * 1024).read_to_end(&mut raw).map_err(|e| gone(e))?;
-    let text = String::from_utf8_lossy(&raw);
+fn greet(raw: &[u8], url: &Url, key: String) -> Result<Server, String> {
+    let text = String::from_utf8_lossy(raw);
     let v: serde_json::Value = text
         .split_once("\r\n\r\n")
         .and_then(|(_, body)| serde_json::from_str(body).ok())
@@ -339,10 +375,62 @@ pub fn probe(address: &str) -> Result<Server, String> {
         return Err("other".into());
     }
     Ok(Server {
-        name: v["name"].as_str().unwrap_or(host).chars().take(80).collect(),
+        name: v["name"].as_str().or(url.host_str()).unwrap_or_default().chars().take(80).collect(),
         url: url.to_string(),
+        key,
         newer: v["shell"].as_u64().unwrap_or(0) > SHELL_API,
+        plain: v["plain"] != false,
     })
+}
+
+/// GET /api/v1/web/hello: чи справді за адресою Mozok і який у нього кореневий сертифікат. Завжди починаємо з
+/// шифрованого каналу; без нього — лише коли адресу не названо як https і сервер шифрування не вміє (старіша версія).
+/// Помилка — код: address, unreachable, other, key (сертифікат не той, якому довіряли), clock, plain (адресу названо як
+/// https, а сервер відповідає без шифрування: на ньому повернули старішу версію або відповідає не він).
+pub fn probe(address: &str, trusted: Option<(Url, Vec<u8>)>) -> Result<(Server, Vec<u8>), String> {
+    let text = address.trim();
+    let named_https = text.to_ascii_lowercase().starts_with("https://");
+    let mut url = normalize(address)?;
+    let (host, port) = (url.host_str().unwrap_or_default().to_string(), url.port().unwrap_or(PORT));
+    let addr = *resolve(&host, port).first().ok_or("unreachable")?;
+    let request = format!("GET /api/v1/web/hello HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n\r\n");
+    let _ = url.set_scheme("https");
+    let ca = trusted.filter(|(u, _)| *u == url).map(|(_, ca)| ca);
+    match pin::secure(&addr, &request, ca) {
+        Ok((raw, ca)) => Ok((greet(&raw, &url, pin::short(&ca))?, ca)),
+        Err(pin::Fail::Cert(pin::Bad::Clock)) => Err("clock".into()),
+        Err(pin::Fail::Cert(pin::Bad::Key)) => Err("key".into()),
+        Err(pin::Fail::NotTls | pin::Fail::Cut) if !named_https => {
+            let _ = url.set_scheme("http");
+            let raw = pin::plain(&addr, &request).map_err(|_| "unreachable")?;
+            Ok((greet(&raw, &url, String::new())?, Vec::new()))
+        }
+        Err(pin::Fail::NotTls) => Err("plain".into()),
+        Err(_) => Err("unreachable".into()),
+    }
+}
+
+impl Mode {
+    /// Знайомство з сервером. fresh — людина під'єднується заново: запам'ятаний сертифікат не питаємо, вона звірить новий ключ.
+    pub fn probe(&self, address: &str, fresh: bool) -> Result<Server, String> {
+        let (server, ca) = probe(address, if fresh { None } else { self.trusted() })?;
+        if !ca.is_empty() {
+            self.met.lock().unwrap().insert(server.url.clone(), ca);
+        }
+        Ok(server)
+    }
+
+    fn lost_trust(&self) -> bool {
+        let url = self.saved.lock().unwrap().url.clone();
+        match self.probe(&url, false) {
+            Err(why) => why == "key" || why == "plain",
+            Ok(s) => s.url != url && !s.plain,
+        }
+    }
+
+    fn met(&self, url: &Url, key: &str) -> Option<Vec<u8>> {
+        self.met.lock().unwrap().get(url.as_str()).filter(|ca| pin::short(ca) == key).cloned()
+    }
 }
 
 /// Питає мережу «хто тут Mozok?» з кожного мережевого інтерфейсу; чекає півтори секунди.
@@ -378,8 +466,10 @@ pub fn discover() -> Vec<Server> {
             // Назва краща за адресу: ключ пристрою прив'язаний до неї й переживе зміну IP.
             let by_name = resolve(&name, port).iter().any(|a| a.ip() == IpAddr::V4(ip));
             let host = if by_name { name.to_lowercase() } else { ip.to_string() };
-            if let Ok(url) = normalize(&format!("{host}:{port}")) {
-                found.push(Server { name, url: url.to_string(), newer: v["shell"].as_u64().unwrap_or(0) > SHELL_API });
+            // Ключ сервера тут іще невідомий: його дає лише знайомство (probe), а відповідь на пошук підробити легко.
+            let scheme = if v["tls"] == true { "https" } else { "http" };
+            if let Ok(url) = normalize(&format!("{scheme}://{host}:{port}")) {
+                found.push(Server { name, url: url.to_string(), key: String::new(), newer: v["shell"].as_u64().unwrap_or(0) > SHELL_API, plain: true });
             }
         }
     }
@@ -393,25 +483,84 @@ mod tests {
     #[test]
     fn addresses() {
         let ok = |a: &str| normalize(a).unwrap().to_string();
-        assert_eq!(ok("home-pc"), "http://home-pc:8788/");
-        assert_eq!(ok(" 192.168.1.5:9000 "), "http://192.168.1.5:9000/");
+        assert_eq!(ok("home-pc"), "https://home-pc:8788/");
+        assert_eq!(ok("https://home-pc"), "https://home-pc:8788/");
+        assert_eq!(ok("https://home-pc:443"), "https://home-pc:8788/");
+        assert_eq!(ok(" 192.168.1.5:9000 "), "https://192.168.1.5:9000/");
         assert_eq!(ok("http://192.168.1.5/settings?x=1#y"), "http://192.168.1.5:8788/");
-        for bad in ["", "https://home-pc", "ftp://x", "http://", "user@host", "a b"] {
+        for bad in ["", "ftp://x", "http://", "user@host", "a b"] {
             assert_eq!(normalize(bad).unwrap_err(), "address", "{bad}");
         }
+    }
+
+    /// Старіше ядро: на рукостискання TLS відповідає 400, на звичайний запит — знайомством.
+    fn old_server(times: usize) -> u16 {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for s in l.incoming().take(times) {
+                let mut s = s.unwrap();
+                let mut b = [0u8; 2048];
+                let n = s.read(&mut b).unwrap_or(0);
+                let body = r#"{"product":"mozok","name":"old","shell":1}"#;
+                let _ = if b[..n].starts_with(b"GET") {
+                    s.write_all(format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n{body}", body.len()).as_bytes())
+                } else {
+                    s.write_all(b"HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\n\r\n")
+                };
+            }
+        });
+        port
+    }
+
+    #[test]
+    fn a_server_without_encryption_is_never_a_silent_downgrade() {
+        let port = old_server(3);
+        let (s, ca) = probe(&format!("127.0.0.1:{port}"), None).unwrap();
+        assert!(s.url.starts_with("http://") && s.key.is_empty() && ca.is_empty() && s.plain && s.name == "old");
+        let port = old_server(1);
+        assert_eq!(probe(&format!("https://127.0.0.1:{port}"), None).unwrap_err(), "plain");
+        // Обірване рукостискання — збій, а не «сервер більше не шифрує».
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || drop(l.accept()));
+        assert_eq!(probe(&format!("https://127.0.0.1:{port}"), None).unwrap_err(), "unreachable");
     }
 
     #[test]
     fn only_home_addresses() {
         assert!(resolve("8.8.8.8", 1).is_empty());
         assert_eq!(resolve("192.168.1.5", 1).len(), 1);
-        assert_eq!(probe("8.8.8.8").unwrap_err(), "unreachable");
+        assert_eq!(probe("8.8.8.8", None).unwrap_err(), "unreachable");
     }
 
     #[test]
     fn saved_survives_unknown_and_missing_fields() {
         let s: Saved = serde_json::from_str(r#"{"role":"client","url":"http://a:1/","later":5}"#).unwrap();
         assert_eq!(s.role, Some(Role::Client));
-        assert!(!s.start_hidden);
+        assert!(!s.start_hidden && s.ca.is_empty());
+        assert!(!serde_json::to_string(&s).unwrap().contains("\"ca\""));
+    }
+
+    #[test]
+    fn the_trusted_server_is_remembered_by_the_key_the_person_saw() {
+        let ca = pin::from_pem(include_str!("../testdata/ca.pem")).unwrap();
+        let m = Mode {
+            saved: Mutex::new(Saved { role: Some(Role::Client), url: "https://home-pc:8788/".into(), ca: B64.encode(&ca), ..Default::default() }),
+            home: Mutex::new(None),
+            epoch: AtomicU64::new(0),
+            beat: AtomicU64::new(0),
+            fresh: AtomicBool::new(false),
+            met: Mutex::new(HashMap::new()),
+        };
+        let url = normalize("home-pc").unwrap();
+        assert_eq!(m.trusted().unwrap(), (url.clone(), ca.clone()));
+        m.met.lock().unwrap().insert(url.to_string(), ca.clone());
+        assert_eq!(m.met(&url, &pin::short(&ca)), Some(ca));
+        assert_eq!(m.met(&url, "0000 0000 0000 0000 0000"), None);
+        assert_eq!(m.met(&normalize("other-pc").unwrap(), ""), None);
+        m.saved.lock().unwrap().role = Some(Role::Server);
+        assert!(m.trusted().is_none());
     }
 }

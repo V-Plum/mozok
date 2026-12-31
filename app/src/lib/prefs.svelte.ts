@@ -1,6 +1,6 @@
 // Кастомізація вигляду (docs/DESIGN.md, розділ «Кастомізація»). Зберігається локально.
 import { N } from "./i18n.mark";
-import { inShell } from "./shell.svelte";
+import { inShell, isClient, type ShellMode } from "./shell.svelte";
 
 export type Theme = "system" | "light" | "dark";
 export type Lang = "uk" | "en";
@@ -44,15 +44,39 @@ function load(): typeof defaults {
   }
 }
 
+const first = typeof localStorage !== "undefined" && !localStorage.getItem(KEY);
 export const prefs = $state(load());
 
 /** Вигляд одним рядком: клієнт показує екран з'єднання в тих самих кольорах і тією ж мовою. */
 const LOOK = ["theme", "hue", "glass", "compact", "anim", "lang"] as const;
-export const packLook = (): string => JSON.stringify(Object.fromEntries(LOOK.map((k) => [k, prefs[k]])));
+/** Те, що сторінка сервера не має загубити, коли зміниться її адреса (http → https): решта вибору людини. */
+const REST = ["closeToTray", "autoUpdate", "chatSnapshot", "osNotify", "groupOrder", "groupHidden"] as const;
+let absent = new Set<string>(); // чого не було в пам'яті оболонки: типове за вибір людини не видаємо
+export const packLook = (): string => {
+  const pick = (keys: readonly (keyof typeof defaults)[]) => JSON.stringify(Object.fromEntries(keys.filter((k) => !absent.has(k)).map((k) => [k, prefs[k]])));
+  const all = pick([...LOOK, ...REST]);
+  return all.length < 1900 ? all : pick(LOOK); // оболонка довшого рядка не приймає
+};
 export function wearLook(look: string): void {
   try {
     const saved = JSON.parse(look);
-    for (const k of LOOK) if (typeof saved[k] === typeof prefs[k]) Object.assign(prefs, { [k]: saved[k] });
+    absent = new Set(REST.filter((k) => !(k in saved)));
+    for (const k of [...LOOK, ...REST]) if (typeof saved[k] === typeof prefs[k]) Object.assign(prefs, { [k]: saved[k] });
+  } catch {}
+}
+
+/** Сервер перейшов на https (AH-187): для вікна клієнта це нова адреса з порожнім сховищем. Вигляд, мову й «запускати
+ *  згорнутим» пам'ятає сама оболонка — беремо їх звідти, перш ніж записати типові. */
+let carried: Promise<void> | null = null;
+async function carry(): Promise<void> {
+  if (!isClient || !first) return;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const mode = await invoke<ShellMode>("shell_mode");
+    if (!mode.look) return;
+    wearLook(mode.look);
+    absent.clear();
+    prefs.startHidden = !!mode.start_hidden;
   } catch {}
 }
 
@@ -71,6 +95,7 @@ function resolveMotion(): void {
 calm?.addEventListener("change", resolveMotion);
 
 export async function applyPrefs() {
+  await (carried ??= carry());
   const el = document.documentElement;
   if (prefs.theme === "system") delete el.dataset.theme;
   else el.dataset.theme = prefs.theme;

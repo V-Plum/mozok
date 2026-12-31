@@ -48,6 +48,7 @@ from .. import agent_log, agent_memory, chat_text, chats as chats_mod, discovery
 from .. import state as state_mod
 from ..actions import ORIGIN, ActionError
 from ..facade import ServiceFacade
+from .. import web_tls
 from ..web_access import WebAccessError, is_private
 
 TOKEN_FILE = paths.STATE / "api_token"
@@ -57,6 +58,7 @@ ORIGINS = ["http://tauri.localhost", "tauri://localhost", "http://127.0.0.1:1420
 PUSH_SEC = 2.0
 PING_SEC = 10.0      # мовчати довше не можна: сторінка вважає тихе з'єднання мертвим
 COOKIE = "mozok_session"
+COOKIE_TLS = "__Host-mozok_session"      # ключ, виданий шифрованим каналом: браузер не віддасть його без шифрування (AH-187)
 COOKIE_AGE = 90 * 86400
 VIEW_ONLY = "Цей пристрій під'єднано лише для перегляду. Дозволити дії можна у вікні застосунку на самому комп'ютері."
 LOCAL_ONLY = "Це доступно лише у вікні застосунку на самому комп'ютері."
@@ -131,7 +133,7 @@ def _own_name(h: str) -> bool:
     return fqdn.startswith(me + ".") and h == fqdn
 
 
-LOCAL_SUFFIXES = ("local", "lan", "home", "home.arpa", "internal", "localdomain")
+LOCAL_SUFFIXES = web_tls.SUFFIXES
 
 
 def _host_name(host: str) -> str:
@@ -246,10 +248,12 @@ class _LocalGuard:
 
 
 class _LanGuard:
-    """Мережевий порт: лише приватні адреси, свій Host, запити зі свого ж походження."""
+    """Мережевий порт: лише приватні адреси, свій Host, запити зі свого ж походження; без шифрування — лише якщо
+    власник це дозволив (AH-187). Знайомство й сам сертифікат доступні завжди: у них немає нічого секретного."""
+    OPEN = ("/api/v1/web/hello", web_tls.CA_PATH)
 
-    def __init__(self, app):
-        self.app = app
+    def __init__(self, app, plain_ok=lambda: True):
+        self.app, self.plain_ok = app, plain_ok
 
     async def __call__(self, scope, receive, send):
         if scope["type"] not in ("http", "websocket"):
@@ -258,14 +262,25 @@ class _LanGuard:
         client = (scope.get("client") or ("", 0))[0]
         host = headers.get("host", "")
         origin = headers.get("origin")
+        secure = scope.get("scheme") in ("https", "wss")
         bad = None
         if not is_private(client):
             bad = "лише з домашньої мережі"
         elif not _host_ok(host):
             bad = "невідома адреса сервера"
         elif origin is not None and (scope["type"] == "websocket" or scope.get("method") not in ("GET", "HEAD")) \
-                and origin.lower() != "http://" + host.lower():
+                and origin.lower() != ("https://" if secure else "http://") + host.lower():
             bad = "чуже походження запиту"
+        elif not secure and scope.get("path") not in self.OPEN and not self.plain_ok():
+            if scope["type"] == "http" and scope.get("method") in ("GET", "HEAD") and "text/html" in headers.get("accept", ""):
+                to = f"https://{host}" + scope.get("raw_path", b"/").decode("latin-1")
+                if scope.get("query_string"):
+                    to += "?" + scope["query_string"].decode("latin-1")
+                # 307: вибір можна змінити, браузер не має його запам'ятати
+                return await PlainTextResponse("", status_code=307, headers={"location": to, "cache-control": "no-store"})(scope, receive, send)
+            bad = "лише зашифроване з'єднання: https://" + host
+            if scope["type"] == "http":      # відкрита сторінка за цим кодом переходить на https сама
+                return await _Json({"error": bad, "code": "tls_only"}, status_code=403)(scope, receive, send)
         if bad:
             if scope["type"] == "websocket":
                 await send({"type": "websocket.close", "code": 4403})
@@ -380,7 +395,24 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         return conn.client.host if conn.client else ""
 
     def session_of(conn) -> dict | None:
-        return web.auth(conn.cookies.get(COOKIE, ""), client_ip(conn))
+        return web.auth(session_key(conn), client_ip(conn), is_tls(conn))
+
+    def is_tls(conn) -> bool:
+        return conn.url.scheme in ("https", "wss")
+
+    def session_key(conn) -> str:
+        """Ключ сеансу з cookie. У шифрованому каналі діє й давніший, виданий без шифрування: пристрій, що перейшов на
+        https, лишається під'єднаним."""
+        old = conn.cookies.get(COOKIE, "")
+        new = conn.cookies.get(COOKIE_TLS, "") if is_tls(conn) else ""
+        return new if new and (not old or web.auth(new) is not None) else old
+
+    def give_key(resp, tok: str, secure: bool) -> None:
+        resp.set_cookie(COOKIE_TLS if secure else COOKIE, tok, max_age=COOKIE_AGE, httponly=True, samesite="strict", path="/", secure=secure)
+
+    def drop_key(resp) -> None:
+        resp.delete_cookie(COOKIE_TLS, path="/", secure=True, httponly=True, samesite="strict")
+        resp.delete_cookie(COOKIE, path="/")
 
     def deny(text: str, code: str):
         return _Json({"error": text, "code": code}, status_code=403)
@@ -782,7 +814,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         except ValueError:
             body = {}
         enabled, port = body.get("enabled"), body.get("port")
-        if body.get("accept") in ("sessions", "settings"):      # «змінено не через Mozok» прочитано: лишити, як є зараз (AH-287)
+        if body.get("accept") in ("sessions", "settings", "tls"):      # «змінено не через Mozok» прочитано: лишити, як є зараз (AH-287)
             try:
                 await run_in_threadpool(web.accept, body["accept"])
             except WebAccessError as e:
@@ -790,7 +822,24 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             except OSError:
                 return _Json({"error": i18n.tr(DISK_FAILED, lang_of(r))}, status_code=503)
             facade.journal.add(r.state.actor, "web.unsigned", True, "Файл доступу з мережі, змінений не через Mozok, переглянуто: " +
-                               ("перелік пристроїв почато заново" if body["accept"] == "sessions" else "доступ лишається вимкненим"))
+                               {"sessions": "перелік пристроїв почато заново", "settings": "доступ лишається вимкненим",
+                                "tls": "без шифрування не приймаємо"}[body["accept"]])
+            return _Json(await run_in_threadpool(web.describe))
+        if isinstance(body.get("plain"), bool) or body.get("renew_tls") is True:      # шифрування (AH-187)
+            tls = getattr(web, "tls", None)
+            if tls is None:
+                return _Json({"error": "немає TLS"}, status_code=400)
+            plain = body.get("plain")
+            try:
+                await run_in_threadpool(tls.set_plain, plain) if isinstance(plain, bool) else await run_in_threadpool(tls.ensure, True)
+            except web_tls.TlsError as e:
+                return _Json({"error": str(e)}, status_code=400)
+            except OSError:
+                return _Json({"error": DISK_FAILED}, status_code=503)
+            if isinstance(plain, bool):
+                facade.journal.add(r.state.actor, "web.tls", True,
+                                   "Доступ із мережі: з'єднання без шифрування дозволено" if plain else "Доступ із мережі: приймаються лише зашифровані з'єднання")
+            await asyncio.sleep(1.3)
             return _Json(await run_in_threadpool(web.describe))
         if not isinstance(enabled, bool) and port is None:
             return _Json({"error": "enabled або port"}, status_code=400)
@@ -864,7 +913,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         facade.journal.add("web:" + sess["name"], "web.session", True,
                            f"Під'єднано пристрій «{sess['name']}» ({sess['ip']}): {LEVEL_TEXT[sess['level']]}")
         resp = _Json({"name": sess["name"], "can_act": sess["can_act"], "level": sess["level"]})
-        resp.set_cookie(COOKIE, tok, max_age=COOKIE_AGE, httponly=True, samesite="strict", path="/")
+        give_key(resp, tok, is_tls(r))
         return resp
 
     def ui_id() -> str:
@@ -875,16 +924,33 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             return ""
 
     async def web_hello(_r):
-        return _Json(discovery.hello(await run_in_threadpool(ui_id)))     # без входу: лише назва комп'ютера
+        tls = getattr(web, "tls", None)
+        return _Json(discovery.hello(await run_in_threadpool(ui_id), tls is not None and tls.context is not None, getattr(web, "plain_ok", True)))     # без входу: лише назва комп'ютера
+
+    async def web_ca(_r):
+        """Кореневий сертифікат установки: пристрій, на який його додано, не попереджає про з'єднання."""
+        tls = getattr(web, "tls", None)
+        pem = tls.ca_pem() if tls is not None else None      # PEM: його приймають і телефони, і Windows, і NODE_EXTRA_CA_CERTS
+        if pem is None:
+            return PlainTextResponse("404", status_code=404)
+        return Response(pem, media_type="application/x-x509-ca-cert", headers={"content-disposition": 'attachment; filename="mozok-ca.crt"', "cache-control": "no-store"})
 
     async def web_me(r):
         sess = session_of(r)
         if sess is None:
             return _Json({"error": "unauthorized"}, status_code=401)
-        return _Json({"name": sess["name"], "can_act": sess["can_act"], "level": sess["level"], "host": socket.gethostname()})
+        resp = _Json({"name": sess["name"], "can_act": sess["can_act"], "level": sess["level"], "host": socket.gethostname()})
+        if is_tls(r) and not web.plain_ok and session_key(r) == r.cookies.get(COOKIE):
+            # Ключ, що досі ходив мережею відкрито, могли підслухати: доки HTTP вимкнено, міняємо його на новий.
+            fresh = await run_in_threadpool(web.rotate, r.cookies[COOKIE])
+            if fresh:      # старий cookie лишається, доки пристрій не прийде з новим: відповідь може загубитись
+                give_key(resp, fresh, True)
+        elif is_tls(r) and not web.plain_ok and r.cookies.get(COOKIE):
+            resp.delete_cookie(COOKIE, path="/")
+        return resp
 
     async def web_logout(r):
-        tok = r.cookies.get(COOKIE, "")
+        tok = session_key(r)
         sess = session_of(r)
         if sess is not None:
             try:
@@ -894,7 +960,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             facade.journal.add("web:" + sess["name"], "web.session", True,
                                f"Пристрій «{sess['name']}» від'єднався сам")
         resp = _Json({"ok": True})
-        resp.delete_cookie(COOKIE, path="/")
+        drop_key(resp)
         return resp
 
     # ---- агенти (лише вікно застосунку: термінал = повний доступ до комп'ютера) ----
@@ -2101,8 +2167,11 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
     # ---- під'єднання агентів з мережі: видати й відкликати (лише вікно застосунку) ----
     def links_info() -> dict:
         w = web.describe()
+        bases = [*w["urls"], w["named_url"]]
+        if web.plain_ok:      # Claude Code приймає https із нашим сертифікатом лише зі змінною NODE_EXTRA_CA_CERTS; де HTTP дозволено, лишаємо його
+            bases = ["http://" + u.split("://", 1)[1] for u in bases]
         return {"links": facade.links.list(), "enabled": w["enabled"],
-                "urls": [u + "/mcp" for u in [*w["urls"], f"http://{w['host'].lower()}:{w['port']}"]]}
+                "urls": [u + "/mcp" for u in bases], "tls": not web.plain_ok}
 
     async def links_get(_r):
         return _Json(await run_in_threadpool(links_info))
@@ -2288,6 +2357,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         routes = [
             Route("/api/v1/web/pair", web_pair, methods=["POST"]),
             Route("/api/v1/web/hello", web_hello, methods=["GET"]),
+            Route(web_tls.CA_PATH, web_ca, methods=["GET"]),
             Route("/api/v1/web/me", web_me),
             Route("/api/v1/web/logout", web_logout, methods=["POST"]),
             Route("/mcp", mcp_http, methods=["GET", "POST", "DELETE"]),
@@ -2296,7 +2366,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             if static_dir and (static_dir / "index.html").is_file() else Route("/", no_ui),
         ]
         ui = bool(static_dir and (static_dir / "index.html").is_file())
-        return Starlette(routes=routes, middleware=[Middleware(_LanGuard)] + (
+        return Starlette(routes=routes, middleware=[Middleware(_LanGuard, plain_ok=lambda: getattr(web, "plain_ok", True))] + (
             [Middleware(_PageHeaders, index=static_dir / "index.html")] if ui else []))
     routes = [
         Route("/health", health), Route("/status", v0(status)), Route("/telemetry", v0(telemetry)),
@@ -2326,6 +2396,7 @@ class HttpApi:
         server = task = finder = None
         port = None
         failed = None      # (порт, час) останньої невдалої спроби зайняти порт
+        clock, tls_at, maker = asyncio.get_running_loop().time, 0.0, None
 
         async def close():
             nonlocal server, task, port, finder
@@ -2335,13 +2406,28 @@ class HttpApi:
             if server is not None:
                 server.should_exit = True
                 await asyncio.gather(task, return_exceptions=True)
-                self.log.info("доступ із мережі: порт %s закрито", port)
+                self.log.info("доступ із мережі: порт %s закрито", port[0])
             server = task = port = None
             web.listening = False
 
         try:
             while not stop.is_set():
-                want = web.port if web.enabled else None
+                want = (web.port, web.plain_ok) if web.enabled else None      # заборонили HTTP — відкриті без шифрування канали теж закриваємо
+                tls = web.tls
+                if want is not None and tls is not None:
+                    # Окремий фоновий потік: сховище паролів може мовчати довго, а ні порт із дозволеним HTTP, ні зупинка ядра
+                    # на нього не чекають. Адреса комп'ютера могла змінитись, сертифікат — добігти кінця, тож питаємо знову й знову.
+                    if clock() >= tls_at and (maker is None or not maker.is_alive()):
+                        maker = threading.Thread(target=tls.ensure, name="web-tls", daemon=True)
+                        maker.start()
+                        tls_at = clock() + 15
+                        for _ in range(60 if port is None else 0):      # перше відкриття: зазвичай це частки секунди
+                            if not maker.is_alive():
+                                break
+                            await asyncio.sleep(0.05)
+                    notes, tls.notes = tls.notes, []
+                    for action, ok, text in notes:
+                        self.facade.journal.add("mozok", action, ok, text)
                 if task is not None and task.done():
                     self.log.error("доступ із мережі: сервер зупинився: %r", task.exception())
                     server = task = port = None
@@ -2355,26 +2441,27 @@ class HttpApi:
                                                  and asyncio.get_running_loop().time() - failed[1] < 30):
                         try:
                             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                            sock.bind(("0.0.0.0", want))
+                            sock.bind(("0.0.0.0", want[0]))
                         except OSError as e:
                             sock.close()
                             failed = (want, asyncio.get_running_loop().time())
-                            web.listen_error = f"Порт {want} зайнятий іншою програмою."
-                            self.log.warning("доступ із мережі: порт %s не відкрито: %r", want, e)
+                            web.listen_error = f"Порт {want[0]} зайнятий іншою програмою."
+                            self.log.warning("доступ із мережі: порт %s не відкрито: %r", want[0], e)
                         else:
                             failed = None
                             web.listen_error = ""
                             app = build_app(self.facade, token, lan=True, static_dir=self.static_dir)
                             server = uvicorn.Server(uvicorn.Config(
                                 app, log_config=None, access_log=False, lifespan="off",
+                                http=web_tls.doorman(tls) if tls is not None else "auto",
                                 ws="websockets-sansio", server_header=False, proxy_headers=False))
                             task = asyncio.create_task(server.serve(sockets=[sock]))
                             port = want
                             web.listening = True
-                            self.log.info("доступ із мережі: http://<адреса цього ПК>:%s (інтерфейс: %s)",
-                                          want, self.static_dir)
+                            self.log.info("доступ із мережі: %s://<адреса цього ПК>:%s (інтерфейс: %s)",
+                                          "https" if tls is not None and tls.context else "http", want[0], self.static_dir)
                             try:
-                                finder = await discovery.start(want)
+                                finder = await discovery.start(want[0], tls=lambda: web.tls is not None and web.tls.context is not None)
                             except OSError as e:      # без пошуку клієнт під'єднується за адресою
                                 self.log.warning("пошук у мережі не працює: %r", e)
                 try:

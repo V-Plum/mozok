@@ -29,7 +29,8 @@ from .engines.jobs_engine import JobsEngine
 from .jobs import JobRegistry
 from .services import ServiceSupervisor
 from .lifecycle import Lifecycle
-from .web_access import WebAccess
+from .web_access import WebAccess, lan_addresses
+from .web_tls import Tls
 from .agents import AgentRegistry
 from .mcp_servers import McpRegistry
 from .agent_gateway import AgentGateway, load_agent_token
@@ -93,7 +94,8 @@ class AppCore:
         self.facade.services = self.facade.jobs.services = ServiceSupervisor(self.log)      # AH-177
         self.facade.lifecycle = Lifecycle(self.facade, self.log)
         self.facade.jobs.hold_fn = self.facade.lifecycle.held
-        self.facade.web = WebAccess(self.log, seal=self.seal)                  # AH-287: і сеансів пристроїв
+        self.facade.web = web = WebAccess(self.log, seal=self.seal)            # AH-287: і сеансів пристроїв
+        web.tls = Tls(self.log, web.used(), seal=self.seal, addresses=lan_addresses)      # AH-187
         # agents.enabled: false — агентів немає зовсім: хост терміналів не запускається, запити до агентів відхиляє API.
         self.facade.agents_on = bool(self.config.get("agents.enabled", True))
         self.facade.agents = AgentRegistry(self.log, self.config.get("agents.host_port", 8791), spawn_host=self.facade.agents_on)

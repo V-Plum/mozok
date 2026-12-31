@@ -129,8 +129,10 @@ really stand.
   protection from agents stay with the full level) or **full** — the latter
   includes agents' conversations and terminals, **that is, a command line on this PC**, so give it only to your
   own devices. A new install offers view; you can change a device's level or revoke it in Settings at any time.
-  The connection is plain HTTP, so anyone on
-  that network can eavesdrop: use it only on a home network you trust. Windows Firewall may ask you to allow the
+  The connection is encrypted with a certificate Mozok makes for your installation. Mozok on another PC remembers it
+  when you connect; a browser warns until you add the certificate to the device (Settings shows how). Installations that
+  used network access before encryption was added also keep accepting plain HTTP, which anyone on the network can
+  eavesdrop on; you can turn that off in Settings. Windows Firewall may ask you to allow the
   port; Mozok does not open it for you. **Never forward this port to the internet** — use a VPN from outside.
 - **Agents run as you.** An agent started from Mozok is a process under your Windows user. Approvals, the protected
   device list and an owner key for changes in Mozok itself are guard rails against mistakes and prompt injection —

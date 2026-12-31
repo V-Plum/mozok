@@ -671,7 +671,7 @@ from aihome_cc import discovery
 anon = TestClient(app, base_url="http://192.168.1.2:8790", client=("192.168.1.99", 5))
 h = anon.get("/api/v1/web/hello")
 check("hello without session", h.status_code == 200 and h.json()["product"] == "mozok" and h.json()["name"] == so.gethostname())
-check("hello says nothing more", set(h.json()) == {"product", "name", "shell", "ui"} and len(h.json()["ui"]) == 12)
+check("hello says nothing more", set(h.json()) == {"product", "name", "shell", "ui", "tls", "plain"} and len(h.json()["ui"]) == 12)
 check("hello only on lan app", la.get("/api/v1/web/hello", headers=H).status_code == 404)
 out = TestClient(app, base_url="http://192.168.1.2:8790", client=("8.8.8.8", 5))
 check("hello not for internet", out.get("/api/v1/web/hello").status_code == 403)

@@ -9,9 +9,10 @@ export const isClient = inShell && !own;
 
 export type Role = "server" | "client";
 export interface ShellMode {
-  role: Role | null; url: string; name: string; device: string; core: boolean; quiet: boolean; look: string;
+  role: Role | null; url: string; name: string; device: string; core: boolean; quiet: boolean; look: string; start_hidden?: boolean;
 }
-export interface FoundServer { name: string; url: string; newer: boolean }
+/** key — короткий ключ сервера для звірки очима; порожньо — сервер без шифрування або з ним ще не знайомились. */
+export interface FoundServer { name: string; url: string; key: string; newer: boolean; plain?: boolean }
 
 export const shell = $state({
   mode: null as ShellMode | null,
@@ -23,8 +24,8 @@ export async function loadMode(): Promise<ShellMode> {
   return shell.mode;
 }
 export const findServers = () => invoke<FoundServer[]>("find_servers");
-export const probeServer = (address: string) => invoke<FoundServer>("probe_server", { address });
-export const setRole = (role: Role, url = "", name = "") => invoke("set_role", { role, url, name });
+export const probeServer = (address: string, fresh = false) => invoke<FoundServer>("probe_server", { address, fresh });
+export const setRole = (role: Role, url = "", name = "", key = "") => invoke("set_role", { role, url, name, key });
 export const openServer = () => invoke("open_server");
 
 /** Відкрити вибір ролі й сервера. Клієнт для цього повертається на власну сторінку застосунку. */

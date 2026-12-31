@@ -28,6 +28,9 @@ sherpa-onnx = "2.0.4"
 getrandom = "0.2"
 hmac = "0.13"
 sha2 = "0.11"
+# Шифрований канал клієнта до сервера вдома (AH-187); обидва вже є в дереві через оновлення застосунку.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki = { package = "rustls-webpki", version = "0.103", default-features = false, features = ["ring", "std"] }
 tauri-plugin-notification = "2"
 
 [target.'cfg(windows)'.dependencies]

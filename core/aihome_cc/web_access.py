@@ -12,7 +12,8 @@
       «повний» (full)    — ще й розмови, доручення й термінал агентів, тобто командний рядок цього комп'ютера.
     Нова установка пропонує «перегляд»; далі — рівень, який власник обрав минулого разу. Пристрої, під'єднані до цієї
     зміни, лишаються з повним контролем (рішення власника 25.12.2026): «дії дозволено» означало саме його.
-  • З'єднання — звичайний HTTP: лише для домашньої мережі, якій довіряють. В інтернет цей порт не виставляти.
+  • З'єднання шифроване власним сертифікатом установки (web_tls.py, AH-187); звичайний HTTP на тому самому порту —
+    свідомий вибір власника. В інтернет цей порт не виставляти.
 
   • Обидва файли стану запечатано (seal.py, AH-287). Сеанс, дописаний у файл не через Mozok, дав би програмі на цьому
     комп'ютері повний контроль через мережевий порт, де підпис власника не потрібен. Тому файл сеансів, змінений чи
@@ -153,8 +154,12 @@ def _save(path: pathlib.Path, data) -> None:
 
 class WebAccess:
     def __init__(self, log, settings_path: pathlib.Path = _SETTINGS,
-                 sessions_path: pathlib.Path = _SESSIONS, clock=time.time, seal=None):
+                 sessions_path: pathlib.Path = _SESSIONS, clock=time.time, seal=None, tls=None):
         self.log = log
+        self.tls = tls                            # web_tls.Tls або None: тоді порт говорить лише HTTP (тести)
+        self._ways: dict[str, bool] = {}          # сеанс → чи востаннє він прийшов шифрованим каналом (лише в пам'яті)
+        self._new: dict[str, tuple[str, str]] = {}      # сеанс → (новий ключ, його відбиток), виданий і ще не вжитий: див. rotate()
+        self._late: dict[str, tuple[str, float]] = {}      # відбиток заміненого ключа → (сеанс, доки діє)
         self._sp, self._ssp, self._now = settings_path, sessions_path, clock
         self._lock = threading.RLock()
         self.seal = seal                          # seal.Seal або None (тести без печатки)
@@ -268,6 +273,8 @@ class WebAccess:
     def accept(self, part: str) -> None:
         """Власник прочитав «змінено не через Mozok» і лишає те, що Mozok має зараз (зі зміненого файла не взято
         нічого): запечатати це й прибрати позначку."""
+        if part == "tls" and self.tls is not None:
+            return self.tls.accept()              # поза замком сеансів: сховище паролів може відповідати довго
         with self._lock:
             if part == "sessions":
                 self._commit(self._sessions)
@@ -314,6 +321,10 @@ class WebAccess:
     def _save_settings(self) -> None:
         data = {"enabled": self._enabled, "port": self._port, "default_level": self._default}
         self._stamped(SEAL_SETTINGS, _settings_payload(data), lambda: _save(self._sp, data))
+
+    def used(self) -> bool:
+        """Чи доступом із мережі вже користуються (для web_tls: таку установку без HTTP не лишаємо)."""
+        return self._enabled or bool(self._sessions)
 
     # ---- під'єднання ----
     def new_code(self, level: str | None = None) -> dict:
@@ -380,27 +391,72 @@ class WebAccess:
         """Давно не бачені сеанси зникають із пам'яті; на диск це піде з наступним записом."""
         self._sessions = self._pruned()
 
-    def auth(self, token: str, ip: str = "") -> dict | None:
+    @property
+    def plain_ok(self) -> bool:
+        """Чи приймати з'єднання без шифрування."""
+        return self.tls is None or self.tls.plain
+
+    def rotate(self, token: str) -> str | None:
+        """Новий ключ для сеансу, чий теперішній ходив мережею без шифрування. У файл він потрапляє, лише коли пристрій прийде
+        з ним: до того чинний старий, тож ні загублена відповідь, ні перезапуск, ні повернення старішого ядра пристрою не
+        від'єднують. Далі старий діє ще хвилину (сусідні запити сторінки вже в дорозі), але нового за нього вже не видають.
+        Того, хто підслухав старий ключ і прийшов раніше за пристрій, відрізнити неможливо: від цього — лише нове під'єднання."""
+        h = _hash(token)
+        with self._lock:
+            for s in self._sessions:
+                if hmac.compare_digest(s["hash"], h):
+                    if s["id"] not in self._new:      # сторінка спитала двічі — той самий новий ключ
+                        new = secrets.token_urlsafe(32)
+                        self._new[s["id"]] = (new, _hash(new))
+                    return self._new[s["id"]][0]
+        return None
+
+    def _find(self, h: str) -> dict | None:
+        """Сеанс за відбитком ключа — чинного, щойно виданого або щойно заміненого."""
+        now = self._now()
+        for s in self._sessions:
+            if hmac.compare_digest(s["hash"], h):
+                return s
+            new = self._new.get(s["id"])
+            if new is not None and hmac.compare_digest(new[1], h):      # пристрій прийшов із новим ключем
+                fresh = dict(s, hash=h)
+                try:
+                    self._commit([fresh if x is s else x for x in self._sessions], "")
+                except (OSError, WebAccessError) as e:
+                    self.log.warning("доступ із мережі: ключ пристрою ще не замінено (%r)", e)
+                    return s                      # обидва ключі діють, наступний запит спробує знову
+                self._late[s["hash"]] = (s["id"], now + 60)
+                del self._new[s["id"]]
+                return fresh
+        sid, until = self._late.get(h, ("", 0.0))
+        if now > until:
+            self._late.pop(h, None)
+            return None
+        return next((s for s in self._sessions if s["id"] == sid), None)
+
+    def auth(self, token: str, ip: str = "", secure: bool | None = None) -> dict | None:
         """Сеанс за ключем або None. Оновлює «останній раз бачили»."""
         if not token or not self._enabled:
             return None
         h = _hash(token)
         with self._lock:
-            for s in self._sessions:
-                if hmac.compare_digest(s["hash"], h):
-                    now = self._now()
-                    if now - s.get("seen", 0) > IDLE_DAYS * 86400:
-                        return None
-                    s["seen"] = now
-                    if ip:
-                        s["ip"] = ip
-                    if now - self._dirty_at > SEEN_SAVE_SEC:
-                        self._dirty_at = now
-                        try:                      # «востаннє бачили» — не привід відмовити пристроєві у вході
-                            self._commit(self._sessions, "")
-                        except (OSError, WebAccessError) as e:
-                            self.log.warning("доступ із мережі: «востаннє бачили» не записано (%r)", e)
-                    return self._public(s)
+            s = self._find(h)
+            if s is not None:
+                now = self._now()
+                if now - s.get("seen", 0) > IDLE_DAYS * 86400:
+                    return None
+                s["seen"] = now
+                if secure is not None:
+                    self._ways[s["id"]] = secure
+                if ip:
+                    s["ip"] = ip
+                if now - self._dirty_at > SEEN_SAVE_SEC:
+                    self._dirty_at = now
+                    try:                      # «востаннє бачили» — не привід відмовити пристроєві у вході
+                        self._commit(self._sessions, "")
+                    except (OSError, WebAccessError) as e:
+                        self.log.warning("доступ із мережі: «востаннє бачили» не записано (%r)", e)
+                return self._public(s)
         return None
 
     def revoke(self, sid: str) -> str:
@@ -415,7 +471,8 @@ class WebAccess:
     def revoke_token(self, token: str) -> None:
         h = _hash(token)
         with self._lock:
-            self._commit([s for s in self._sessions if not hmac.compare_digest(s["hash"], h)], "")
+            gone = self._find(h)
+            self._commit([s for s in self._sessions if s is not gone], "")
 
     def set_level(self, sid: str, level: str) -> str:
         if level not in LEVELS:
@@ -432,21 +489,27 @@ class WebAccess:
         """Запит від вікна старішої версії: там «дії» означали повний контроль."""
         return self.set_level(sid, "full" if can_act else "view")
 
-    @staticmethod
-    def _public(s: dict) -> dict:
+    def _public(self, s: dict) -> dict:
         lv = level_of(s)
         return {**{k: s.get(k) for k in ("id", "name", "created", "seen", "ip", "agent")}, "level": lv,
-                "can_act": lv != "view", "agents": lv == "full"}
+                "can_act": lv != "view", "agents": lv == "full", "secure": self._ways.get(s["id"])}
+
+    def bases(self) -> list[str]:
+        """Адреси мережевого порту: за IP і, останньою, за ім'ям комп'ютера."""
+        scheme = "https" if self.tls is not None and self.tls.context is not None else "http"
+        return [f"{scheme}://{h}:{self._port}" for h in [*lan_addresses(), socket.gethostname().lower()]]
 
     def describe(self) -> dict:
+        bases, tls = self.bases(), self.tls.describe() if self.tls is not None else None
         with self._lock:
             self._prune()
             code = self._code if self._code and self._now() <= self._code["until"] else None
             return {
                 "enabled": self._enabled, "port": self._port,
-                "listening": self.listening, "error": self.listen_error,
+                "listening": self.listening, "error": self.listen_error or (tls["error"] if tls and not tls["plain"] else ""),
                 "host": socket.gethostname(),
-                "urls": [f"http://{ip}:{self._port}" for ip in lan_addresses()],
+                "urls": bases[:-1], "named_url": bases[-1],
+                "tls": tls,
                 "code": {"code": code["code"], "until": code["until"], "level": code.get("level", "view")} if code else None,
                 "default_level": self._default,
                 "changed": list(self.changed),       # що змінено не через Mozok і тому не діє: вікно каже про це

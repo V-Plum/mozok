@@ -4,6 +4,7 @@
 mod memory;
 mod mode;
 mod owner;
+mod pin;
 mod rollback;
 mod supervisor;
 mod voice;
@@ -167,13 +168,13 @@ async fn find_servers() -> Vec<mode::Server> {
 }
 
 #[tauri::command]
-async fn probe_server(address: String) -> Result<mode::Server, String> {
-    tauri::async_runtime::spawn_blocking(move || mode::probe(&address)).await.map_err(|e| e.to_string())?
+async fn probe_server(app: AppHandle, address: String, fresh: Option<bool>) -> Result<mode::Server, String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<mode::Mode>().probe(&address, fresh.unwrap_or(false))).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-async fn set_role(app: AppHandle, role: mode::Role, url: String, name: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || mode::set_role(&app, role, url, name)).await.map_err(|e| e.to_string())?
+async fn set_role(app: AppHandle, role: mode::Role, url: String, name: String, key: Option<String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || mode::set_role(&app, role, url, name, key.unwrap_or_default())).await.map_err(|e| e.to_string())?
 }
 
 /// Клієнт: показати у вікні сторінку сервера.
