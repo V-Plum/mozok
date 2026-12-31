@@ -137,6 +137,7 @@ class AppCore:
         self.facade.vitals = Vitals(self.facade, self.log)
         self.facade.chats = ChatRegistry(self.log, f"http://127.0.0.1:{self.config.get('http.port', 8787)}")
         self.facade.errands = Errands(self.facade, self.log)                         # AH-203
+        self.facade.chats.on_rule = self.facade.errands.rule_changed                 # AH-295: дозвіл із розмови доручення — в усі його запуски
         self.facade.chats.snapshot_fn = lambda: snapshot_mod.build(self.facade)      # AH-229
         self.facade.chats.limits_fn = lambda: self.facade.agents.limits() if self.facade.agents else None   # AH-176
         self.facade.kit = AgentKit(self.config, self.log, f"http://127.0.0.1:{self.config.get('http.port', 8787)}")      # AH-184

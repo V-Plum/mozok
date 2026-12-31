@@ -857,7 +857,7 @@
             <Button kind="accent" onclick={() => post({ answer: { req: b.ask?.req, allow: true } })}>{t("Дозволити")}</Button>
             <Button onclick={() => post({ answer: { req: b.ask?.req, allow: false } })}>{t("Відмовити")}</Button>
             {#if b.ask?.name}
-              <span title={t("Дозволити зараз і більше не питати про цей інструмент у цій розмові. Правило можна зняти в шапці розмови.")}>
+              <span title={t("Дозволити зараз і більше не питати про цей інструмент у цій розмові. Правило можна зняти в шапці розмови. У розмові доручення дозвіл діє й у наступних його запусках, якщо так вибрано в «Налаштуваннях» → «Безпека».")}>
                 <Button kind="ghost" onclick={() => post({ answer: { req: b.ask?.req, allow: true, always: true } })}>{t("Завжди дозволяти {tool}", { tool: toolName(b.ask.name) })}</Button>
               </span>
               <span title={t("Дозволити зараз і годину не питати про цей інструмент у цій розмові. Потім агент знову питатиме.")}>

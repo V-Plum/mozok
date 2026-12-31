@@ -348,5 +348,65 @@ try: nm = p0.argv(); nm = nm[nm.index("--name") + 1]
 except Exception as e: nm = '"' + repr(e)
 check("a chat name goes to the command line without shell characters", not set(nm) & set('"&|^%!<>`') and "calc" in nm)
 
+# ---- AH-295: дозвіл, даний у розмові доручення, діє в наступних запусках ----
+tmp7 = pathlib.Path(tempfile.mkdtemp())
+class Conf:
+    def __init__(self): self.d = {}
+    def get(self, k, d=None): return self.d.get(k, d)
+    def set(self, k, v): self.d[k] = v
+class F7:
+    journal = Journal(); lifecycle = Hold(); config = Conf()
+f7 = F7()
+f7.chats = ch.ChatRegistry(log, state=tmp7, exe=lambda: "claude.exe", spawn=spawn, reaper=False, now=lambda: clock[0])
+f7.chats.snapshot_fn = lambda: ""
+e7 = er.Errands(f7, log, path=tmp7 / "errands.json", now=lambda: clock[0]); e7._born -= er.START_GRACE
+f7.chats.on_rule = e7.rule_changed
+def run7(eid):
+    c = f7.chats.chats[e7.run_now(eid, "ui")["chat"]]
+    return c
+def done7():
+    procs[-1].stdout.put(fin()); settle(lambda: not any(c.busy for c in f7.chats.chats.values()))
+a7 = e7.save({**good, "title": "A", "cwd": str(tmp7)}, "ui")["id"]; b7 = e7.save({**good, "title": "B", "cwd": str(tmp7)}, "ui")["id"]
+c1 = run7(a7)
+check("a new errand starts its run with no permissions", not c1.meta.get("allow") and e7.describe()["allow_policy"] == "errand")
+with c1.lock: c1.meta["allow"] = ["Bash"]
+f7.chats.rule_changed(c1, "Bash", True)       # те, що робить розмова, коли власник натиснув «Завжди дозволяти»
+row = lambda i: next(x for x in e7.describe()["items"] if x["id"] == i)
+check("«always allow» in an errand chat is remembered in the errand itself, with a journal line", row(a7)["allow"] == ["Bash"] and Journal.rows[-1][1] == "errand.allow" and row(b7)["allow"] == [])
+done7(); c2 = run7(a7)
+check("the next run of that errand starts with it", c2.meta.get("allow") == ["Bash"])
+done7(); cb = run7(b7)
+check("…and another errand does not get it", not cb.meta.get("allow"))
+done7()
+e8 = er.Errands(f7, log, path=tmp7 / "errands.json", now=lambda: clock[0])
+check("the permission survives a restart of the core", next(x for x in e8.describe()["items"] if x["id"] == a7)["allow"] == ["Bash"])
+c2.forget("Bash")
+check("removing the rule in the chat header removes it from the errand too", row(a7)["allow"] == [])
+with c2.lock: c2.meta["allow"] = ["Bash", "Edit"]
+f7.chats.rule_changed(c2, "Bash", True); f7.chats.rule_changed(c2, "Edit", True)
+title = e7.forget(a7, "Bash")
+check("removing it on the errand card removes it from the errand and from its live chats", title == "A" and row(a7)["allow"] == ["Edit"] and c2.meta.get("allow") == ["Edit"])
+try: e7.forget(a7, "Bash"); nope = False
+except er.ErrandError: nope = True
+check("…a permission that is not there cannot be removed", nope)
+same = e7.save({**good, "id": a7, "title": "A2", "cwd": str(tmp7), "daily": "08:00"}, "ui")
+check("renaming or rescheduling keeps the permissions", row(a7)["allow"] == ["Edit"] and "allow_reset" not in same)
+other = e7.save({**good, "id": a7, "title": "A2", "cwd": str(tmp7), "prompt": "Зроби щось зовсім інше"}, "ui")
+check("another task is another errand: the permissions start anew", row(a7)["allow"] == [] and other.get("allow_reset") is True)
+# розмова, від'єднана від доручення, на нього не впливає
+c2.meta.pop("errand", None); f7.chats.rule_changed(c2, "Write", True)
+check("a chat detached from the errand no longer changes it", row(a7)["allow"] == [])
+# «лише в цьому запуску»
+try: e7.set_policy("anything"); badp = False
+except er.ErrandError: badp = True
+check("an unknown policy value is refused", badp)
+e7.set_policy("run")
+for cid in list(f7.chats.chats): f7.chats.close(cid)
+cr = run7(b7); f7.chats.rule_changed(cr, "Bash", True)
+check("policy «this run only»: nothing is remembered", row(b7)["allow"] == [] and e7.describe()["allow_policy"] == "run")
+e7._get(b7)["allow"] = ["Bash"]; done7(); cr2 = run7(b7)
+check("…and what was remembered before is not handed to a new run", not cr2.meta.get("allow"))
+done7()
+
 print(f"{ok} ok, {fail} fail")
 sys.exit(1 if fail else 0)

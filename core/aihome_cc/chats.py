@@ -961,6 +961,8 @@ class Chat:
                     self.meta["allow_until"] = {**temp, tool: until}
             if rule or until:
                 self.reg.save()
+            if rule:                                # доручення запам'ятовує сталий дозвіл для наступних запусків (AH-295)
+                self.reg.rule_changed(self, tool, True)
             self._settle(p, bool(allow), (message or "").strip()[:500] or ("" if allow else "Власник відмовив у цій дії."), by, rule,
                          until=until, claimed=True)
             return tool if rule or until else None
@@ -979,6 +981,7 @@ class Chat:
             self.meta["allow"] = [x for x in have if x != tool]
             self.meta["allow_until"] = {k: v for k, v in temp.items() if k != tool}
         self.reg.save()
+        self.reg.rule_changed(self, tool, False)
         self.touch()
         return True
 
@@ -1064,6 +1067,7 @@ class ChatRegistry:
     def __init__(self, log, core_url: str = "http://127.0.0.1:8787", state: pathlib.Path = STATE, exe=_claude_exe,
                  spawn=None, now=time.time, ask_wait: float = 3600.0, reaper: bool = True):
         self.kit = None                                  # AH-184: скіли й сервер MCP; ставить ядро
+        self.on_rule = None                              # AH-295: доручення запам'ятовує сталий дозвіл; ставить ядро
         self.log, self.core_url, self.exe, self.now, self.ask_wait = log, core_url, exe, now, ask_wait
         self.file, self.dir = state / "agent_chats.json", state / "agent_chats"
         self.files_root = state / "agent_chat_files"   # окрема тека: її одним шляхом виключено з бекапів (AH-176)
@@ -1090,6 +1094,13 @@ class ChatRegistry:
         problem = _guard_selftest()
         if problem:
             self.log.warning("запобіжник ключів для агентів не працює (%s): сесії йдуть без нього", problem)
+
+    def rule_changed(self, chat, tool: str, on: bool) -> None:
+        if self.on_rule is not None:
+            try:
+                self.on_rule(chat, tool, on)
+            except Exception as e:       # noqa: BLE001 — дозвіл у розмові вже діє; не запам'яталось у дорученні — наступний запуск спитає
+                self.log.warning("розмови: дозвіл %s не записався в доручення: %r", tool, e)
 
     def guard_settings(self, errand_root: str | None = None, chat_id: str = "") -> str:
         """Файл налаштувань із запобіжником (ключі Mozok агентові недоступні) — для кожного запуску розмови.

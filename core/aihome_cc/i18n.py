@@ -676,6 +676,10 @@ EN = {
     "чому пристрій відпадає від Wi-Fi і що можна змінити": "why a device drops off Wi-Fi and what can be changed",
     "Роутер і точки доступу": "Router and access points",
     "Мережа працює": "The network is up",
+    'Невідоме значення: дозвіл діє або в усіх запусках доручення, або в одному.': 'Unknown value: the permission holds either in every run of the errand or in one.',
+    'Такого дозволу в цього доручення немає.': 'This errand has no such permission.',
+    'Доручення: дозвіл, даний у розмові, діє в усіх наступних запусках': 'Errands: a permission given in the chat holds in every later run',
+    'Доручення: дозвіл, даний у розмові, діє лише в цьому запуску': 'Errands: a permission given in the chat holds in this run only',
     'Перелік користувачів Home Assistant отримати не вдалося: користувачів не перевірено.': 'The list of Home Assistant users could not be read: users were not checked.',
     'Безпека дому: перевіряти нічого': 'Home security: nothing to check',
     "під'єднайте роутер або Home Assistant": 'connect a router or Home Assistant',
@@ -824,6 +828,9 @@ EN = {
 # Шаблони з числами й часом; групи, позначені T, перекладаються рекурсивно.
 _THING = {"автоматизація": "automation", "скрипт": "script", "сцена": "scene"}
 _PATTERNS = [
+    (re.compile('^Доручення «(.+)»: інструмент (.+) дозволено без запиту в усіх наступних запусках$', re.S), 'Errand “{0}”: the tool {1} is allowed without asking in every later run', ()),
+    (re.compile('^Доручення «(.+)»: дозвіл на (.+) без запиту знято$', re.S), 'Errand “{0}”: the permission for {1} without asking was removed', ()),
+    (re.compile('^(Доручення «.+»: збережено \\(.+\\)) · дозволи без запиту скинуто, бо змінилась задача$', re.S), '{0} · permissions without asking were reset because the task changed', (0,)),
     (re.compile('^Переадресацію портів на роутері «(.+)» прочитати не вдалося: чи відкрито щось в інтернет, не перевірено\\.$', re.S), 'Port forwards on the router “{0}” could not be read: whether anything is open to the internet was not checked.', ()),
     (re.compile('^поза полем зору: (\\d+)$', re.S), 'out of sight: {0}', ()),
     (re.compile("^Безпека: роутер від'єднано понад (\\d+) год тому — його знахідок прибрано: (\\d+); під'єднаний знову почне з нового відліку$", re.S), 'Security: the router was disconnected over {0} h ago — its findings removed: {1}; connected again, it starts from a new baseline', ()),

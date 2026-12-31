@@ -137,6 +137,14 @@
         <p class="muted meta num">
           {#if !e.paused && e.next}{t("наступний запуск: {t}", { t: stamp(e.next) })} · {/if}{t("останній: {t}", { t: last(e) })} · {t("бюджет: {b}", { b: budgetText(e.budget) })}{e.model ? " · " + (MODEL[e.model] ?? e.model) : ""}{e.by ? " · " + t("створив: {who}", { who: e.by }) : ""}
         </p>
+        {#if e.allow?.length}
+          <p class="muted meta allow">{t("Без запиту в кожному запуску:")}
+            {#each e.allow as tool (tool)}
+              <span class="chip num">{tool}{#if canAct}<button aria-label={t("Зняти дозвіл на {tool}", { tool })} title={t("Зняти дозвіл на {tool}", { tool })} disabled={busy !== null}
+                  onclick={() => act("forget:" + e.id + tool, { forget: { id: e.id, tool } }, t("Дозвіл знято: наступний запуск спитає."))}>×</button>{/if}</span>
+            {/each}
+          </p>
+        {/if}
         <div class="row">
           {#if e.chat}<Button onclick={() => onchat(e.chat ?? "")}>{t("Відкрити розмову")}</Button>{/if}
           {#if canAct}
@@ -156,6 +164,10 @@
 {/if}
 
 <style>
+  .allow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+  .chip { display: inline-flex; align-items: center; gap: 2px; padding: 1px var(--s2) 1px var(--s3); border-radius: 999px; background: var(--hover); color: var(--text); }
+  .chip button { border: 0; background: none; color: var(--muted); font: inherit; padding: 0 var(--s1); cursor: pointer; border-radius: 999px; min-width: 24px; min-height: 24px; }
+  .chip button:hover:not(:disabled) { color: var(--text); background: var(--line); }
   .hint { margin: 0; font-size: var(--fs-s, 12px); }
   .hint.warn { color: var(--warn); }
   .wrap { display: grid; gap: var(--s4); max-width: 920px; }

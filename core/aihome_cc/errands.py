@@ -104,6 +104,11 @@ def clean(raw: dict, exists=os.path.isdir) -> dict:
     return out
 
 
+POLICY_KEY = "agents.errand_allow"
+POLICIES = ("errand", "run")       # дозвіл «завжди дозволяти», даний у розмові доручення: на всі запуски чи на один
+MAX_ALLOW = 40
+
+
 class Errands:
     def __init__(self, facade, log, path: pathlib.Path = _FILE, now=time.time, mono=time.monotonic):
         self.facade, self.log, self.path, self._now, self._mono = facade, log, path, now, mono
@@ -229,6 +234,55 @@ class Errands:
                     changed = True
         return changed
 
+    # ---- дозволи між запусками (AH-295) ----
+    def policy(self) -> str:
+        """«errand» — дозвіл, даний у розмові доручення, діє в усіх наступних запусках (типово: рішення власника
+        31.12.2026 — інакше доручення за розкладом щоразу чекало б на людину); «run» — лише в тій розмові."""
+        try:
+            v = self.facade.config.get(POLICY_KEY)
+        except Exception:                # noqa: BLE001
+            v = None
+        return v if v in POLICIES else "errand"
+
+    def set_policy(self, value: str) -> str:
+        if value not in POLICIES:
+            raise ErrandError("Невідоме значення: дозвіл діє або в усіх запусках доручення, або в одному.")
+        self.facade.config.set(POLICY_KEY, value)
+        return value
+
+    def rule_changed(self, chat, tool: str, on: bool) -> None:
+        """Власник у розмові доручення натиснув «Завжди дозволяти» (або зняв дозвіл): запам'ятати в самому дорученні.
+        Розмова, від'єднана від доручення (власник писав у ній сам), на доручення вже не впливає."""
+        eid = chat.meta.get("errand")
+        if not eid or not isinstance(tool, str) or not tool or (on and self.policy() != "errand"):
+            return
+        with self._lock:
+            r = next((x for x in self._items if x["id"] == eid), None)
+            have = list(r.get("allow") or []) if r else []
+            if r is None or (tool in have) == on or (on and len(have) >= MAX_ALLOW):
+                return
+            r["allow"] = sorted([*have, tool]) if on else [x for x in have if x != tool]
+            self._save_quiet()
+            title = r["title"]
+        self.facade.journal.add("ui", "errand.allow", True, f"Доручення «{title}»: інструмент {tool} дозволено без запиту в усіх наступних запусках" if on
+                                else f"Доручення «{title}»: дозвіл на {tool} без запиту знято")
+
+    def forget(self, eid: str, tool: str) -> str:
+        """Зняти сталий дозвіл доручення — і з нього самого, і з його розмов, що ще живі."""
+        with self._lock:
+            r = self._get(eid)
+            if tool not in (r.get("allow") or []):
+                raise ErrandError("Такого дозволу в цього доручення немає.")
+            r["allow"] = [x for x in r["allow"] if x != tool]
+            self._save()
+            live, title = self._chats(r), r["title"]
+        for c in live:
+            try:
+                c.forget(tool)
+            except Exception as e:       # noqa: BLE001 — у самому дорученні дозволу вже немає: нові запуски питатимуть
+                self.log.warning("доручення %s: дозвіл %s у розмові не знявся: %r", eid, tool, e)
+        return title
+
     # ---- для вікна ----
     def describe(self) -> dict:
         with self._lock:
@@ -236,11 +290,12 @@ class Errands:
             for r in self._items:
                 live = self._chats(r)
                 rows.append({**{k: r.get(k) for k in ("id", "title", "prompt", "daily", "weekly", "cwd", "model", "effort", "budget", "next", "last", "by")},
-                             "paused": bool(r.get("paused")),
+                             "paused": bool(r.get("paused")), "allow": list(r.get("allow") or []),
                              "running": r["id"] in self._starting or any(c.busy for c in live),
                              "chat": live[-1].meta["id"] if live else None})
         return {"items": rows, "max": MAX_ERRANDS, "models": list(MODELS), "efforts": list(EFFORTS), "default_cwd": DEFAULT_CWD,
-                "budget_max": dict(ERRAND_BUDGET), "default_budget": dict(DEFAULT_BUDGET), "max_prompt": MAX_PROMPT, "keep": KEEP_CHATS}
+                "budget_max": dict(ERRAND_BUDGET), "default_budget": dict(DEFAULT_BUDGET), "max_prompt": MAX_PROMPT, "keep": KEEP_CHATS,
+                "allow_policy": self.policy()}
 
     def problems(self) -> list[dict]:
         """Доручення, чий останній запуск не відбувся: рядки для стану системи (звідти — у «Вхідні»). Не довше доби."""
@@ -259,6 +314,10 @@ class Errands:
                 r = self._get(eid)
                 if (r.get("daily"), r.get("weekly")) != (new.get("daily"), new.get("weekly")):
                     r.pop("next", None)
+                # Дозвіл давали цій задачі в цій теці: інша підказка чи тека — інша задача, і дозволи починаються заново.
+                reset = bool(r.get("allow")) and (r.get("prompt"), r.get("cwd")) != (new.get("prompt"), new.get("cwd"))
+                if reset:
+                    r.pop("allow", None)
                 r.pop("daily", None); r.pop("weekly", None)
                 r.update(new, edited_by=by)
             else:
@@ -268,7 +327,7 @@ class Errands:
                 self._items.append(r)
             r["next"] = r.get("next") or _next_run(r, self._now())
             self._save()
-            return dict(r)
+            return dict(r, **({"allow_reset": True} if eid and reset else {}))
 
     def remove(self, eid: str) -> str:
         with self._lock:
@@ -466,6 +525,9 @@ class Errands:
                     chat = reg.create(f"{r['title']} · {time.strftime('%d.%m %H:%M', time.localtime(self._now()))}"[:60], r.get("cwd") or "",
                                       r.get("model") or "", r.get("effort") or "", "manual", r.get("budget"), True)
                     chat.meta["errand"] = eid
+                    with self._lock:           # сталі дозволи доручення — у нову розмову (AH-295)
+                        if self.policy() == "errand" and r.get("allow"):
+                            chat.meta["allow"] = sorted(set(r["allow"]))[:MAX_ALLOW]
                     with self._lock:           # розмову записано до першого повідомлення: перезапуск посередині її не загубить
                         if r in self._items:
                             r["chats"] = [c.meta["id"] for c in self._chats(r)] + [chat.meta["id"]]

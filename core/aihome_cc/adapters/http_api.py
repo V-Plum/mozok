@@ -1054,13 +1054,22 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         try:
             if isinstance(body.get("save"), dict):
                 row = await run_in_threadpool(er.save, body["save"], who)
-                facade.journal.add(who, "errand.save", True, f"Доручення «{row['title']}»: збережено ({er.when(row)})")
+                facade.journal.add(who, "errand.save", True, f"Доручення «{row['title']}»: збережено ({er.when(row)})"
+                                   + (" · дозволи без запиту скинуто, бо змінилась задача" if row.get("allow_reset") else ""))
             elif body.get("remove"):
                 title = await run_in_threadpool(er.remove, str(body["remove"]))
                 facade.journal.add(who, "errand.remove", True, f"Доручення «{title}»: видалено")
             elif isinstance(body.get("pause"), dict) and isinstance(body["pause"].get("paused"), bool):
                 title = await run_in_threadpool(er.set_paused, str(body["pause"].get("id") or ""), body["pause"]["paused"])
                 facade.journal.add(who, "errand.pause", True, f"Доручення «{title}»: " + ("на паузі" if body["pause"]["paused"] else "знято з паузи"))
+            elif isinstance(body.get("forget"), dict):       # зняти сталий дозвіл доручення (AH-295)
+                tool = str(body["forget"].get("tool") or "")
+                title = await run_in_threadpool(er.forget, str(body["forget"].get("id") or ""), tool)
+                facade.journal.add(who, "errand.allow", True, f"Доручення «{title}»: дозвіл на {tool[:60]} без запиту знято")
+            elif isinstance(body.get("policy"), str):        # дозвіл у розмові доручення: на всі запуски чи на один
+                value = await run_in_threadpool(er.set_policy, body["policy"])
+                facade.journal.add(who, "errand.policy", True, "Доручення: дозвіл, даний у розмові, діє в усіх наступних запусках" if value == "errand"
+                                   else "Доручення: дозвіл, даний у розмові, діє лише в цьому запуску")
             elif body.get("run"):
                 got = await run_in_threadpool(er.run_now, str(body["run"]), who)
                 return _Json(dict(await run_in_threadpool(er.describe), opened=got["chat"]))
