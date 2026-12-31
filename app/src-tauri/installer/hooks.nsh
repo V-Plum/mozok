@@ -70,3 +70,16 @@ Function MozokTick
   Pop $1
   Pop $0
 FunctionEnd
+
+; What the app itself writes next to its files (mode.rs home_dir): the uninstaller knows only what it installed.
+; shell.json holds the person's choice of this computer's role, so it goes only together with the app data.
+!macro NSIS_HOOK_POSTUNINSTALL
+  ${If} $UpdateMode <> 1
+    Delete "$LOCALAPPDATA\Mozok\exit.marker"
+    Delete "$LOCALAPPDATA\Mozok\shell.json.tmp"
+    ${If} $DeleteAppDataCheckboxState = 1
+      Delete "$LOCALAPPDATA\Mozok\shell.json"
+    ${EndIf}
+    RMDir "$LOCALAPPDATA\Mozok"
+  ${EndIf}
+!macroend

@@ -84,6 +84,7 @@ verified before anything is installed. Your data and settings live apart from th
 
 **Uninstall.** Windows Settings → Apps → Mozok. Then remove what the uninstaller leaves: the scheduled task
 (`schtasks /delete /tn Mozok /f`), the data folder `%LOCALAPPDATA%\MozokData` (settings, journal, logs in `logs\`),
+the file `%LOCALAPPDATA%\Mozok\shell.json` (this computer's role; tick "Delete the application data" and the uninstaller removes it),
 and in Home Assistant the automation "Mozok: heartbeat" (the entity `sensor.mozok_state` disappears by itself after
 Home Assistant restarts).
 

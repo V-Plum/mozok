@@ -208,11 +208,12 @@ def run(out: pathlib.Path) -> None:
 
         step("видалення")
         subprocess.run([str(APP / "uninstall.exe"), "/S"], check=True, timeout=120)
+        def left() -> list[str]:                 # shell.json — вибір ролі: як і дані, лишається, доки людина не попросить стерти
+            return [n for p in APP.rglob("*") if (n := str(p.relative_to(APP))) != "shell.json"]
         try:
-            until("теки програми немає", lambda: not APP.exists(), 60)
+            until("файлів програми немає", lambda: not left(), 60)
         except Failed as e:
-            left = [str(p.relative_to(APP)) for p in APP.rglob("*") if p.is_file()]
-            raise Failed(f"{e}; лишилось файлів: {len(left)}: {left[:20]}") from None
+            raise Failed(f"{e}; лишилось: {len(left())}: {left()[:20]}") from None
         if not (DATA / "config.yaml").is_file():
             raise Failed("видалення програми стерло дані користувача")
         step("усе гаразд")
