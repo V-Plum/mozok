@@ -1927,7 +1927,7 @@ export const EN: Record<string, string> = {
   "тип, напр. 2×AAA": "type, e.g. 2×AAA",
   "Тип батарейок: {name}": "Battery type: {name}",
   "Батарейки й пристрої": "Batteries and devices",
-  "Ні про батарейку, ні про мовчання цього пристрою нагадувань не буде, доки не ввімкнете знову.": "No reminders about this device's battery or silence until you turn them back on.",
+  "Про «{name}» нагадувань не буде: ні про батарейку, ні про мовчання. Повернути можна внизу картки.": "No more reminders about “{name}”: neither its battery nor its silence. You can turn them back on at the bottom of the card.",
   "Не стежити: {name}": "Stop watching: {name}",
   "Не стежити": "Stop watching",
   "Батарейки міняти не треба.": "No batteries to replace.",

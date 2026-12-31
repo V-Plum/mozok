@@ -32,10 +32,18 @@
       info = await deviceSet(id, what);
     } catch (e) {
       toast(false, why(e, t("Ядро не відповіло.")));
-      if (info) info = { ...info, batteries: info.batteries.map((b) => ({ ...b })) };
+      return false;
     } finally {
       busy = "";
     }
+    return true;
+  }
+  // Поле показує збережене: не записалось — повертаємо попереднє.
+  async function retype(el: HTMLInputElement, b: BatteryRow) {
+    if (!(await set(b.id, { type: el.value.trim() }))) el.value = b.type;
+  }
+  async function hush(d: { id: string; name: string }) {
+    if (await set(d.id, { muted: true })) toast(true, t("Про «{name}» нагадувань не буде: ні про батарейку, ні про мовчання. Повернути можна внизу картки.", { name: d.name }));
   }
   const day = (ts: number) => new Date(ts * 1000).toLocaleDateString(locale(), { day: "numeric", month: "long" });
   const left = (d: number) => (d < 14 ? t("вистачить приблизно на {n} дн.", { n: d }) : d < 60 ? t("вистачить приблизно на {n} тиж.", { n: Math.round(d / 7) }) : t("вистачить приблизно на {n} міс.", { n: Math.round(d / 30) }));
@@ -55,15 +63,14 @@
 </script>
 
 {#snippet mute(d: { id: string; name: string })}
-  <span title={t("Ні про батарейку, ні про мовчання цього пристрою нагадувань не буде, доки не ввімкнете знову.")}>
-    <Button kind="ghost" busy={busy === d.id} label={t("Не стежити: {name}", { name: d.name })} onclick={() => set(d.id, { muted: true })}>{t("Не стежити")}</Button></span>
+  <Button kind="ghost" label={t("Не стежити: {name}", { name: d.name })} onclick={() => hush(d)}>{t("Не стежити")}</Button>
 {/snippet}
 {#snippet battery(b: BatteryRow)}
   <li><div class="row"><Dot state={b.state === "now" ? "warn" : b.state === "soon" ? "unknown" : "ok"} size="s" />
       <div class="it"><span class="selectable">{b.name}</span><span class="muted num selectable">{about(b)}</span></div>
       {#if canAct}
         <input class="kind" value={b.type} maxlength="20" placeholder={t("тип, напр. 2×AAA")} aria-label={t("Тип батарейок: {name}", { name: b.name })} readonly={busy === b.id}
-               onchange={(e) => set(b.id, { type: e.currentTarget.value.trim() })} />
+               onchange={(e) => retype(e.currentTarget, b)} />
         {@render mute(b)}
       {:else if b.type}<span class="muted num">{b.type}</span>{/if}
     </div></li>

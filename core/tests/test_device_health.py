@@ -29,6 +29,8 @@ check("nothing known — nothing said", f([], T) == {"days": None, "replaced": N
 speed = lambda flat, rate, n: [(T - flat - n + i, 100.0) for i in range(flat)] + [(T - n + i + 1, 100 - rate * (i + 1)) for i in range(n)]      # noqa: E731
 got = [f(speed(*x), T)["days"] for x in ((40, 3, 20), (35, 2, 25), (45, 4, 15), (50, 5, 10))]
 check("a discharge that speeds up is judged by its last days", all(g is not None and r / 1.8 <= g <= r * 1.8 for g, r in zip(got, (10, 20, 7.5, 8))) or print(got))
+check("one step of a coarse sensor is not a discharge", all(f([(T - 60 + i, a if i < 53 else z) for i in range(61)], T)["days"] is None for a, z in ((100, 75), (100, 80), (60, 50), (100, 90))))
+check("statistics that ended long ago say nothing about a replacement", f(line(60, 90, 50, T - 30), T, 90.0)["replaced"] is None)
 check("a battery replaced an hour ago: the old date is gone at once", f(line(60, 100, 20), T, 100.0) == {"days": None, "replaced": T, "charged": False, "dead": False})
 
 # ---- двигун ----
@@ -151,12 +153,13 @@ ha = h.link = HA(); now[0] += 86400
 ha.add("low", "Протікання", more=[("binary_sensor.leak_low", {"device_class": "battery"}, "diagnostic", "on")])
 ha.add("lock", "Дві батарейки", 90, more=[("sensor.pad_battery", {"device_class": "battery"}, "diagnostic", 4)]); ha.add("one", "Стрибун", 80); ha.add("fut", "Чужа сутність", 60)
 ha.ent.append({"entity_id": "sensor.fut_type", "device_id": "fut", "entity_category": None, "platform": "battery_notes"}); ha.st["sensor.fut_type"] = {"entity_id": "sensor.fut_type", "state": "AA", "attributes": {}}
-ha.add("new", "Щойно", 30, hist=line(60, 100, 30)); d9 = pathlib.Path(tempfile.mkdtemp()); e = new(d9); e.tick()
+ha.add("new", "Щойно", 30, hist=line(60, 100, 30, now[0] / 86400)); d9 = pathlib.Path(tempfile.mkdtemp()); e = new(d9); e.tick()
 check("the worst battery of a device counts", by("batteries")["Дві батарейки"]["level"] == 4 and "dev:bat:lock" in e.confirmed)
 for k in ("binary_sensor.leak_low", "sensor.low_t", "sensor.fut_battery", "sensor.fut_t"): ha.st[k]["state"] = "unavailable"
-ha.st["sensor.one_battery"]["state"] = "0"; ha.st["sensor.new_battery"]["state"] = "100"; e.tick(); b = by("batteries")
+ha.st["sensor.one_battery"]["state"] = "0"; ha.st["sensor.one_battery"]["last_reported"] = "t1"; ha.st["sensor.new_battery"]["state"] = "100"; e.tick(); b = by("batteries")
 check("a battery that was low and then died is still low", b["Протікання"]["state"] == "now" and "dev:bat:low" in e.confirmed)
-check("one reading of zero is not believed, two are", b["Стрибун"]["level"] == 80 and (e.tick(), by("batteries")["Стрибун"]["state"])[1] == "now")
+e.tick(); same = by("batteries")["Стрибун"]["level"]; ha.st["sensor.one_battery"]["last_reported"] = "t2"; e.tick()
+check("one message of zero is not believed however often it is read; the second message is", b["Стрибун"]["level"] == same == 80 and by("batteries")["Стрибун"]["state"] == "now")
 check("a replaced battery leaves the shopping list at once", b["Щойно"]["state"] == "ok" and b["Щойно"]["replaced"] and not any("Щойно" in x["names"] for x in e.describe()["buy"]))
 now[0] += 73 * 3600; e.tick(); s = by("silent"); check("another integration's entity does not make a dead device alive; a flat one is called flat", set(s) == {"Протікання", "Чужа сутність"} and s["Протікання"]["flat"])
 keep, real = set(e.confirmed), ha.ws; ha.ws = lambda *c: [None for _ in c]; now[0] += 3601; r = e.tick()
@@ -165,8 +168,23 @@ e = new(d9); z = lambda n, up, **k: e.on_health({"response_time": now[0] * 1000,
 z(10, 5600); first = e._heard[IEEE(1)][0]; now[0] += 600; z(10, 6200, reset=True); second = e._heard[IEEE(1)][0]; now[0] += 600; z(10, 60)
 check("the same count: silence — unless the bridge clears its counters or has restarted", (first, second, e._heard[IEEE(1)][0]) == (now[0] - 1800, now[0] - 600, now[0]))
 e.on_health({"response_time": (now[0] + 9e6) * 1000, "devices": {}}); check("a report from the future is refused", e._report_at == now[0])
+# друге коло рецензії
+ha = h.link = HA(); ha.add("lamp", "Лампа", ieee=IEEE(4)); ha.add("s", "Датчик", 90, IEEE(5)); ha.st["sensor.lamp_t"]["state"] = "unavailable"
+for k in ("sensor.s_battery", "sensor.s_t"): ha.st[k]["state"] = "unavailable"
+e = new(pathlib.Path(tempfile.mkdtemp())); e.tick(); now[0] += 73 * 3600; e.tick()
+check("a bridge that never reports: availability in Home Assistant decides", set(by("silent")) == {"Лампа", "Датчик"} and "доступності" in e.describe()["gaps"][0]["title"])
+ha.st["sensor.s_battery"]["state"], ha.st["sensor.s_t"]["state"] = "90", "20"
+z = lambda n: e.on_health({"response_time": now[0] * 1000, "devices": {IEEE(5): {"messages": n}}}); z(1); e.tick(); now[0] += 600; z(2); e.tick(); was = by("silent")["Лампа"]["since"]      # noqa: E731
+now[0] += 2 * 3600; e.tick(); mid = by("silent"); z(3); e.tick(); check("a silent lamp stays silent through an outage of the bridge and after it", mid["Лампа"]["since"] == was == by("silent")["Лампа"]["since"])
+ha.add("lock", "Замок", 60, hist=line(60, 85, 60, now[0] / 86400), more=[("sensor.pad_battery", {"device_class": "battery"}, "diagnostic", 15)])
+ha.add("vac", "Пилосос", 15, hist=[(d - T + now[0] / 86400, v) for d, v in saw], more=[("binary_sensor.vac_low", {"device_class": "battery"}, "diagnostic", "on")])
+ha.add("dead", "Мертвий", 60); ha.ent.append({"entity_id": "binary_sensor.dead_low", "device_id": "dead", "entity_category": "diagnostic", "platform": "battery_notes"}); ha.st["binary_sensor.dead_low"] = {"entity_id": "binary_sensor.dead_low", "state": "off", "attributes": {"device_class": "battery"}}
+now[0] += 3601; z(4); e._stat_at = 0; e.tick(); b = by("batteries"); check("a low second battery is not hidden by the date of the first", (b["Замок"]["level"], b["Замок"]["state"], b["Замок"]["days"]) == (15, "soon", None) or print(b["Замок"]))
+check("an accumulator that says «low» is still not a battery", "Пилосос" not in b)
+for k in ("sensor.dead_battery", "sensor.dead_t"): ha.st[k]["state"] = "unavailable"
+e.tick(); now[0] += 73 * 3600; z(5); e.tick(); check("a Battery Notes sensor does not keep a dead device alive", "Мертвий" in by("silent"))
 check("agents cannot write the file", agent_guard.blocked({"file_path": str(dh.paths.STATE / "device_health.json")}, str(dh.paths.STATE)))
-fac.device_health = e; e.tick(); got = h.mcp_read(fac, "ha_devices", {}); check("an agent reads the same", got["batteries"] and got["at"])
+ha = h.link = HA(); ha.add("x", "Х", 5); now[0] += 3601; fac.device_health = e; e.tick(); got = h.mcp_read(fac, "ha_devices", {}); check("an agent reads the same", got["batteries"] and got["at"])
 import re
 TXT = ["Замініть батарейку: «A»", "Пристрій давно мовчить: «A»", "Zigbee2MQTT не надсилає звітів: чи не замовк котрийсь датчик Zigbee, зараз не видно.", "Датчики Zigbee: зв'язок не перевіряється", "Zigbee2MQTT не надсилає звітів", "Home Assistant не віддав перелік пристроїв або статистику.", "замінити цього місяця: 2", chk.title, chk.ok_text, chk.summary, *(x[3] for x in jr), "Пристрої: ще не перевірено"]
 left = [x for x in TXT if re.search("[а-яіїєґ]", re.sub("«.*?»|“.*?”", "", i18n.tr(x, "en")), re.I)]; check("everything has an English form", not left or print(left))

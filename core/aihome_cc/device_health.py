@@ -28,12 +28,14 @@ TICK = 900
 SLOW = 3600                       # реєстри Home Assistant
 DAILY = 86400                     # статистика розряду
 RETRY = 1800
+DOUBT = 6 * 3600
 EMPTY, LOW, SOON_DAYS, FAR_DAYS = 10, 20, 30, 120
 HISTORY, WINDOW = 200, 60         # днів
 REPLACED = 25                     # стрибок рівня вгору, який означає нову батарейку
 CHARGED = 4                       # стільки стрибків за WINDOW — це акумулятор, який заряджають, а не батарейка
 SILENT_BATTERY, SILENT_MAINS = 3 * 86400, 86400
 LQI_KEEP, LQI_WEAK, LQI_DROP = 40, 40, 0.6
+ORDER = {"now": 0, "soon": 1, "later": 2, "ok": 3}
 BATCH = 50                        # стільки датчиків — один запит статистики
 RECENT = 14                       # днів: розряд, що пришвидшився, видно на них, а не на WINDOW
 _STATE = paths.STATE / "device_health.json"
@@ -77,7 +79,7 @@ def forecast(days: list[tuple[float, float]], today: float, level: float | None 
     jumps = _jumps(days)
     if sum(days[i][0] >= today - WINDOW for i in jumps) >= CHARGED:
         return dict(out, charged=True)
-    if days and level is not None and level - statistics.median(x[1] for x in days[-3:]) >= REPLACED:
+    if days and days[-1][0] >= today - 7 and level is not None and level - statistics.median(x[1] for x in days[-3:]) >= REPLACED:
         return dict(out, replaced=today)          # щойно замінено: добова статистика цього ще не бачить
     if jumps:
         out["replaced"], days = days[jumps[-1]][0], days[jumps[-1]:]
@@ -91,7 +93,11 @@ def forecast(days: list[tuple[float, float]], today: float, level: float | None 
         drop = statistics.median(x[1] for x in rows[:3]) - statistics.median(x[1] for x in rows[-3:])
         return slope if drop >= least and slope <= -0.05 else 0.0
     last = statistics.median(x[1] for x in near[-3:])
-    slope = min(fall(near, 7, 5), fall([x for x in near if x[0] >= today - RECENT], 4, 10))      # наприкінці розряд пришвидшується
+    recent = [x for x in near if x[0] >= today - RECENT]
+    drops = [a[1] - b[1] for a, b in zip(recent, recent[1:]) if a[1] - b[1] > 0.3]
+    slope = fall(near, 7, 5)
+    if len(drops) >= 3 and max(drops) <= sum(drops) / 2:      # наприкінці розряд пришвидшується; одна сходинка датчика — ще не розряд
+        slope = min(slope, fall(recent, 4, 10))
     if not slope:
         return out                               # розряд непомітний: дати не вигадуємо
     left = ((last if level is None else level) - EMPTY) / -slope
@@ -123,7 +129,7 @@ class DeviceHealth(Engine):
         self._up = raw["up"] if num(raw.get("up")) else 0.0      # скільки тоді працював міст
         self._total = raw["total"] if num(raw.get("total")) else 0
         self._period = 600.0
-        self._doubt: set[str] = set()             # сутність раптом показала майже нуль: віримо з другого разу
+        self._doubt: dict[str, tuple] = {}        # сутність раптом показала значно менше: (яке повідомлення, коли)
         self._names: dict[str, str] = {}          # назва в Zigbee2MQTT → ieee
         self._devices: dict[str, dict] = {}
         self._reg_at = self._stat_at = 0.0
@@ -177,6 +183,9 @@ class DeviceHealth(Engine):
             if gap > max(3600, 2.5 * self._period):      # звітів не було: стільки ж ніхто нікого й не чув
                 for row in self._heard.values():
                     row[0] = min(at, row[0] + gap)
+                for did in self._gone:
+                    if did not in self._quiet and (self._devices.get(did) or {}).get("ieee"):
+                        self._gone[did] = min(at, self._gone[did] + gap)
             # Міст перезапустився або сам обнуляє лічильники після звіту: старе число ні про що не каже, будь-яке ненульове — новий голос.
             fresh = reset or up < self._up or total < self._total or bool(self._up and gap > up > 0)
             self._report_at, self._up, self._total = at, up, total
@@ -234,7 +243,7 @@ class DeviceHealth(Engine):
                 # Батарея самого пристрою — діагностична сутність; заряд авто чи домашнього накопичувача — ні.
                 if eid.startswith("sensor.") and e.get("entity_category") == "diagnostic" and e.get("platform") != "battery_notes":
                     level.append(eid)
-                elif eid.startswith("binary_sensor."):
+                elif eid.startswith("binary_sensor.") and e.get("platform") != "battery_notes":
                     low.append(eid)
             if any((states.get(e["entity_id"]) or {}).get("attributes", {}).get("device_class") == "battery" and e["entity_id"].startswith("sensor.") and not e.get("entity_category") for e in mine):
                 level, low = [], []                          # заряд — головний показник пристрою: авто, накопичувач, телефон, а не батарейка в датчику
@@ -318,10 +327,10 @@ class DeviceHealth(Engine):
         for did, d in self._devices.items():
             row = {"id": did, "name": d["name"], "area": d["area"]}
             alive = [s for s in (states.get(e) for e in d["ents"]) if s and s["state"] != "unavailable"]
-            blind = bool(d["ieee"]) and not fresh        # міст зупинено: недоступне все, і винен не пристрій
-            if alive or not d["ents"] or blind:
+            blind = bool(d["ieee"]) and not fresh and self._report_at > 0      # міст зупинено: недоступне все, і винен не пристрій; звітів не було ніколи — судимо з доступності
+            if alive or not d["ents"]:
                 self._gone.pop(did, None)
-            else:
+            elif not blind:
                 self._gone.setdefault(did, now)
             powered = bool(d["level"] or d["low"])
             low = False
@@ -332,14 +341,15 @@ class DeviceHealth(Engine):
                 low = low or self._low.get(e, False)
             cells = []                                   # батарейок у пристрої може бути кілька (замок і клавіатура): показуємо найгіршу
             for e in d["level"]:
-                known, fc = self._reading(e, _pct((states.get(e) or {}).get("state"))), {}
+                known, fc = self._reading(e, states.get(e) or {}), {}
                 if e in self._days:
                     fc = forecast(self._days[e], now / 86400, known)
                 if not fc.get("charged") and not (fc.get("dead") and not known):
-                    cells.append((known, fc.get("days") if known is not None else None, fc.get("replaced")))
-            known = min((c[0] for c in cells if c[0] is not None), default=None)
-            left = min((c[1] for c in cells if c[1] is not None), default=None)
-            changed_at = max((c[2] for c in cells if c[2]), default=None)
+                    left = fc.get("days") if known is not None else None
+                    st = ("now" if known is not None and known <= EMPTY else "soon" if (left <= SOON_DAYS if left is not None else known is not None and known <= LOW)
+                          else "later" if left is not None else "ok")
+                    cells.append((ORDER[st], known if known is not None else 101, st, known, left, fc.get("replaced")))
+            _, _, state, known, left, changed_at = min(cells, key=lambda c: c[:2], default=(0, 0, "ok", None, None, None))
             heard = self._heard.get(d["ieee"] or "")
             since = self._gone.get(did)
             if powered and heard and fresh and (since is None or heard[0] < since):
@@ -351,9 +361,8 @@ class DeviceHealth(Engine):
                 self._quiet[did] = since
             else:
                 self._quiet.pop(did, None)
-            if cells or d["low"]:
-                st = ("now" if low or known is not None and known <= EMPTY else "soon" if (left <= SOON_DAYS if left is not None else known is not None and known <= LOW)
-                      else "later" if left is not None else "ok")
+            if cells or d["low"] and not d["level"]:     # лише акумулятори — не батарейки, що б не казав їхній датчик «сідає»
+                st = "now" if low else state
                 batteries.append({**row, "level": None if known is None else round(known), "state": st, "days": left,
                                   "replaced": round(changed_at * 86400) if changed_at else None, "type": self._types.get(did) or d["kind"]})
             if quiet:
@@ -363,19 +372,21 @@ class DeviceHealth(Engine):
                 q = self._link(d["ieee"], today)
                 if q:
                     links.append({**row, **q})
-        order = {"now": 0, "soon": 1, "later": 2, "ok": 3}
-        batteries.sort(key=lambda b: (order[b["state"]], b["days"] if b["days"] is not None else 999, b["level"] if b["level"] is not None else 101, b["name"]))
+        batteries.sort(key=lambda b: (ORDER[b["state"]], b["days"] if b["days"] is not None else 999, b["level"] if b["level"] is not None else 101, b["name"]))
         self._view = {"batteries": batteries, "silent": sorted(silent, key=lambda s: s["since"]), "links": sorted(links, key=lambda x: x["lqi"])}
 
-    def _reading(self, eid: str, level: float | None) -> float | None:
-        """Рівень, якому віримо: останній відомий, якщо зараз його немає; раптовий провал — лише з другого разу."""
-        was = self._level.get(eid)
+    def _reading(self, eid: str, st: dict) -> float | None:
+        """Рівень, якому віримо: останній відомий, якщо зараз його немає; раптовий провал — коли датчик підтвердив його
+        новим повідомленням або не змінив думки кілька годин."""
+        was, level = self._level.get(eid), _pct(st.get("state"))
+        stamp, now = str(st.get("last_reported") or st.get("last_updated") or ""), self._now()
         if level is None:
             return was
-        if was is not None and was - level > REPLACED and eid not in self._doubt:
-            self._doubt.add(eid)
-            return was
-        self._doubt.discard(eid)
+        if was is not None and was - level > REPLACED:
+            first = self._doubt.setdefault(eid, (stamp, now))
+            if first[0] == stamp and now - first[1] < DOUBT:
+                return was
+        self._doubt.pop(eid, None)
         self._level[eid] = level
         return level
 
@@ -436,7 +447,8 @@ class DeviceHealth(Engine):
             if self.error:
                 gaps.append({"title": self.error})
             if self._blind():
-                gaps.append({"title": "Zigbee2MQTT не надсилає звітів: чи не замовк котрийсь датчик Zigbee, зараз не видно."})
+                gaps.append({"title": "Zigbee2MQTT не надсилає звітів: чи не замовк котрийсь датчик Zigbee, видно лише з доступності в Home Assistant."
+                             if not self._report_at else "Zigbee2MQTT не надсилає звітів: чи не замовк котрийсь датчик Zigbee, зараз не видно."})
             if not self.error and self._at is not None and not self._days and v["batteries"]:
                 gaps.append({"title": "Home Assistant не має статистики розряду: прогнозу дати заміни немає, видно лише рівень."})
             return {**v, "at": self._at, "buy": sorted(buy.values(), key=lambda x: (not x["type"], x["type"].casefold())),
@@ -451,7 +463,7 @@ class DeviceHealth(Engine):
                 return [{"id": "dev:state", "state": "unknown", "title": "Пристрої: ще не перевірено", "detail": ""}]
             out = [{"id": k, "state": "warn", "title": t, "detail": ""} for k, t in self.confirmed.items()]
             soon = sum(b["state"] == "soon" and b["id"] not in self._muted for b in self._view["batteries"])
-            if not out and self._blind():
+            if not out and self._report_at and self._blind():
                 out.append({"id": "dev:state", "state": "unknown", "title": "Датчики Zigbee: зв'язок не перевіряється", "detail": "Zigbee2MQTT не надсилає звітів"})
             elif not out:
                 out.append({"id": "dev:state", "state": "ok", "title": "Батарейки заряджені, датчики на зв'язку", "detail": f"замінити цього місяця: {soon}" if soon else ""})

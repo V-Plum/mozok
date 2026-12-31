@@ -13,6 +13,7 @@ import re
 LANGS = ("uk", "en")
 
 EN = {
+    "Zigbee2MQTT не надсилає звітів: чи не замовк котрийсь датчик Zigbee, видно лише з доступності в Home Assistant.": "Zigbee2MQTT is not sending reports: whether a Zigbee sensor has gone silent shows only from its availability in Home Assistant.",
     "Zigbee2MQTT не надсилає звітів: чи не замовк котрийсь датчик Zigbee, зараз не видно.": "Zigbee2MQTT is not sending reports: whether a Zigbee sensor has gone silent cannot be seen right now.",
     "Датчики Zigbee: зв'язок не перевіряється": "Zigbee sensors: not being checked for silence",
     "Zigbee2MQTT не надсилає звітів": "Zigbee2MQTT is not sending reports",
