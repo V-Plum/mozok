@@ -27,6 +27,13 @@
     }
   } catch {}
   let turn = 0, turn3d = 0;
+  const RED = ["warn", "crit"];
+  const SHAPE = [ // той самий знак, що й перший кадр кожної анімації
+    ["0", "237.9,40.4 60.3,143.0 60.3,348.1 158.1,291.6 158.1,199.5 237.9,153.4"],
+    ["1", "451.7,348.1 451.7,143.0 274.1,40.4 274.1,153.4 353.9,199.5 353.9,291.6"],
+    ["2", "78.4,379.4 256.0,482.0 433.6,379.4 335.8,322.9 256.0,369.0 176.2,322.9"],
+    ["k", "256.0,180.3 190.4,218.1 190.4,293.9 256.0,331.7 321.6,293.9 321.6,218.1"],
+  ] as const;
 </script>
 
 <script lang="ts">
@@ -38,9 +45,12 @@
   import chase from "$lib/assets/mozok_chase.svg?raw";
   import swap from "$lib/assets/mozok_swap.svg?raw";
   import neon from "$lib/assets/mozok_neon.svg?raw";
+  import { onDestroy, tick, untrack } from "svelte";
+  import type { MarkStatus } from "$lib/markState";
   import { prefs } from "$lib/prefs.svelte";
 
-  let { kind = "random", size = 72, steady = false }: { kind?: MarkKind | "random" | "random3d"; size?: number; steady?: boolean } = $props();
+  // status — знак показує стан (AH-275); без нього — просто логотип.
+  let { kind = "random", size = 72, steady = false, status }: { kind?: MarkKind | "random" | "random3d"; size?: number; steady?: boolean; status?: MarkStatus } = $props();
   // svelte-ignore state_referenced_locally
   const k: MarkKind = kind === "random" ? order[turn++ % order.length] : kind === "random3d" ? solid[turn3d++ % solid.length] : kind;
   const VECTOR: Partial<Record<MarkKind, string>> = { orbit, pulse, shimmer, flip, ripple, chase, swap, neon };
@@ -51,26 +61,74 @@
   const REST = 30000;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let moving = false;
+  let began = 0; // коли почалось перше коло: межі кіл рахуються звідси
   let left = 0; // скільки ще разів програти відео: його кола рахує сам програвач, а не таймер (відео стартує після завантаження)
   const isVideo = SOLID.includes(k);
   function ended(e: Event) {
     const video = e.currentTarget as HTMLVideoElement;
     video.currentTime = 0;
-    if (moving && (steady || --left > 0)) { video.play().catch(() => {}); return; }
+    if (moving && !alarm && (steady || --left > 0)) { video.play().catch(() => {}); return; }
     moving = false;
     clearTimeout(timer);
-    timer = setTimeout(() => play(1), REST);
+    if (alarm) settle();
+    else timer = setTimeout(() => play(1), REST);
   }
+
+  // Стан (AH-275). Кольори — змінні, тож векторний знак змінює їх плавно просто посеред руху. Коло дограє до кінця, і
+  // в кадрі, де рух і нерухомий знак однакові, на його місце стає нерухомий. Відео перефарбувати не можна: спершу
+  // дограє й поступається місцем, а вже тоді знак плавно набуває кольорів стану.
+  let still = $state(false);
+  let tinted = $state(!isVideo);
+  const alarm = $derived(!!status && [status.core, ...status.parts].some((s) => s !== "ok"));
+  const look = $derived(tinted && status && alarm ? status : null);
+  const TONE: Record<string, string> = { warn: "var(--warn)", crit: "var(--crit)", unknown: "var(--unknown)" };
+  const tone = (s: string | undefined, own: string, dark = false) => (!s || s === "ok" ? own : dark ? `color-mix(in oklab, ${TONE[s]} 86%, #000)` : TONE[s]);
+  let later: ReturnType<typeof setTimeout> | undefined;
+  function settle() {
+    clearTimeout(timer);
+    if (!alarm) return;
+    if (moving) run(false);
+    still = true;
+    if (!tinted) later = setTimeout(() => (tinted = true), 60); // кадр зі звичайними кольорами вже на екрані — тепер плавно
+  }
+  $effect.pre(() => {
+    const on = alarm;
+    untrack(() => {
+      clearTimeout(later);
+      if (on) {
+        if (still) { tinted = true; return; }
+        if (!moving) settle();
+        else { // лишилось дограти поточне коло; відео скаже саме (ended), а запас — на випадок, коли воно не завантажилось чи стоїть
+          clearTimeout(timer);
+          timer = setTimeout(settle, isVideo ? LOOP[k] + 2000 : LOOP[k] - ((performance.now() - began) % LOOP[k]));
+        }
+      } else if (still) {
+        for (const p of box?.querySelectorAll<SVGElement>(".beat") ?? []) // «подих» не обривається: дотягується до повного кольору
+          p.animate([{ opacity: getComputedStyle(p).opacity }, { opacity: 1 }], { duration: 600, easing: "ease" });
+        later = setTimeout(() => { // кольори вже звичайні: на місце нерухомого знака — той самий, що вміє рухатись
+          still = false;
+          if (isVideo) tinted = false;
+          tick().then(() => { run(false); clearTimeout(timer); timer = setTimeout(() => play(1), 400); });
+        }, 800);
+      } else if (moving && !steady && !isVideo) { // стан вирівнявся раніше, ніж скінчилось коло
+        clearTimeout(timer);
+        timer = setTimeout(() => { run(false); timer = setTimeout(() => play(1), REST); }, LOOP[k] - ((performance.now() - began) % LOOP[k]));
+      }
+    });
+  });
+  onDestroy(() => clearTimeout(later));
 
   function run(on: boolean) {
     moving = on;
+    if (still) return;
     const svg = box?.querySelector("svg");
     const video = box?.querySelector("video");
-    if (k === "orbit" && svg) {
+    if (k === "orbit" && svg) { // рух — SMIL: CSS його не зупиняє; кольори — CSS, як у решти
       svg.setCurrentTime(0);
       if (on) svg.unpauseAnimations();
-      else svg.pauseAnimations(); // SMIL: CSS його не зупиняє
-    } else if (svg) { // решта векторних — лише CSS
+      else svg.pauseAnimations();
+    }
+    if (svg) {
       for (const a of svg.getAnimations({ subtree: true })) {
         a.currentTime = 0;
         if (on) a.play();
@@ -84,22 +142,35 @@
   }
   function play(loops: number) {
     clearTimeout(timer);
-    if (!prefs.motion || hidden) return;
+    if (!prefs.motion || hidden || still) return;
+    began = performance.now();
     left = loops;
     run(true);
     if (!steady && !isVideo) timer = setTimeout(() => { run(false); timer = setTimeout(() => play(1), REST); }, loops * LOOP[k]);
   }
   $effect(() => {
-    run(false);
-    play(2);
+    void [prefs.motion, hidden];
+    untrack(() => {
+      run(false);
+      if (alarm) settle();
+      else play(2);
+    });
     return () => clearTimeout(timer);
   });
 </script>
 
 <svelte:document onvisibilitychange={() => (hidden = document.hidden)} />
 <span class="mozok-mark" bind:this={box} data-kind={k} style:width={size + "px"} style:height={size + "px"} aria-hidden="true"
-      onpointerenter={() => { if (!moving) play(1); }}>
-  {#if isVideo && flat}
+      style:--mkfx={look ? 0 : 1} style:--mkk={tone(look?.core, "#5FC998")}
+      style:--mk0={tone(look?.parts[0], "#6CB6F8")} style:--mk1={tone(look?.parts[1], "#4A90E2", true)} style:--mk2={tone(look?.parts[2], "#68B4F8")}
+      onpointerenter={() => { if (!moving && !alarm) play(1); }}>
+  {#if still}
+    <svg viewBox="-16 -16 544 544"><g stroke-width="8" stroke-linejoin="round">
+      {#each SHAPE as [e, points], i (e)}
+        <polygon class={{ beat: look && RED.includes(i < 3 ? look.parts[i] : look.core) }} {points} fill={`var(--mk${e})`} stroke={`var(--mk${e})`} />
+      {/each}
+    </g></svg>
+  {:else if isVideo && flat}
     <img src="/mozok_3d_still.png" alt="" />
   {:else if isVideo}
     <video src={`/mozok_${k}_3d.webm`} poster="/mozok_3d_still.png" muted playsinline disablepictureinpicture onended={ended}></video>
@@ -109,6 +180,10 @@
 </span>
 
 <style>
-  .mozok-mark { flex: none; display: block; }
+  .mozok-mark { flex: none; display: block; transition: --mkfx 600ms ease, --mkk 600ms ease, --mk0 600ms ease, --mk1 600ms ease, --mk2 600ms ease; }
+  /* проблемна частина повільно «дихає»; спокійні стоять */
+  .beat { animation: beat 3.2s ease-in-out infinite; }
+  @keyframes beat { 50% { opacity: 0.55; } }
+  :global(:root[data-motion="off"]) .beat { animation: none; }
   .mozok-mark :global(svg), video, img { display: block; width: 100%; height: 100%; }
 </style>

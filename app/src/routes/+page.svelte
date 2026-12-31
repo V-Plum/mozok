@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { fade, fly, slide } from "svelte/transition";
   import { chatAbout, chatNew, chatPost, connect, core, home, isWeb, journal, relang, runAction, saveTelegram, setCheck, setMute, setupDo, telegram, ui, why } from "$lib/core.svelte";
   import { lang, locale, t } from "$lib/i18n.svelte";
@@ -16,6 +16,7 @@
   import Dot from "$lib/ui/Dot.svelte";
   import Mark from "$lib/ui/Mark.svelte";
   import Icon from "$lib/ui/Icon.svelte";
+  import { markStatus } from "$lib/markState";
   import Seg from "$lib/ui/Seg.svelte";
   import Sheet from "$lib/ui/Sheet.svelte";
   import Palette from "$lib/ui/Palette.svelte";
@@ -449,12 +450,23 @@
       import("@tauri-apps/api/core").then(({ invoke }) => invoke("set_tray_labels", labels)).catch(() => {});
   });
 
+  // Знак у треї (AH-275): жовтий чи червоний за найгіршим станом, сірий — ядро мовчить. Міняється не частіше ніж раз на 4 с,
+  // тож коротке мигання стану його не смикає; «невідомо» після старту — звичайний знак.
+  const trayWant = $derived(!core.online ? (core.seen || core.problem ? "off" : "") : overall === "warn" || overall === "crit" ? overall : "");
+  let trayMark = $state("");
+  let trayAt = 0;
+  $effect(() => {
+    const want = trayWant;
+    if (want === untrack(() => trayMark)) return;
+    const timer = setTimeout(() => { trayMark = want; trayAt = Date.now(); }, Math.max(1000, trayAt + 4000 - Date.now()));
+    return () => clearTimeout(timer);
+  });
   // Трей показує те саме, що й верх вікна: стан і Mute.
   $effect(() => {
     const tooltip = `Mozok${isClient && core.web.host ? ` (${core.web.host})` : ""}: ${headline}${needs ? " · " + t("чекає на вас: {n}", { n: needs }) : ""}${st?.mute.active ? " · " + t("без сповіщень") : ""}`;
-    const muted = !!st?.mute.active;
+    const muted = !!st?.mute.active, mark = trayMark;
     if (inShell)
-      import("@tauri-apps/api/core").then(({ invoke }) => invoke("set_tray", { tooltip, muted })).catch(() => {});
+      import("@tauri-apps/api/core").then(({ invoke }) => invoke("set_tray", { tooltip, muted, mark })).catch(() => {});
   });
   async function setAutostart(on: boolean) {
     try {
@@ -615,8 +627,7 @@
           <Setup {toast} onclose={() => { page = "overview"; home().catch(() => {}); }} />
         {:else if page === "overview"}
           <div class={["hero", "glass-2", "rise", overall]}>
-            <Mark />
-            <Dot state={overall} size="l" />
+            <Mark status={markStatus(st?.groups, core.online, core.seen || !!core.problem)} />
             <div>
               <h2 class="headline">{headline}</h2>
               <p class="muted">{subline}</p>

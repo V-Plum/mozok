@@ -124,6 +124,7 @@ fn launch_intent(launch: State<Launch>) -> Intent {
 struct Shell {
     /// true — закриття ховає вікно в трей; false — згортає на панель задач.
     close_to_tray: AtomicBool,
+    tray_mark: std::sync::Mutex<String>, // який знак зараз у треї: "" — звичайний
     /// Пункти меню трея: підписи міняються разом із мовою інтерфейсу.
     open: MenuItem<Wry>,
     mute: MenuItem<Wry>,
@@ -189,8 +190,22 @@ async fn open_setup(app: AppHandle) {
 
 /// Стан для трея: підказка й чи має сенс пункт «Увімкнути сповіщення».
 #[tauri::command]
-fn set_tray(app: AppHandle, shell: State<Shell>, tooltip: String, muted: bool) {
+fn set_tray(app: AppHandle, shell: State<Shell>, tooltip: String, muted: bool, mark: Option<String>) {
     if let Some(tray) = app.tray_by_id("main") {
+        // Знак у кольорі стану (AH-275); картинки малює scripts/tray_icons.py. Те саме двічі не ставимо: Windows перемальовує трей.
+        let mark = mark.unwrap_or_default();
+        let mut shown = shell.tray_mark.lock().unwrap_or_else(|e| e.into_inner());
+        if *shown != mark {
+            let icon = match mark.as_str() {
+                "warn" => Some(tauri::include_image!("icons/tray-warn.png")),
+                "crit" => Some(tauri::include_image!("icons/tray-crit.png")),
+                "off" => Some(tauri::include_image!("icons/tray-off.png")),
+                _ => app.default_window_icon().cloned(),
+            };
+            if icon.is_some() && tray.set_icon(icon).is_ok() {
+                *shown = mark;
+            }
+        }
         let _ = tray.set_tooltip(Some(tooltip.chars().take(120).collect::<String>()));
     }
     let _ = shell.unmute.set_enabled(muted);
@@ -341,6 +356,7 @@ pub fn run() {
             voice::apply_hotkey(app.handle());
             app.manage(Shell {
                 close_to_tray: AtomicBool::new(true),
+                tray_mark: Default::default(),
                 open: open.clone(),
                 mute: mute.clone(),
                 unmute: unmute.clone(),

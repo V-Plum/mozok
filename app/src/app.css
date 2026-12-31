@@ -137,6 +137,12 @@
 :root[data-density="compact"] {
   --k: 0.8;
 }
+/* Кольори логотипа (AH-275): зареєстровані як кольори, щоб змінювались плавно; початкові — звичайний знак. */
+@property --mk0 { syntax: "<color>"; inherits: true; initial-value: #6cb6f8; }
+@property --mk1 { syntax: "<color>"; inherits: true; initial-value: #4a90e2; }
+@property --mk2 { syntax: "<color>"; inherits: true; initial-value: #68b4f8; }
+@property --mkk { syntax: "<color>"; inherits: true; initial-value: #5fc998; }
+@property --mkfx { syntax: "<number>"; inherits: true; initial-value: 1; } /* 1 — кольорові ефекти знака, 0 — лише колір стану */
 :root[data-motion="off"] {
   --t-fast: 0ms;
   --t-med: 0ms;
