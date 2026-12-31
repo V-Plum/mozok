@@ -307,27 +307,63 @@ Simple.dead = False; tick(); check("забули роутер", net.forget("simp
 
 # ---- два роутери: у кожного свій лік, хоч канали й пристрої звуться однаково ----
 class Other(Simple):
-    id = "other"; people = {}; blind = []; wan_up = True; form = None
+    id = "other"; people = {}; blind = []; whole = False; wan_up = True; form = None
     def snapshot(self):
         mine, keep = (Other.people, Other.wan_up), (Simple.people, Simple.wan_up)
         Simple.people, Simple.wan_up = mine
         try: d = super().snapshot()
         finally: Simple.people, Simple.wan_up = keep
-        clk[0] += 5                       # другий знімок того ж такту трохи пізніший
-        return {**d, "blind": list(Other.blind)}
+        return {**d, "blind": list(Other.blind), "whole": Other.whole}
 routers.register(Other); hs2 = serve(); clk = [NOW]; net, f, keys = make("s2", clock=lambda: clk[0]); Simple.people, Other.people = {CAM: -60}, {FP2: -60}
 net.connect("simple", f"http://127.0.0.1:{hs.server_port}", "", "p"); net.connect("other", f"http://127.0.0.1:{hs2.server_port}", "", "p"); tick(2)
 Other.wan_up = False; tick(3); check("інтернету немає на одному з двох — тривога", any("other:wan" in k for k in net.confirmed) and not any("simple:wan" in k for k in net.confirmed))
 net.forget("other"); net.tick(); net.connect("other", f"http://127.0.0.1:{hs2.server_port}", "", "p"); a = tick(); check("під'єднали заново — лік спочатку", not any("wan" in k for k in net.confirmed)); Other.wan_up = True; tick()
-Simple.people = {}; tick(); Simple.people = {CAM: -60}; tick(); check("погляд на другий роутер — не другий погляд на перший", net._own == [])
+own = Simple.snapshot
+def later(self):                          # перший роутер відповідає довго: на другого дивимось уже пізніше
+    d = own(self); clk[0] += 5 * (type(self) is Simple); return d
+Simple.snapshot = later
+Simple.people = {}; tick(); Simple.people = {CAM: -60}; tick(); Simple.snapshot = own; check("погляд на другий роутер — не другий погляд на перший", net._own == [])
 Other.blind = ["r"]; Other.people = {}; tick(3); part = dict((r["id"], s) for r, s in net.cached())
 check("точка мовчить і два погляди поспіль — не обрив", net._own == []); check("неповний перелік не видаємо за свіжий", part["other"]["error"] and not part["simple"]["error"] and not net._snap["other"]["error"])
+Other.whole = True; tick(); check("перелік цілий, хоч і без точок, — свіжий", not dict((r["id"], s) for r, s in net.cached())["other"]["error"]); Other.whole = False
 Other.blind = []; tick(2); check("клієнт зник, поки точка мовчала, — коли саме, не знаємо, обриву не вигадуємо", net._own == [])
 import threading as _th
 Other.people = {FP2: -60}; tick(); net._own.clear(); inner = Other.snapshot
 def slow_(self): time.sleep(0.1); return inner(self)
 Other.snapshot = slow_; Other.people = {}; tick(); ts = [_th.Thread(target=net._refresh, args=(r_, 0)) for r_ in net._records() for _ in range(2)]; [t.start() for t in ts]; [t.join() for t in ts]; Other.snapshot = inner
 check("сторінка й такт водночас — подія одна", len(net._own) == 1)
+# вартовий безпеки поверх справжнього Network: точка замовкла, а чужий прийшов через іншу
+from aihome_cc import security
+def guard(name):
+    g = types.SimpleNamespace(journal=J2(), network=net, home=None, web=None, run_engine_now=lambda n_: None)
+    return security.Security(g, log, state=tmp / f"{name}.json", now=lambda: clk[0], addresses=lambda: ["192.168.1.10"], cert=lambda h_, p_: (90.0, ""), resolve=lambda h_: [])
+class J2:
+    def __init__(self): self.rows = []
+    def add(self, *a): self.rows.append(a)
+mac_ = lambda i: f"c8:00:00:00:02:{i:02x}"
+far = [mac_(i) for i in range(10, 16)]
+sec = guard("g1"); Simple.people = {CAM: -60}; Other.people = {FP2: -60, far[0]: -60}; tick(); sec.tick()
+base_, known_ = dict(sec._base), dict(sec._known)
+Other.blind = ["r2"]; Other.people = {FP2: -60, mac_(1): -60}; tick(); sec.tick(); said_ = [x["title"] for x in sec.describe()["gaps"]]
+check("точка мовчить, а новий пристрій на іншій помічено", list(sec.confirmed) == ["sec:new:" + mac_(1)]); check("і сказано, що видно не все, а не «роутер не відповідає»", any("не всі пристрої" in x for x in said_) and not any("застарілими" in x for x in said_))
+check("огляд: перевірено не все", any(r_["state"] == "unknown" for r_ in sec.rows()) or any("не все" in r_["title"] for r_ in sec.rows()))
+for _ in range(200): tick(); sec.tick()
+check("кого не видно, той лишається знайомим, а роутер не «зник»", sec._base == base_ and known_.items() <= sec._known.items() and not sec._absent and "sec:new:" + mac_(1) in sec.confirmed)
+Other.blind = []; Other.people = {FP2: -60, mac_(1): -60, **{m: -60 for m in far}}; tick(); sec.tick(); tick(); sec.tick()
+check("точка повернулась: пачка її пристроїв — одна знахідка", len([k_ for k_ in sec.confirmed if k_.startswith("sec:new:batch:")]) == 1 and not any(k_ == "sec:new:" + m for k_ in sec.confirmed for m in far))
+Other.blind = ["r2"]; sec = guard("g2"); tick(); sec.tick(); check("без відліку неповний знімок відліком не стає", "other" not in sec._base and "simple" in sec._base and not sec.confirmed)
+Other.whole = True; tick(); sec.tick(); check("перелік цілий, хоч і без точок, — відлік є", "other" in sec._base and not any("не всі" in x["title"] for x in sec.describe()["gaps"])); Other.whole = False
+Other.blind = []; Other.people = {FP2: -60}; tick()
+check("прогалину перекладено", i18n.tr("Роутер «A» зараз показує не всі пристрої: частина його точок не відповідає.", "en").startswith("The router “A” does not"))
+# другий роутер прибрали, поки перший відповідав
+sent = []; quick, runs = Simple.snapshot, []
+def leaving(self):
+    if type(self) is Simple and net._here({"id": "other"}): net.forget("other")
+    return quick(self)
+class Spy(Other):
+    def __init__(self, url, user, password, **kw): sent.append(password); super().__init__(url, user, password, **kw)
+net._types = {**net._types, "other": Spy}; net._live.pop("other", None); Simple.snapshot = leaving; f.run_engine_now = runs.append; net.tick(); Simple.snapshot = quick
+check("прибрали посеред такту: без пароля не йдемо, тривоги й сліду немає", not sent and not any("other" in k for k in net.confirmed) and not any("other" in l["id"] for l in net.links) and "other" not in net._snap and "other" not in net._live and not runs)
 hs2.shutdown()
 
 # ---- пристрій не на зв'язку ----

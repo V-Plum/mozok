@@ -117,6 +117,9 @@ class Network(Engine):
     def _records(self) -> list[dict]:
         return [r for r in self.facade.config.get("network.routers", []) or [] if isinstance(r, dict) and r.get("id")]
 
+    def _here(self, rec: dict) -> bool:
+        return any(r["id"] == rec["id"] for r in self._records())
+
     def configured(self) -> bool:
         return bool(self._records())
 
@@ -133,7 +136,10 @@ class Network(Engine):
                 cls = self._types.get(rec.get("type"))
                 if cls is None:
                     raise RouterError("Цей вид роутера Mozok зараз не знає: можливо, плагін вимкнено.")
-                r = self._live[rec["id"]] = cls(rec["url"], rec.get("user") or "", self._secret(rec["id"]), pin=rec.get("pin"), options=rec.get("options"))
+                password = self._secret(rec["id"])
+                if not self._here(rec):           # прибрали, поки такт до нього дійшов: без пароля до нього не йдемо
+                    raise RouterError("Цей роутер уже прибрано.")
+                r = self._live[rec["id"]] = cls(rec["url"], rec.get("user") or "", password, pin=rec.get("pin"), options=rec.get("options"))
             return r
 
     def types(self) -> list[dict]:
@@ -251,7 +257,7 @@ class Network(Engine):
             self.log.warning("мережа: знімок «%s» не вдався: %r", rec["id"], e)
             s = {**prev, "at": now, "error": "Роутер відповів незрозуміло.", "auth": False, "busy": False, "busy_at": None, "fails": prev["fails"] + 1}
         with self._lock:
-            if live is None or self._live.get(rec["id"]) is live:      # поки читали, роутер могли прибрати чи під'єднати заново
+            if self._here(rec) and (live is None or self._live.get(rec["id"]) is live):      # поки читали, роутер могли прибрати чи під'єднати заново
                 self._snap[rec["id"]] = s
         return s
 
@@ -323,8 +329,9 @@ class Network(Engine):
         не має ні додавати роутерові роботи, ні впливати на лік невдалих спроб."""
         with self._lock:
             pairs = [(r, self._snap.get(r["id"])) for r in self._records()]
-        # Частину точок не видно — перелік клієнтів неповний: для звірки «хто новий» він не кращий за давній.
-        return [(r, {**s, "error": "partial"} if s and not s["error"] and (s["data"] or {}).get("blind") else s) for r, s in pairs]
+        # Частину точок не видно — перелік клієнтів неповний (whole: невідомо лише, хто на якій точці, а перелік цілий).
+        part = lambda s: s and not s["error"] and (s["data"] or {}).get("blind") and not s["data"].get("whole")
+        return [(r, {**s, "error": "partial"} if part(s) else s) for r, s in pairs]
 
     def _events(self, rec: dict, hours: float, client: str | None = None, kinds: tuple | None = None) -> list[dict]:
         r = self._router(rec)
@@ -425,6 +432,8 @@ class Network(Engine):
         found: list[dict] = []
         for rec in recs:
             s = self._refresh(rec, 0)
+            if not self._here(rec):                # прибрали посеред такту
+                continue
             rid, name = "lan:router:" + rec["id"], rec.get("name") or rec["id"]
             if s["error"]:
                 blind = s["busy"] and now - s["busy_at"] >= BUSY_LONG       # забута вкладка: пів дня без нагляду — уже новина

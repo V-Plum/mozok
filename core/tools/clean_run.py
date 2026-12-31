@@ -5,7 +5,7 @@
 Лише для одноразової Windows (раннер GitHub, Windows Sandbox): там, де Mozok уже має дані, скрипт відмовляється.
 Перед ним інсталятор уже має відпрацювати (scripts/signing.ps1 -Install).
 
-Що робить: запускає справжній mozok.exe, у його вікні тими самими кнопками, що й людина, проходить крок
+Що робить: запускає справжній mozok.exe, у його вікні тими самими кнопками, що й людина, вибирає роль сервера, проходить крок
 «Home Assistant» (замість дому — вигаданий, demo_home.py), чекає живого «Огляду», перезапускає застосунок і
 звіряє, що все на місці, а тоді виходить і видаляє його. Вікном керує через порт налагодження WebView2. Сам Mozok
 такий порт відкрити не дасть (scrub_env в оболонці), тому тут його вмикає політика Windows — її може поставити лише
@@ -152,9 +152,14 @@ def run(out: pathlib.Path) -> None:
         until("вигаданий дім", lambda: socket.create_connection(("127.0.0.1", HOME), 1).close() or True, 30)
         step("перший запуск")
         proc = start()
-        until("ядро відповідає", lambda: api("/api/v1/setup")["steps"], 120, 1)
         window.append(w := Window())
-        w.js("localStorage.setItem('cc.prefs', JSON.stringify({lang: 'uk', anim: 'off'})); location.reload()")
+        w.js("localStorage.setItem('cc.prefs', JSON.stringify({lang: 'uk', anim: 'off'})); setTimeout(() => location.reload(), 50)")
+        until("питання про роль", lambda: "Що робитиме цей комп'ютер?" in w.text(), 60)
+        w.shot(out / "0-role.png")
+        if (DATA / "state").exists():
+            raise Failed("ядро запустилось раніше, ніж людина вибрала роль")
+        w.click("Веде дім")
+        until("ядро відповідає", lambda: api("/api/v1/setup")["steps"], 120, 1)
         until("майстер відкрився сам", lambda: "Home Assistant" in (t := w.text()) and "Агент проведе вас по кроках" in t, 60)
         w.shot(out / "1-wizard.png")
         home_step = lambda: next(s for s in api("/api/v1/setup")["steps"] if s["id"] == "home")      # noqa: E731

@@ -99,6 +99,7 @@ class Link:
         self._down: tuple[float, Exception] | None = None       # щойно не було зв'язку
         self._fails = 0                                         # відмов поспіль: з кожною чекаємо довше
         self._known: tuple | None = None                        # що сховище сказало востаннє
+        self._silent = False                                    # сховище мовчить, а що в ньому було, ще не знаємо
         self._gen = 0                                           # росте з кожною зміною входу
         self._kept = ""                                         # токен доступу, якому відмовили й одразу після оновлення: справа в правах
         self._states: tuple[float, list[dict]] | None = None
@@ -135,6 +136,7 @@ class Link:
             if gen == self._gen:            # поки читали, вхід могли змінити: старого не запам'ятовуємо
                 self._tok = (time.time(), t, o)
                 self._known = known or self._known
+                self._silent = self._known is None
         return t, o
 
     def token(self, timeout: float = 10) -> str | None:
@@ -160,7 +162,7 @@ class Link:
         if not self._ref_lock.acquire(timeout=timeout):
             raise TimeoutError("Home Assistant не відповідає")
         try:
-            now = time.time()
+            now, gen = time.time(), self._gen
             have, no, down = self._access, self._refused, self._down        # _reset може обнулити їх будь-якої миті
             if have and have[0] == o["refresh"] and now < have[2]:
                 return have[1]
@@ -176,7 +178,7 @@ class Link:
                     raise
                 out = e.code == 400 and "invalid_grant" in e.read(2000).decode("utf-8", "replace")
                 why = REFUSED if out else PROXY if e.code == 400 else BLOCKED
-                self._refuse(o["refresh"], why, out)
+                self._refuse(o["refresh"], why, out, gen)
                 raise TokenRefused(why) from None
             except (OSError, http.client.HTTPException) as e:
                 self._down = (time.time(), e)
@@ -191,6 +193,10 @@ class Link:
         """Чи під'єднано. Без запиту в мережу: коли HA лежить, він усе одно під'єднаний."""
         o = self._browser()
         return bool(self.url() and (o["url"] == self.url() if o else self.token()))
+
+    def unsure(self) -> bool:
+        """Адреса є, а сховище паролів від старту не відповіло: це не «від'єднали», а «ще не знаємо»."""
+        return bool(self._silent and self._conf().get("url"))
 
     # ---- запити ----
     def _with_token(self, call, timeout: float):
@@ -222,17 +228,23 @@ class Link:
     def request(self, method: str, path: str, body=None, timeout: float = 20):
         if path != "/api/":
             return self._with_token(lambda url, tok: request(url, tok, method, path, body, timeout), timeout)
-        o = self._browser()
+        o, gen, used = self._browser(), self._gen, []
+
+        def call(url, tok):
+            used[:] = [tok]                 # відмова — цьому токену, навіть якщо за мить людина вставить інший
+            return request(url, tok, method, path, body, timeout)
         try:                                # сюди пускають кожного, хто ввійшов: відмова тут — про вхід, а не про права
-            out = self._with_token(lambda url, tok: request(url, tok, method, path, body, timeout), timeout)
+            out = self._with_token(call, timeout)
         except urllib.error.HTTPError as e:
             if e.code in (401, 403):        # вставлений токен після 401 сам не оживе; з браузерним усе вирішує токен оновлення
-                self._refuse(o["refresh"] if o else self.token(timeout), REFUSED if e.code == 401 else BLOCKED, e.code == 401 and not o)
+                self._refuse(o["refresh"] if o else used[0], REFUSED if e.code == 401 else BLOCKED, e.code == 401 and not o, gen)
             raise
         return out
 
-    def _refuse(self, key: str, why: str, final: bool) -> None:
+    def _refuse(self, key: str, why: str, final: bool, gen: int) -> None:
         """Не пустив: до певного часу з цим входом не ходимо зовсім."""
+        if gen != self._gen:                # поки питали, під'єднали заново: це вже не про чинний вхід
+            return
         self._refused = (key, time.time() + (HOLD_OUT if final else WAITS[min(self._fails, len(WAITS) - 1)]), why)
         self._fails += 1
 
@@ -334,6 +346,7 @@ class Link:
     def refresh(self) -> dict:
         """Оновити відоме про установку (версія, вид) — після оновлень Home Assistant чи переїзду."""
         info = probe(self.url(), self.token() or "")
+        self._refused, self._fails = None, 0        # пустив: людину в HA вимкнули й увімкнули знову
         if self._config is not None:
             old = self._conf()
             new = {**old, "kind": info["kind"], "name": info["name"], "version": info["version"], "admin": info["admin"]}

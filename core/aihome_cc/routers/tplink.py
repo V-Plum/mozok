@@ -195,12 +195,12 @@ class _Luci(Router):
                 if self._sent and self._hold[1] is None and type(e) is not RouterCert:
                     if not inside:
                         self._odd(str(e))
-                    self._refuse(str(e), WAITS[0], RouterError)       # пароль прийнято, зірвалось читання
+                    self._refuse(str(e), max(WAITS[0], self.EVERY), RouterError)       # пароль прийнято, зірвалось читання
                 raise
             except (LookupError, TypeError, ValueError, AttributeError):      # відповідь не тієї форми: без паузи кожне відкриття сторінки було б входом
                 if inside:
                     self._leave(True)
-                self._refuse("Роутер відповів незрозуміло.", WAITS[0], RouterError)
+                self._refuse("Роутер відповів незрозуміло.", max(WAITS[0], self.EVERY), RouterError)      # не частіше, ніж у нормі: кожен вхід закриває застосунок власника
             else:
                 self._leave(True)
                 return out
@@ -470,7 +470,7 @@ class Deco(_Luci):
         decos = self._decos()
         load = self._maybe("network?form=performance", {"operation": "read"})
         load = load if isinstance(load, dict) else {}
-        root, devices, clients, lost = mac(decos[0]["mac"]), [], {}, []
+        root, devices, clients, lost, whole = mac(decos[0]["mac"]), [], {}, [], False
         for i, x in enumerate(decos):
             m, on = mac(x["mac"]), x.get("group_status") == "connected" or not i
             devices.append({"id": m, "name": _deco_name(x), "kind": "ap" if i else "gateway", "model": str(x.get("device_model") or ""), "ip": _ip(x.get("device_ip")),
@@ -488,14 +488,14 @@ class Deco(_Luci):
         if lost and len(lost) == sum(d["state"] == "online" for d in devices):
             for c in self._clients("default"):       # деякі прошивки віддають перелік лише так, без точки
                 self._add(clients, c, None)
-            lost = [d["id"] for d in devices]
+            lost, whole = [d["id"] for d in devices], True
         self._full(list(clients.values()))
         for d in devices:
             d["clients"] = None if d["id"] in lost else sum(c["device"] == d["id"] for c in clients.values())
         inet = decos[0].get("inet_status")
         inet = {"online": True, "connected": True, "up": True, "true": True, "1": True, "offline": False, "disconnected": False, "down": False, "false": False, "0": False}.get(str(inet).lower())
         wan = [{"id": "wan", "name": "WAN", "up": inet, "ip": None, "latency": None, "availability": None, "speed": None}] if inet is not None else []
-        return {"devices": devices, "clients": list(clients.values()), "wan": wan, "known": [], "blind": lost}
+        return {"devices": devices, "clients": list(clients.values()), "wan": wan, "known": [], "blind": lost, "whole": whole}
 
 
 def _list(v) -> list[dict]:
