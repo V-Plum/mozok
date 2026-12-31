@@ -66,6 +66,12 @@ def policy(on: bool) -> None:
             winreg.DeleteValue(key, "mozok.exe")
 
 
+def task() -> str:
+    """Опис задачі Windows «Mozok», порожньо — її немає."""
+    r = subprocess.run(["schtasks", "/query", "/tn", "Mozok", "/xml"], capture_output=True, text=True, errors="replace", creationflags=_NW)
+    return r.stdout if r.returncode == 0 else ""
+
+
 def api(path: str):
     """Читання зі справжнього ядра: токен — з теки даних, як у самої оболонки."""
     token = (DATA / "state" / "api_token").read_text(encoding="ascii").strip()
@@ -186,6 +192,16 @@ def run(out: pathlib.Path) -> None:
         if demo_home.TOKEN in (DATA / "config.yaml").read_text(encoding="utf-8"):
             raise Failed("токен опинився в config.yaml")
 
+        step("запуск разом із Windows")
+        if task():
+            raise Failed("задача «Mozok» є ще до того, як людина її попросила")
+        if not w.js("[...document.querySelectorAll('button')].some(b => b.innerText.trim() === 'Увімкнути')"):
+            w.click("Запуск разом із Windows")
+        w.click("Увімкнути")
+        until("Windows прийняла задачу", lambda: str(APP / "mozok.exe").lower() in task().lower(), 30)
+        until("крок «Запуск разом із Windows» готовий", lambda: next(s for s in api("/api/v1/setup")["steps"] if s["id"] == "autostart")["state"] == "done", 60, 2)
+        w.shot(out / "2b-autostart.png")
+
         step("огляд")
         w.click("Огляд")
         until("Огляд бачить дім", lambda: sees_home(w), 90)
@@ -194,6 +210,10 @@ def run(out: pathlib.Path) -> None:
         step("перезапуск застосунку")
         quit_app(proc, w)
         window.clear()
+        subprocess.run(["schtasks", "/run", "/tn", "Mozok"], check=True, capture_output=True, creationflags=_NW)
+        time.sleep(15)
+        if running():
+            raise Failed("сторож підняв Mozok після свідомого виходу")
         proc = start()
         until("ядро відповідає знову", lambda: home_step()["state"] == "done", 120, 1)
         window.append(w := Window())
@@ -214,6 +234,8 @@ def run(out: pathlib.Path) -> None:
             until("файлів програми немає", lambda: not left(), 60)
         except Failed as e:
             raise Failed(f"{e}; лишилось: {len(left())}: {left()[:20]}") from None
+        if task():
+            raise Failed("після видалення програми лишилась задача Windows «Mozok»")
         if not (DATA / "config.yaml").is_file():
             raise Failed("видалення програми стерло дані користувача")
         step("усе гаразд")
