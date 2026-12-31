@@ -7,6 +7,7 @@
   import { lang, t } from "$lib/i18n.svelte";
   import { prefs } from "$lib/prefs.svelte";
   import type { ActionDef, PreflightItem, SetupInfo, SetupStep, SetupVm } from "$lib/types";
+  import { cli } from "$lib/chat/names";
   import Button from "$lib/ui/Button.svelte";
   import Dialog from "$lib/ui/Dialog.svelte";
   import Seg from "$lib/ui/Seg.svelte";
@@ -16,6 +17,7 @@
   import HomeLink from "./HomeLink.svelte";
   import Profile from "./Profile.svelte";
   import Protect from "./Protect.svelte";
+  import SetupAgent from "./SetupAgent.svelte";
 
   let { toast, onclose }: { toast: (ok: boolean, text: string) => void; onclose: () => void } = $props();
 
@@ -93,17 +95,18 @@
     if (f.action === "terminal") await terminal(f.step ?? "agent", String(f.params?.what ?? ""));
     else if (f.action) await go(null, f.action, f.params ?? {});
   }
-  let starting = $state(false);
-  async function startChat() {
-    starting = true;
+  let starting = $state("");
+  const who = $derived.by(() => { const r = step("agent")?.ready; return Array.isArray(r) ? r : []; });  // хто готовий: Claude Code, Codex
+  async function startChat(provider: string) {
+    starting = provider || "agent";
     const fresh = !data?.chat;
-    if (await go(null, "chat", { lang: lang() }, true)) {
+    if (await go(null, "chat", { lang: lang(), ...(provider ? { provider } : {}) }, true)) {
       side = "agent";
       if (fresh && data?.chat)
         await chatPost(data.chat, { send: t("Допоможи мені налаштувати Mozok крок за кроком. Подивись, що вже зроблено, і скажи, з чого почати.") })
           .catch((e) => toast(false, why(e, t("Ядро не відповіло."))));
     }
-    starting = false;
+    starting = "";
   }
 
   // ---- віртуальна машина ----
@@ -195,15 +198,7 @@
   {:else if (s.id === "agent" || s.id === "assistant") && !withAgent}
     <p class="muted">{t("Агентів вимкнено в config.yaml ядра (agents → enabled: false). Решта Mozok працює й без них.")}</p>
   {:else if s.id === "agent"}
-    {#if !s.installed}
-      <p>{t("Встановіть Claude Code: відкриється термінал з офіційною командою Anthropic. Потрібна підписка Claude.")}</p>
-      <div class="row"><Button kind="accent" busy={busy === "terminal"} onclick={() => terminal("agent", "claude_install")}>{t("Встановити Claude Code")}</Button></div>
-    {:else if !s.signed_in}
-      <p>{t("Увійдіть у свій обліковий запис Claude: відкриється сторінка в браузері.")}</p>
-      <div class="row"><Button kind="accent" busy={busy === "terminal"} onclick={() => terminal("agent", "claude_login")}>{t("Увійти")}</Button></div>
-    {:else}
-      <p class="muted">{t("Агент питає вашої згоди перед кожною зміною.")}</p>
-    {/if}
+    <SetupAgent {s} busy={busy === "terminal"} onterminal={(what) => terminal("agent", what)} />
     {@render stepTerm()}
   {:else if s.id === "protect"}
     {#if s.state !== "wait"}<Protect {toast} bare onsaved={refresh} />{/if}
@@ -364,7 +359,9 @@
           <Mark kind="random3d" size={180} steady />
           <h3>{t("Агент проведе вас по кроках")}</h3>
           <p class="muted">{agentReady ? t("Він бачить, що вже готово, шукає Home Assistant у мережі, пояснює незрозуміле. Кожну зміну підтверджуєте ви.") : t("Спершу підготуйте агента: це перший крок ліворуч. Решту кроків можна пройти й без нього.")}</p>
-          {#if !isWeb}<Button kind="accent" disabled={!agentReady} busy={starting} onclick={startChat}>{t("Почати з агентом")}</Button>{/if}
+          {#if !isWeb && who.length > 1}
+            <div class="row">{#each who as p (p)}<Button kind={p === "claude" ? "accent" : "plain"} disabled={!!starting} busy={starting === p} onclick={() => startChat(p)}>{t("Почати з {name}", { name: cli(p) })}</Button>{/each}</div>
+          {:else if !isWeb}<Button kind="accent" disabled={!agentReady} busy={!!starting} onclick={() => startChat(who[0] ?? "")}>{t("Почати з агентом")}</Button>{/if}
         </div>
       {/if}
     </div>

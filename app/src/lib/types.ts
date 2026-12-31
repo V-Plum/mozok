@@ -539,10 +539,10 @@ export interface SetupStep {
   id: "agent" | "home" | "vm" | "protect" | "heartbeat" | "autostart" | "alerts" | "assistant";
   title: string; summary: string; detail: string; optional: boolean;
   state: "done" | "todo" | "error" | "skipped" | "wait" | "na";
-  installed?: boolean; signed_in?: boolean;                                   // агент
+  installed?: boolean; signed_in?: boolean; codex?: { installed: boolean; signed_in: boolean; problem: string }; ready?: boolean | string[]; // агент; ready — ще й помічник
   vms?: SetupVm[]; chosen?: string; found?: boolean; job?: { state: "running" | "done" | "failed"; detail: string; pct: number } | null; // машина
   options?: string[];                                                           // серцебиття: служби notify.*
-  missing?: string[]; name?: string; ready?: boolean;                          // помічник
+  missing?: string[]; name?: string;                                            // помічник
 }
 export interface PreflightItem {
   id: "agent" | "ports" | "home" | "disk" | "antivirus"; title: string; state: "ok" | "info" | "warn" | "bad"; detail: string; note?: string;

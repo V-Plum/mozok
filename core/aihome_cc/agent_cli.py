@@ -56,6 +56,9 @@ def codex_exe(wrapper: bool = False) -> str | None:
         inner = _in_npm(found)
         if inner or wrapper:
             return inner[0] if inner else found
+    own = os.path.join(_home(), *(("AppData", "Local", "Programs", "OpenAI", "Codex", "bin", "codex.exe") if WINDOWS else (".local", "bin", "codex")))
+    if os.path.exists(own):                  # щойно встановлений: у PATH ядра, яке вже працює, його ще немає
+        return own
     for folder in sorted(_extensions("openai.chatgpt"), key=_version_key, reverse=True):
         exe = sorted(glob.glob(os.path.join(glob.escape(folder), "bin", *(("windows-*", "codex.exe") if WINDOWS else ("linux-*", "codex")))))
         if exe:

@@ -90,8 +90,8 @@ class CodexCli:
         return found
 
     # ---- відомості від CLI ----
-    def _due(self) -> bool:
-        return self.now() - self._at > (FRESH if self._state["ready"] else RETRY) or self.now() < self._at
+    def _due(self, retry: float = RETRY) -> bool:
+        return self.now() - self._at > (FRESH if self._state["ready"] else retry) or self.now() < self._at
 
     def refresh(self, wait: float = 25.0) -> None:
         """Спитати CLI зараз. Одночасних запитів не буває: другий чекає на перший і бере його відповідь."""
@@ -160,9 +160,9 @@ class CodexCli:
             except OSError:
                 pass
 
-    def _known(self) -> dict:
+    def _known(self, retry: float = RETRY) -> dict:
         """Те, що є; застаріле оновлюється у фоні, щоб вікно не чекало на запуск CLI."""
-        if self.background and self._due() and self.exe():
+        if self.background and self._due(retry) and self.exe():
             with self._lock:
                 go, self._busy = not self._busy, True
             if go:
@@ -204,7 +204,8 @@ class CodexCli:
         items = [{**i, "expired": bool(i.get("resets_at") and i["resets_at"] < now)} for i in rows]
         return {"items": sorted(items, key=lambda i: order.get(i["id"], 9)), "updated": at} if items else None
 
-    def describe(self) -> dict:
-        s = self._known()
+    def describe(self, retry: float = RETRY) -> dict:
+        """retry — як скоро питати знову, коли CLI ще не готовий: майстер чекає, поки людина саме входить."""
+        s = self._known(retry)
         return {"available": bool(self.exe()), "ready": s["ready"], "problem": s["problem"], "models": s["models"],
                 "efforts": list(dict.fromkeys(e for m in s["models"] for e in m["efforts"])), "limits": self.limits()}
