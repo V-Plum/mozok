@@ -687,7 +687,7 @@ export interface ChatsInfo {
 }
 export interface ChatView {
   chat: ChatMeta; rev: number; partial: string; events: ChatEvent[]; pending: string[];
-  phase?: { what?: "waiting" | "thinking" | "writing" | "tool" | "stopping"; since?: number; name?: string; tokens?: number };
+  phase?: { what?: "waiting" | "thinking" | "writing" | "tool" | "stopping" | "compacting"; since?: number; name?: string; tokens?: number };
   turn_since?: number; now?: number;
   info: { model?: string; mode?: string; version?: string; commands?: string[]; context_tokens?: number; context_window?: number;
           mcp?: { name: string; status: string }[] };
