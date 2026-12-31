@@ -158,7 +158,9 @@ def _count(v, low: int, high: int) -> int | None:
 
 
 class Chat:
-    """Одна розмова: налаштування, події, процес CLI."""
+    """Одна розмова: налаштування, події, процес CLI. Тут — Claude Code; Codex (AH-237) — підклас у chat_codex.py, що
+    міняє лише мову спілкування з процесом: стрічка, дозволи, черга, бюджет і скасування правок спільні."""
+    PROVIDER, CLI = "claude", "Claude Code"
 
     def __init__(self, reg: "ChatRegistry", meta: dict):
         self.reg, self.meta = reg, meta
@@ -277,7 +279,7 @@ class Chat:
         try:
             self.proc = self.reg.spawn(argv, cwd)
         except OSError as e:
-            raise ChatError(f"Не вдалося запустити Claude Code: {e}") from e
+            raise ChatError(f"Не вдалося запустити {self.CLI}: {e}") from e
         self.last_io = self.reg.now()
         self.replays = False
         with self.lock:
@@ -285,6 +287,25 @@ class Chat:
         proc = self.proc
         threading.Thread(target=self._read, args=(proc,), daemon=True, name=f"chat-{self.meta['id'][:8]}").start()
         threading.Thread(target=self._errors, args=(proc,), daemon=True).start()
+
+    def _write(self, proc, line: dict):
+        """Один рядок JSON у stdin процесу; з будь-якого потоку."""
+        with self.stdin_lock:
+            proc.stdin.write(json.dumps(line, ensure_ascii=False) + "\n")
+            proc.stdin.flush()
+
+    def _ask_halt(self, proc):
+        """Попросити CLI перервати хід. Не чекає на відповідь: кінець ходу прийде своєю подією."""
+        self._write(proc, {"type": "control_request", "request_id": "halt-" + secrets.token_hex(4), "request": {"subtype": "interrupt"}})
+
+    def _deliver(self, seq: int, said: str, blocks: list[dict], shown: list[dict]):
+        """Передати повідомлення процесові. blocks — невеликі зображення для Claude, shown — опис усіх вкладень."""
+        content = ([{"type": "text", "text": said}] if said else []) + blocks if blocks else said
+        self._write(self.proc, {"type": "user", "message": {"role": "user", "content": content}})
+
+    def _limits(self) -> dict:
+        """Ліміти тієї підписки, під якою працює ця розмова."""
+        return self.reg._limits() or {}
 
     def stop(self, why: str = ""):
         with self.lock:
@@ -323,10 +344,7 @@ class Chat:
         for p in waiting:                 # дозвіл, на який чекав перерваний крок, уже нікому не потрібен
             self._settle(p, False, "Хід перервано.", "mozok")
         try:
-            with self.stdin_lock:
-                proc.stdin.write(json.dumps({"type": "control_request", "request_id": "halt-" + secrets.token_hex(4),
-                                             "request": {"subtype": "interrupt"}}) + "\n")
-                proc.stdin.flush()
+            self._ask_halt(proc)
         except (OSError, AttributeError, ValueError):
             return self.stop(why)
         with self.lock:
@@ -348,7 +366,7 @@ class Chat:
         У межах одного вікна використання лише росте, тож і давнє число — чесна нижня межа, доки вікно не скинулось.
         Без часу скидання числу не вірять зовсім. Несвіжі дані — межа може спрацювати запізно, вікно про це каже."""
         now, seen, fresh = self.reg.now(), [], False
-        lim = self.reg._limits() or {}
+        lim = self._limits()
         row = next((i for i in lim.get("items") or [] if isinstance(i, dict) and i.get("id") == "five_hour"), None)
         upd = lim.get("updated")
         if (row and isinstance(row.get("used"), (int, float)) and isinstance(row.get("resets_at"), (int, float)) and row["resets_at"] > now):
@@ -439,7 +457,7 @@ class Chat:
                 self.emit("result", ok=True, stopped=True, budget=over)
             elif was_busy:
                 err = " ".join(getattr(self, "_stderr", []))[-300:]
-                self.emit("error", text=f"Claude Code завершився посеред ходу (код {code})." + (f" {err}" if err else ""))
+                self.emit("error", text=f"{self.CLI} завершився посеред ходу (код {code})." + (f" {err}" if err else ""))
             self.touch()
 
     def _diff(self, tool: str, data) -> dict:
@@ -565,30 +583,37 @@ class Chat:
                 self.touch()
         elif kind == "result":
             usage = m.get("usage") or {}
-            with self.lock:
-                # Повідомлення, надіслане під кінець ходу, CLI візьме наступним ходом — тоді розмова ще не вільна.
-                # Без підтверджень (старий CLI) лічити нічого: вважаємо хід завершеним.
-                if not self.replays:
-                    self.owed = []
-                self.busy, self.partial, self.phase = bool(self.owed), "", {}
-                halted, self.halting = self.halting is not None, None
-                over, self.over, self.steps, self.waited = self.over, None, 0, 0.0
-                self.turn += 1
-                if self.busy:
-                    self.turn_since = round(self.reg.now(), 1)
-                usage_by = m.get("modelUsage") if isinstance(m.get("modelUsage"), dict) else {}
-                for name, mu in usage_by.items():
-                    win = _count(mu.get("contextWindow"), 1000, 10_000_000) if isinstance(mu, dict) else None
-                    if win is not None:
-                        self.info["context_window"] = self.meta["context_window"] = win   # і після перезапуску ядра
-                now_used = _count(self.info.get("context_tokens"), 1, 10_000_000)
-                if now_used is not None:
-                    self.meta["context_tokens"] = now_used
-            self.emit("result", ok=halted or bool(over) or not m.get("is_error"), subtype=sub, **({"stopped": True} if halted or over else {}), **({"budget": over} if over else {}), ms=m.get("duration_ms"), turns=m.get("num_turns"),
-                      out_tokens=usage.get("output_tokens"), cost=m.get("total_cost_usd"),
-                      **({"text": str(m.get("result"))[:TEXT_CAP]} if m.get("is_error") and m.get("result") and not halted and not over else {}))
-            self.meta["last"] = round(self.reg.now())
-            self.reg.save()
+            for mu in (m.get("modelUsage") if isinstance(m.get("modelUsage"), dict) else {}).values():
+                win = _count(mu.get("contextWindow"), 1000, 10_000_000) if isinstance(mu, dict) else None
+                if win is not None:
+                    with self.lock:
+                        self.info["context_window"] = win
+            self._finish(not m.get("is_error"), str(m.get("result")) if m.get("is_error") and m.get("result") else "", subtype=sub,
+                         ms=m.get("duration_ms"), turns=m.get("num_turns"), out_tokens=usage.get("output_tokens"), cost=m.get("total_cost_usd"))
+
+    def _finish(self, fine: bool, text: str = "", **numbers):
+        """Хід скінчився: підсумок у стрічку, лічильники ходу — на нуль. text — чому не вийшло."""
+        with self.lock:
+            # Повідомлення, надіслане під кінець ходу, CLI візьме наступним ходом — тоді розмова ще не вільна.
+            # Без підтверджень (старий CLI) лічити нічого: вважаємо хід завершеним.
+            if not self.replays:
+                self.owed = []
+            self.busy, self.partial, self.phase = bool(self.owed), "", {}
+            halted, self.halting = self.halting is not None, None
+            over, self.over, self.steps, self.waited = self.over, None, 0, 0.0
+            self.turn += 1
+            if self.busy:
+                self.turn_since = round(self.reg.now(), 1)
+            win = _count(self.info.get("context_window"), 1000, 10_000_000)
+            if win is not None:
+                self.meta["context_window"] = win            # і після перезапуску ядра
+            now_used = _count(self.info.get("context_tokens"), 1, 10_000_000)
+            if now_used is not None:
+                self.meta["context_tokens"] = now_used
+        self.emit("result", ok=halted or bool(over) or fine, **({"stopped": True} if halted or over else {}), **({"budget": over} if over else {}),
+                  **numbers, **({"text": text[:TEXT_CAP]} if text and not halted and not over else {}))
+        self.meta["last"] = round(self.reg.now())
+        self.reg.save()
 
     # ---- дії власника ----
     @property
@@ -705,12 +730,9 @@ class Chat:
             said = (said + "\n\n" if said else "") + "Attached files (read them from disk):\n" + "\n".join(paths)
         if snap:                          # навіть коли інше повідомлення встигло раніше: знімок їде з цим
             said = snap + "\n\n" + said if said else snap
-        content = ([{"type": "text", "text": said}] if said else []) + blocks if blocks else said
         try:
-            with self.stdin_lock:
-                self.proc.stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": content}}, ensure_ascii=False) + "\n")
-                self.proc.stdin.flush()
-        except (OSError, AttributeError, ValueError) as e:
+            self._deliver(ev["seq"], said, blocks, shown)
+        except (OSError, AttributeError, ValueError, ChatError) as e:
             with self.lock:
                 self.owed = [o for o in self.owed if o[0] != ev["seq"]]
                 if not queued:
@@ -719,8 +741,8 @@ class Chat:
                     self.snapping = False
                 for k, v in taken.items():            # агент нотатки не отримав: вона поїде з наступним повідомленням
                     self.meta.setdefault(k, v)
-            self.emit("error", text=f"Не вдалося передати повідомлення Claude Code: {e}")
-            raise ChatError("Claude Code не прийняв повідомлення; спробуйте ще раз.") from e
+            self.emit("error", text=f"Не вдалося передати повідомлення {self.CLI}: {e}")
+            raise ChatError(f"{self.CLI} не прийняв повідомлення; спробуйте ще раз.") from e
         if first:
             with self.lock:
                 self.meta["snapped"], self.snapping = True, False
@@ -1040,7 +1062,7 @@ class Chat:
         limit = (self.meta.get("budget") or {}).get("limit")
         blind = bool(limit) and not self._limit_seen()[1]       # читає файл — до замка
         with self.lock:
-            return {**{k: self.meta.get(k) for k in ("id", "title", "cwd", "model", "effort", "mode", "created", "last")},
+            return {**{k: self.meta.get(k) for k in ("id", "title", "cwd", "model", "effort", "mode", "created", "last")}, "provider": self.PROVIDER,
                     "alive": self.alive(), "busy": self.busy, "allow": list(self.meta.get("allow") or []),
                     "allow_until": self._temp(), "budget": dict(self.meta.get("budget") or {}),
                     **({"budget_blind": True} if blind else {}),
@@ -1066,7 +1088,8 @@ class Chat:
 
 class ChatRegistry:
     def __init__(self, log, core_url: str = "http://127.0.0.1:8787", state: pathlib.Path = STATE, exe=_claude_exe,
-                 spawn=None, now=time.time, ask_wait: float = 3600.0, reaper: bool = True):
+                 spawn=None, now=time.time, ask_wait: float = 3600.0, reaper: bool = True, codex=None):
+        self.codex = codex                               # AH-237: CodexCli — де codex, які моделі й ліміти; None — розмов із Codex немає
         self.kit = None                                  # AH-184: скіли й сервер MCP; ставить ядро
         self.on_rule = None                              # AH-295: доручення запам'ятовує сталий дозвіл; ставить ядро
         self.log, self.core_url, self.exe, self.now, self.ask_wait = log, core_url, exe, now, ask_wait
@@ -1083,13 +1106,24 @@ class ChatRegistry:
         self.chats: dict[str, Chat] = {}
         try:
             for meta in json.loads(self.file.read_text(encoding="utf-8")):
-                self.chats[meta["id"]] = Chat(self, meta)
+                self.chats[meta["id"]] = self._kind(meta.get("provider"))(self, meta)
         except (OSError, ValueError, KeyError, TypeError):
             pass
         if reaper:
             threading.Thread(target=self._guard_check, daemon=True, name="chat-guard-check").start()
             threading.Thread(target=self._reap, daemon=True, name="chat-reaper").start()
             threading.Thread(target=self._watch, daemon=True, name="chat-budget").start()
+
+    @staticmethod
+    def _kind(provider):
+        if provider == "codex":
+            from .chat_codex import CodexChat
+            return CodexChat
+        return Chat
+
+    def _offer(self, provider: str) -> tuple[tuple, tuple]:
+        """Моделі й зусилля, з яких можна вибирати для цього провайдера."""
+        return (self.codex.models(), self.codex.efforts()) if provider == "codex" and self.codex is not None else (MODELS, EFFORTS)
 
     def _guard_check(self) -> None:
         problem = _guard_selftest()
@@ -1115,7 +1149,7 @@ class ChatRegistry:
         src = self.get(cid)
         text = src.digest(seq)
         m = src.meta
-        chat = self.create("Гілка: " + m["title"], m.get("cwd") or "", m.get("model") or "", m.get("effort") or "", m.get("mode") or "", m.get("budget"))
+        chat = self.create("Гілка: " + m["title"], m.get("cwd") or "", m.get("model") or "", m.get("effort") or "", m.get("mode") or "", m.get("budget"), provider=src.PROVIDER)
         chat.meta["preface"] = text
         chat.meta["branch_of"] = {"id": m["id"], "title": m["title"], "seq": seq}
         chat.emit("branch", title=m["title"], of=seq)
@@ -1125,6 +1159,9 @@ class ChatRegistry:
     @staticmethod
     def _spawn(argv: list[str], cwd: str) -> subprocess.Popen:
         env = dict(os.environ, PYTHONIOENCODING="utf-8")
+        if "app-server" in argv[1:2]:                    # Codex працює лише під підпискою: ключ API з оточення йому не передаємо
+            for k in ("OPENAI_API_KEY", "CODEX_API_KEY"):
+                env.pop(k, None)
         return subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 encoding="utf-8", errors="replace", bufsize=1, creationflags=_NO_WINDOW if os.name == "nt" else 0)
 
@@ -1180,22 +1217,30 @@ class ChatRegistry:
         return c if c is not None and c.key and key and secrets.compare_digest(c.key, key) else None
 
     def create(self, title: str = "", cwd: str = "", model: str = "", effort: str = "", mode: str = "", budget=None,
-               snapshot: bool = False, about: str = "", spare: int = 0) -> Chat:
+               snapshot: bool = False, about: str = "", spare: int = 0, provider: str = "") -> Chat:
         """about — про яку подію розмова (AH-212); spare — скільки місць лишити іншим (дорученням за розкладом)."""
         budget = budget_of(budget)
         if len(self.chats) >= MAX_CHATS - max(0, spare):
             raise ChatError(f"Розмов уже {MAX_CHATS}; закрийте зайву.")
-        if not self.exe():
+        provider = provider or "claude"
+        if provider not in ("claude", "codex"):
+            raise ChatError("Невідомий провайдер.")
+        if provider == "codex":
+            if self.codex is None or not self.codex.exe():
+                raise ChatError("Codex не знайдено на цьому комп'ютері.")
+        elif not self.exe():
             raise ChatError("Claude Code не знайдено на цьому комп'ютері.")
+        models, efforts = self._offer(provider)
         cwd = (cwd or DEFAULT_CWD).strip()
         if not os.path.isdir(cwd):
             raise ChatError(f"Теки {cwd} немає.")
         n = len(self.chats) + 1
         meta = {"id": str(uuid.uuid4()), "title": (title or "").strip()[:60] or f"Розмова {n}", "cwd": cwd,
-                "model": _pick(model, MODELS), "effort": _pick(effort, EFFORTS), "mode": _pick(mode, MODES) or "manual",
+                **({"provider": provider} if provider != "claude" else {}),
+                "model": _pick(model, models), "effort": _pick(effort, efforts), "mode": _pick(mode, MODES) or "manual",
                 "created": round(self.now()), "last": None, "started": False, **({"budget": budget} if budget else {}),
                 **({"snapshot": True} if snapshot is True else {}), **({"about": about} if about else {})}
-        chat = Chat(self, meta)
+        chat = self._kind(provider)(self, meta)
         self.chats[meta["id"]] = chat
         self.save()
         return chat
@@ -1211,7 +1256,8 @@ class ChatRegistry:
         if title is not None and title.strip() and title.strip()[:60] != c.meta["title"]:
             c.meta["title"] = title.strip()[:60]
             changed.append("title")
-        for key, val, allowed in (("model", model, MODELS), ("effort", effort, EFFORTS), ("mode", mode, MODES)):
+        models, efforts = self._offer(c.PROVIDER)
+        for key, val, allowed in (("model", model, models), ("effort", effort, efforts), ("mode", mode, MODES)):
             if val is not None and _pick(val, allowed) != (c.meta.get(key) or ""):
                 c.meta[key] = _pick(val, allowed)
                 changed.append(key)
@@ -1252,7 +1298,8 @@ class ChatRegistry:
         return {"chats": [c.public() for c in sorted(self.chats.values(), key=lambda c: c.meta["created"])],
                 "models": list(MODELS), "efforts": list(EFFORTS), "modes": list(MODES), "max": MAX_CHATS, "budget_max": dict(BUDGET),
                 "available": bool(self.exe()), "default_cwd": DEFAULT_CWD, "rate_limit": self.rate_limit,
-                "limits": self._limits(), "max_chat_bytes": MAX_CHAT_BYTES}
+                "limits": self._limits(), "max_chat_bytes": MAX_CHAT_BYTES,
+                **({"codex": self.codex.describe()} if self.codex is not None else {})}
 
     def _limits(self):
         try:
