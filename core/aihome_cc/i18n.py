@@ -1104,6 +1104,10 @@ EN = {
     "Не вдалося надіслати підсумок у Telegram.": "Could not send the summary to Telegram.",
     "Уся розмова — у вікні Mozok, розділ «Вхідні».": "The whole conversation is in the Mozok window, in Inbox.",
     "Забагато звернень у черзі: зачекайте на відповідь.": "Too many requests in the queue: wait for a reply.",
+    "Агент ще зайнятий попереднім запитанням. Повторіть пізніше.": "The agent is still busy with the previous question. Try again later.",
+    "Агент чекає на дозвіл у вікні Mozok.": "The agent is waiting for permission in the Mozok window.",
+    "Забагато запитань за годину. Спробуйте пізніше.": "Too many questions in an hour. Try again later.",
+    "Уже кілька запитів від голосу чекають на рішення у вікні Mozok. Нового не створено: скажіть про це.": "Several requests made by voice are already waiting for a decision in the Mozok window. No new one was created: say so.",
     "Агент ще зайнятий. Ваше звернення в черзі: відповідь буде в розмові «Голос».": "The agent is still busy. Your request is in the queue: the reply will be in the “Voice” conversation.",
     "Агента зупинено раніше, ніж він відповів.": "The agent was stopped before it answered.",
     "Агент чекає на ваш дозвіл у вікні Mozok, у розмові «Голос». Ваше звернення — наступне в черзі.":
@@ -1379,6 +1383,7 @@ _PATTERNS = [
     (re.compile(r"^(.+) ще зайнятий\. Повторіть звернення пізніше\.$"), "{0} is still busy. Try again later.", ()),
     (re.compile(r"^(.+) чекає на вашу відповідь у своїй сесії\. Голосом її не дати\.$"), "{0} is waiting for your answer in the session. It cannot be given by voice.", ()),
     (re.compile(r"^(.+) не відповів за (\d+) с\. Відповідь шукайте в його сесії\.$"), "{0} did not answer within {1} s. Look for the reply in the session.", ()),
+    (re.compile(r"^Агент не відповів за (\d+) с\.$"), "The agent did not answer within {0} s.", ()),
     (re.compile(r"^Агент не відповів за (\d+) с\. Відповідь буде в розмові «Голос»\.$"), "The agent did not answer within {0} s. The reply will be in the “Voice” chat.", ()),
     # AH-181
     (re.compile(r"^(\d+(?:\.\d+)?) мс$"), "{0} ms", ()),

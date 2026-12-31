@@ -78,8 +78,9 @@ class Chat:
         return {"rev": self.rev, "events": [e for e in self.events if e["seq"] > after], "pending": self.pending}
 class Chats:
     def __init__(self): self.chats = {}; self.made = []
-    def create(self, title, role=""):
-        c = Chat(); c.meta = {"id": "c1" if not role else f"q{len(self.made)}", **({"role": role} if role else {})}; self.chats[c.meta["id"]] = c; self.made.append(title); return c
+    def save(self): pass
+    def create(self, title, role="", cwd="", budget=None):
+        c = Chat(); c.meta = {"id": "c1" if not role else f"q{len(self.made)}", **({"role": role, "cwd": cwd, "title": title} if role else {})}; self.chats[c.meta["id"]] = c; self.made.append(title); return c
 class Journal:
     def __init__(self): self.rows = []
     def add(self, *a): self.rows.append(a)
@@ -166,16 +167,22 @@ check("розмова «Голос»: остання відповідь ходу
 done(vo.submit("Ноутбук", "ui", text="ще раз")); check("та сама розмова вдруге", f.chats.made == ["Голос"] and len(c.sent) == 2)
 vo.save({"reply_chars": 400}, True); check("зміна налаштувань розмови не губить", f.config.get("voice.chat") == "c1"); vo.save({"reply_chars": 500}, True)
 # ---- рівень «запитання» (AH-325) ----
-vo.save({"target": "helper"}, True); n, typed = len(c.sent), len(f.agents.typed); t = vo.submit("HA", "web:HA", text="що вдома", speak=False, guest="s1"); p = done(t); qid = f.config.get("voice.ask_chat"); q = f.chats.chats[qid]
+vo.save({"target": "helper"}, True); n, typed = len(c.sent), len(f.agents.typed); t = vo.submit("HA", "web:HA", text="що вдома", speak=False, guest="s1"); p = done(t); q = next(x for x in f.chats.chats.values() if x.meta.get("guest") == "s1")
 check("запитання: ні в термінал помічника, ні в розмову власника", p["reply"] == "У вітальні 21 градус." and len(c.sent) == n and len(f.agents.typed) == typed and q.meta["role"] == "voice" and len(q.sent) == 1)
 check("чужого звернення такий пристрій не бачить", refuses(vo.turn, t.id, guest="s2") and vo.turn(t.id, guest="s1")["state"] == "done" and refuses(vo.turn, vo.submit("ПК", "ui", say="проба").id, guest="s1"))
-done(vo.submit("HA", "web:HA", text="ще", speak=False, guest="s1")); vo.save({"reply_chars": 500}, True); check("та сама розмова й далі", f.config.get("voice.ask_chat") == qid and len(q.sent) == 2)
-f.config.set("voice.ask_chat", "c1"); done(vo.submit("HA", "web:HA", text="ще", speak=False, guest="s1")); check("підмінений запис не пускає в розмову власника", len(c.sent) == n and f.config.get("voice.ask_chat") != "c1")
-q = f.chats.chats[f.config.get("voice.ask_chat")]; q.script = [("text", {"text": "думаю"})]; jam = [vo.submit("HA", "web:HA", text=f"г{i}", speak=False, guest="s1") for i in range(4)]
+done(vo.submit("HA", "web:HA", text="ще", speak=False, guest="s1")); vo.save({"reply_chars": 500}, True); check("та сама розмова й далі", len(q.sent) == 2 and f.chats.made[-1] == "Голос: HA")
+done(vo.submit("HA", "web:HA", text="що питали до мене", speak=False, guest="s2")); check("інший пристрій — інша розмова", len(q.sent) == 2 and sum(x.meta.get("role") == "voice" for x in f.chats.chats.values()) == 2)
+check("тека розмови порожня й не дім", pathlib.Path(q.meta["cwd"]).is_dir() and not any(pathlib.Path(q.meta["cwd"]).iterdir()) and pathlib.Path(q.meta["cwd"]).name == "voice_ask")
+c.meta["guest"] = "s1"; q.meta["cwd"] = "C:/elsewhere"; done(vo.submit("HA", "web:HA", text="ще", speak=False, guest="s1")); check("підмінений запис не пускає ні в розмову власника, ні в чужу теку", len(c.sent) == n and len(q.sent) == 2); c.meta.pop("guest"); q.meta["guest"] = ""
+q = next(x for x in f.chats.chats.values() if x.meta.get("guest") == "s1"); done(vo.submit("HA", "web:HA", text=" /config language=x", speak=False, guest="s1"))
+check("скісна риска — не команда CLI: до агента йде спершу примітка, і саме так", q.sent[-1][0] == v.NOTE.format(device="HA") + "\n\nconfig language=x" and "Не розчув" in done(vo.submit("HA", "web:HA", text="//", speak=False, guest="s1"))["error"])
+q.script = [("text", {"text": "думаю"})]; jam = [vo.submit("HA", "web:HA", text=f"г{i}", speak=False, guest="s1") for i in range(4)]
 check("його черга власникові не заважає", refuses(vo.submit, "HA", "web:HA", text="г", guest="s1", has="Забагато") and done(vo.submit("ПК", "ui", text="агов"))["reply"] == "Так.")
 own = vo.submit("ПК", "ui", say="лишись"); f.config.set("voice.timeout", 0.1); q.script = [("error", {"text": "ні"})]; q.add(("error", {"text": "ні"})); [done(x) for x in jam]
+vo._asked.clear()
 for i in range(25): done(vo.submit("HA", "web:HA", text=f"ж{i}", speak=False, guest="s1"))
-check("і звернень його не витісняє", vo.turn(own.id)["state"] == "done"); f.config.set("voice.timeout", 120); vo.save({"target": "chat"}, True)
+check("і звернень його не витісняє", vo.turn(own.id)["state"] == "done"); vo._asked += [(time.time(), "s1")] * 60
+check("запитань за годину — не безмежно, і межа в кожного своя", refuses(vo.submit, "HA", "web:HA", text="г", guest="s1", has="за годину") and vo.submit("HA", "web:HA", text="г", speak=False, guest="s2")); f.config.set("voice.timeout", 120); vo.save({"target": "chat"}, True)
 c.script = [("error", {"text": "Claude Code завершився посеред ходу (код 1)."})]; check("помилка агента", "завершився" in done(vo.submit("ПК", "ui", text="х"))["error"])
 c.script = [("tool", {"name": "mozok_restart"})]; c.pending = ["r1"]; check("агент просить дозволу", "просить дозволу" in done(vo.submit("ПК", "ui", text="х"))["error"]); c.pending = []; c.script = None
 # агент у ході (AH-241): звернення — у черзі розмови
@@ -194,7 +201,7 @@ t = queued("ліміт"); c.add(("result", {"ok": False, "text": "Ліміт в�
 c.replays = False; t = queued("старий CLI"); c.add(("text", {"text": "Чуже"}), ("result", {"ok": True}), ("text", {"text": "Наше"}), ("result", {"ok": True})); check("CLI без підтверджень", done(t)["reply"] == "Наше"); c.replays = True
 f.config.set("voice.timeout", 0.4); p = done(vo.submit("ПК", "ui", text="довго")); check("не взяв вчасно — звернення в черзі, а не помилка", p["state"] == "done" and "в черзі" in p["reply"] and p["audio"] and "довго" in c.sent[-1][0])
 f.config.set("voice.language", "en-US"); check("те саме мовою голосу", "in the queue" in done(vo.submit("ПК", "ui", text="long"))["reply"]); f.config.set("voice.language", "uk-UA")
-n = len(c.sent); a, b = vo.submit("ПК", "ui", text="раз"), vo.submit("ПК", "ui", text="два"); done(a); check("обидва дійшли до розмови по порядку", "в черзі" in done(b)["reply"] and [x[0].split("\n")[0] for x in c.sent[n:]] == ["раз", "два"])
+n = len(c.sent); a, b = vo.submit("ПК", "ui", text="раз"), vo.submit("ПК", "ui", text="два"); done(a); check("обидва дійшли до розмови по порядку", "в черзі" in done(b)["reply"] and [x[0].split("\n")[-1] for x in c.sent[n:]] == ["раз", "два"])
 f.config.set("voice.timeout", 120); c.busy = False
 f.agents.name = None; vo.save({"target": "chat"}, True); check("без помічника адресат — розмова", [t["id"] for t in vo.describe()["targets"]] == ["chat"])
 

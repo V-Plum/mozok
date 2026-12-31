@@ -17,8 +17,10 @@ check("the watcher sees every reading tool and no other", names("watcher") == RE
 check("the network role: the network, its guide, its requests", names("network") == {k for k in gw.TOOLS if k.startswith("net_")} | {"guide", "dry_run", "approval_status", "approval_wait"})
 check("the voice role: only what is listed, no words of other conversations, nothing to wait with", names("voice") == ro.VOICE_TOOLS and ro.VOICE_TOOLS <= set(gw.TOOLS)
       and not names("voice") & {"state", "journal", "agents_list", "agent_send", "board_list", "job_log", "ha_template", "camera_look", "window_look", "approval_wait"})
-check("…and no commands or files at all", all(ro.cli_refusal("voice", t) for t in (*ro._EDIT, *ro._REACH, *ro._READ, "AskUserQuestion", "SomethingNew")) and ro.tools_arg("voice") == ["--tools", "Skill,ToolSearch"]
+check("…and no commands or files at all", all(ro.cli_refusal("voice", t) for t in (*ro._EDIT, *ro._REACH, *ro._READ, "AskUserQuestion", "SomethingNew")) and ro.tools_arg("voice") == ["--tools", "ToolSearch", "--setting-sources=", "--disable-slash-commands"]
       and set(ro.permissions("voice")) == {"deny"} and set(ro._EDIT + ro._REACH) <= set(ro.permissions("voice")["deny"]) and not ro.reads_files("voice"))
+cfg = json.loads(pathlib.Path(agents.guard_settings(pathlib.Path(tempfile.mkdtemp()), chat="v", role="voice")).read_text(encoding="utf-8"))
+check("…without the memory and git state of the house", cfg["autoMemoryEnabled"] is False and cfg["includeGitInstructions"] is False and cfg["hooks"]["PreToolUse"])
 check("…given by Mozok itself, not offered in the lists", [r["id"] for r in ro.describe() if r.get("hidden")] == ["voice"])
 check("the maker sees everything", names("maker") == names(""))
 check("an unknown role sees nothing and may do nothing", names("nope") == set() and all(ro.tool_refusal("nope", k, True) for k in gw.TOOLS) and ro.cli_refusal("nope", "Read") and ro.asks_always("nope"))
@@ -65,6 +67,14 @@ from aihome_cc.adapters.http_api import _FromChat
 listed = mh.handle(_FromChat(G, "c", False, "watcher"), {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, "x")["result"]["tools"]
 called = mh.handle(_FromChat(G, "c", False, "watcher"), {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "mozok_job_run", "arguments": {"id": "a"}}}, "x")["result"]
 check("over MCP the list is narrowed and a hidden tool is refused", len(listed) == len(READ) and called["isError"] and "Роль" in called["content"][0]["text"] and not ran)
+
+# ---- голос: хто просить і скільки запитів може чекати ----
+from aihome_cc import voice_ask as va
+G.approvals._items.clear(); vc = types.SimpleNamespace(meta={"title": "Голос: HA"}); FG = _FromChat(G, "v", False, "voice"); who = "mcp:" + va.actor(vc)
+G._plan = lambda tool, args: (args, "confirm", "Т", "Ц", "с"); [FG.call("job_run", {"id": f"v{i}"}, who) for i in range(va.PENDING)]
+check("the owner sees that a voice asks", "не перевірено" in G.approvals.pending()[0]["actor"])
+check("voice does not fill the queue of requests: others still can ask", no(FG.call, "job_run", {"id": "more"}, who, part="Нового не створено") and FG.call("jobs_list", {}, who)["status"] == "ok" and G.call("job_run", {"id": "o"}, "x", role="maker")["status"] == "approval_required")
+G.approvals._items.clear()
 
 # ---- хук ----
 cwd = tempfile.mkdtemp()

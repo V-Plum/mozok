@@ -130,6 +130,7 @@ def guard_settings(directory: pathlib.Path | None = None, errand_root: str | Non
     if errand_root:                     # AH-276: кожна команда оболонки в дорученні йде на запит дозволу, навіть якщо
         cfg["permissions"] = {"ask": list(ERRAND_ASK)}      # користувач у власних налаштуваннях Claude Code дозволив її наперед
     if role:
+        cfg.update(agent_roles.settings(role))
         extra = agent_roles.permissions(role)
         cfg["permissions"] = {k: list(dict.fromkeys([*(cfg.get("permissions") or {}).get(k, []), *extra.get(k, [])])) for k in {*(cfg.get("permissions") or {}), *extra}}
     text = json.dumps(cfg, ensure_ascii=False)
