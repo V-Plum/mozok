@@ -300,13 +300,13 @@ st, f, seal, prof = fresh(); f, seal, prof = half(st, f, seal); JobRegistry(log)
 prof.cancel("ui"); f, seal, prof = machine(st); P.apply(f.config, seal, log); check("чужі паузи не вертаються з копії", had and not spare.exists() and JobRegistry(log)._st == {})
 
 # копія з чужого файла, яку людина вже доповнила своєю, лишається на паузі
-COPY = {**GOOD, "config": {**GOOD["config"], "backups": {"records": [{"id": "far", "title": "Чужа", "type": "archive", "sources": ["C:\\Home"], "dest": {"kind": "path", "path": "D:\\Copy"}, "schedule": {"daily": "03:00"}}]}}}
+COPY = {**GOOD, "config": {**GOOD["config"], "backups": {"records": [{"id": "far", "title": "Чужа", "type": "archive", "sources": [_env.local("C:\\Home")], "dest": {"kind": "path", "path": _env.local("D:\\Copy")}, "schedule": {"daily": "03:00"}}]}}}
 st, f, seal, prof = fresh(False); prof.bring(base64.b64encode(P.lock(COPY, PW)).decode(), PW, "ui"); real = P._keys_in
 def dead(*a): raise Power
 P._keys_in = dead
 try: P.apply(f.config, seal, log)
 except Power: pass
-P._keys_in = real; rows_ = f.config.get("backups.records"); f.config.set("backups.records", [*rows_, {**rows_[0], "id": "own", "dest": {"kind": "path", "path": "D:\\Own"}}]); f, seal, prof = machine(st); said = P.apply(f.config, seal, log)
+P._keys_in = real; rows_ = f.config.get("backups.records"); f.config.set("backups.records", [*rows_, {**rows_[0], "id": "own", "dest": {"kind": "path", "path": _env.local("D:\\Own")}}]); f, seal, prof = machine(st); said = P.apply(f.config, seal, log)
 paused = [k for k, v in json.loads((paths.STATE / "jobs.json").read_text()).items() if v.get("paused")]
 check("чужа копія серед своїх — на паузі", "уже щось налаштували" in said and len(f.config.get("backups.records")) == 2 and any("far" in k for k in paused))
 

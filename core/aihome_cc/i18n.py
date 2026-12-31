@@ -104,7 +104,6 @@ EN = {
     # Linux (AH-316)
     "Для знімка дашборда потрібен Chromium або Google Chrome, а їх на цьому комп'ютері немає.": "A dashboard picture needs Chromium or Google Chrome, and this computer has neither.",
     "Задачі Планувальника є лише у Windows.": "Task Scheduler tasks exist only on Windows.",
-    "дзеркало поки що працює лише у Windows; на Linux доступні архів і restic": "a mirror works only on Windows for now; on Linux use an archive or restic",
     "Дашборд не відкрився за пів хвилини.": "The dashboard did not open in half a minute.",
     "Для знімка дашборда потрібен Microsoft Edge, а його на цьому комп'ютері немає.": "A dashboard picture needs Microsoft Edge, and this computer does not have it.",
     "Вікно Mozok закрите. Попросіть власника відкрити його.": "The Mozok window is closed. Ask the owner to open it.",
@@ -1581,6 +1580,7 @@ _PATTERNS = [
     (re.compile(r"^остання копія (.+)$", re.S), 'last copy {0}', ()),
     (re.compile(r"^ПОМИЛКА: (.+)$", re.S), 'ERROR: {0}', (0,)),
     (re.compile(r"^тека (.+) порожня або її немає$", re.S), 'the folder {0} is empty or missing', ()),
+    (re.compile(r"^[Чч]астину файлів не скопійовано: (.+)$", re.S), 'some files were not copied: {0}', ()),
     (re.compile(r"^сховище недоступне: (.+)$", re.S), 'the storage is unavailable: {0}', ()),
     (re.compile(r"^сховище restic недоступне: (.+)$", re.S), 'the restic repository is unavailable: {0}', ()),
     (re.compile(r"^зупинено запобіжником: (.+) ГБ нових даних, межа (.+) ГБ\. Перевірте, що виросло, або підніміть межу в налаштуваннях копії$", re.S), 'stopped by the safety limit: {0} GB of new data, the limit is {1} GB. Check what has grown or raise the limit in the backup settings', ()),

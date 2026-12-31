@@ -24,7 +24,8 @@ _AS_3_4 = "import os,sys; a,b=int(sys.argv[1]),int(sys.argv[2]); os.dup2(a,3); o
 
 def find_browser() -> str | None:
     if sys.platform != "win32":
-        names = ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "microsoft-edge", "microsoft-edge-stable")
+        # Спершу ті, що ставляться пакетом зі своїм профілем AppArmor: без нього Ubuntu не дає браузерові пісочниці, і він не стартує.
+        names = ("google-chrome", "google-chrome-stable", "microsoft-edge", "microsoft-edge-stable", "chromium", "chromium-browser")
         return next((p for p in map(shutil.which, names) if p), None)
     import winreg
     for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):

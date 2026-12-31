@@ -19,7 +19,7 @@ CWD, OTHER, FOREIGN = (r"D:\My Home", r"D:\Other", r"D:\Secret project") if os.n
 clock = [1_000_000_000.0]
 m = am.AgentMemory(lambda: [CWD, OTHER, CWD.lower(), ""], root=tmp / "projects", trash=tmp / "trash", now=lambda: clock[0])
 P = am.slug(CWD)
-check("folder name as Claude Code builds it", P == "D--My-Home")
+check("folder name as Claude Code builds it", P == ("D--My-Home" if os.name == "nt" else "-srv-My-Home"))
 d = tmp / "projects" / P / "memory"
 
 e = m.describe()

@@ -1,6 +1,6 @@
 """AH-316: ядро на Windows і Linux — процеси, навантаження, замок запису, псевдотермінал, шлюз, пошук браузера.
 Розбір текстів системи перевіряється всюди, справжні виклики — на тій системі, де йде набір."""
-import os, pathlib, re, subprocess, sys, tempfile, time
+import os, pathlib, re, shutil, subprocess, sys, tempfile, time
 import _env  # noqa: F401 — ізольована тека даних
 from aihome_cc import backup_records as br, backup_run, default_gateway as gw, machine, os_process as op, paths, pseudo_terminal, sole_writer
 
@@ -41,7 +41,11 @@ other = lambda: subprocess.run([sys.executable, "-c", f"from aihome_cc import so
 check("a second writer is refused while the first one works", held is not None and other() == 5)
 q = subprocess.Popen([sys.executable, "-c", f"from aihome_cc import sole_writer as s; import time; h = s.take('{name}b'); print('up', flush=True); time.sleep(60)"], cwd=str(_env.CORE), stdout=subprocess.PIPE, creationflags=op.NO_WINDOW)
 q.stdout.readline(); check("the lock is held by the other process", sole_writer.take(name + "b") is None)
-q.kill(); q.wait(); q.stdout.close(); check("a writer that was killed leaves no lock behind", until(lambda: sole_writer.take(name + "b") is not None))
+q.kill(); q.wait(); q.stdout.close(); got = []
+def freed():
+    if not got and (lock := sole_writer.take(name + "b")) is not None: got.append(lock)
+    return bool(got)
+check("a writer that was killed leaves no lock behind", until(freed))
 
 # ---- псевдотермінал ----
 def talk(code, say=None, size=(24, 80)):
@@ -62,6 +66,32 @@ ROUTE = "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tW
 check("gateways of Linux: the cheaper route first", sys.byteorder != "little" or gw.of_proc_route(ROUTE) == ["192.168.50.1", "10.0.0.1"])
 check("gateways of Windows", gw.of_route_print("  0.0.0.0          0.0.0.0     192.168.50.1    192.168.50.20     25\n") == ["192.168.50.1"])
 check("this computer answers with addresses or nothing", all(re.fullmatch(r"[\d.]+", x) for x in gw.gateways()))
+
+# ---- дзеркало без robocopy (працює й у Windows, тож перевіряється всюди) ----
+from aihome_cc import mirror_copy as mc
+A, B = tmp / "джерело", tmp / "копія"; EX = br.Excludes(["target"], ["*.log"])
+def put(rel, text="x", root=A): f = root / rel; f.parent.mkdir(parents=True, exist_ok=True); f.write_text(text, encoding="utf-8"); return f
+def sync(): pl = mc.plan(str(A), str(B), EX); return pl.bytes, mc.apply(str(A), str(B), EX, pl)
+tree = lambda root: {f.relative_to(root).as_posix(): f.read_text(encoding="utf-8") if f.is_file() else None for f in root.rglob("*")}      # noqa: E731
+put("a.txt", "one"); put("глибоко/ще/b.txt", "two"); put("target/x"); put("run.log"); (A / "порожня").mkdir()
+WANT = {"a.txt": "one", "глибоко": None, "глибоко/ще": None, "глибоко/ще/b.txt": "two", "порожня": None}
+check("mirror: everything except the exclusions, then nothing more to do", sync() == (6, []) and tree(B) == WANT and sync() == (0, []))
+put("target/old", "keep", B); put("чуже/c.txt", "z", B); put("run.log", "keep", B)
+check("mirror: extra files go, what lies under an excluded name stays", sync() == (0, []) and tree(B) == {**WANT, "target": None, "target/old": "keep", "run.log": "keep"})
+put("a.txt", "three"); shutil.rmtree(A / "порожня"); put("порожня", "now a file"); (A / "глибоко/ще/b.txt").unlink(); put("глибоко/ще/b.txt/c", "now a folder")
+check("mirror: a change, a file in place of a folder and the other way round", sync()[1] == [] and tree(A) == {**tree(B), "target": None, "target/x": "x", "run.log": "x"} | {k: v for k, v in tree(A).items() if k not in ("target/old",)} and tree(B)["a.txt"] == "three" and tree(B)["порожня"] == "now a file")
+real_scan, before = os.scandir, tree(B)
+def blind(p):
+    if str(p).endswith("глибоко"): raise PermissionError(13, "no")
+    return real_scan(p)
+mc.os = type("Os", (), {**{k: getattr(os, k) for k in dir(os) if not k.startswith("__")}, "scandir": staticmethod(blind)}); (A / "a.txt").unlink(); said = sync()[1]; mc.os = os
+check("mirror: a folder that cannot be read stops every deletion and is reported", len(said) == 1 and "глибоко" in said[0] and tree(B) == before)
+check("mirror: the next run catches up", sync()[1] == [] and "a.txt" not in tree(B))
+check("mirror: back from the copy — a folder and one file", mc.back(str(B), str(tmp / "назад")) == [] and tree(tmp / "назад") == tree(B) and mc.back(str(B / "порожня"), str(tmp / "один" / "f")) == [] and (tmp / "один" / "f").read_text(encoding="utf-8") == "now a file" and mc.back(str(B / "нема"), str(tmp / "q")) != [])
+if not NT:
+    (A / "link").symlink_to("/etc"); os.mkfifo(A / "pipe"); (B / "way out").symlink_to(tmp / "назад"); (B / "порожня").unlink(); (B / "порожня").symlink_to(tmp / "один" / "f")
+    check("mirror: links are neither copied nor followed out of the copy", sync()[1] == [] and not (B / "link").exists() and not (B / "pipe").exists() and not os.path.lexists(B / "way out") and (tmp / "назад" / "порожня").exists()
+          and not (B / "порожня").is_symlink() and (tmp / "один" / "f").read_text(encoding="utf-8") == "now a file")
 
 # ---- копії ----
 if not NT:

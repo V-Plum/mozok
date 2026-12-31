@@ -133,7 +133,7 @@ for st, left in (("Ready", False), ("Disabled", True)):
     p = place(); p.write_bytes(b"{"); r = reg(p); r._win = {"T": {"name": "T", "missing": False, "state": st}}; r._settle(); row = {j["id"]: j for j in r.list()}["dual"]
     check(f"задача Windows {st}", bool(r._st["dual"].get("lost")) is left and bool(r._st["dual"].get("paused")) is left and ("Планувальник" in row["result"]) is left)
 r2 = J.JobRegistry(log, DEFS, p, p.parent / "logs"); hid, J._hidden = J._hidden, lambda *a, **k: types.SimpleNamespace(returncode=0, stdout=json.dumps([{"name": "T", "missing": False, "state": "Ready"}]).encode(), stderr=b"")
-r2.refresh_windows(force=True); J._hidden = hid; check("опитування Планувальника саме це помічає й записує", "lost" not in r2._st["dual"] and "lost" not in json.loads(p.read_text())["dual"])
+r2.refresh_windows(force=True); J._hidden = hid; check("опитування Планувальника саме це помічає й записує", os.name != "nt" or "lost" not in r2._st["dual"] and "lost" not in json.loads(p.read_text())["dual"])
 r.set_mode("dual", "native"); check("вибрали ядро — переглянуто", "lost" not in r._st["dual"])
 
 # зіпсований, а копія зайнята: чекаємо, нічого не затираючи; зберегти його ніде — не чекаємо

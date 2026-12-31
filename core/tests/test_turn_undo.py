@@ -82,7 +82,7 @@ B = lambda inp, tool="Read": g.blocked(inp, SD, str(work), tool)
 check("agents cannot read, write, list or grep the copy store", B({"file_path": und + "\\index.jsonl"}) and B({"file_path": und + "\\0.bak"}, "Write") and B({"path": SD + "\\agent_undo"}, "Grep")
       and B({"command": f'type "{und}\\index.jsonl"'}, "Bash") and B({"path": SD + "\\agent_undo", "pattern": "**/*.bak"}, "Glob") and B({"path": und, "pattern": "x"}, "Grep")
       and B({"command": f'rm -rf "{SD}/agent_undo"'}, "Bash") and B({"command": f'ls -laR "{SD}\\agent_undo"'}, "Bash") and B({"path": SD}, "Grep"))
-alias = lambda p_: ("\\\\?\\" + p_, "\\\\.\\" + p_, "\\\\localhost\\" + p_[0] + "$" + p_[2:], "\\\\127.0.0.1\\" + p_[0].lower() + "$" + p_[2:], "\\\\?\\UNC\\localhost\\" + p_[0] + "$" + p_[2:])
+alias = (lambda p_: tuple(x + p_.replace("\\", "/") for x in ("/", "/.", "/proc/self/root", "/proc/1/root", "//./"))) if os.name != "nt" else lambda p_: ("\\\\?\\" + p_, "\\\\.\\" + p_, "\\\\localhost\\" + p_[0] + "$" + p_[2:], "\\\\127.0.0.1\\" + p_[0].lower() + "$" + p_[2:], "\\\\?\\UNC\\localhost\\" + p_[0] + "$" + p_[2:])
 check("other names for the same place do not get past the guard: the store", all(B({"file_path": x}) and B({"file_path": x}, "Write") and B({"command": f'type "{x}"'}, "Bash") for x in alias(und + "\\index.jsonl")))
 check("...nor Mozok's key files", all(B({"file_path": x}, "Write") and B({"file_path": x}) for x in alias(SD + "\\approval_rules.json") + alias(SD + "\\" + g.STATE_FILES[0])))
 check("...while an ordinary file under such a name stays ordinary", not any(B({"file_path": x}, "Write") for x in alias(str(work / "a.txt"))))
@@ -159,9 +159,11 @@ except OSError:
 
 # той самий файл під різними іменами — один файл
 store7 = tmp / "store7"; al = work / "alias.txt"; al.write_text("a0", encoding="utf-8")
+if os.name == "nt": SECOND, THIRD = "\\\\?\\" + str(al), str(al).upper()
+else: (tmp / "way").symlink_to(work); SECOND, THIRD = str(tmp / "way" / al.name), str(work) + "/../" + work.name + "/" + al.name
 edit(store7, al, "a1", 1.0)
-g.keep_before(str(store7), "Edit", {"file_path": "\\\\?\\" + str(al)}, str(work), now=lambda: 2.0); al.write_text("a2", encoding="utf-8"); g.keep_after(str(store7), "Edit", {"file_path": "\\\\?\\" + str(al)}, str(work), now=lambda: 2.1)
-g.keep_before(str(store7), "Edit", {"file_path": str(al).upper()}, str(work), now=lambda: 3.0); al.write_text("a3", encoding="utf-8"); g.keep_after(str(store7), "Edit", {"file_path": str(al).upper()}, str(work), now=lambda: 3.1)
+g.keep_before(str(store7), "Edit", {"file_path": SECOND}, str(work), now=lambda: 2.0); al.write_text("a2", encoding="utf-8"); g.keep_after(str(store7), "Edit", {"file_path": SECOND}, str(work), now=lambda: 2.1)
+g.keep_before(str(store7), "Edit", {"file_path": THIRD}, str(work), now=lambda: 3.0); al.write_text("a3", encoding="utf-8"); g.keep_after(str(store7), "Edit", {"file_path": THIRD}, str(work), now=lambda: 3.1)
 plan = tu.plan(store7, 0.0)
 tu.apply(store7, 0.0, keep_root=keep2, now=lambda: 950.0)
 check("one file edited under three names is one row and goes back to its earliest content", len(plan) == 1 and al.read_text(encoding="utf-8") == "a0")
@@ -207,7 +209,7 @@ tu.apply(store3, 0.0, SD, keep_root=keep2)
 check("...and applying such a plan changes nothing", victim.read_text(encoding="utf-8") == "mine" and (keyfile.read_bytes() if keyfile.exists() else None) == key_before
       and (inside.read_bytes() if inside.exists() else None) == in_before and (work / "lost.txt").read_text(encoding="utf-8") == "now")
 check("a file on another drive or a network share is not mistaken for Mozok's state folder", not tu._inside("Q:\\proj\\a.py", SD) and not tu._inside("\\\\nas\\share\\a.py", SD)
-      and tu._inside(SD + "\\x.json", SD) and not tu._inside(str(work / "a.txt"), SD))
+      and tu._inside(os.path.join(SD, "x.json"), SD) and not tu._inside(str(work / "a.txt"), SD))
 check("no index at all is an empty plan", tu.plan(tmp / "nothing", 0.0) == [] and tu.apply(tmp / "nothing", 0.0)["kept"] is None)
 
 # ---- розмова: скасування й гілка ----
