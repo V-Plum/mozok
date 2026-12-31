@@ -9,7 +9,8 @@
   window_look     вікно Mozok на цьому комп'ютері, навіть перекрите іншими (PrintWindow). Для чужих вікон є Znimok зі своїм дозволом.
 
 Зображення ніде не записується: лежить у пам'яті ядра TTL секунд і йде агентові разом із відповіддю на виклик або на
-`approval_status`/`approval_wait` (`attach`). У запиті й журналі — лише слова й одноразовий номер.
+`approval_status`/`approval_wait` (`attach`) — лише тому, хто просив: номер запиту видно в журналі дій усім агентам.
+У запиті й журналі — лише слова й одноразовий номер.
 """
 from __future__ import annotations
 import base64
@@ -33,13 +34,17 @@ import urllib.request
 import zlib
 
 from . import home
+from .actions import ORIGIN
 from .home import HomeError, link
 
 TTL, KEEP, MAX_BYTES = 600, 8, 4_000_000
+GRAB = 8                       # с на знімок вікна: завислу програму Windows чекала б вічно
 WIDTHS = {"wide": 1280, "phone": 412}
 MAX_HEIGHT = 2600
 WAIT_PAGE, SETTLE = 30.0, 2.5
 SENT = "Зображення отримає агент, а з ним — і сервіс його моделі. Mozok його не зберігає."
+SENT_BOARD = "Якщо на дашборді є камери, їх теж буде видно. " + SENT
+SENT_WINDOW = "Видно буде все, що відкрито у вікні: розмови з іншими агентами, термінали, коди. " + SENT
 _PIC = re.compile(r"\bpic_[0-9a-f]{32}\b")
 
 MCP_TOOLS: dict[str, dict] = {
@@ -64,14 +69,14 @@ def _no(text: str):
 # ---- зображення в пам'яті ----
 class Pictures:
     def __init__(self, now=time.time):
-        self._now, self._lock, self._items = now, threading.Lock(), {}      # id → (коли, тип, байти)
+        self._now, self._lock, self._items = now, threading.Lock(), {}      # id → (коли, тип, байти, чиє)
 
     def _sweep(self) -> None:
         old = self._now() - TTL
         for k in [k for k, v in self._items.items() if v[0] < old]:
             del self._items[k]
 
-    def put(self, data: bytes, mime: str) -> str:
+    def put(self, data: bytes, mime: str, whose: tuple) -> str:
         if len(data) > MAX_BYTES:
             _no("Зображення завелике.")
         pid = "pic_" + secrets.token_hex(16)
@@ -79,7 +84,7 @@ class Pictures:
             self._sweep()
             while len(self._items) >= KEEP:
                 self._items.pop(next(iter(self._items)))
-            self._items[pid] = (self._now(), mime, data)
+            self._items[pid] = (self._now(), mime, data, whose)
         t = threading.Timer(TTL + 5, self._tidy)      # після останнього знімка ніхто не прийде: прибрати самим
         t.daemon = True
         t.start()
@@ -89,26 +94,37 @@ class Pictures:
         with self._lock:
             self._sweep()
 
-    def get(self, pid: str) -> tuple[str, bytes] | None:
+    def get(self, pid: str, whose: tuple) -> tuple[str, bytes] | None:
         with self._lock:
             self._sweep()
             v = self._items.get(pid)
-            return (v[1], v[2]) if v else None
+            return (v[1], v[2]) if v and v[3] == whose else None
 
 
 pictures = Pictures()
 _CARRY = frozenset({*MCP_TOOLS, "approval_status", "approval_wait"})
 
 
-def attach(tool: str, out: dict) -> list[dict]:
-    """Блоки зображень MCP до відповіді на виклик `tool`: лише для своїх інструментів і стану запиту."""
+def _asker(facade, actor: str) -> tuple:
+    """Хто просив подивитись: розмова Mozok (її ключ звірено) або названий клієнт. Після схвалення `actor` уже з припискою
+    «дозволив …», тож ім'я — із запиту."""
+    origin = ORIGIN.get() or {}
+    if origin.get("chat"):
+        return ("chat", origin["chat"])
+    if origin.get("approval"):
+        return ("client", facade.gateway.approvals.get(origin["approval"])["actor"])
+    return ("client", actor.removesuffix(" (сталий дозвіл)").removesuffix(" (тимчасовий дозвіл)"))
+
+
+def attach(tool: str, out: dict, chat: str, actor: str) -> list[dict]:
+    """Блоки зображень MCP до відповіді на виклик `tool`: лише для своїх інструментів і стану запиту й лише тому, хто просив."""
     if tool.removeprefix("mozok_") not in _CARRY or not isinstance(out, dict):
         return []
     text = out.get("result")
     if isinstance(text, dict):
         text = text.get("result")
     m = _PIC.search(text) if isinstance(text, str) else None
-    got = pictures.get(m[0]) if m else None
+    got = pictures.get(m[0], ("chat", chat) if chat else ("client", actor)) if m else None
     return [{"type": "image", "data": base64.b64encode(got[1]).decode("ascii"), "mimeType": got[0]}] if got else []
 
 
@@ -168,16 +184,18 @@ def mcp_plan(_facade, tool: str, args: dict) -> tuple[dict, str, str, str, str]:
         if path not in panels:
             _no("Такого дашборда немає. Є: " + ", ".join(sorted(panels)[:40]) + ".")
         return ({"dashboard": path, "view": view, "size": size}, "confirm", "Показати агентові дашборд Home Assistant",
-                f"{panels[path]} (/{path}{'/' + view if view else ''})", SENT)
+                f"{panels[path]} (/{path}{'/' + view if view else ''})", SENT_BOARD)
     if tool == "window_look":
-        return {}, "confirm", "Показати агентові вікно Mozok", "вікно на цьому комп'ютері, яким воно буде в мить дозволу", SENT
+        return {}, "confirm", "Показати агентові вікно Mozok", "вікно на цьому комп'ютері, яким воно буде в мить дозволу", SENT_WINDOW
     _no(f"Інструмента «{tool}» немає.")
 
 
 def mcp_rule(tool: str, clean: dict, title: str, target: str) -> dict | None:
-    """Сталий дозвіл — рівно на цю камеру, вкладку дашборда чи вікно."""
+    """Сталий дозвіл — рівно на цю камеру чи вкладку дашборда. На вікно його немає: щоразу в ньому відкрито щось інше."""
+    if tool == "window_look":
+        return None
     what = clean.get("entity") or f"{clean.get('dashboard', '')}/{clean.get('view', '')}".strip("/")
-    return {"key": f"{tool}:{what}", "title": title, "target": "вікно на цьому комп'ютері" if tool == "window_look" else target}
+    return {"key": f"{tool}:{what}", "title": title, "target": target}
 
 
 def mcp_execute(facade, tool: str, args: dict, actor: str) -> str:
@@ -192,8 +210,8 @@ def mcp_execute(facade, tool: str, args: dict, actor: str) -> str:
         what = "вікно Mozok"
     else:
         _no(f"Інструмента «{tool}» немає.")
-    pid = pictures.put(data, mime)
-    facade.journal.add(actor, "eyes.look", True, f"Агент побачив: {what}")
+    pid = pictures.put(data, mime, _asker(facade, actor))
+    facade.journal.add(actor, "eyes.look", True, f"Зроблено знімок для агента: {what}")
     return f"Готово: {what}. Зображення {pid} — у цій відповіді (або у відповіді approval_status), доступне {TTL // 60} хв. Немає зображення — ваш клієнт MCP їх не показує."
 
 
@@ -293,6 +311,10 @@ class Browser:
                 m = self._q.get(timeout=max(0.05, end - time.monotonic()))
                 if m is None:
                     raise OSError("browser closed")
+                if m.get("method") == "Page.javascriptDialogOpening":      # віконце alert() зупиняє сторінку, доки його не закриють
+                    self._n += 1
+                    os.write(self._in, json.dumps({"id": self._n, "method": "Page.handleJavaScriptDialog", "params": {"accept": False},
+                                                   "sessionId": m.get("sessionId")}).encode() + b"\0")
                 if m.get("id") == n:
                     if "error" in m:
                         raise OSError(method)      # без тексту: у ньому може бути адреса чи наш сценарій із токеном
@@ -349,18 +371,25 @@ def dashboard(path: str, view: str, size: str) -> tuple[bytes, str]:
     exe = edge()
     if exe is None:
         _no("Для знімка дашборда потрібен Microsoft Edge, а його на цьому комп'ютері немає.")
-    if not _one.acquire(timeout=60):
+    if not _one.acquire(timeout=10):
         _no("Попередній знімок дашборда ще робиться. Спробуйте за хвилину.")
     try:
         got: list = []
-        link._with_token(lambda url, tok: (home.request(url, tok, "GET", "/api/", None, 20), got.append((url, tok))), 20)      # прострочений токен оновиться тут
+        try:                                # прострочений токен оновиться тут
+            link._with_token(lambda url, tok: (home.request(url, tok, "GET", "/api/", None, 20), got.append((url, tok))), 20)
+        except (HomeError, urllib.error.HTTPError):
+            raise
+        except Exception:                   # noqa: BLE001
+            _no("Home Assistant не відповідає.")
         url, tok = got[-1]
         return _shoot(exe, url, tok, path, view, WIDTHS[size])
     except HomeError as e:
         raise EyesError(str(e)) from None
     except urllib.error.HTTPError as e:
         _no(f"Home Assistant не прийняв вхід Mozok для перегляду дашборда (код {e.code}).")
-    except (OSError, TimeoutError, ValueError, KeyError):
+    except TimeoutError:
+        _no("Сторінка дашборда не відповіла вчасно.")
+    except (OSError, ValueError, KeyError):
         _no("Знімок дашборда не вдався: браузер не відповів.")
     finally:
         _one.release()
@@ -369,6 +398,9 @@ def dashboard(path: str, view: str, size: str) -> tuple[bytes, str]:
 def _shoot(exe: str, url: str, tok: str, path: str, view: str, width: int) -> tuple[bytes, str]:
     origin = "{0.scheme}://{0.netloc}".format(urllib.parse.urlsplit(url))
     b = Browser(exe, width)
+    guard = threading.Timer(WAIT_PAGE + 60, b.proc.kill)      # остання межа: Edge, що не читає труби, тримав би нас вічно
+    guard.daemon = True
+    guard.start()
     try:
         room = b.cmd("Target.createBrowserContext")["browserContextId"]      # як InPrivate: сховище сторінок — лише в пам'яті
         target = b.cmd("Target.createTarget", url="about:blank", browserContextId=room)["targetId"]
@@ -397,6 +429,7 @@ def _shoot(exe: str, url: str, tok: str, path: str, view: str, width: int) -> tu
             _no("Дашборд перейшов на іншу адресу. Знімка немає.")
         return base64.b64decode(b.cmd("Page.captureScreenshot", s, format="jpeg", quality=80)["data"]), "image/jpeg"
     finally:
+        guard.cancel()
         b.close()
 
 
@@ -447,8 +480,27 @@ def _find(exe: str = "mozok.exe") -> int | None:
 
 
 def window(exe: str = "mozok.exe") -> tuple[bytes, str]:
+    """Знімок в окремому потоці: завислу програму PrintWindow чекає без межі, а чекати мав би потік власника."""
     if sys.platform != "win32":
         _no("Знімок вікна працює лише у Windows.")
+    got: queue.Queue = queue.Queue()
+
+    def work():
+        try:
+            got.put(_window(exe))
+        except BaseException as e:          # noqa: BLE001
+            got.put(e)
+    threading.Thread(target=work, name="eyes-window", daemon=True).start()
+    try:
+        out = got.get(timeout=GRAB)
+    except queue.Empty:
+        _no("Вікно Mozok не відповідає.")
+    if isinstance(out, BaseException):
+        raise out
+    return out
+
+
+def _window(exe: str) -> tuple[bytes, str]:
     from ctypes import wintypes as w
     u = ctypes.WinDLL("user32")
     u.SetThreadDpiAwarenessContext.restype, u.SetThreadDpiAwarenessContext.argtypes = ctypes.c_void_p, [ctypes.c_void_p]
@@ -459,6 +511,8 @@ def window(exe: str = "mozok.exe") -> tuple[bytes, str]:
             _no("Вікно Mozok закрите. Попросіть власника відкрити його.")
         if h < 0:
             _no("Вікно Mozok згорнуте. Попросіть власника розгорнути його.")
+        if u.IsHungAppWindow(w.HWND(h)):
+            _no("Вікно Mozok не відповідає.")
         r = w.RECT()
         u.GetWindowRect(w.HWND(h), ctypes.byref(r))
         size, data = _grab(h, r.right - r.left, r.bottom - r.top)

@@ -18,6 +18,7 @@ JPEG = b"\xff\xd8\xff" + b"0" * 500
 SEEN = []
 PAGE = """<!doctype html><meta name="viewport" content="width=device-width"><title>x</title><body style="margin:0"><script>
 fetch('/told?'+(localStorage.getItem('hassTokens')?'key':'none')+'&'+location.pathname);
+if(location.pathname==='/lovelace/alert')setTimeout(()=>alert('x'),500);
 if(location.pathname!=='/never')setTimeout(()=>{const r=document.createElement('home-assistant');document.body.append(r);const s=r.attachShadow({mode:'open'});
 s.innerHTML='<hui-view style="display:block;height:'+(location.pathname==='/lovelace/tall'?2000:300)+'px;background:linear-gradient(red,blue)">x</hui-view><iframe src="http://127.0.0.1:PORT2/frame"></iframe>'},300)</script>"""
 class Ha(http.server.BaseHTTPRequestHandler):
@@ -47,9 +48,17 @@ rows = []
 fac = types.SimpleNamespace(journal=types.SimpleNamespace(add=lambda *a, **k: rows.append(a)), config=types.SimpleNamespace(get=lambda k, d=None: d), telegram=None)
 tmp = pathlib.Path(tempfile.mkdtemp())
 G = gw.AgentGateway(fac, logging.getLogger("t"), approvals=gw.Approvals(tmp / "a.json"), rules=gw.Rules(tmp / "r.json")); G._effects = lambda *a: []
-def rpc(name, **a): return mh.handle(G, {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "mozok_" + name, "arguments": a}}, "mcp:t", sleep=lambda s: None)["result"]
+fac.gateway = G
+def rpc(name, _g=G, _who="mcp:t", **a): return mh.handle(_g, {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "mozok_" + name, "arguments": a}}, _who, sleep=lambda s: None)["result"]
 def data(r): return json.loads(r["content"][0]["text"])
 def pics(r): return [c for c in r["content"] if c["type"] == "image"]
+
+from aihome_cc.actions import ORIGIN
+from aihome_cc.adapters.http_api import _FromChat
+def allow(rid):
+    mark = ORIGIN.set({"approval": rid, "chat": _FromChat.ASKED.get(rid)})      # так вирішує вікно (approval_post)
+    try: return G.decide(rid, True, "власник")
+    finally: ORIGIN.reset(mark)
 
 # ---- камера: лише з дозволу, зображення — у відповіді, на диску — ні ----
 r = rpc("camera_look", entity="camera.yard"); rid = data(r)["approval_id"]
@@ -57,10 +66,16 @@ check("a frame is a request first, and the camera is not touched", data(r)["stat
 p = G.approvals.pending()[0]
 check("the request names the camera and says who will see the picture", p["target"] == "Двір (camera.yard)" and "сервіс його моделі" in p["summary"] and p["rule"]["key"] == "camera_look:camera.yard")
 check("while it waits there is no picture", not pics(rpc("approval_status", id=rid)))
-G.decide(rid, True, "власник"); r = rpc("approval_wait", id=rid, timeout_sec=1)
+allow(rid); r = rpc("approval_wait", id=rid, timeout_sec=1)
 check("allowed: the picture comes with the state of the request", len(pics(r)) == 1 and base64.b64decode(pics(r)[0]["data"]) == JPEG and pics(r)[0]["mimeType"] == "image/jpeg")
 check("…without structuredContent, which would hide it; other answers keep it", "structuredContent" not in r and "structuredContent" in rpc("ha_states"))
 check("the picture is not in the request file, the journal has only words", base64.b64encode(JPEG).decode()[:40] not in (tmp / "a.json").read_text(encoding="utf-8") and any(x[1] == "eyes.look" and "camera.yard" in x[3] and "pic_" not in x[3] for x in rows))
+check("somebody else with the number of the request gets words only", not pics(rpc("approval_status", _who="mcp:other", id=rid)) and len(pics(rpc("approval_status", id=rid))) == 1)
+A, B, W = _FromChat(G, "chat-a"), _FromChat(G, "chat-b"), _FromChat(G, "chat-w", role="watcher")
+mine = data(rpc("camera_look", _g=A, entity="camera.yard"))["approval_id"]
+allow(mine)
+check("a conversation sees its own picture; another one, a watcher and a client of the same name do not", len(pics(rpc("approval_status", _g=A, id=mine))) == 1
+      and not pics(rpc("approval_status", _g=B, id=mine)) and not pics(rpc("approval_status", _g=W, id=mine)) and not pics(rpc("approval_status", id=mine)))
 denied = data(rpc("camera_look", entity="camera.yard"))["approval_id"]; n = len(SEEN); G.decide(denied, False, "власник")
 check("denied: no picture and no call to the camera", not pics(rpc("approval_status", id=denied)) and len(SEEN) == n)
 again = data(rpc("camera_look", entity="camera.yard"))["approval_id"]; G.decide(again, True, "власник", always=True)
@@ -71,12 +86,12 @@ check("not a picture, an error", refused(eyes.camera, "camera.odd", part="не �
 check("a redirect does not take the token elsewhere", refused(eyes.camera, "camera.moved", part="302") and not any(p == other.server_port for p, *_ in SEEN))
 
 # ---- пам'ять зображень ----
-clock = [1000.0]; box = eyes.Pictures(lambda: clock[0]); a = box.put(JPEG, "image/jpeg")
-check("kept for a while, then gone", box.get(a) and not (clock.__setitem__(0, 1000 + eyes.TTL + 1) or box.get(a)))
-many = [box.put(JPEG, "image/jpeg") for _ in range(eyes.KEEP + 3)]; check("only a few at a time", box.get(many[0]) is None and box.get(many[-1]) and len(box._items) == eyes.KEEP)
-check("too big", refused(box.put, b"0" * (eyes.MAX_BYTES + 1), "image/png", part="завелике"))
-pid = eyes.pictures.put(JPEG, "image/jpeg")
-check("another tool that repeats the number gets no picture", not eyes.attach("mozok_journal", {"result": pid}) and not eyes.attach("camera_look", {"result": ["x"]}) and not eyes.attach("camera_look", {"result": "pic_" + "0" * 32}))
+clock = [1000.0]; box = eyes.Pictures(lambda: clock[0]); me = ("client", "mcp:t"); a = box.put(JPEG, "image/jpeg", me)
+check("kept for a while, then gone", box.get(a, me) and not (clock.__setitem__(0, 1000 + eyes.TTL + 1) or box.get(a, me)))
+many = [box.put(JPEG, "image/jpeg", me) for _ in range(eyes.KEEP + 3)]; check("only a few at a time", box.get(many[0], me) is None and box.get(many[-1], me) and len(box._items) == eyes.KEEP)
+check("too big", refused(box.put, b"0" * (eyes.MAX_BYTES + 1), "image/png", me, part="завелике"))
+pid = eyes.pictures.put(JPEG, "image/jpeg", me)
+check("another tool that repeats the number gets no picture", eyes.attach("camera_look", {"result": pid}, "", "mcp:t") and not eyes.attach("mozok_journal", {"result": pid}, "", "mcp:t") and not eyes.attach("camera_look", {"result": ["x"]}, "", "mcp:t") and not eyes.attach("camera_look", {"result": "pic_" + "0" * 32}, "", "mcp:t"))
 
 # ---- ролі, перелік ----
 names = lambda role: {t["name"] for t in mh.tool_list(role)}      # noqa: E731
@@ -84,6 +99,17 @@ check("roles that change nothing or see only the network have no eyes", all(f"mo
 check("the maker is asked every time", G.call("camera_look", {"entity": "camera.yard"}, "x", role="maker")["status"] == "approval_required")
 en = [i18n.tr(x, "en") for x in (p["title"], p["summary"], "Показати агентові дашборд Home Assistant", "Показати агентові вікно Mozok", "вікно на цьому комп'ютері", next(x[3] for x in rows if x[1] == "eyes.look"))]
 check("the request reads in English too", not any("а" <= ch <= "я" or ch in "іїє" for s in en for ch in s.replace("Двір", "")))
+
+import ast
+def words(tree):
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "_no" and isinstance(n.args[0], ast.Constant): yield n.args[0].value
+said = [x for x in words(ast.parse(pathlib.Path(eyes.__file__).read_text(encoding="utf-8"))) if not x.startswith("Параметр")]      # параметри читає лише агент
+said += ["Камера camera.off зараз недоступна.", "Камера не віддала кадр (код 500).", "Home Assistant не прийняв вхід Mozok для перегляду дашборда (код 401).", eyes.SENT_BOARD, eyes.SENT_WINDOW, "Зроблено знімок для агента: вікно Mozok"]
+bad = [x for x in said if any("а" <= ch <= "я" for ch in i18n.tr(x, "en").lower())]
+check("every refusal has English", len(said) > 15 and not bad or print("  ", bad))
+w = G.call("window_look", {}, "x"); w = G.approvals.get(w["approval_id"])
+check("the window is asked for every time", not w.get("rule") and "все, що відкрито" in w["summary"] and refused(G.decide, w["id"], True, "власник", always=True, part="щоразу"))
 
 # ---- дашборд ----
 plan = lambda **a: eyes.mcp_plan(fac, "dashboard_look", a)      # noqa: E731
@@ -103,6 +129,9 @@ if eyes.edge():
     check("signed in on the page of HA only: a foreign page inside gets nothing", "/told?key&/lovelace/tall" in told and "/told?none&/frame" in told)
     check("a phone", size(eyes.dashboard("lovelace", "", "phone")[0]) == (412, 900))
     eyes.WAIT_PAGE = 1.5; check("a page that never draws", refused(eyes.dashboard, "never", "", "wide", part="не відкрився"))
+    eyes.WAIT_PAGE = 30.0; check("a page with alert()", len(eyes.dashboard("lovelace", "alert", "wide")[0]) > 1000)
+    keep, eyes.link._with_token = eyes.link._with_token, lambda call, t: (_ for _ in ()).throw(urllib.error.URLError("refused"))
+    check("HA is down: that is what the text says", refused(eyes.dashboard, "lovelace", "", "wide", part="Home Assistant не відповідає")); eyes.link._with_token = keep
     for _ in range(40):
         left = list(pathlib.Path(tempfile.gettempdir()).glob(eyes._DIR + "*"))
         if not left: break
@@ -116,6 +145,9 @@ png = eyes.png(2, 2, bytes([1, 2, 3, 0, 4, 5, 6, 0, 7, 8, 9, 0, 10, 11, 12, 0]))
 i = png.index(b"IDAT"); raw = zlib.decompress(png[i + 4:i + 4 + struct.unpack(">I", png[i - 4:i])[0]])
 check("PNG: right order of colours", raw == bytes([0, 3, 2, 1, 6, 5, 4, 0, 9, 8, 7, 12, 11, 10]))
 check("no such window", refused(eyes.window, "no-such-program.exe", part="закрите"))
+
+keep, eyes._window, eyes.GRAB = eyes._window, lambda exe: time.sleep(3), 0.3
+check("a hung window does not hold the caller", refused(eyes.window, part="не відповідає")); eyes._window = keep
 
 # ---- ключі камер ----
 check("a template does not hand over a camera's key", KEY not in eyes.hide_keys(f"x {KEY} /api/camera_proxy/camera.yard?token={KEY}") and "camera.yard" in eyes.hide_keys(f"/api/camera_proxy/camera.yard?token={KEY}"))

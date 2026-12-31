@@ -189,7 +189,7 @@ def handle(gateway, msg, actor: str, sleep=time.sleep) -> dict | None:
             out = {"status": "error", "error": str(e)}
         except Exception as e:                   # noqa: BLE001 — збій ядра не має рвати сеанс агента
             out = {"status": "error", "error": f"Внутрішня помилка Mozok: {e!r}"}
-        seen = eyes.attach(str(params.get("name")), out)      # AH-230
+        seen = eyes.attach(str(params.get("name")), out, getattr(gateway, "_chat", ""), actor)      # AH-230
         if seen:                                 # без structuredContent: побачивши його, клієнти пропускають зображення
             return {"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False)}, *seen], "isError": False}}
         return {"jsonrpc": "2.0", "id": mid, "result": {
