@@ -52,6 +52,8 @@ export interface UpdateItem {
   url: string;
   summary: string;
   has_notes: boolean;
+  /** Стороння інтеграція: після встановлення код підхопиться лише з перезапуском Home Assistant (AH-267). */
+  restart_after?: boolean;
   backup: boolean;
 }
 export interface UpdatesInfo {
@@ -59,6 +61,8 @@ export interface UpdatesInfo {
   available: number;
   at: number | null;
   error: string;
+  /** Для чого Home Assistant чекає перезапуску (його «проблеми» після оновлень). */
+  restart?: { needed: boolean; for: { name: string; since: string | null }[] };
 }
 /** Ціль бекапу (AH-158): стан із журналу скрипта, розклад — із завдання. */
 export interface BackupTarget {
@@ -404,6 +408,7 @@ export interface OpPlan {
   from?: string | null;
   to?: string | null;
   backup?: boolean;
+  restart_after?: boolean;
 }
 export interface OpsTargets {
   addons: { slug: string; name: string; state: string; version: string }[];

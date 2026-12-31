@@ -245,7 +245,7 @@ class HaOps:
             raise OpsError("Це оновлення вже встановлюється.")
         kind = {CORE: "core", OS: "os", SUPERVISOR: "supervisor"}.get(entity_id, "software")
         return {"op": "update", "kind": kind, "entity": entity_id, "name": item["name"], "from": item["installed"],
-                "to": item["latest"], "backup": item["backup"], "risk": "dangerous" if kind in ("core", "os", "supervisor") else "confirm",
+                "to": item["latest"], "backup": item["backup"], "restart_after": bool(item.get("restart_after")), "risk": "dangerous" if kind in ("core", "os", "supervisor") else "confirm",
                 "ask": "type" if kind == "os" else "click",      # оновлення ОС — це ще й перезавантаження хоста
                 "title": f"Оновити {item['name']}", "target": item["name"]}
 
@@ -440,6 +440,10 @@ class HaOps:
                     s["state"] = "skipped"
             run.update(state=state, result=text, finished=self._now())
             self._save()
+        try:                             # після оновлення чи перезапуску перелік оновлень і «HA чекає на перезапуск» уже інші
+            self.facade.updates.forget()
+        except Exception:                # noqa: BLE001 — прогін має завершитись за будь-яких обставин
+            pass
         self.facade.journal.add("ядро", "ops." + run["op"], state != "failed", f"{run['title']} — {run['target']}: {text}")
         self.log.info("прогін %s (%s — %s): %s", run["id"], run["title"], run["target"], text)
 
@@ -577,9 +581,11 @@ def mcp_read(facade, tool: str, args: dict):
         if not isinstance(args.get("refresh", False), bool):
             raise OpsError("Параметр «refresh»: потрібно true або false.")
         d = facade.updates.describe(bool(args.get("refresh")))
-        keep = ("id", "name", "kind", "available", "unavailable", "installed", "latest", "auto", "in_progress", "url", "summary")
+        keep = ("id", "name", "kind", "available", "unavailable", "installed", "latest", "auto", "in_progress", "url", "summary", "restart_after")
         items = [{k: x.get(k) for k in keep} for x in d["items"] if x["kind"] != "firmware"]
         return {"items": items, "available": sum(1 for x in items if x["available"]), "at": d.get("at"), "error": d.get("error") or "",
+                # оновлення не завершене, доки Home Assistant не перезапущено: restart (kind=core), зі згодою власника
+                "restart_pending": [x["name"] for x in (d.get("restart") or {}).get("for") or []],
                 "firmware_hidden": sum(1 for x in d["items"] if x["kind"] == "firmware")}
     if tool == "ops_status":
         limit = args.get("limit", 5)

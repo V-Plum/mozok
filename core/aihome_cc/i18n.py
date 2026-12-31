@@ -179,6 +179,7 @@ EN = {
     "Home Assistant ще не перевірено": "Home Assistant has not been checked yet",
     "Plex працює, вебхуки завантажено": "Plex is running, webhooks loaded",
     "Plex не запущений": "Plex is not running",
+    "Home Assistant чекає на перезапуск": "Home Assistant is waiting for a restart",
     "Jarvis працює": "Jarvis is running", "Jarvis запускається": "Jarvis is starting", "Jarvis на паузі": "Jarvis is paused",
     "файл аварійної паузи на місці": "the emergency pause file is in place",
     "Колектор запускається": "The collector is starting", "запускається": "starting",
@@ -559,6 +560,8 @@ _PATTERNS = [
     (re.compile(r"^(\d+) попередні підсумки ще не прочитано — нового запуску немає\.?$"), "{0} earlier results are still unread — no new run", ()),
     (re.compile(r"^[Уу]же працює (\d+) доручення — це чекає своєї черги\.?$"), "{0} errands are already running — this one waits its turn", ()),
     # AH-196
+    (re.compile(r"^після оновлення: (.+) і ще (\d+)$"), "after updating: {0} and {1} more", ()),
+    (re.compile(r"^після оновлення: (.+)$"), "after updating: {0}", ()),
     (re.compile(r"^(.+): ключ не прийнято\.$"), "{0}: the key was not accepted.", (0,)),
     (re.compile(r"^(.+): вичерпано ліміт запитів\.$"), "{0}: the request limit is used up.", (0,)),
     (re.compile(r"^(.+) відповів помилкою (\d+)\.$"), "{0} answered with error {1}.", (0,)),

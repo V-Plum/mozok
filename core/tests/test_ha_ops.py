@@ -78,12 +78,14 @@ def make(ha=None, items=None):
     tmp = pathlib.Path(tempfile.mkdtemp())
     journal, quiet, pc = [], [], []
     items = items if items is not None else [
-        {"id": "update.zigbee2mqtt_update", "name": "Zigbee2MQTT", "kind": "software", "available": True, "in_progress": False, "installed": "2.14.4", "latest": "2.15.0", "backup": True},
+        {"id": "update.zigbee2mqtt_update", "name": "Zigbee2MQTT", "kind": "software", "available": True, "in_progress": False, "installed": "2.14.4", "latest": "2.15.0", "backup": True, "restart_after": True},
         {"id": o.CORE, "name": "Home Assistant Core", "kind": "system", "available": True, "in_progress": False, "installed": "2026.12.3", "latest": "2.15.0", "backup": True},
         {"id": "update.lock_firmware", "name": "Замок", "kind": "firmware", "available": True, "in_progress": False, "installed": "1", "latest": "2", "backup": False},
         {"id": "update.fresh", "name": "Fresh", "kind": "software", "available": False, "in_progress": False, "installed": "1", "latest": "1", "backup": False}]
     facade = types.SimpleNamespace(journal=types.SimpleNamespace(add=lambda *a, **k: journal.append(a)),
-                                   updates=types.SimpleNamespace(describe=lambda refresh=False: {"items": items}))
+                                   updates=types.SimpleNamespace(forgot=[], describe=lambda refresh=False: {
+                                       "items": items, "restart": {"needed": True, "for": [{"name": "Thing", "since": None}]}}))
+    facade.updates.forget = lambda: facade.updates.forgot.append(1)
     def sleep(s): ha.t += s
     ops = o.HaOps(facade, logging.getLogger("t"), ha, tmp, quiet=lambda m: quiet.append(m), pc_reboot=lambda: pc.append(1),
                   sleep=sleep, now=lambda: ha.t, poll=10, settle_gap=30, settle_max=600)
@@ -117,6 +119,7 @@ steps = lambda r: [(s["id"], s["state"]) for s in r["steps"]]
 ops, ha, x = make()
 p = ops.plan_update("update.zigbee2mqtt_update")
 check("plan: add-on update is confirm, with backup", p["risk"] == "confirm" and p["kind"] == "software" and p["backup"] and p["to"] == "2.15.0")
+check("plan: says when the update needs a restart afterwards", p["restart_after"] is True and ops.plan_update(o.CORE)["restart_after"] is False)
 check("plan: Core update is dangerous", ops.plan_update(o.CORE)["risk"] == "dangerous" and ops.plan_update(o.CORE)["kind"] == "core")
 check("plan: firmware refused (locks never)", refused(ops.plan_update, "update.lock_firmware", part="Прошивки"))
 check("plan: nothing to install / unknown", refused(ops.plan_update, "update.fresh") and refused(ops.plan_update, "update.nope"))
@@ -305,6 +308,8 @@ names = {t["name"]: t for t in gw.tools()}
 check("mcp: catalogue has the tools; reads marked read-only", all(n in names for n in o.MCP_TOOLS) and names["updates_list"]["read_only"] and names["ops_status"]["read_only"]
       and names["restart_targets"]["read_only"] and not names["update_install"]["read_only"] and not names["restart"]["read_only"])
 r = gw.call("updates_list", {}, "mcp:a")["result"]
+check("mcp: updates_list says which update needs a restart afterwards and what already waits for one (AH-267)",
+      r["items"][0]["restart_after"] is True and not r["items"][1]["restart_after"] and r["restart_pending"] == ["Thing"])
 check("mcp: updates_list hides firmware entirely", [i["id"] for i in r["items"]] == ["update.zigbee2mqtt_update", o.CORE, "update.fresh"] and r["firmware_hidden"] == 1 and r["available"] == 2)
 check("mcp: restart_targets and empty ops_status", gw.call("restart_targets", {}, "mcp:a")["result"]["addons"][0]["slug"] == "z2m" and gw.call("ops_status", {}, "mcp:a")["result"] == {"current": None, "runs": []})
 check("mcp: firmware install refused (never opened)", denied(gw, "update_install", {"entity": "update.lock_firmware"}, "Прошивки") and ha.calls == [])

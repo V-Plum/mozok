@@ -60,6 +60,25 @@ f.tel["jarvis_supervisor"] = {"jarvis_alive": False, "launching": True, "heartbe
 a = item("agents:jarvis")
 check("Jarvis the supervisor has just launched: starting, no stale age", a["state"] == "unknown" and a["title"] == "Jarvis запускається" and not a["detail"])
 check("collector right after start: starting", c["state"] == "unknown" and c["title"] == "Колектор запускається")
+# ---- Home Assistant чекає на перезапуск після оновлень (AH-267) ----
+check("no updates module, nothing waits: no item", item("ha:restart") is None)
+f.updates = types.SimpleNamespace(restart_wanted=lambda: [{"name": n, "since": None} for n in f.wants])
+f.wants = ["Adaptive Lighting", "LocalThings"]
+r = item("ha:restart")
+check("Home Assistant waits for a restart: a warning that names what for", r["state"] == "warn" and r["title"] == "Home Assistant чекає на перезапуск"
+      and r["detail"] == "після оновлення: Adaptive Lighting, LocalThings")
+check("…it reaches the inbox", any(i["id"] == "alert:ha:restart" for i in st.build(f)["inbox"]))
+check("…in English too", i18n.tr(r["title"], "en") == "Home Assistant is waiting for a restart" and i18n.tr(r["detail"], "en") == "after updating: Adaptive Lighting, LocalThings")
+f.wants = ["A", "B", "C", "D", "E", "F"]
+r = item("ha:restart")
+check("a long list is cut", r["detail"] == "після оновлення: A, B, C, D і ще 2" and i18n.tr(r["detail"], "en") == "after updating: A, B, C, D and 2 more")
+f.tel["watchdog"]["ha_reachable"] = False
+check("while Home Assistant is unreachable the item is not shown", item("ha:restart") is None)
+f.tel["watchdog"]["ha_reachable"] = True
+def boom(): raise RuntimeError("x")
+f.updates = types.SimpleNamespace(restart_wanted=boom)
+check("a failing updates module does not break the overview", item("ha:restart") is None and item("ha:reachable") is not None)
+del f.updates
 b = st.build(f); check("nothing counted as a problem, nothing in the inbox", b["problems"] == 0 and not [i for i in b["inbox"] if i["kind"] == "alert"])
 f.uptime = j.STARTUP_GRACE + 5
 check("launching is the supervisor's word, not the clock's: still starting after the grace", item("agents:jarvis")["state"] == "unknown")

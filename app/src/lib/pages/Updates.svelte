@@ -61,6 +61,7 @@
     if (x.in_progress) f.push(x.percent != null ? t("оновлюється, {n} %", { n: x.percent }) : t("оновлюється"));
     if (x.auto) f.push(t("оновлюється саме"));
     if (x.skipped) f.push(t("пропущено {v}", { v: x.skipped }));
+    if (x.available && x.restart_after) f.push(t("після оновлення потрібен перезапуск Home Assistant"));
     return f.join(" · ");
   }
   function stamp(ts: number): string {
@@ -85,7 +86,8 @@
       const v = `${p.from ?? "?"} → ${p.to ?? "?"}. `;
       const down = p.kind === "software" ? "" : " " + (p.kind === "os" ? t("Після оновлення перезавантажиться вся машина Home Assistant з усіма додатками.") + " " : "")
         + t("Home Assistant буде недоступний кілька хвилин; сповіщення про це на цей час вимкнуться.");
-      return v + flow + (p.backup ? " " + t("Перед оновленням Home Assistant зробить власну резервну копію.") : "") + down;
+      const after = p.restart_after ? " " + t("Нова версія запрацює лише після перезапуску Home Assistant: Mozok покаже, що він чекає, а перезапустите ви самі, коли буде зручно.") : "";
+      return v + flow + (p.backup ? " " + t("Перед оновленням Home Assistant зробить власну резервну копію.") : "") + after + down;
     }
     if (p.kind === "core") return t("Спершу перевірка конфігурації: з помилками перезапуск не почнеться.") + " " + flow + " " + t("Home Assistant буде недоступний кілька хвилин; сповіщення про це на цей час вимкнуться.");
     if (p.kind === "host") return t("Перезавантажиться вся машина Home Assistant з усіма додатками: Zigbee, камери й автоматизації стануть на кілька хвилин.") + " " + flow;
@@ -102,7 +104,9 @@
       if (wasRunning && !now) {
         const r = ops.runs.find((x) => x.id === wasRunning);
         if (r) toast(r.state !== "failed", r.result);
-        refresh(true, true);
+        await refresh(true, true);
+        // Оновили сторонню інтеграцію — одразу сказати, що справа не закінчена.
+        if (r?.op === "update" && r.state !== "failed" && info?.restart?.needed) toast(true, t("Home Assistant чекає на перезапуск: оновлене запрацює після нього."));
       }
       wasRunning = now;
     } catch {}
@@ -298,6 +302,19 @@
       </div>
     {/if}
   </article>
+
+  {#if info.restart?.needed}
+    <article class="card glass-2 rise" style:--i={1}>
+      <div class="row">
+        <Dot state="warn" />
+        <div class="it">
+          <h3>{t("Home Assistant чекає на перезапуск")}</h3>
+          <span class="muted selectable">{t("Оновлене запрацює після перезапуску: {names}", { names: info.restart.for.map((x) => x.name).join(", ") })}</span>
+        </div>
+        {#if canAct && !info.error}<Button kind="accent" busy={planning === "core"} disabled={!!current} onclick={() => request("core", { restart: "core" })}>{t("Перезапустити")}</Button>{/if}
+      </div>
+    </article>
+  {/if}
 
   {#if shown}
     <article class={["card glass-2 rise run", { banner: shown.state === "running" }]} style:--i={1}>

@@ -109,6 +109,13 @@ def build(facade) -> dict:
                 checked, ["watchdog.run_now"])]
     if wd.get("not_configured"):
         ha = [_item("ha:setup", "Home Assistant не під'єднано", "unknown", "вкажіть адресу й токен у налаштуваннях")]
+    try:                              # після оновлень інтеграцій HA працює на старому коді, доки його не перезапустять (AH-267)
+        wants = facade.updates.restart_wanted() if reach and getattr(facade, "updates", None) else []
+    except Exception:                 # noqa: BLE001 — перелік оновлень не має зірвати огляд
+        wants = []
+    if wants:
+        names = ", ".join(w["name"] for w in wants[:4]) + (f" і ще {len(wants) - 4}" if len(wants) > 4 else "")
+        ha.append(_item("ha:restart", "Home Assistant чекає на перезапуск", "warn", f"після оновлення: {names}"))
     plugins = getattr(facade, "plugins", None)
     for gid, rows in (plugins.items(tel) if plugins else {}).items():
         by_group.setdefault(gid, []).extend(rows)
