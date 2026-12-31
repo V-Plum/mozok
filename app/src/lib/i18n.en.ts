@@ -1912,6 +1912,7 @@ export const EN: Record<string, string> = {
   "Codex: доступ до мережі": "Codex: network access",
   "Codex: запис у будь-яку теку": "Codex: writing to any folder",
   "Codex: ввід у запущену програму": "Codex: input to a running program",
+  "Codex: вилучити чи перейменувати файл": "Codex: delete or rename a file",
   "Правки й команди в теці без запиту": "Edits and commands in the folder without asking",
   "Mozok зараз не має свіжих даних про ліміт підписки: Codex надсилає їх під час ходу. Межа ліміту може спрацювати запізно або не спрацювати. Межі часу й кроків діють завжди.": "Mozok has no fresh data on the subscription limit right now: Codex sends it during a turn. The limit cap may act late or not at all. Time and step caps always act.",
   "Codex: ширші права": "Codex: wider rights",

@@ -867,6 +867,8 @@ EN = {
     "Codex не зміг завершити хід.": "Codex could not finish the turn.",
     "Codex зупинено.": "Codex is stopped.",
     "Доручення виконує лише Claude Code.": "Only Claude Code runs errands.",
+    "Розмови з роллю веде лише Claude Code.": "Only Claude Code holds conversations with a role.",
+    "Правка стосувалась файлів із ключами Mozok, тож розмову зупинено.": "The edit touched files with Mozok's keys, so the conversation was stopped.",
     "Codex не прийняв режим дозволів Mozok (його змінюють власні налаштування Codex); розмову не почато.": "Codex did not accept the Mozok permission mode (its own settings change it); the conversation was not started.",
     "Codex не прийняв запобіжник Mozok (файли з ключами були б відкриті агентові); розмову не почато. Можливо, хуки вимкнено в налаштуваннях Codex.": "Codex did not accept the Mozok guard (files with keys would be open to the agent); the conversation was not started. Hooks may be turned off in the Codex settings.",
     "Цієї проблеми вже немає в стані системи.": "This problem is no longer in the system state.",

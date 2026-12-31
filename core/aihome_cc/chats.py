@@ -130,6 +130,7 @@ def limit_info(raw) -> dict | None:
     return out or None
 
 
+CARD_CAP = 40_000             # символів у полі картки дозволу: людина має бачити все, на що погоджується
 FILE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 
 
@@ -468,6 +469,9 @@ class Chat:
             with self.lock:
                 was_busy, self.busy, self.partial, self.phase = self.busy, False, "", {}
                 over, self.over, self.steps, self.halting = self.over, None, 0, None
+                waiting = [p for p in self.pending.values() if not p["done"]]
+            for p in waiting:                   # відповідати вже нікому: картка не має лишатись у «Вхідних»
+                self._settle(p, False, "Хід перервано.", "mozok")
             self._drop()
             if was_busy and over:           # CLI вийшов у відповідь на зупинку за бюджетом: це підсумок, а не аварія
                 self.emit("result", ok=True, stopped=True, budget=over)
@@ -905,7 +909,7 @@ class Chat:
         with self.lock:
             began, turn = self.reg.now(), self.turn      # відлік очікування — з миті, коли запит став видимим
             self.pending[req] = p
-        self.emit("ask", req=req, tool_id=tool_id, name=tool, input=brief(shown, 2000), **diff, **({"question": True} if asks else {}), **({"once": True} if once else {}),
+        self.emit("ask", req=req, tool_id=tool_id, name=tool, input=brief(shown, CARD_CAP), **diff, **({"question": True} if asks else {}), **({"once": True} if once else {}),
                   **({"plan": True, "plan_text": plan[:MAX_PLAN], **({"plan_cut": True} if len(plan) > MAX_PLAN else {})} if plans else {}))
         deadline = time.monotonic() + self.reg.ask_wait
         with self.lock:
@@ -921,6 +925,8 @@ class Chat:
             self._settle(p, False, "Власник не відповів за годину.", "mozok", forced=True)
         with self.lock:
             self.pending.pop(req, None)
+        if p["allow"] and tool in FILE_TOOLS:       # поки картка чекала, файл могла змінити людина: скасування поверне її версію
+            agent_guard.keep_before(str(self.undo_dir), tool, data, self.meta.get("cwd") or DEFAULT_CWD)
         out = {"allow": p["allow"], "message": p["message"]}
         if p["allow"] and p.get("answers"):         # відповіді їдуть агентові у вхідних даних інструмента — так їх чекає CLI
             out["input"] = {**p["raw"], "answers": p["answers"]}

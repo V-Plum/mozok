@@ -354,6 +354,19 @@ check("a branch from nowhere is refused", app.post(f"/api/v1/chats/{cid}", heade
 r = app.post(f"/api/v1/chats/{cid}", headers={**H, "Accept-Language": "en"}, json={"undo": {"seq": s1, "apply": True}})
 check("refusals reach an English window in English", "First look at what exactly will be undone" in r.text)
 
+# ---- a refused edit is not the "before" of a later one ----
+import tempfile as _t
+from aihome_cc import agent_guard as _g
+for name, steps, back in (("the person's fix after a refusal survives the undo", ("before", "A+me", "before", "B", "after"), "A+me"),
+                          ("two edits go back to the very first version", ("before", "B", "after", "before", "C", "after"), "A"),
+                          ("a copy a parallel call took after the edit is not the first version", ("before", "B", "before", "after"), "A")):
+    d_, w_ = pathlib.Path(_t.mkdtemp()), pathlib.Path(_t.mkdtemp()) / "f.txt"; w_.write_text("A", encoding="utf-8")
+    for st_ in steps:
+        if st_ == "before": _g.keep_before(str(d_), "Edit", {"file_path": str(w_)})
+        elif st_ == "after": _g.keep_after(str(d_), "Edit", {"file_path": str(w_)})
+        else: w_.write_text(st_, encoding="utf-8")
+    pl_ = tu.plan(d_, 0); check(name, len(pl_) == 1 and pl_[0]["do"] == "restore" and (d_ / pl_[0]["copy"]).read_text(encoding="utf-8") == back)
+
 # ---- переклад ----
 lost = [w for w in tu.WHY.values() if i18n.tr(w, "en") == w]
 check("reasons have English", not lost or print("  ", lost))

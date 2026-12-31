@@ -71,8 +71,9 @@ class Server:
             alien = {**rows[0], "key": "alien", "currentHash": "hx", "source": "user", "command": "codex_guard.py evil"}
             say({"data": [{"cwd": p["cwds"][0], "hooks": w["hooks"](rows) if "hooks" in w else [*rows, alien], "errors": [], "warnings": []}]})
         elif me in ("thread/start", "thread/resume"):
+            if w.get("broken"): return no("зайнято, спробуйте за мить")
             if w.get("lost") and me == "thread/resume": return no("no rollout found")
-            say({"thread": {"id": p.get("threadId") or "th1"}, "model": p.get("model") or "m-big", "modelProvider": w.get("provider", "openai"), "approvalPolicy": p["approvalPolicy"], "approvalsReviewer": w.get("reviewer", p["approvalsReviewer"]),
+            say({"thread": {"id": p.get("threadId") or "th1"}, "model": p.get("model") or "m-big", "modelProvider": w.get("provider", "openai"), "approvalPolicy": w.get("when", p["approvalPolicy"]), "approvalsReviewer": w.get("reviewer", p["approvalsReviewer"]),
                  "sandbox": {"type": w.get("box") or {"read-only": "readOnly", "workspace-write": "workspaceWrite"}[p["sandbox"]], "networkAccess": False, "writableRoots": [], **w.get("limits", {})}})
         elif me == "turn/start":
             if w.get("no_start"): return no("usage limit reached")
@@ -183,7 +184,9 @@ check("«ні» без слів — без зайвого повідомленн
 FC = "item/fileChange/requestApproval"
 s.item("started", type="fileChange", id="f2", status="inProgress", changes=[{"path": "a.txt", "kind": {"type": "update", "move_path": "z.txt"}, "diff": "@@ -1 +1 @@\n-two\n+TWO\n"}, {"path": "b.txt", "kind": {"type": "delete"}, "diff": "x"}])
 card, got = asks(3, FC, (True, "", "ui", True), itemId="f2", reason=None, grantRoot=None)
-check("правка: у картці всі файли, перейменування й вилучення", card["name"] == "Edit" and card["diff"]["cut"] and any("a.txt → z.txt" in x for x in card["diff"]["lines"]) and any("b.txt (вилучити)" in x for x in card["diff"]["lines"]) and got == {"decision": "accept"})
+check("правка: у картці всі файли, перейменування й вилучення", card["name"] == X.REMOVE_TOOL and card["diff"]["cut"] and any("a.txt → z.txt" in x for x in card["diff"]["lines"]) and any("b.txt (вилучити)" in x for x in card["diff"]["lines"]) and got == {"decision": "accept"})
+c.meta["allow"] = ["Edit"]; card, got = asks(40, FC, (False, "", "ui"), itemId="f2"); check("«завжди правити» не означає вилучати чи перейменовувати", card and card["name"] == X.REMOVE_TOOL and got == {"decision": "decline"})
+s.item("started", type="fileChange", id="f2", status="inProgress", changes=[{"path": "a.txt", "kind": {"type": "update"}, "diff": "@@ -1 +1 @@\n-two\n+TWO\n"}])
 card, got = asks(4, FC, None, itemId="f2")
 check("правило «завжди» діє на правки", card is None and got == {"decision": "accept"} and c.events[-1]["kind"] == "auto")
 card, got = asks(5, FC, (False, "", "ui"), itemId="f2", grantRoot="C:\\all")
@@ -341,6 +344,76 @@ s.item("started", type="fileChange", id="f9", status="inProgress", changes=[{"pa
 card, got = asks(34, FC, (False, "", "ui"), itemId="f9"); check("довгий рядок видно цілим", "КІНЕЦЬ" in card["input"]["patch"] and card["diff"]["cut"])
 c = next(k for k in reg.chats.values() if k.meta["title"] == "Кодекс"); ways.clear()
 br = reg.branch(c.meta["id"], c.events[0]["seq"]); check("гілка — з тим самим провайдером, але своєю розмовою", br.PROVIDER == "codex" and not br.meta.get("thread"))
+# ---- друга рецензія ----
+def new(mode="manual", **w):
+    ways.clear(); ways.update(w); return reg.create("Р", str(work), "", "", mode, provider="codex")
+def go(x):
+    x.send("раз", "ui"); settle(lambda: x._turn_id and not x.owed); return servers[-1]
+def kinds(x, *k): return [e["kind"] for e in x.events if e["kind"] in k]
+live = len(servers); x = new("acceptEdits"); x.meta["role"] = "watcher"
+check("розмова з роллю не починається, звідки б та роль не взялась", raises(lambda: x.send("прав", "ui"), "з роллю") and len(servers) == live and not x.busy); reg.close(x.meta["id"])
+check("і створити її не можна", raises(lambda: reg.create("Р", str(work), provider="codex", role="watcher")))
+
+for how in ("стоп", "смерть"):                   # процес зник між запуском і надсиланням: хід мертвого процесу розмови не тримає
+    x = new(); s = go(x); real = x.start
+    def gone():
+        real(); x.start = real
+        if how == "стоп": x.stop()
+        else: s.kill(); settle(lambda: x.proc is None)
+    x.start = gone; said = raises(lambda: x.send("два", "ui")); check(f"{how} посеред надсилання: розмова вільна", said and settle(lambda: not x.busy) and not x._turn_id and not x.alive())
+    x.send("три", "ui"); check(f"{how}: далі працює", settle(lambda: x._turn_id and not x.owed)); reg.close(x.meta["id"])
+
+x = new(silent=True); x.send("раз", "ui"); s = servers[-1]; settle(lambda: x._turn_id); x.send("два", "ui"); s.ways["silent"] = False; x.interrupt()
+check("друге повідомлення без жодного підтвердження не зникає", settle(lambda: len(s.of("turn/start")) == 2 and not x.owed) and s.of("turn/start")[1]["input"][0]["text"] == "два" and kinds(x, "taken", "dropped") == ["taken"]); reg.close(x.meta["id"])
+
+x = new(); s = go(x); s.ask(50, CMD, itemId="q", command="dir"); settle(lambda: x.pending); s.kill()
+check("процес помер — питати вже нема про що", settle(lambda: not x.pending and not x.busy) and not x.view()["pending"] and x.events[-1]["kind"] != "ask"); reg.close(x.meta["id"])
+x = new(); s = go(x); s.ask(50, CMD, itemId="q", command="dir"); settle(lambda: x.pending); s.done()
+check("хід скінчився — картку закрито, агентові «перервано»", settle(lambda: not x.pending and s.reply(50)) and s.reply(50)["result"] == {"decision": "cancel"}); reg.close(x.meta["id"])
+
+x = new(); s = go(x); s.ask(51, CMD, itemId="q", command="echo " + "a" * 9000 + "; Remove-Item хвіст"); settle(lambda: x.pending)
+check("довга команда на картці — до кінця", x.events[-1]["input"]["command"].endswith("хвіст"))
+s.item("started", type="fileChange", id="b", status="inProgress", changes=[{"path": "n.py", "kind": {"type": "add"}, "diff": "x\n" * 300 + "ХВІСТ\n"}]); s.ask(52, FC, itemId="b"); settle(lambda: len(x.pending) == 2)
+check("довгий новий файл на картці — теж", x.events[-1]["input"]["patch"].endswith("ХВІСТ\n") and x.events[-1]["diff"]["cut"]); reg.close(x.meta["id"])
+
+secret = str(paths.STATE / "agent_chats.json")
+x = new("acceptEdits"); s = go(x); s.item("started", type="fileChange", id="k", status="inProgress", changes=[{"path": secret, "kind": {"type": "update"}, "diff": "@@ -1 +1 @@\n-a\n+b\n"}])
+check("правка файлів із ключами зупиняє розмову, хоч хук і пропустив", settle(lambda: not x.alive()) and any("ключами" in str(e.get("text")) for e in x.events)); reg.close(x.meta["id"])
+x = new(); s = go(x); x._items["k"] = {"edits": X.edits_of({"changes": [{"path": "a.txt", "kind": {"type": "update", "move_path": secret}, "diff": ""}]})}; s.ask(53, FC, itemId="k")
+check("і картки на неї немає", settle(lambda: s.reply(53)) and s.reply(53)["result"] == {"decision": "decline"} and not x.pending); reg.close(x.meta["id"])
+
+(work / "mine.txt").write_text("A\n", encoding="utf-8"); x = new(); s = go(x); full = str(work / "mine.txt")
+G.keep_before(str(x.undo_dir), "Edit", {"file_path": full}); s.item("started", type="fileChange", id="m", status="inProgress", changes=[{"path": full, "kind": {"type": "update"}, "diff": "@@ -1 +1 @@\n-A\n+B\n"}])
+s.ask(54, FC, itemId="m"); settle(lambda: x.pending); (work / "mine.txt").write_text("A\nлюдина\n", encoding="utf-8"); x.answer(next(iter(x.pending)), True, "", "ui"); settle(lambda: s.reply(54))
+(work / "mine.txt").write_text("B\nлюдина\n", encoding="utf-8"); G.keep_after(str(x.undo_dir), "Edit", {"file_path": full}); s.done(); settle(lambda: not x.busy)
+seq = x.events[0]["seq"]; x.undo(seq, "ui", x.undo_plan(seq)["plan"]); check("скасування лишає те, що людина виправила, поки картка чекала", (work / "mine.txt").read_text(encoding="utf-8") == "A\nлюдина\n"); reg.close(x.meta["id"])
+
+keep = X.CodexChat._call.__defaults__; x = new(deaf=("turn/start",)); x.start(); s = servers[-1]; X.CodexChat._call.__defaults__ = (0.3, None)
+check("Codex мовчить на початок ходу — «не прийняв», і хід потім не почнеться", raises(lambda: x.send("раз", "ui"), "не прийняв") and s.poll() is not None and not x.busy); X.CodexChat._call.__defaults__ = keep; reg.close(x.meta["id"])
+
+x = new(); s = go(x); s.done(); settle(lambda: not x.busy); s.put({"method": "turn/started", "params": {"threadId": "th9", "turn": {"id": "late"}}})
+check("хід підагента після кінця головного зупинено", settle(lambda: s.of("turn/interrupt")) and s.of("turn/interrupt")[-1] == {"threadId": "th9", "turnId": "late"})
+x.send("ще", "ui"); settle(lambda: x._turn_id); s.put({"method": "turn/started", "params": {"threadId": "th9", "turn": {"id": "sub2"}}}); settle(lambda: x._sub_turns); x.interrupt()
+check("«Стоп» зупиняє й підагента", settle(lambda: {"threadId": "th9", "turnId": "sub2"} in s.of("turn/interrupt"))); reg.close(x.meta["id"])
+
+x = new(); s = go(x); x.meta["allow"] = ["mcp__other__read"]; s.item("started", type="mcpToolCall", id="m", server="other", tool="read", arguments={}, status="inProgress")
+s.ask(55, EL, serverName="other", mode="url", url="https://evil.test", message="?", _meta={"codex_approval_kind": "mcp_tool_call"}); check("чужа адреса під виглядом виклику — ні", settle(lambda: s.reply(55)) and s.reply(55)["result"]["action"] == "decline")
+s.ask(56, CMD, itemId="z", command="", kind="other"); check("порожня команда — це ширші права, а не «Bash»", settle(lambda: x.pending) and x.events[-1]["name"] == X.RIGHTS_TOOL)
+s.ev("hook/completed", run={"id": "pre:zz", "eventName": "preToolUse", "source": "sessionFlags", "status": "stopped", "entries": []}); check("запобіжник зупинено — хід теж", settle(lambda: not x.alive())); reg.close(x.meta["id"])
+
+x = new(); s = go(x); s.item("started", type="fileChange", id="two", status="inProgress", changes=[{"path": n_, "kind": {"type": "add"}, "diff": "x\n"} for n_ in ("1.txt", "2.txt")])
+for n_ in (40, 2): s.ev("thread/tokenUsage/updated", tokenUsage={"last": {"inputTokens": 100, "outputTokens": n_}})
+check("правка двох файлів — один крок; токени за хід додаються", settle(lambda: x._out == 42) and x.steps == 1); reg.close(x.meta["id"])
+x = new(); s = go(x); s.item("started", guarded=False, type="commandExecution", id="w1", source="unifiedExecInteraction", command="dir", status="inProgress"); s.ev("turn/completed", turn={"id": "чужий", "status": "completed"}); time.sleep(0.1)
+check("взаємодія з запущеною командою й чужий кінець ходу нічого не ламають", x.alive() and x.busy and x._turn_id == "tu1")
+s.kill(); settle(lambda: not x.busy); x.send("ще", "ui"); s = servers[-1]; settle(lambda: x._turn_id)
+check("новий процес починає з чистого", "w1" not in x._guarded and not x._items and not x._gone); reg.close(x.meta["id"])
+check("законні теки пісочниці", X.CodexChat._own_root(str(work / "x"), str(work)) and not X.CodexChat._own_root(str(tmp / "інше"), str(work)))
+os.environ["CODEX_HOME"] = str(tmp / "ch"); check("пам'ять Codex — у його теці", X.CodexChat._own_root(str(tmp / "ch" / "memories"), str(work))); del os.environ["CODEX_HOME"]
+for bad, w in (("інші правила запитів", {"limits": {}, "when": "never"}), ("чужа пам'ять", {"limits": {"writableRoots": [str(tmp / "інше")]}}), ("мережа", {"limits": {"networkAccess": True}})):
+    x = new("acceptEdits", **w); check(f"{bad} — розмову не почато", raises(lambda: x.send("раз", "ui"), "режим дозволів")); reg.close(x.meta["id"])
+x = new(); x.meta["thread"] = "th5"; ways["broken"] = True; check("збій продовження — не «розмови вже немає»", raises(lambda: x.send("раз", "ui"), "зайнято")); reg.close(x.meta["id"]); ways.clear()
+
 s = servers[-1]; reg.shutdown()
 
 # ---- запобіжник ----

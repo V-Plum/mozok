@@ -11,7 +11,8 @@
   відповіді — процес зупиняється;
 - назва інструмента, для якого власник натискає «завжди дозволяти», стала й означає рівно те, що на кнопці: мережа,
   запис у цілу теку й розширені права — окремі назви, а не «Bash» чи «Edit»;
-- незнайомий запит від Codex дістає відмову.
+- незнайомий запит від Codex дістає відмову;
+- ролі (AH-235) тут не діють, тож розмова з роллю не починається, звідки б та роль не взялась.
 
 Режими: «питати» — пісочниця лише для читання, решта через запит; «правки без запиту» — запис у теці розмови без
 запиту, поза нею — запит; «план» — лише читання; «авто» — те саме, що правки без запиту, але дозволи розглядає сам Codex.
@@ -28,7 +29,7 @@ import secrets
 import threading
 import time
 
-from . import agent_guard, codex_guard, difftext, paths
+from . import agent_guard, agent_roles, codex_guard, difftext, paths
 from .agents import DEFAULT_CWD, _py
 from .chats import QUESTION_TOOL, TEXT_CAP, Chat, ChatError, _count, brief, result_text
 from .codex_cli import CLIENT, login_problem
@@ -42,6 +43,7 @@ RULES = {                     # режим Mozok → (пісочниця, кол
     "auto": ("workspace-write", "on-request", "auto_review"),
 }
 NETWORK_TOOL, FOLDER_TOOL, RIGHTS_TOOL, INPUT_TOOL = "CodexNetwork", "CodexFolderWrite", "CodexPermissions", "CodexInput"
+REMOVE_TOOL = "CodexRemove"    # вилучити чи перейменувати файл: згода «завжди правити» цього не означає
 REFUSED = "Власник відмовив у цій дії."
 _SHELL = re.compile(r'^\s*(?:"([^"]+)"|(\S+))(?:\s+-(?:NoProfile|NoLogo|NonInteractive))*\s+-(?:Command|c|lc)\s+(.+)$', re.S | re.I)
 _KNOWN_SHELL = re.compile(r"^(?:[a-z]:/windows/(?:system32|syswow64)/windowspowershell/v1\.0|[a-z]:/program files/powershell/\d+(?:-preview)?"
@@ -137,6 +139,8 @@ class CodexChat(Chat):
                 return
             if self.meta.get("errand"):
                 raise ChatError("Доручення виконує лише Claude Code.")
+            if agent_roles.role_of(self.meta):
+                raise ChatError("Розмови з роллю веде лише Claude Code.")
             if self.alive():
                 self.stop()
             with self.lock:
@@ -146,6 +150,7 @@ class CodexChat(Chat):
                 self._gone.clear()
                 self._guarded.clear()
             super().start()
+            self.replays = True                 # Codex підтверджує кожне взяте повідомлення: непідтверджене — не взяте
             proc = self.proc
             try:
                 self._handshake(proc)
@@ -156,6 +161,11 @@ class CodexChat(Chat):
                     raise ChatError("Codex не запустився; спробуйте ще раз.") from e
                 raise
             self._ready = proc
+
+    def _drop(self):
+        with self.lock:                         # процесу немає — немає і його ходів: інакше розмова лишилась би «зайнятою»
+            self._turn_id, self._sub_turns = "", {}
+        super()._drop()
 
     def _handshake(self, proc):
         cwd = self.meta.get("cwd") or DEFAULT_CWD
@@ -196,7 +206,7 @@ class CodexChat(Chat):
     @staticmethod
     def _own_root(root: str, cwd: str) -> bool:
         """Тека, у яку пісочниця пускає писати: у межах теки розмови або власна тека пам'яті Codex."""
-        return agent_guard.inside(root, cwd) or agent_guard.inside(root, str(pathlib.Path.home() / ".codex" / "memories"))
+        return agent_guard.inside(root, cwd) or agent_guard.inside(root, str(pathlib.Path(os.environ.get("CODEX_HOME") or pathlib.Path.home() / ".codex") / "memories"))
 
     def _trust(self, listed) -> dict:
         """Довіра рівно нашим двом хукам. Немає хоч одного — запобіжника немає, розмови теж."""
@@ -309,7 +319,11 @@ class CodexChat(Chat):
                     if proc is None or proc.poll() is not None:
                         raise
             effort = self.meta.get("effort")
-            self._call(proc, "turn/start", {**base, **({"effort": effort} if effort else {})}, then=begun)
+            try:
+                self._call(proc, "turn/start", {**base, **({"effort": effort} if effort else {})}, then=begun)
+            except Silent:                       # людині скажемо «не прийняв», тож і початись потім хід не має
+                self.stop()
+                raise
             with self.lock:                      # хід скінчився раніше, ніж прийшла відповідь про його початок: чекати нічого
                 if row["turn"] in self._gone and self._said.get(seq) is row:
                     self._forget([seq])
@@ -392,6 +406,9 @@ class CodexChat(Chat):
                 self._sub_turns.pop(str(thread), None)
                 if kind == "turn/started" and (p.get("turn") or {}).get("id"):
                     self._sub_turns[str(thread)] = str(p["turn"]["id"])
+                late = not self.busy
+            if late:                            # почав, коли хід розмови вже скінчився
+                self._halt_subs(self.proc)
         elif kind == "item/started":
             self._item(p.get("item") or {}, parent, False)
         elif kind == "item/completed":
@@ -458,6 +475,12 @@ class CodexChat(Chat):
             self._halt_unsafe("Codex почав дію без запобіжника Mozok, тож розмову зупинено.")
         elif it.get("type") == "commandExecution" and self._closed(it.get("command"), it.get("cwd")):
             self._halt_unsafe("Команда зверталась до файлів із ключами Mozok, тож розмову зупинено.")
+        elif it.get("type") == "fileChange" and self._locked(edits_of(it)):
+            self._halt_unsafe("Правка стосувалась файлів із ключами Mozok, тож розмову зупинено.")
+
+    def _locked(self, rows: list[dict]) -> bool:
+        cwd = self.meta.get("cwd") or DEFAULT_CWD
+        return any(agent_guard.blocked({"file_path": f}, str(paths.STATE), cwd, "Edit") for e in rows for f in (e["path"], e["to"]) if f)
 
     @staticmethod
     def _closed(command, cwd) -> bool:
@@ -488,7 +511,6 @@ class CodexChat(Chat):
                 mine = next((o for o in self.owed if o[0] == seq), None) if not parent else None
                 if mine is None:
                     return
-                self.replays = True
                 self.owed.remove(mine)
                 self._said.pop(seq, None)
             if mine[1]:
@@ -582,7 +604,7 @@ class CodexChat(Chat):
                 self.owed = [o for o in self.owed if o[0] != s]
             self._items = {}
             waiting = [p for p in self.pending.values() if not p["done"]]
-            left = self.replays and any((self._said.get(s) or {}).get("turn") == tid for s, _q in self.owed)
+            left = any((self._said.get(s) or {}).get("turn") == tid for s, _q in self.owed)
         for p in waiting:                       # хід скінчився — питати вже нема про що
             self._settle(p, False, "Хід перервано.", "mozok")
         err = turn.get("error") if isinstance(turn.get("error"), dict) else {}
@@ -590,7 +612,7 @@ class CodexChat(Chat):
         why = "" if fine else str(err.get("message") or self._why or ("Хід перервано." if turn.get("status") == "interrupted" else "Codex не зміг завершити хід."))
         self._finish(fine, why, ms=turn.get("durationMs"), out_tokens=self._out or None)
         with self.lock:
-            if not self.replays or not self.owed:
+            if not self.owed:
                 self._said = {s: r for s, r in self._said.items() if r["turn"] is None}
         if self._halt_subs(self.proc):
             self.emit("note", text="Хід скінчився, поки підагенти ще працювали: їх зупинено.")
@@ -642,16 +664,25 @@ class CodexChat(Chat):
             if not rows:                        # не видно, що саме зміниться, — показати власникові нічого
                 self.emit("note", text="Codex просив дозволу на правку, не назвавши файлів: відмовлено.")
                 return {"decision": "decline"}, ""
+            if self._locked(rows):
+                self.emit("note", text="Запобіжник Mozok не дав виконати дію агента.")
+                return {"decision": "decline"}, ""
             data = _Edits(_edit_input(rows[0]) if len(rows) == 1 else {"files": [_edit_input(e) for e in rows]}, **why)
             root = p.get("grantRoot")
             if root:                            # просять більше за саму правку: писати в усю теку до кінця сесії
                 data["folder"] = str(root)
             data.diff = self._joined(rows)
-            if data.diff and data.diff.get("cut"):          # довгі рядки в дифі обрізано: сам текст правки — поруч
+            if data.diff and (data.diff.get("cut") or data.diff.get("more")):      # диф показує не все: сам текст правки — поруч
                 data["patch"] = "\n".join(str(e["diff"]) for e in rows if e["kind"] != "delete")
             if data.diff and (set(data) - {"file_path"}):
                 data.diff["cut"] = True         # картка показує поруч із дифом і решту: причину, теку, перейменування
-            return {"decision": self._verdict(FOLDER_TOOL if root else "Edit", data, tid, p)}, ""
+            name = FOLDER_TOOL if root else REMOVE_TOOL if any(e["to"] or e["kind"] == "delete" for e in rows) else "Edit"
+            got = self._verdict(name, data, tid, p)
+            if got == "accept":                 # поки картка чекала, файл могла змінити людина: скасування поверне саме її версію
+                for e in rows:
+                    for f in filter(None, (e["path"], e["to"])):
+                        agent_guard.keep_before(str(self.undo_dir), "Edit", {"file_path": f}, self.meta.get("cwd") or DEFAULT_CWD)
+            return {"decision": got}, ""
         if method == "item/permissions/requestApproval":
             asked = p.get("permissions") if isinstance(p.get("permissions"), dict) else {}
             ok = self._verdict(RIGHTS_TOOL, {**why, "permissions": asked}, tid, p) == "accept"
@@ -699,7 +730,7 @@ class CodexChat(Chat):
         no = {"action": "decline", "content": None, "_meta": None}
         meta = p.get("_meta") if isinstance(p.get("_meta"), dict) else {}
         server = str(p.get("serverName") or "")
-        if meta.get("codex_approval_kind") != "mcp_tool_call":
+        if meta.get("codex_approval_kind") != "mcp_tool_call" or p.get("url") or p.get("mode") not in (None, "form"):
             self.emit("note", text=f"Сервер MCP «{server[:80]}» хотів спитати власника власною формою; Mozok таких не показує, відмовлено.")
             return no
         with self.lock:

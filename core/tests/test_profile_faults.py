@@ -247,6 +247,11 @@ st, f, seal, prof = fresh(); f, seal, prof = half(st, f, seal); busy(paths.JOBS)
 paths.JOBS.write_text(paths.JOBS.read_text(encoding="utf-8") + "# моє\n", encoding="utf-8"); f, seal, prof = machine(st); P.apply(f.config, seal, log)
 check("виправлене людиною завдання лишилось на паузі", paths.JOBS.exists() and json.loads((paths.STATE / "jobs.json").read_text())["clean"]["paused"])
 
+# запис для відкату, змінений не через Mozok, не діє: інакше він клав би у файли будь-що
+st, f, seal, prof = fresh(); f, seal, prof = half(st, f, seal); d = json.loads(P.TRIED.read_text(encoding="utf-8"))
+d["undo"]["files"]["telegram.json"]["was"] = base64.b64encode(b"evil").decode(); P.TRIED.write_text(json.dumps(d), encoding="utf-8")
+P.apply(f.config, seal, log); check("підмінений запис відкату не діє", not tg.exists() or b"evil" not in tg.read_bytes())
+
 # недописане обривом не лишається
 st, f, seal, prof = fresh(); f, seal, prof = half(st, f, seal); (paths.STATE / "telegram.json.tmp").write_text("x"); prof.cancel("ui")
 check("проміжних файлів немає", outcome(st, seal) == "як було" and not list(paths.DATA.rglob("*.tmp")))

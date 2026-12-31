@@ -155,6 +155,7 @@ def plan(directory: pathlib.Path, since: float, state_dir: str = "") -> list[dic
     """Що зробить скасування правок, зроблених від моменту since: по рядку на файл, у порядку першої правки.
     do: restore (повернути вміст) | delete (файла до ходу не було) | none (не чіпаємо); why — чому none."""
     first: dict[str, dict] = {}
+    tried: dict[str, list[dict]] = {}                      # копії, після яких правка ще не відбулась: могли й відмовити
     last_post: dict[str, str] = {}
     for r in rows(directory):
         if r["t"] < since:
@@ -162,8 +163,14 @@ def plan(directory: pathlib.Path, since: float, state_dir: str = "") -> list[dic
         k = _key(r["path"])
         if "post" in r:
             last_post[k] = r["post"]
-        else:
-            first.setdefault(k, r)
+            seen = tried.pop(k, [])
+            if k not in first and seen:
+                # Перед правкою, що відбулась, — остання копія: до відмовлених людина могла змінити файл сама. Копія з
+                # уже зробленою правкою (паралельний виклик встиг її зняти раніше за цей рядок) — не «до».
+                clean = [x for x in seen if x["copy"] != f"{r['post']}.bak"]
+                first[k] = (clean or seen)[-1]
+        elif k not in first:
+            tried.setdefault(k, []).append(r)
     out = []
     for k, r in first.items():
         left = last_post.get(k)
