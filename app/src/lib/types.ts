@@ -704,7 +704,7 @@ export interface ChatEvent {
   manual?: boolean;
   restored?: string[]; deleted?: string[]; skipped?: { path: string; reason: string }[]; kept?: string | null; title?: string; // AH-225
   queued?: boolean; context?: string; stopped?: boolean; of?: number | number[]; tokens?: number;
-  always?: boolean; exact?: boolean; // AH-324: команда — «завжди» лише на неї саму (true) або й того ні, бо задовга (false); немає — інструмент цілком
+  always?: boolean; exact?: boolean; full?: boolean; // AH-324: full — перелік дозволів повний; exact: команда — «завжди» лише на неї саму (true) або й того ні, бо задовга (false); немає — інструмент цілком
   once?: boolean; // AH-235: роль питає щоразу, «завжди» й «на годину» не пропонуємо
   question?: boolean; answers?: Record<string, string>; // AH-222: питання агента з варіантами
   plan?: boolean; plan_text?: string; plan_cut?: boolean; // AH-223: план агента на затвердження

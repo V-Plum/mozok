@@ -74,7 +74,9 @@ check("removing it makes the agent ask again", c.forget("Bash: ls -la") and ask(
 
 c.meta["allow"] = [f"T{i}" for i in range(chat_base.MAX_RULES)]
 over = ask("Bash", {"command": "one more"}, always=True)
-check("a full list: the card says so instead of promising", over[:3] == (True, True, None) and over[3][0].get("exact") is False)
+check("a full list: the card says so instead of promising", over[:3] == (True, True, None) and over[3][0].get("exact") is False and over[3][0].get("full") is True)
+other = ask("Edit", {"file_path": "a"}, always=True)
+check("…for any tool", other[:3] == (True, True, None) and other[3][0].get("full") is True and "exact" not in other[3][0] and "full" not in one[3][0])
 c.meta["allow"] = ["Edit"]
 reg.save()
 

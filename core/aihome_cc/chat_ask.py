@@ -64,6 +64,7 @@ class ChatAsk:
             began, turn = self.reg.now(), self.turn      # відлік очікування — з миті, коли запит став видимим
             self.pending[req] = p
         self.emit("ask", req=req, tool_id=tool_id, name=tool, input=full, **diff, **({"question": True} if asks else {}), **({"once": True} if once else {}),
+                  **({"full": True} if rule is not None and not keep else {}),          # перелік сталих дозволів повний
                   **({"exact": keep} if tool in chat_rules.COMMAND_TOOLS else {}),      # що пропонувати назавжди: цю команду чи нічого
                   **({"plan": True, "plan_text": plan[:MAX_PLAN], **({"plan_cut": True} if len(plan) > MAX_PLAN else {})} if plans else {}))
         deadline = time.monotonic() + self.reg.ask_wait

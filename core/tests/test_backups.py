@@ -169,7 +169,7 @@ check("describe: flags and no check yet", d2["targets"][0]["has_archives"] and n
 def wait_check(bkx):
     for _ in range(200):
         st = bkx.check_state()
-        if st and st["state"] != "running": return st
+        if st and st["state"] != "running" and not any(t.name == "restic-check" for t in threading.enumerate()): return st    # журнал пишеться після стану
         time.sleep(0.01)
     raise AssertionError("перевірка не завершилась")
 act = next(a for a in reg.list() if a["id"] == b.CHECK_ACTION)

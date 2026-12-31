@@ -2016,5 +2016,6 @@ export const EN: Record<string, string> = {
   "Дозволити зараз і годину не питати про жодну команду цього інструмента в цій розмові. Потім агент знову питатиме.": "Allow now and do not ask about any command of this tool in this chat for an hour. After that the agent will ask again.",
   "Завжди дозволяти цю команду": "Always allow this command",
   "Будь-які команди на годину": "Any commands for an hour",
-  "Назавжди не дозволити: команда задовга, її не видно повністю або перелік дозволів повний.": "Cannot be allowed for good: the command is too long, not fully visible, or the list of permissions is full.",
+  "Назавжди не дозволити: команда задовга або її не видно повністю.": "Cannot be allowed for good: the command is too long or not fully visible.",
+  "Назавжди не дозволити: перелік сталих дозволів цієї розмови повний. Зніміть зайві в шапці розмови.": "Cannot be allowed for good: this chat's list of standing permissions is full. Remove the ones you do not need in the chat header.",
 };

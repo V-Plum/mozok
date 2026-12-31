@@ -341,8 +341,8 @@ check("запити без очікування не накопичуються"
 
 # ---- картка каже все ----
 x.send("три", "ui"); settle(lambda: x._turn_id); c, s = x, sv
-card, got = asks(32, CMD, (False, "", "ui"), itemId="w1", kind="writeStdin", command="python")
-check("ввід у запущену програму — окремий дозвіл, і лише разовий чи на час", card["name"] == X.INPUT_TOOL and card["exact"] is False)
+card, got = asks(32, CMD, (False, "", "ui"), itemId="w1", kind="writeStdin", command="python", approvalId="ap0")
+check("ввід у запущену програму — окремий дозвіл, і лише разовий чи на час", card["name"] == X.INPUT_TOOL and card["exact"] is False and "retry" not in card["input"])
 card, got = asks(132, CMD, (False, "", "ui"), itemId="w2", command=PS); rule = CR.rule_of(card["name"], {k: v for k, v in card["input"].items()})
 x.meta["allow"] = [rule]; card, got = asks(133, CMD, (False, "", "ui"), itemId="w2", command=PS, approvalId="ap1")
 check("повтор команди поза пісочницею сталий дозвіл на неї не покриває", card["input"].get("retry") is True); x.meta["allow"] = []

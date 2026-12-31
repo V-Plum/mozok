@@ -666,7 +666,8 @@ class CodexChat(Chat):
             else:
                 data = {"command": command, "cwd": str(p.get("cwd") or ""), **why}
                 # Повтор поза пісочницею, інше середовище, ширші права: на картці видно, і дозвіл на звичайний запуск їх не покриває.
-                data.update({name: p[k] if k != "approvalId" else True for k, name in (("approvalId", "retry"), ("environmentId", "environment"), ("additionalPermissions", "permissions")) if p.get(k)})
+                data.update({name: p[k] if k != "approvalId" else True for k, name in (("approvalId", "retry"), ("environmentId", "environment"), ("additionalPermissions", "permissions"))
+                             if p.get(k) and not (k == "approvalId" and p.get("kind") == "writeStdin")})     # ввід завжди має свій номер запиту: це не повтор
                 if p.get("kind") == "writeStdin":       # ввід у вже запущену програму — не нова команда, і правило для команд його не покриває
                     name = INPUT_TOOL
             return {"decision": self._verdict(name, data, tid, p)}, ""
