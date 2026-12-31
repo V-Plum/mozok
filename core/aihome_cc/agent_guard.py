@@ -2,16 +2,20 @@
 
 Агент працює під тим самим користувачем Windows, що й ядро, тож файл із токеном власника для нього — звичайний файл.
 Із цим токеном можна схвалити власний запит, оминувши людину. Цей хук (PreToolUse, діє в усіх режимах дозволів)
-відмовляє викликам інструментів, які адресують такі файли: шлях у полі шляху або в рядку команди.
+відмовляє викликам інструментів, які адресують такі файли: шлях у полі шляху або в рядку команди. Шляхи рахуються
+від робочої теки сесії й звіряються зі справжньою текою стану Mozok, тому чужі теки `state` хук не чіпає.
 
 Це планка від випадкового чи наведеного обходу, а не межа безпеки: шлях, зібраний із частин у власному скрипті,
-хук не розпізнає; вкладки Codex, оболонки й власних команд хуків Claude не мають узагалі. Справжня межа —
-схвалення, якого агент не може підробити (AH-253).
+змінну оточення чи архівування теки рівнем вище хук не розпізнає; вкладки Codex, оболонки й власних команд хуків
+Claude не мають узагалі. Справжня межа — схвалення, якого агент не може підробити (AH-253).
 
-Запуск: python agent_guard.py [тека стану]   (JSON хука на stdin; відмова — код 2 і пояснення в stderr).
+Запуск: python agent_guard.py <тека стану>   (JSON хука на stdin; відмова — код 2 і пояснення в stderr).
 """
 from __future__ import annotations
+import fnmatch
 import json
+import pathlib
+import posixpath
 import re
 import sys
 
@@ -25,60 +29,108 @@ REASON = ("Mozok: цей файл містить ключі самого зас�
 # — просто текст: агент, що править код самого Mozok, має вільно писати «api_token».
 PATH_KEYS = frozenset({"file_path", "path", "notebook_path", "cwd", "paths", "file_paths"})
 COMMAND_KEYS = frozenset({"command"})
+WRITERS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 OWN_TOOLS = ("mcp__mozok__", "mcp__mozok_ask__")      # власні інструменти Mozok ключів не віддають
 
-_SEP = re.compile(r"[\\/]+")
-_names = "|".join(re.escape(n) for n in STATE_FILES)
-_ANY = re.compile(r"(?<![\w-])(?:" + "|".join(re.escape(n) for n in ANY_FILES) + r")(?![\w-])")
-_IN_STATE = re.compile(rf"(?:^|/)state/(?:{_names})(?:\.\w+)*$")          # …/state/api_token, …/state/approvals.tmp
-_BARE = re.compile(rf"^(?:\./)?(?:{_names})(?:\.(?:json|tmp))?$")          # сама назва: робоча тека може бути текою стану
-_CHATS = re.compile(r"(?:^|/)state/agent_chats(?:/[^/]*)?$")              # тека ключів містків і файли просто в ній
-_SETTINGS = re.compile(r"(?:^|/)state/agents/[^/]*\.settings\.json$")     # файл хуків самої сесії
-_WILD = re.compile(r"(?:^|/)state/[^/]*[*?\[][^/]*$")                     # state/*, state/api_tok*
-_STATE_WORD = re.compile(r"(?<![\w-])state(?![\w-])")
 _TOKEN = re.compile(r"[^\s\"'`;|&()<>=,]+")
+_CD = frozenset({"cd", "pushd", "chdir", "set-location", "sl", "push-location"})
+_WILD = re.compile(r"[*?\[{]")
+_SELF = posixpath.normpath(str(pathlib.Path(__file__).resolve()).replace("\\", "/").lower())
 
 
-def _norm(text: str) -> str:
-    return _SEP.sub("/", text.strip().lower()).rstrip("/")
-
-
-def _path_blocked(path: str, state_dir: str = "", bare: bool = True) -> bool:
-    t = _norm(path)
+def _resolve(text: str, cwd: str = "") -> str:
+    """Шлях, як його побачить Windows: від робочої теки, без «..», крапок у кінці назв і потоків NTFS; малими літерами."""
+    t = text.strip().strip("\"'").replace("\\", "/").lower()
     if not t:
+        return ""
+    m = re.match(r"^/([a-z])(?=/|$)", t)                 # Git Bash: /c/aihome → c:/aihome
+    if m:
+        t = m.group(1) + ":" + (t[2:] or "/")
+    if not re.match(r"^(?:[a-z]:)?/", t) and not re.match(r"^[a-z]:", t):
+        t = (cwd.rstrip("/") + "/" + t) if cwd else t
+    t = re.sub(r"\{[^{}/]*\}", "*", t)                   # {a,b} оболонки — як будь-яка назва
+    parts = posixpath.normpath(t).split("/")
+    keep = [parts[0]] + [re.sub(r"(?<=.):.*$", "", p).rstrip(". ") or p for p in parts[1:]]
+    return "/".join(keep)
+
+
+def _samples(state: str) -> list[str]:
+    files = [f"{state}/{n}{ext}" for n in STATE_FILES for ext in ("", ".json", ".tmp")]
+    return files + [f"{state}/agent_chats", f"{state}/agent_chats/x.mcp.json", f"{state}/agent_chats/guard.settings.json",
+                    f"{state}/agents/x.settings.json"] + [f"{state}/{n}" for n in ANY_FILES]
+
+
+def _hit(path: str, state: str, writer: bool = False) -> bool:
+    """Чи веде розв'язаний шлях (або шаблон) до ключів."""
+    if not path:
         return False
-    if _ANY.search(t) or _IN_STATE.search(t) or _CHATS.search(t) or _SETTINGS.search(t) or _WILD.search(t):
+    name = path.rsplit("/", 1)[-1]
+    if _WILD.search(path):
+        # Шаблон: чи підпадає під нього хоч один із файлів, які бережемо (зірочка тут перетинає й теки — із запасом).
+        if any(fnmatch.fnmatchcase(n, name) for n in ANY_FILES):
+            return True
+        return bool(state) and (fnmatch.fnmatchcase(state, path) or any(fnmatch.fnmatchcase(s, path) for s in _samples(state)))
+    if name in ANY_FILES or (writer and path == _SELF):
         return True
-    if state_dir and t == state_dir:        # пошук чи перелік по всій теці стану віддав би й ключі
+    if not state or not (path == state or path.startswith(state + "/")):
+        return False
+    rel = path[len(state) + 1:].split("/") if path != state else []
+    if not rel:                                            # уся тека стану: пошук чи перелік віддав би й ключі
         return True
-    return bare and bool(_BARE.match(t))
+    if rel[0].split(".", 1)[0] in STATE_FILES and len(rel) == 1:
+        return True
+    if rel[0] == "agent_chats":                            # ключі містків лежать просто в теці; вкладення старих розмов — глибше
+        return len(rel) <= 2
+    return rel[0] == "agents" and len(rel) == 2 and rel[1].endswith(".settings.json")
 
 
-def _command_blocked(command: str, state_dir: str = "") -> bool:
-    # Назва ключа як слово в команді (пошук по коду, текст коміту) — не адреса. Адресою вона стає зі шляхом
-    # перед нею або коли команда працює в теці стану.
-    in_state = bool(_STATE_WORD.search(_SEP.sub("/", command.lower())))
-    return any(_path_blocked(tok, state_dir, bare=in_state) for tok in _TOKEN.findall(command))
+def _command_hit(command: str, state: str, cwd: str) -> bool:
+    here, moving = cwd, False
+    command = re.sub(r"\{[^{}\s/\\]*\}", "*", command)     # {a,b} оболонки — як будь-яка назва (до поділу за комами)
+    for tok in _TOKEN.findall(command):
+        if moving:                                         # «cd тека»: решта команди працює вже там
+            moving = False
+            if not tok.startswith("-") and not tok.startswith("/d"):
+                here = _resolve(tok, here)
+                if _hit(here, state):
+                    return True
+                continue
+        if tok.lower() in _CD:
+            moving = True
+            continue
+        # Назва ключа як слово (пошук по коду, текст коміту) адресою не стає: шлях до неї має справді вести в теку стану.
+        if _hit(_resolve(tok, here), state):
+            return True
+    return False
 
 
-def _fields(value, key="", depth=0):
-    if isinstance(value, str):
-        yield key, value
-    elif isinstance(value, dict) and depth < 8:
+def _walk(value, key="", depth=0):
+    if isinstance(value, dict) and depth < 8:
+        yield "", value
         for k, v in value.items():
-            yield from _fields(v, str(k), depth + 1)
+            yield from _walk(v, str(k), depth + 1)
     elif isinstance(value, (list, tuple)) and depth < 8:
         for v in value:
-            yield from _fields(v, key, depth + 1)
+            yield from _walk(v, key, depth + 1)
+    elif isinstance(value, str):
+        yield key, value
 
 
-def blocked(tool_input, state_dir: str = "") -> bool:
-    """Чи адресує виклик інструмента файл із ключами Mozok (поле шляху або рядок команди)."""
-    state_dir = _norm(state_dir)
-    for key, text in _fields(tool_input):
-        if key in PATH_KEYS and _path_blocked(text, state_dir):
+def blocked(tool_input, state_dir: str = "", cwd: str = "", tool: str = "") -> bool:
+    """Чи адресує виклик інструмента файл із ключами Mozok (поле шляху, шаблон файлів або рядок команди)."""
+    state, cwd, writer = _resolve(state_dir), _resolve(cwd), tool in WRITERS
+    for key, value in _walk(tool_input):
+        if isinstance(value, dict):
+            glob = value.get("glob")                       # Grep/Glob: шаблон файлів відносно теки пошуку
+            if isinstance(glob, str) and glob.strip():
+                base = _resolve(value["path"], cwd) if isinstance(value.get("path"), str) and value["path"].strip() else cwd
+                pat = _resolve(glob, base)
+                if _hit(pat, state) or (state and any(fnmatch.fnmatchcase(s, pat) or fnmatch.fnmatchcase(s, base + "/*/" + glob.lower().replace("\\", "/"))
+                                                      for s in _samples(state))):
+                    return True
+        elif key in PATH_KEYS and _hit(_resolve(value, cwd), state, writer):
             return True
-        if key in COMMAND_KEYS and _command_blocked(text, state_dir):
+        elif key in COMMAND_KEYS and _command_hit(value, state, cwd):
             return True
     return False
 
@@ -89,9 +141,11 @@ def main(argv=None) -> int:
         event = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace") or "{}")
     except ValueError:
         return 0                       # незрозумілий вхід — не заважати роботі; хук не єдиний рубіж
-    if not isinstance(event, dict) or str(event.get("tool_name", "")).startswith(OWN_TOOLS):
+    tool = str(event.get("tool_name", "")) if isinstance(event, dict) else ""
+    if not isinstance(event, dict) or tool.startswith(OWN_TOOLS):
         return 0
-    if blocked(event.get("tool_input"), argv[0] if argv else ""):
+    cwd = event.get("cwd") if isinstance(event.get("cwd"), str) else ""
+    if blocked(event.get("tool_input"), argv[0] if argv else "", cwd, tool):
         sys.stderr.buffer.write(REASON.encode("utf-8"))
         return 2
     return 0

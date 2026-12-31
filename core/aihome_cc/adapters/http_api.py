@@ -63,8 +63,25 @@ def _host_ok(host: str) -> bool:
         h = h.rsplit(":", 1)[0]
     if is_private(h):
         return True
+    return _own_name(h)
+
+
+def _own_name(h: str) -> bool:
+    """Ім'я цього комп'ютера — точне, з місцевим суфіксом або з суфіксом, який комп'ютерові дала сама мережа.
+    «мій-пк.чужий.сайт» теж починається з імені, тож довільний хвіст не годиться (DNS rebinding)."""
     me = socket.gethostname().lower()
-    return bool(h) and (h == me or h.startswith(me + "."))
+    if not h or not me:
+        return False
+    if h == me or any(h == f"{me}.{s}" for s in LOCAL_SUFFIXES):
+        return True
+    try:
+        fqdn = socket.getfqdn().lower().rstrip(".")
+    except OSError:
+        return False
+    return fqdn.startswith(me + ".") and h == fqdn
+
+
+LOCAL_SUFFIXES = ("local", "lan", "home", "home.arpa", "internal", "localdomain")
 
 
 def _host_name(host: str) -> str:
@@ -72,9 +89,6 @@ def _host_name(host: str) -> str:
     if h.startswith("["):
         return h[1:].split("]")[0]
     return h.rsplit(":", 1)[0] if h.count(":") == 1 else h
-
-
-LOCAL_SUFFIXES = ("local", "lan", "home", "home.arpa", "internal", "localdomain")
 
 
 def _loopback(addr: str) -> bool:
@@ -95,9 +109,7 @@ def local_host_ok(host: str, client: str) -> bool:
         return True
     if _loopback(client):
         return False
-    # Ім'я цього комп'ютера — лише точне або з місцевим суфіксом: «мій-пк.чужий.сайт» теж починається з імені.
-    me = socket.gethostname().lower()
-    return is_private(h) or (bool(h) and (h == me or any(h == f"{me}.{s}" for s in LOCAL_SUFFIXES)))
+    return is_private(h) or _own_name(h)
 
 
 class _LocalGuard:

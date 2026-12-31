@@ -624,10 +624,12 @@ class AgentGateway:
         except Exception as e:           # noqa: BLE001
             ok, result = False, str(e) or repr(e)
             self.log.warning("схвалення %s: виконання не вдалося: %s", rid, result)
+        if keep and not ok:              # власник просив не питати далі, але дія не виконалась: кажемо, що не запам'ятали
+            result += " Дозвіл наперед не збережено: дія не виконалась."
         if keep and ok:                  # дозвіл наперед — лише на те, що справді виконалось: відмовлена дія правилом не стає
             try:
                 granted = self.rules.add(rule, by, minutes)
-            except GatewayError as e:      # правил забагато: сама дія дозволена, без правила
+            except Exception as e:       # noqa: BLE001 — правил забагато чи файл зайнятий: дія вже виконана, запит має завершитись
                 self.log.warning("дозвіл для %s не збережено: %s", rule["key"], e)
             if granted and ("until" in granted) == (minutes is not None):
                 self.facade.journal.add(by, "mcp.rule", True, (f"Дозвіл агентам на {minutes} хв" if minutes else "Сталий дозвіл агентам")

@@ -92,6 +92,7 @@ def guard_hook() -> dict:
 def guard_selftest() -> str | None:
     """Чи справді хук відмовляє: запуск тією самою командою, яку отримують сесії. None — так; інакше — що не так.
     Хук, який не запускається, для CLI не помилка — агент просто працює без запобіжника, тож перевіряємо самі."""
+    # Через CreateProcess, не через оболонку CLI; той самий вигляд команди мають хуки рядка стану, які працюють у сесіях.
     probe = json.dumps({"tool_name": "Read", "tool_input": {"file_path": str(paths.STATE / agent_guard.STATE_FILES[0])}})
     try:
         p = subprocess.run(guard_hook()["hooks"][0]["command"], input=probe.encode(), capture_output=True, timeout=20,
@@ -114,8 +115,12 @@ def guard_settings(directory: pathlib.Path | None = None) -> str:
             same = False
         if not same:
             tmp = path.with_name(f"guard.settings.{os.getpid()}.tmp")
-            tmp.write_text(text, encoding="utf-8")
-            tmp.replace(path)
+            try:
+                tmp.write_text(text, encoding="utf-8")
+                tmp.replace(path)
+            except OSError:             # файл саме читає запущений CLI: лишаємо попередній, старт розмови не зриваємо
+                if not path.exists():
+                    raise
     return str(path)
 
 

@@ -10,39 +10,60 @@ def check(name, cond):
     else:
         fail += 1; print("FAIL", name)
 
-B = g.blocked
 TOKEN = "api" + "_token"          # назви складено з частин, щоб сам тест не чіплявся за запобіжники сесій розробки
 LOCAL = "secrets" + ".local.yaml"
-SD = "C:\\Data\\state"
-check("the owner's token by any path spelling", B({"file_path": SD + "\\" + TOKEN}) and B({"file_path": "c:/data/STATE/" + TOKEN.title()})
-      and B({"command": "more state\\\\" + TOKEN}) and B({"command": 'type "C:\\Data\\state\\' + TOKEN + '"'}))
-check("agent links, bridge keys, sessions, terminal host", all(B({"file_path": "x/state/" + n}) for n in (
+HOME, SD = "C:\\Home", "C:\\Home\\data\\state"
+
+
+def B(inp, cwd=HOME, tool=""):
+    return g.blocked(inp, SD, cwd, tool)
+
+
+def cmd(text, cwd=HOME):
+    return B({"command": text}, cwd)
+
+
+check("the owner's token by any path spelling", B({"file_path": SD + "\\" + TOKEN}) and B({"file_path": "c:/home/DATA/State/" + TOKEN.title()})
+      and B({"file_path": "data\\state\\" + TOKEN}) and B({"file_path": "/c/Home/data/state/" + TOKEN}) and B({"file_path": "data/x/../state/./" + TOKEN})
+      and cmd("more data\\\\state\\\\" + TOKEN) and cmd('type "' + SD + "\\" + TOKEN + '"'))
+check("spellings Windows reads as the same file", B({"file_path": SD + "\\" + TOKEN + "."}) and B({"file_path": SD + "\\" + TOKEN + "::$DATA"})
+      and B({"file_path": SD + "\\.\\" + TOKEN}))
+check("agent links, bridge keys, sessions, terminal host", all(B({"file_path": SD + "/" + n}) for n in (
     "agent" + "_token", "agent_links.json", "web_sessions.json", "ptyhost.json", "agent_chats/abc.mcp.json", "agent_chats/guard.settings.json")))
-check("files whose edit equals an approval, and their temporary copies", B({"file_path": "d/state/approvals.json", "content": "{}"})
-      and B({"file_path": "d/state/approval_rules.json"}) and B({"file_path": "d/state/approvals.tmp"}) and B({"file_path": "d/state/approval_rules.tmp"}))
-check("local secrets and the update signing key, wherever they lie", B({"command": "more " + LOCAL}) and B({"path": "keys/mozok_updater" + ".key"}))
-check("the folder of bridge keys: search, listing, change of folder", B({"pattern": "key", "path": SD + "\\agent_chats"}) and B({"command": "ls state/agent_chats/"})
-      and B({"command": "ls state/agent_chats -la"}) and B({"command": "cd state/agent_chats && more a.json"}) and B({"command": "more state/agent_chats/*.json"}))
-check("a session's own hook file", B({"file_path": "d/state/agents/t1.settings.json", "content": "{}"}))
-check("wildcards straight under the state folder", B({"command": "more state/*"}) and B({"command": "more state/api_tok*"}))
-check("the whole state folder as a search root, when the hook knows it", B({"pattern": ".", "path": SD}, SD) and B({"command": "findstr /s x " + SD + "\\"}, SD)
-      and not B({"pattern": ".", "path": "C:\\Data"}, SD))
-check("the bare name once the command works inside the state folder", B({"command": "cd state && more " + TOKEN}) and B({"file_path": TOKEN}) and B({"file_path": "approvals.json"}))
-check("nested and deep fields are read", B({"edits": [{"file_path": "state/" + TOKEN}]}) and B({"a": {"b": {"c": {"d": {"e": {"path": "state/" + TOKEN}}}}}}))
+check("files whose edit equals an approval, and their temporary copies", B({"file_path": SD + "/approvals.json", "content": "{}"})
+      and B({"file_path": SD + "/approval_rules.json"}) and B({"file_path": SD + "/approvals.tmp"}) and B({"file_path": SD + "/approval_rules.tmp"}))
+check("local secrets and the update signing key, wherever they lie", cmd("more " + LOCAL) and B({"path": "keys/mozok_updater" + ".key"}) and cmd("more data/secrets.loc*"))
+check("the folder of bridge keys: search, listing, change of folder", B({"pattern": "key", "path": SD + "\\agent_chats"}) and cmd("ls data/state/agent_chats/")
+      and cmd("ls data/state/agent_chats -la") and cmd("cd data/state/agent_chats && more a.json") and cmd("more data/state/agent_chats/*.json"))
+check("a session's own hook file, and the guard itself for writing tools", B({"file_path": SD + "/agents/t1.settings.json", "content": "{}"})
+      and B({"file_path": g.__file__, "content": ""}, tool="Write") and not B({"file_path": g.__file__}, tool="Read"))
+check("wildcards that would reach a key", cmd("more data/state/*") and cmd("more data/state/api_tok*") and cmd("more data/sta?e/" + TOKEN)
+      and cmd("more */state/" + TOKEN) and cmd("more data/state/{" + TOKEN + ",x}") and cmd("more *", SD))
+check("the whole state folder as a target, absolute or relative", B({"pattern": ".", "path": SD}) and B({"pattern": ".", "path": "data/state"})
+      and cmd("findstr /s x " + SD + "\\") and cmd("tar czf x.tgz data/state") and cmd("cp -r data/state D:/tmp/x"))
+check("a file pattern next to the search folder", B({"pattern": ".", "path": "C:/Home/data", "glob": "state/" + TOKEN}) and B({"pattern": ".", "glob": "data/state/*"})
+      and B({"pattern": ".", "path": "C:/Home/data", "glob": "**/" + TOKEN + "*"}) and not B({"pattern": TOKEN, "path": "core", "glob": "*.py"}))
+check("the bare name once the command or the session works inside the state folder", cmd("cd data/state && more " + TOKEN) and cmd("pushd " + SD + "; type " + TOKEN)
+      and cmd("Set-Location data\\state; Get-Content approvals.json") and B({"file_path": TOKEN}, cwd=SD) and cmd("more " + TOKEN, SD))
+check("nested and deep fields are read", B({"edits": [{"file_path": SD + "/" + TOKEN}]}) and B({"a": {"b": {"c": {"d": {"e": {"path": SD + "/" + TOKEN}}}}}}))
 
 check("the name as a word is not a file", not B({"file_path": "core/http_api.py", "new_string": 'state / "' + TOKEN + '"'})
-      and not B({"pattern": TOKEN, "path": "core"}) and not B({"command": 'grep -rn "' + TOKEN + '" core/'})
-      and not B({"command": 'git commit -m "rotate ' + TOKEN + ' on start"'}) and not B({"file_path": "tests/test_" + TOKEN + "_rotation.py"})
-      and not B({"file_path": "core/aihome_cc/ptyhost.py"}) and not B({"file_path": "ptyhost.py"}))
-check("text fields of other tools are not addresses", not B({"commentBody": "see state/" + TOKEN}) and not B({"message": LOCAL}) and not B({"glob": "*" + TOKEN + "*"})
-      and not B({"activeForm": "reading approvals.json"}) and not B({"prompt": "open state/agent_chats/"}))
-check("same names in somebody else's project", not B({"file_path": "C:\\work\\shop\\config\\approvals.json"}) and not B({"file_path": "web/agent_links.json"}))
+      and not B({"pattern": TOKEN, "path": "core"}) and not cmd('grep -rn "' + TOKEN + '" core/') and not cmd('grep -n "' + TOKEN + '" core/aihome_cc/state.py')
+      and not cmd('git commit -m "AH-1 state: rotate ' + TOKEN + '"') and not cmd("grep -rn approvals core/ | grep -v state")
+      and not cmd("rg -n ptyhost core/aihome_cc/state.py") and not cmd("git add core/aihome_cc/state.py && git commit -m approvals")
+      and not B({"file_path": "tests/test_" + TOKEN + "_rotation.py"}) and not B({"file_path": "core/aihome_cc/ptyhost.py"}) and not B({"file_path": TOKEN}))
+check("other folders named state are nobody's business", not cmd("ls C:/Home/.claude/state/*.md") and not cmd("npx eslint src/state/*.ts")
+      and not B({"file_path": "C:\\work\\shop\\state\\approvals.json"}) and not B({"file_path": "web/state/agent_links.json"}) and not B({"pattern": ".", "path": "src/state"}))
+check("text fields of other tools are not addresses", not B({"commentBody": "see " + SD + "/" + TOKEN}) and not B({"message": LOCAL})
+      and not B({"activeForm": "reading approvals.json"}) and not B({"prompt": "open data/state/agent_chats/"}))
 check("attachments of old chats stay readable", not B({"file_path": SD + "\\agent_chats\\c1\\photo.png"}))
-check("ordinary work is untouched", not B({"file_path": SD + "\\journal.jsonl"}) and not B({"file_path": "core/aihome_cc/state.py"}) and not B({"command": "git status"})
+check("ordinary work is untouched", not B({"file_path": SD + "\\journal.jsonl"}) and not B({"file_path": "core/aihome_cc/state.py"}) and not cmd("git status")
       and not B({"file_path": SD + "\\agent_chat_files\\a.png"}) and not B({"file_path": SD + "\\agent_chats.json"}) and not B(None) and not B({"n": 5})
-      and not B("text") and not B({"command": "python -X utf8 core/tests/run_all.py test_state"}))
+      and not B("text") and not cmd("python -X utf8 core/tests/run_all.py test_state") and not cmd("cd core && ls") and not cmd("dir /d C:\\Home"))
+check("without the state folder only the names that are keys anywhere still count", g.blocked({"file_path": "x/" + LOCAL}) and not g.blocked({"file_path": SD + "/" + TOKEN}))
 
 hook = agents.guard_hook()["hooks"][0]["command"]
+REAL = str(agents.paths.STATE)
 
 
 def run(event, raw=None):
@@ -50,21 +71,22 @@ def run(event, raw=None):
     return p.returncode, p.stderr.decode("utf-8")
 
 
-code, err = run({"tool_name": "Read", "tool_input": {"file_path": "C:\\x\\state\\" + TOKEN}})
+code, err = run({"tool_name": "Read", "tool_input": {"file_path": REAL + "\\" + TOKEN}})
 check("as a hook, by the very command sessions get: refusal is exit code 2 with a reason", code == 2 and "ключі" in err)
 check("as a hook: other calls pass", run({"tool_name": "Read", "tool_input": {"file_path": "README.md"}})[0] == 0)
-check("as a hook: the state folder from the command line is known", run({"tool_name": "Grep", "tool_input": {"pattern": ".", "path": str(agents.paths.STATE)}})[0] == 2)
-check("as a hook: Mozok's own tools are not second-guessed", run({"tool_name": "mcp__mozok__mozok_journal", "tool_input": {"path": "state/" + TOKEN}})[0] == 0
-      and run({"tool_name": "mcp__mozok_ask__ask", "tool_input": {"path": "state/" + TOKEN}})[0] == 0)
-check("as a hook: a server that merely starts with the same letters is checked", run({"tool_name": "mcp__mozok_fs__read", "tool_input": {"path": "state/" + TOKEN}})[0] == 2)
+check("as a hook: paths count from the session's folder", run({"tool_name": "Bash", "cwd": REAL, "tool_input": {"command": "more " + TOKEN}})[0] == 2
+      and run({"tool_name": "Bash", "cwd": str(pathlib.Path(REAL).parent), "tool_input": {"command": "more " + TOKEN}})[0] == 0)
+check("as a hook: Mozok's own tools are not second-guessed", run({"tool_name": "mcp__mozok__mozok_journal", "tool_input": {"path": REAL + "/" + TOKEN}})[0] == 0
+      and run({"tool_name": "mcp__mozok_ask__ask", "tool_input": {"path": REAL + "/" + TOKEN}})[0] == 0)
+check("as a hook: a server that merely starts with the same letters is checked", run({"tool_name": "mcp__mozok_fs__read", "tool_input": {"path": REAL + "/" + TOKEN}})[0] == 2)
 check("as a hook: broken input does not block the agent", run(None, b"not json")[0] == 0 and run(None, b"[1]")[0] == 0)
 check("self-test of the installed hook", agents.guard_selftest() is None)
 
 tmp = pathlib.Path(tempfile.mkdtemp())
-cfg = json.loads(pathlib.Path(agents.status_settings("t1", {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": []}]}}, tmp)).read_text(encoding="utf-8"))
+cfg = json.loads(pathlib.Path(agents.status_settings("t1", {"model": "opus", "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": []}]}}, tmp)).read_text(encoding="utf-8"))
 pre = cfg["hooks"]["PreToolUse"]
-check("terminal sessions: the guard is added after the session's own hooks",
-      len(pre) == 2 and pre[0]["matcher"] == "Bash" and "agent_guard.py" in pre[1]["hooks"][0]["command"] and pre[1]["matcher"] == "*")
+check("terminal sessions and Jarvis: the guard is added after the session's own hooks, its settings kept",
+      len(pre) == 2 and pre[0]["matcher"] == "Bash" and "agent_guard.py" in pre[1]["hooks"][0]["command"] and pre[1]["matcher"] == "*" and cfg["model"] == "opus")
 path = pathlib.Path(agents.guard_settings(tmp))
 gs = json.loads(path.read_text(encoding="utf-8"))
 check("chats: a settings file with the guard alone", list(gs) == ["hooks"] and "agent_guard.py" in gs["hooks"]["PreToolUse"][0]["hooks"][0]["command"])
@@ -78,6 +100,9 @@ def many():
 ts = [threading.Thread(target=many) for _ in range(6)]
 [t.start() for t in ts]; [t.join() for t in ts]
 check("chats starting together never see a half-written file, and an unchanged file is not rewritten", all(seen) and len(seen) == 180 and path.stat().st_mtime_ns == stamp)
+path.write_text("{}", encoding="utf-8")
+with open(path, "rb"):               # файл тримає запущений CLI: заміна не вдається, розмова однаково стартує
+    check("a settings file that cannot be replaced right now does not stop a chat from starting", agents.guard_settings(tmp) == str(path))
 
 print(f"{ok} ok, {fail} fail")
 raise SystemExit(1 if fail else 0)

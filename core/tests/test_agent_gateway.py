@@ -138,7 +138,7 @@ late = gw.call("action_run", {"id": "plex.restart", "params": {"late": 1}}, "mcp
 Actions.A[1]["risk"] = "dangerous"
 rec = gw.decide(late, True, "ui", True)
 check("risk is re-read at approval: now dangerous → failed, nothing ran", rec["state"] == "failed" and "небезпечн" in rec["result"] and len(ran) == n + 1)
-check("a refused action leaves no standing permission behind", rules.list() == [] and "granted" not in rec)
+check("a refused action leaves no standing permission behind, and says so", rules.list() == [] and "granted" not in rec and "не збережено" in rec["result"])
 Actions.A[1]["risk"] = "confirm"
 late = gw.call("job_pause", {"id": "j.conf", "paused": True}, "mcp:Jarvis")["approval_id"]
 Jobs.J[1]["risk"] = "dangerous"
