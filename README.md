@@ -63,8 +63,10 @@ The screenshots show a made-up home from the demo mode (see [Try it without Home
 
 1. Download `Mozok_<version>_x64-setup.exe` from the [latest release](https://github.com/V-Plum/mozok/releases/latest).
 2. Run it. The installer is not signed with a purchased certificate, so Windows SmartScreen will warn about an
-   unknown publisher: choose **More info → Run anyway**. If you would rather not trust a binary, build it yourself
-   (below) — that is why the source is public.
+   unknown publisher: choose **More info → Run anyway** (Edge may first ask whether to keep the download). To make
+   sure the file is the published one, compare `Get-FileHash <file>` in PowerShell with the SHA-256 GitHub shows next
+   to it on the release page. With Smart App Control on, Windows 11 blocks such programs without offering a choice.
+   If you would rather not trust a binary, build it yourself (below) — that is why the source is public.
 3. Mozok installs for the current user (`%LOCALAPPDATA%\Mozok`), adds a Start menu shortcut and starts. It lives in
    the system tray; closing the window does not stop it. To quit, right-click the tray icon.
 
