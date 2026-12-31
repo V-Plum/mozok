@@ -19,15 +19,16 @@
   let busy = $state(false);
   let now = $state(Date.now() / 1000);
   let ask = $state<{ def: ActionDef; run: () => void } | null>(null);
-  type Level = "view" | "act" | "full";
+  type Level = NonNullable<WebSession["level"]>;
   let pick = $state<Level | null>(null); // рівень для наступного коду; null — той, що пропонує ядро
   const level = $derived<Level>(pick ?? info?.default_level ?? "view");
   const levelOf = (s: WebSession): Level => s.level ?? (s.can_act ? "full" : "view");
-  const LEVELS = $derived<[Level, string][]>([["view", t("Перегляд")], ["act", t("Дії")], ["full", t("Повний")]]);
+  const LEVELS = $derived<[Level, string][]>([["view", t("Перегляд")], ["act", t("Дії")], ["full", t("Повний")], ["ask", t("Запитання")]]);
   const ABOUT = $derived<Record<Level, string>>({
     view: t("Бачить стан дому, журнал, копії й оновлення. Нічого не запускає; розмов і терміналів агентів не бачить."),
     act: t("Ще й запускає дії, оновлення й завдання, ставить паузи, додає захист від агентів і схвалює їхні запити — щоразу окремо. Розмов і терміналів агентів не бачить; «завжди дозволяти» й зняття захисту лишаються повному рівню."),
     full: t("Усе, що й вікно Mozok: розмови, доручення й термінал агентів — тобто командний рядок цього комп'ютера. Лише для ваших власних пристроїв."),
+    ask: t("Для Home Assistant: стан Mozok для сенсорів і запитання до агента. Агент відповідає в окремій розмові: бачить дім, але не має ні команд, ні файлів, і про кожну дію питає у вікні Mozok. Сторінок Mozok такий пристрій не відкриває."),
   });
 
   const left = $derived(info?.code ? Math.max(0, Math.round(info.code.until - now)) : 0);
@@ -118,13 +119,15 @@
     if (push.on) await pushOff().catch(() => {});
     await logout();
   }
-  const RANK: Record<Level, number> = { view: 0, act: 1, full: 2 };
+  // Що звужує права: з повного — будь-куди, з дій — до перегляду. «Запитання» осторонь: сторінок не бачить, зате питає агента.
+  const narrower = (was: Level, to: Level) => was === "full" || (was === "act" && to === "view");
+  const GIVE = $derived<Record<Level, string>>({ view: t("Дозволити перегляд"), act: t("Дозволити дії"), full: t("Дати повний рівень"), ask: t("Дозволити запитання до агента") });
   function allow(s: WebSession, to: Level) {
     const was = levelOf(s);
     if (to === was) return;
-    if (RANK[to] < RANK[was]) return void act(() => webSession(s.id, { level: to })); // звузити можна без запитань
+    if (narrower(was, to)) return void act(() => webSession(s.id, { level: to })); // звузити можна без запитань
     ask = {
-      def: { id: "web.allow", title: to === "full" ? t("Дати повний рівень") : t("Дозволити дії"), risk: to === "full" ? "dangerous" : "confirm", running: false, target: s.name,
+      def: { id: "web.allow", title: GIVE[to], risk: to === "full" ? "dangerous" : "confirm", running: false, target: s.name,
         summary: ABOUT[to] + " " + t("Небезпечні завдання, секрети й керування доступом лишаються тільки у вікні застосунку.") },
       run: () => act(() => webSession(s.id, { level: to })),
     };

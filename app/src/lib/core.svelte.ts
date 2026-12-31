@@ -22,6 +22,7 @@ export function why(e: unknown, fallback: string): string {
   return e instanceof ApiError && e.text ? e.text : fallback;
 }
 
+type WebLevel = NonNullable<import("./types").WebSession["level"]>;
 export const core = $state({
   online: false,
   seen: false, // чи вже є що сказати про ядро: воно відповідало або мовчить довше, ніж триває запуск
@@ -35,8 +36,9 @@ export const core = $state({
   problem: "" as "" | "port" | "hung" | "crash" | "launch", crash: "",
   rollback: "", // версія, до якої можна повернутись: ядро не запускається саме після оновлення (AH-280)
   // Браузер у мережі: paired null — ще не знаємо, false — потрібен код під'єднання.
-  // level (AH-257): view — перегляд; act — ще й дії; full — ще й розмови та термінал агентів.
-  web: { paired: null as boolean | null, name: "", can_act: false, level: "view" as "view" | "act" | "full", host: "" },
+  // level (AH-257): view — перегляд; act — ще й дії; full — ще й розмови та термінал агентів;
+  // ask (AH-325) — лише запитання до агента, для Home Assistant: сторінки такий пристрій не має.
+  web: { paired: null as boolean | null, name: "", can_act: false, level: "view" as WebLevel, host: "" },
 });
 
 /** Що зараз перед очима: відкрита розмова (її запити видно в самій стрічці) і прохання відкрити іншу. */
@@ -69,9 +71,10 @@ async function loadInfo() {
     base = "";
     token = "";
     core.info = { url: location.origin, token_file: "" };
-    const me = await call<{ name: string; can_act: boolean; level?: "view" | "act" | "full"; host: string }>("/api/v1/web/me", undefined, LINK_MS);
+    const me = await call<{ name: string; can_act: boolean; level?: WebLevel; host: string }>("/api/v1/web/me", undefined, LINK_MS);
     // Старіше ядро рівня не знає: там «дії» означали повний контроль.
     core.web = { paired: true, ...me, level: me.level ?? (me.can_act ? "full" : "view") };
+    if (core.web.level === "ask") throw new ApiError(401, "", "ask_only"); // далі відмовить кожен запит: показуємо екран із кодом
   } else if (inTauri) {
     const i = await invoke<{ url: string; token: string; token_file: string; problem?: string; crash?: string; rollback?: string }>("core_info");
     base = i.url;
@@ -221,6 +224,7 @@ export function connect(): () => void {
         clearTimeout(grace);
         grace = undefined;
         core.web.paired = false;
+        if (e.code !== "ask_only") core.web.level = "view"; // екран із кодом пояснює рівень «запитання», лише доки він справді такий
         core.online = false;
         core.state = null;
         return;
@@ -708,10 +712,10 @@ export async function webAccess(): Promise<WebAccessInfo> {
 export async function setWebAccess(body: { enabled?: boolean; port?: number; accept?: "sessions" | "settings" | "tls"; plain?: boolean; renew_tls?: boolean }): Promise<WebAccessInfo> {
   return call<WebAccessInfo>("/api/v1/web", body);
 }
-export async function webCode(level?: "view" | "act" | "full"): Promise<WebAccessInfo> {
+export async function webCode(level?: WebLevel): Promise<WebAccessInfo> {
   return call<WebAccessInfo>("/api/v1/web/code", level ? { level } : {});
 }
-export async function webSession(id: string, body: { revoke?: boolean; level?: "view" | "act" | "full" }): Promise<WebAccessInfo> {
+export async function webSession(id: string, body: { revoke?: boolean; level?: WebLevel }): Promise<WebAccessInfo> {
   return call<WebAccessInfo>(`/api/v1/web/sessions/${id}`, body);
 }
 

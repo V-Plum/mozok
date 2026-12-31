@@ -1,6 +1,6 @@
 <script lang="ts">
   // Браузер у домашній мережі: перший вхід пристрою за кодом із вікна застосунку.
-  import { ApiError, pair } from "$lib/core.svelte";
+  import { ApiError, core, pair } from "$lib/core.svelte";
   import { t } from "$lib/i18n.svelte";
   import { isClient, loadMode } from "$lib/shell.svelte";
   import Button from "$lib/ui/Button.svelte";
@@ -45,7 +45,7 @@
     <Mark />
     <h1>Mozok</h1>
     <p class="muted">
-      {t("Цей пристрій ще не під'єднано. Відкрийте Mozok на комп'ютері: Налаштування → Доступ із мережі → «Під'єднати пристрій» — і введіть код звідти.")}
+      {core.web.level === "ask" ? t("Цей пристрій під'єднано лише для запитань до агента: такий рівень дають Home Assistant, сторінок Mozok він не відкриває. Щоб відкрити їх тут, видайте код іншого рівня: Mozok на комп'ютері, Налаштування → Доступ із мережі.") : t("Цей пристрій ще не під'єднано. Відкрийте Mozok на комп'ютері: Налаштування → Доступ із мережі → «Під'єднати пристрій» — і введіть код звідти.")}
     </p>
     <label>
       <span>{t("Код під'єднання")}</span>

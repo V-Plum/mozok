@@ -26,7 +26,7 @@ SILENT = {"uk": "Mozok зараз не відповідає.", "en": "Mozok is n
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: MozokConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback) -> None:
-    """Only for a device of the full level, and only when turned on: a question is a turn of the agent."""
+    """Only for a device that may ask (level Questions or Full), and only when turned on: a question is a turn of the agent."""
     one = MozokAgent(entry, "agent")
     if one.unique_id not in unwanted(entry):
         async_add_entities([one])

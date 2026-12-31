@@ -60,12 +60,13 @@ def flags(facade) -> dict:
         if getattr(facade, "mqtt_connected", lambda: False)():
             facade.ha_mqtt_seen = True
         elsewhere = True if getattr(facade, "ha_mqtt_seen", False) else None
-    return {"state_elsewhere": elsewhere, "voice": bool((facade.config.get("voice", {}) or {}).get("enabled")) and bool(getattr(facade, "agents_on", True))}
+    # ask_level: ця версія має рівень «запитання» (AH-325), і повний для агента вже не потрібен: інтеграція пропонує перейти.
+    return {"state_elsewhere": elsewhere, "ask_level": True, "voice": bool((facade.config.get("voice", {}) or {}).get("enabled")) and bool(getattr(facade, "agents_on", True))}
 
 
 def summary(facade, level: str, lang: str = "uk") -> dict:
     """Стан Mozok коротко — для сутностей HA."""
-    st = i18n.localize(state_mod.trim(state_mod.build(facade), level), lang)
+    st = i18n.localize(state_mod.trim(state_mod.build(facade), "view" if level == "ask" else level), lang)
     bad = [i for g in st["groups"] for i in g["items"] if i["state"] in ("warn", "crit") and not i.get("paused")]
     return {"type": "state", "state": st["state"], "problems": len(bad), "titles": [i["title"] for i in bad[:SHOWN]],
             "waiting": sum(1 for i in st["inbox"] if i["kind"] in ("approval", "ask")), "mute": st["mute"], "level": level,

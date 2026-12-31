@@ -2099,4 +2099,11 @@ export const EN: Record<string, string> = {
   "Увійти в Claude Code": "Sign in to Claude Code",
   "перевіряю…": "checking…",
   "Помічник працює лише через Claude Code, під вашою підпискою Claude": "The assistant works only through Claude Code, under your Claude subscription",
+  "Запитання": "Questions",
+  "Для Home Assistant: стан Mozok для сенсорів і запитання до агента. Агент відповідає в окремій розмові: бачить дім, але не має ні команд, ні файлів, і про кожну дію питає у вікні Mozok. Сторінок Mozok такий пристрій не відкриває.":
+    "For Home Assistant: the state of Mozok for sensors, and questions to the agent. The agent answers in a separate conversation: it sees the home, but has no commands and no files, and asks about every action in the Mozok window. Such a device cannot open the pages of Mozok.",
+  "Дозволити перегляд": "Allow viewing",
+  "Дозволити запитання до агента": "Allow questions to the agent",
+  "Цей пристрій під'єднано лише для запитань до агента: такий рівень дають Home Assistant, сторінок Mozok він не відкриває. Щоб відкрити їх тут, видайте код іншого рівня: Mozok на комп'ютері, Налаштування → Доступ із мережі.":
+    "This device is connected only for questions to the agent: that level is meant for Home Assistant and does not open the pages of Mozok. To open them here, issue a code of another level: Mozok on the computer, Settings → Network access.",
 };

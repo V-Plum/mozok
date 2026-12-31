@@ -15,6 +15,11 @@ names = lambda role: {t["name"].removeprefix("mozok_") for t in mh.tool_list(rol
 check("without a role nothing changes", names("") == set(gw.TOOLS) | {"approval_wait"})
 check("the watcher sees every reading tool and no other", names("watcher") == READ)
 check("the network role: the network, its guide, its requests", names("network") == {k for k in gw.TOOLS if k.startswith("net_")} | {"guide", "dry_run", "approval_status", "approval_wait"})
+check("the voice role: only what is listed, no words of other conversations, nothing to wait with", names("voice") == ro.VOICE_TOOLS and ro.VOICE_TOOLS <= set(gw.TOOLS)
+      and not names("voice") & {"state", "journal", "agents_list", "agent_send", "board_list", "job_log", "ha_template", "camera_look", "window_look", "approval_wait"})
+check("…and no commands or files at all", all(ro.cli_refusal("voice", t) for t in (*ro._EDIT, *ro._REACH, *ro._READ, "AskUserQuestion", "SomethingNew")) and ro.tools_arg("voice") == ["--tools", "Skill,ToolSearch"]
+      and set(ro.permissions("voice")) == {"deny"} and set(ro._EDIT + ro._REACH) <= set(ro.permissions("voice")["deny"]) and not ro.reads_files("voice"))
+check("…given by Mozok itself, not offered in the lists", [r["id"] for r in ro.describe() if r.get("hidden")] == ["voice"])
 check("the maker sees everything", names("maker") == names(""))
 check("an unknown role sees nothing and may do nothing", names("nope") == set() and all(ro.tool_refusal("nope", k, True) for k in gw.TOOLS) and ro.cli_refusal("nope", "Read") and ro.asks_always("nope"))
 check("the role text goes into a command line: plain ASCII, one line, no shell signs", all(r["prompt"].isascii() and not set(r["prompt"]) & set("\"&|^%!<>`\r\n") for r in ro.ROLES.values()))
@@ -45,6 +50,10 @@ ran.clear(); G.approvals._items.clear(); G._plan = lambda tool, args: (args, "co
 one, two = G.call("job_run", {"id": "b"}, "x"), G.call("job_run", {"id": "b"}, "x", role="maker")
 check("the maker's request does not borrow another one's “always”", one["approval_id"] != two["approval_id"] and G.approvals.get(two["approval_id"])["rule"] is None and G.call("job_run", {"id": "b"}, "x")["approval_id"] == one["approval_id"])
 Rules.has = has; G.approvals._items.clear()
+v = G.call("ha_call", {}, "x", role="voice"); check("the voice role asks every time, a standing permission does not help and cannot be given", v["status"] == "approval_required" and not ran and G.approvals.get(v["approval_id"])["rule"] is None
+      and no(G.call, "journal", {}, "x", role="voice") and no(G.call, "restart", {}, "x", role="voice") and no(G.call, "dry_run", {"tool": "restart", "args": {}}, "x", role="voice"))
+G._plan = lambda tool, args: (args, "safe", "Т", "Ц", "с"); check("…about a safe action too", G.call("notifications_mute", {}, "x", role="voice")["status"] == "approval_required" and not ran)
+G._plan = lambda tool, args: (args, "confirm", "Т", "Ц", "с"); G.approvals._items.clear()
 r = G.call("job_run", {"id": "a"}, "x", role="maker")
 check("the maker is asked about every time, and no standing permission can be given", r["status"] == "approval_required" and not ran and G.approvals.pending()[0].get("rule") is None)
 check("the network role reads the network, not the home", G.call("net_overview", {}, "x", role="network")["status"] == "ok" and no(G.call, "ha_states", {}, "x", role="network") and no(G.call, "state", {}, "x", role="network") and no(G.call, "journal", {}, "x", role="network"))

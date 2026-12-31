@@ -16,15 +16,19 @@ When Mozok already reports its state over MQTT or with its heartbeat, State is n
 
 ## The conversation agent
 
-It needs three things: the level Full, voice requests turned on in Mozok, and your choice in the options of this
-integration of who may talk to it - only administrators, or everyone. Think before you choose everyone: the agent works
-on the PC where Mozok runs, it can read what Mozok sees at home, and whatever you allowed it for good in Mozok it does without
-asking. Everyone means everyone who can use the assistant of this Home Assistant: people without administrator rights, voice
-devices, and those who come in from outside the home. Actions you have not allowed still wait for you in the Mozok window.
+It needs three things: the level Questions, voice requests turned on in Mozok, and your choice in the options of this
+integration of who may talk to it - only administrators, or everyone. Everyone means everyone who can use the assistant of
+this Home Assistant: people without administrator rights, voice devices, and those who come in from outside the home.
 
-With the level Full, whoever holds the key can use the command line of that PC. Home Assistant keeps the key in its
-configuration, so it is in its backups too. If you do not need the agent, choose View or Actions. You can disconnect
-Home Assistant in the Mozok window at any time.
+With the level Questions the agent answers in a conversation of its own. It can read what Mozok sees at home, but has no
+commands and no files on that PC, and every action it wants waits for you in the Mozok window: what you allowed for good in
+other conversations does not count here. It can still tell what it knows about your home, so choose everyone only if that is fine.
+
+Home Assistant keeps the key of this connection in its configuration, so it is in its backups too. With the level Questions
+the key opens only the state for the sensors and the questions. With the level Full whoever holds it can use the command line
+of that PC. Connections made with Full keep working as they are; the integration offers to change the level, and that takes one
+click in the Mozok window. If you do not need the agent, choose View or Actions. You can disconnect Home Assistant in the Mozok
+window at any time.
 
 ## Connect
 

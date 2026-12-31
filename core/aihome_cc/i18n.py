@@ -402,6 +402,8 @@ EN = {
     "Telegram не прийняв токен бота.": "Telegram rejected the bot token.",
     "Telegram не налаштовано.": "Telegram is not set up.",
     # доступ із мережі
+    "Цей пристрій під'єднано лише для запитань до агента. Змінити рівень можна у вікні застосунку на самому комп'ютері.":
+        "This device is connected only for questions to the agent. The level can be changed in the app window on the computer itself.",
     "Цей пристрій під'єднано лише для перегляду. Дозволити дії можна у вікні застосунку на самому комп'ютері.":
         "This device is connected for viewing only. Actions can be allowed in the app window on the computer itself.",
     "Це доступно лише у вікні застосунку на самому комп'ютері.":
@@ -724,6 +726,8 @@ EN = {
     "Наглядач": "Watcher", "Майстер": "Maker", "Мережевик": "Network engineer",
     "Лише дивиться: стан дому, журнали, файли на цьому комп'ютері. Нічого не змінює й не запускає команд.": "Only looks: the state of the home, logs, files on this computer. Changes nothing and runs no commands.",
     "Може все, що й звичайний агент, але про кожну зміну питає окремо: дозволи «завжди» й «на час» на нього не діють.": "Can do everything an ordinary agent can, but asks about every single change: “always” and timed permissions do not apply to it.",
+    "Відповідає на запитання з пристрою, якому дозволено лише питати (Home Assistant). Бачить дім, але не має ні команд, ні файлів; про кожну дію питає у вікні Mozok.":
+        "Answers questions from a device that may only ask (Home Assistant). Sees the home, but has no commands and no files; asks about every action in the Mozok window.",
     "Лише мережа: роутер, точки доступу, пристрої. Інструментів для дому, файлів і команд не має.": "The network only: router, access points, devices. Has no tools for the home, files or a shell.",
     "Ця зміна — з іншого Home Assistant.": "This change is from another Home Assistant.",
     "Журнал змін не записується: перевірте місце на диску.": "The change journal cannot be written: check the disk space.",
@@ -1481,6 +1485,8 @@ _PATTERNS = [
     (re.compile(r"^Пристрій «(.+)» відкликано$"), "Device “{0}” revoked", ()),
     (re.compile(r"^Пристрій «(.+)»: дії дозволено$"), "Device “{0}”: actions allowed", ()),
     (re.compile(r"^Пристрій «(.+)»: лише перегляд$"), "Device “{0}”: view only", ()),
+    (re.compile(r"^Пристрій «(.+)»: лише стан і запитання до агента$"), "Device “{0}”: only the state and questions to the agent", ()),
+    (re.compile(r"^Під'єднано пристрій «(.+)» \((.+)\): лише стан і запитання до агента$"), "Device “{0}” connected ({1}): only the state and questions to the agent", ()),
     (re.compile(r"^Пристрій «(.+)»: перегляд і дії$"), "Device “{0}”: view and actions", ()),
     (re.compile(r"^Пристрій «(.+)»: повний контроль, з розмовами й терміналом агентів$"), "Device “{0}”: full control, with agents' conversations and terminal", ()),
     (re.compile(r"^Під'єднано пристрій «(.+)» \((.+)\): лише перегляд$"), "Device “{0}” connected ({1}): view only", ()),

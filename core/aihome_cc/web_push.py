@@ -363,7 +363,7 @@ class WebPush:
     def _may(kind: str, s: dict, lv: str) -> bool:
         """Чи отримує такий пристрій сповіщення цього виду. Питаємо двічі: у чергу і перед самим надсиланням."""
         if kind == "alert":
-            return bool(lv) and s["alerts"]
+            return lv in ("view", "act", "full") and s["alerts"]
         if kind == "approval":
             return lv in ("act", "full")
         return lv == "full" and (kind == "ask" or s["what"] == "all")
@@ -533,11 +533,15 @@ def routes(facade, session_of, lang_of) -> list:
     from starlette.responses import JSONResponse
     from starlette.routing import Route
 
+    from .adapters.http_base import ASK_ONLY
+
     async def handler(r):
         push, sess = getattr(facade, "push", None), session_of(r)
         if sess is None:
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         lang = lang_of(r)
+        if sess["level"] == "ask":               # AH-325: лише стан для Home Assistant і запитання
+            return JSONResponse({"error": i18n.tr(ASK_ONLY, lang), "code": "ask_only"}, status_code=403)
         if push is None:
             return JSONResponse({"error": "no push"}, status_code=404)
         try:

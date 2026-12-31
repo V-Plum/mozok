@@ -272,6 +272,9 @@ def routes(facade: ServiceFacade, g) -> list:
                 if lan and sess is None:      # сеанс відкликано або доступ вимкнено
                     await ws.close(code=4401)
                     return
+                if sess is not None and sess["level"] == "ask":      # сторінки такий пристрій не має (AH-325); у нього /ha/events
+                    await ws.close(code=4403)
+                    return
                 if sess is not None and sess["level"] != level:      # рівень змінив власник: сторінка одразу ховає чи показує кнопки
                     level = sess["level"]
                     await ws.send_text(json.dumps({"type": "me", "level": level}))

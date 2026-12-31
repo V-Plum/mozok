@@ -405,6 +405,45 @@ async def test_agent(hass, mozok) -> None:
     await until(lambda: value(hass, "agent", "conversation") is None and entry.data["voice"] is False)
 
 
+async def test_questions_only(hass, mozok) -> None:
+    """The level Questions: the agent and the sensors, no switch."""
+    assert await async_setup_component(hass, "conversation", {})
+    mozok.level = "ask"
+    entry = await setup(hass, entry_for(mozok, options={"agent": "everyone"}, level="ask"))
+    left = {r.unique_id.rsplit("_", 1)[1] for r in er.async_get(hass).entities.values() if r.platform == DOMAIN}
+    assert left == {"state", "waiting", "problems", "agent"}
+    agent = next(r.entity_id for r in er.async_get(hass).entities.values() if r.domain == "conversation" and r.platform == DOMAIN)
+    got = await conversation.async_converse(hass, "How warm is it?", None, Context(), agent_id=agent, language="en")
+    assert got.response.speech["plain"]["speech"] == "It is warm."
+    assert offer(hass, entry) is None
+
+
+def offer(hass, entry):
+    return ir.async_get(hass).async_get_issue(DOMAIN, f"full_level_{entry.entry_id}")
+
+
+async def test_offer_of_the_smaller_level(hass, mozok) -> None:
+    mozok.extra = {}  # an older Mozok has nothing to offer
+    entry = await setup(hass, entry_for(mozok))
+    assert offer(hass, entry) is None
+    mozok.extra = {"ask_level": True}
+    await mozok.push()
+    await until(lambda: offer(hass, entry) is not None)
+    ir.async_ignore_issue(hass, DOMAIN, f"full_level_{entry.entry_id}", True)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await until(lambda: entry.runtime_data.connected)
+    assert offer(hass, entry).dismissed_version  # the person said no: a reload does not ask again
+    assert value(hass, "quiet") == "off" and entry.data["level"] == "full"  # nothing changes by itself
+    mozok.level = "ask"
+    await mozok.push()
+    await until(lambda: offer(hass, entry) is None and entry.data["level"] == "ask" and value(hass, "quiet") is None)
+    mozok.level = "full"
+    await mozok.push()
+    await until(lambda: offer(hass, entry) is not None)
+    assert await hass.config_entries.async_remove(entry.entry_id)
+    assert offer(hass, entry) is None
+
+
 def test_texts() -> None:
     """Every text exists in both languages."""
     folder = pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "mozok"

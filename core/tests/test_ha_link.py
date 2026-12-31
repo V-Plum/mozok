@@ -33,6 +33,7 @@ def closed(ws):
 v, vs = pair("view"); f, _ = pair("full")
 s = hl.summary(facade, "full"); check("the summary counts what is wrong now", s["problems"] == 2 and s["waiting"] == 2 and s["titles"][0] == "Копія стара")
 s = hl.summary(facade, "view"); check("a view-only device sees no conversations and no errand names", s["waiting"] == 1 and "Таємне" not in str(s))
+s = hl.summary(facade, "ask"); check("a device that may only ask: the same short state as a view-only one", s["waiting"] == 1 and s["level"] == "ask" and "Таємне" not in str(s) and s["ask_level"] is True)
 check("info needs pairing", app.get("/api/v1/ha/info").status_code == 401)
 i = app.get("/api/v1/ha/info", headers=H(v)).json(); check("info", i["level"] == "view" and i["api"] == 1 and i["id"] == hl.install_id() and len(i["id"]) == 16)
 (tmp / "a").mkdir(); (tmp / "b").mkdir()
