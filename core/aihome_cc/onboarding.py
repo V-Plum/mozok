@@ -35,7 +35,7 @@ _NW = 0x08000000
 # id → (назва, навіщо, чи необов'язковий)
 STEPS = {
     "agent": ("Агент", "Далі він допомагатиме з кожним кроком. Працює під вашою підпискою, ключі API не потрібні.", False),
-    "home": ("Home Assistant", "Адреса й токен, з якими Mozok бачить дім.", False),
+    "home": ("Home Assistant", "Адреса й вхід, з якими Mozok бачить дім.", False),
     "vm": ("Віртуальна машина", "Якщо Home Assistant не відповідатиме, Mozok побачить, що з його машиною у VMware.", True),
     "protect": ("Що небезпечно вмикати", "Реле воріт, насоси, кнопки машини: відмітьте, чого агенти не мають чіпати ніколи.", True),
     "heartbeat": ("Серцебиття", "Home Assistant попередить, якщо Mozok перестане працювати.", False),
@@ -163,8 +163,10 @@ class Onboarding:
         d = link.describe()
         if not d["configured"]:
             return {"state": "todo", "detail": "Ще не під'єднано"}
+        if d.get("refused"):
+            return {"state": "error", "detail": d["refused"]}
         if d["admin"] is False:
-            return {"state": "error", "detail": "Токен звичайного користувача: автоматизації й оновлення недоступні. Потрібен токен адміністратора."}
+            return {"state": "error", "detail": "Mozok увійшов як звичайний користувач: автоматизації й оновлення недоступні. Увійдіть адміністратором."}
         return {"state": "done", "detail": " · ".join(x for x in (d["kind_title"] or "Home Assistant", d["version"]) if x)}
 
     # ---- передстартова перевірка (AH-216) ----
@@ -242,7 +244,7 @@ class Onboarding:
             return {"state": "info", "detail": "Перевіряю зв'язок…"}
         if alive:
             return {"state": "ok", "detail": f"Відповідає: {url}"}
-        return {"state": "bad", "detail": f"Не відповідає або відмовляє за адресою {url}. Перевірте, чи працює Home Assistant, чи не змінилась адреса й чи чинний токен.", "fix": open_step}
+        return {"state": "bad", "detail": f"Не відповідає або відмовляє за адресою {url}. Перевірте, чи працює Home Assistant, чи не змінилась адреса й чи чинний вхід або токен.", "fix": open_step}
 
     def _pf_disk(self) -> dict:
         try:
@@ -547,7 +549,7 @@ class Onboarding:
         self.facade.config.set("ha.beat", True)
         try:
             if not self.facade.beat.send("running"):
-                raise SetupError("Home Assistant не прийняв сигнал. Перевірте, що токен належить адміністраторові.")
+                raise SetupError("Home Assistant не прийняв сигнал. Перевірте, що Mozok увійшов як адміністратор.")
             cid = beat_mod.AUTOMATION
             old = ha_tools._config("automation", cid)
             cfg = beat_mod.automation(notify, "en" if p.get("lang") == "en" else "uk")

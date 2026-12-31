@@ -11,7 +11,7 @@ import socket
 import time
 
 from . import paths
-from .home import link
+from .home import REFUSED, TokenRefused, link
 
 CFG: dict = {}
 HOLD_PREFIXES = ("integration:", "ha:")
@@ -40,13 +40,29 @@ def in_maintenance(key: str) -> bool:
 
 
 # ---- те, що викликає двигун ----
+_refused = ""                            # HA живий, але вхід Mozok відкинув: пояснення для людини
+
+
+def login_refused() -> str:
+    return _refused
+
+
 def check_ha_reachable(tries: int = 6, pause: float = 30) -> bool:
-    """Терпимо близько 3 хвилин: звичайний перезапуск Home Assistant — не новина."""
+    """Терпимо близько 3 хвилин: звичайний перезапуск Home Assistant — не новина. Відмова у вході — відповідь, її не
+    перечікуємо: повтори лише додавали б невдалих входів у журнал Home Assistant."""
+    global _refused
+    _refused = ""
     for i in range(tries):
         try:
             link.request("GET", "/api/", timeout=10)
             return True
-        except Exception:                # noqa: BLE001
+        except TokenRefused as e:
+            _refused = str(e)
+            return False
+        except Exception as e:           # noqa: BLE001
+            if getattr(e, "code", None) == 401:
+                _refused = REFUSED
+                return False
             if i < tries - 1:
                 time.sleep(pause)
     return False

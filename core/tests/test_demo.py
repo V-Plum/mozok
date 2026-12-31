@@ -151,6 +151,8 @@ try:
     check("a relative data folder is resolved once, by the launcher", data == (t0 / "rel-demo").resolve() and (data / "state" / "api_token").is_file() and not (data / "rel-demo").exists())
     st, homeinfo = api("GET", "/api/v1/home")
     check("the demo core sees the made-up home and says it has no agents", st == 200 and homeinfo["name"] == "Demo home" and homeinfo["features"]["agents"] is False)
+    a_, b_, c_ = api("GET", "/api/v1/home/login"), api("POST", "/api/v1/home/login", {"url": "http://127.0.0.1:1"}), api("POST", "/api/v1/home/login", {"cancel": True})
+    check("browser sign-in route: state, a clear refusal where the address comes from the environment, cancel", a_ == (200, {"state": "none", "error": ""}) and b_[0] == 400 and "HA_URL" in b_[1]["error"] and c_ == a_)
     codes = [api("POST", "/api/v1/chats", {"create": {"title": "x"}}), api("POST", "/api/v1/updates/review", {"id": "update.zigbee2mqtt_update"}),
              api("GET", "/api/v1/mcp"), api("POST", "/api/v1/agents", {"open": {}}), api("POST", "/api/v1/errands", {"create": {}})]
     check("everything that would start Claude Code or the terminal host is refused", all(c == 403 and b.get("code") == "agents_off" for c, b in codes))

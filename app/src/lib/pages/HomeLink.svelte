@@ -1,7 +1,7 @@
 <script lang="ts">
-  // Налаштування → Home Assistant (AH-159): адреса, токен і що ця установка вміє.
-  import { onMount } from "svelte";
-  import { home, homeConnect, homeFind, isWeb, why } from "$lib/core.svelte";
+  // Налаштування → Home Assistant (AH-159, AH-217): адреса, вхід через браузер або токен і що ця установка вміє.
+  import { onDestroy, onMount } from "svelte";
+  import { home, homeConnect, homeFind, homeLogin, homeLoginState, isWeb, why } from "$lib/core.svelte";
   import { t } from "$lib/i18n.svelte";
   import type { FoundHome, HomeInfo } from "$lib/types";
   import Button from "$lib/ui/Button.svelte";
@@ -17,16 +17,83 @@
   let looking = $state(false);
   let found = $state<FoundHome[] | null>(null);
   let error = $state("");
+  let manual = $state(false);                       // вставити токен рукою
+  let waiting = $state<{ open: string; opened?: boolean } | null>(null); // вхід триває у браузері
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let gone = false;
 
   const open = $derived(!!info && !isWeb && (editing || !info.configured));
   onMount(async () => {
     try {
       info = await home();
       url = info.url;
+      if (isWeb) return;
+      const r = await homeLoginState().catch(() => null); // вхід почато, а сторінку відкрили наново
+      if (r?.state === "waiting" && !gone && !waiting) {
+        url = r.url ?? url;
+        editing = true;
+        waiting = { open: r.open ?? "" };
+        timer = setTimeout(watch, 1000);
+      }
     } catch {
       info = null; // ядро старіше за цю сторінку або мовчить
     }
   });
+  onDestroy(() => {
+    gone = true;
+    clearTimeout(timer); // сам вхід триває: у майстрі крок може перемкнутись, поки людина в браузері
+  });
+  function connected(h: HomeInfo) {
+    info = h;
+    url = h.url;
+    token = "";
+    editing = manual = false;
+    toast(true, t("Home Assistant під'єднано: версія {v}.", { v: h.version }));
+  }
+  async function login() {
+    if (busy || !url.trim()) return;
+    busy = true;
+    error = "";
+    try {
+      const r = await homeLogin({ url: url.trim() });
+      waiting = { open: r.open ?? "", opened: !!r.opened };
+      if (!gone) timer = setTimeout(watch, 1000);
+    } catch (err) {
+      error = why(err, t("Ядро не відповіло."));
+    } finally {
+      busy = false;
+    }
+  }
+  async function watch() {
+    let next = 1000;
+    try {
+      const r = await homeLoginState();
+      if (gone || !waiting) return;
+      if (r.state === "done") {
+        const h = await home();
+        waiting = null;
+        return connected(h);
+      }
+      if (r.state === "error" || r.state === "none") {
+        waiting = null;
+        error = r.error || t("Вхід перервано: Mozok перезапустився. Почніть ще раз.");
+        return;
+      }
+    } catch {
+      next = 3000; // ядро мовчить: спитаємо ще
+    }
+    if (!gone && waiting) timer = setTimeout(watch, next);
+  }
+  async function stop() {
+    clearTimeout(timer);
+    waiting = null;
+    try {
+      await homeLogin({ cancel: true });
+      info = await home(); // вхід міг завершитись саме в цю мить
+    } catch {
+      // ядро мовчить: слухач сам закриється за 10 хвилин
+    }
+  }
   async function look() {
     looking = true;
     try {
@@ -40,15 +107,12 @@
   }
   async function save(e: Event) {
     e.preventDefault();
+    if (!manual) return login();
     if (busy || !url.trim()) return;
     busy = true;
     error = "";
     try {
-      info = await homeConnect({ url: url.trim(), token: token.trim() || undefined });
-      url = info.url;
-      token = "";
-      editing = false;
-      toast(true, t("Home Assistant під'єднано: версія {v}.", { v: info.version }));
+      connected(await homeConnect({ url: url.trim(), token: token.trim() || undefined }));
     } catch (err) {
       error = why(err, t("Ядро не відповіло."));
     } finally {
@@ -67,16 +131,23 @@
         {#if !isWeb && !editing}<Button onclick={() => (editing = true)}>{t("Змінити…")}</Button>{/if}
       </div>
       {#if info.name}<p class="muted selectable">{info.url}</p>{/if}
+      {#if info.refused && !editing}<p class="error" role="alert">{info.refused}</p>{/if}
       {#if info.admin === false}
-        <p class="muted">{t("Токен належить звичайному користувачеві: оновлення, перезапуски й перелік інтеграцій потребують адміністратора.")}</p>
+        <p class="muted">{t("Mozok увійшов як звичайний користувач: оновлення, перезапуски й перелік інтеграцій потребують адміністратора.")}</p>
       {/if}
       {#if !info.supervisor}
         <p class="muted">{t("У цій установці немає Supervisor, тому додатки й хост звідси не керуються.")}</p>
       {/if}
     {:else if isWeb}
-      <p class="muted">{t("Не під'єднано. Адресу й токен вводять у вікні Mozok на сервері.")}</p>
+      <p class="muted">{t("Не під'єднано. Під'єднують його у вікні Mozok на сервері.")}</p>
     {/if}
-    {#if open}
+    {#if open && waiting}
+      <p role="status">{t("Увійдіть у Home Assistant у браузері, що відкрився, і дозвольте доступ для Mozok.")}</p>
+      <p class="muted">{t("Сторінка не відкрилась або ви її закрили? Скопіюйте посилання й відкрийте на цьому комп'ютері:")}</p>
+      <p class="muted selectable link">{waiting.open}</p>
+      <p class="muted">{t("Дозвіл покаже адресу http://127.0.0.1 — це Mozok на цьому комп'ютері.")}</p>
+      <div class="row"><div class="grow"></div><Button onclick={stop}>{t("Скасувати")}</Button></div>
+    {:else if open}
       <form onsubmit={save}>
         <label class="field"><span>{t("Адреса")}</span>
           <input type="text" bind:value={url} autocomplete="off" spellcheck="false" placeholder="http://homeassistant.local:8123" />
@@ -88,16 +159,21 @@
             <Button busy={looking} onclick={look}>{t("Пошукати")}</Button>
           </span>
         </div>
+        {#if manual}
         <label class="field"><span>{t("Токен доступу")}</span>
           <input type="password" bind:value={token} autocomplete="off" spellcheck="false" placeholder={info.configured ? t("без змін") : ""} />
         </label>
         <p class="muted">{t("У Home Assistant відкрийте свій профіль → «Безпека» → «Довгострокові токени доступу» і створіть токен. Краще — від окремого користувача для Mozok, тоді його дії видно в журналі окремо.")}</p>
         <p class="muted">{t("Токен зберігається у сховищі облікових даних Windows; агенти його не бачать.")}</p>
+        {:else}
+          <p class="muted">{t("Відкриється сторінка входу вашого Home Assistant: пароль ви вводите там, Mozok його не бачить. Потрібен адміністратор. Окремий користувач для Mozok — краще: тоді його дії видно в журналі окремо.")}</p>
+        {/if}
         {#if error}<p class="error" role="alert">{error}</p>{/if}
         <div class="row">
+          <Button kind="ghost" disabled={busy} onclick={() => { manual = !manual; error = token = ""; }}>{manual ? t("Увійти через браузер") : t("Вставити токен")}</Button>
           <div class="grow"></div>
-          {#if info.configured}<Button disabled={busy} onclick={() => { editing = false; error = ""; token = ""; url = info!.url; }}>{t("Скасувати")}</Button>{/if}
-          <Button kind="accent" {busy} disabled={!url.trim() || (!info.configured && !token.trim())}>{t("Перевірити й під'єднати")}</Button>
+          {#if info.configured}<Button disabled={busy} onclick={() => { editing = manual = false; error = ""; token = ""; url = info!.url; }}>{t("Скасувати")}</Button>{/if}
+          <Button kind="accent" {busy} disabled={!url.trim() || (manual && !info.configured && !token.trim())}>{manual ? t("Перевірити й під'єднати") : t("Увійти через браузер")}</Button>
         </div>
       </form>
     {/if}
@@ -113,6 +189,7 @@
   .field { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); min-height: 32px; flex-wrap: wrap; }
   .picks, .row { display: flex; gap: var(--s2); flex-wrap: wrap; align-items: center; }
   .grow { flex: 1; }
+  .link { overflow-wrap: anywhere; }
   .error { color: var(--crit); }
   input {
     width: min(340px, 100%); min-height: 32px; padding: var(--s1) var(--s4); border: 0; border-radius: 999px;

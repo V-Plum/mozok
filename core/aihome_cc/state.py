@@ -116,7 +116,9 @@ def build(facade) -> dict:
                 "ok" if reach else "crit" if reach is False else "unknown",
                 checked, ["watchdog.run_now"])]
     if wd.get("not_configured"):
-        ha = [_item("ha:setup", "Home Assistant не під'єднано", "unknown", "вкажіть адресу й токен у налаштуваннях")]
+        ha = [_item("ha:setup", "Home Assistant не під'єднано", "unknown", "під'єднайте його в налаштуваннях")]
+    elif wd.get("login_refused"):
+        ha = [_item("ha:login", "Home Assistant не приймає вхід Mozok", "crit", wd["login_refused"])]
     try:                              # після оновлень інтеграцій HA працює на старому коді, доки його не перезапустять (AH-267)
         wants = facade.updates.restart_wanted() if reach and getattr(facade, "updates", None) else []
     except Exception:                 # noqa: BLE001 — перелік оновлень не має зірвати огляд

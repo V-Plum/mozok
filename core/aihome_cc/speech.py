@@ -106,6 +106,18 @@ class _Ha(Provider):
                 if r.get("supported_languages") is None or r["supported_languages"]]
 
 
+def _bearer(link) -> str:
+    try:
+        tok = link.token()
+    except home.HomeError as e:
+        raise SpeechError(str(e)) from None
+    except OSError:
+        raise SpeechError("Home Assistant не відповідає.") from None
+    if not tok:
+        raise SpeechError("Home Assistant ще не під'єднано.")
+    return "Bearer " + tok
+
+
 class HaStt(_Ha):
     kind = "stt"
     note = "Те, що вже є у вашому Home Assistant: Home Assistant Cloud, Google AI, OpenAI або локальний додаток Whisper."
@@ -113,7 +125,7 @@ class HaStt(_Ha):
     def hear(self, wav: bytes, lang: str, engine: str, hints: list[str]) -> str:
         rate, ch, _ = wav_info(wav)
         link = self._link()
-        head = {"Authorization": "Bearer " + link.token(), "Content-Type": "audio/wav",
+        head = {"Authorization": _bearer(link), "Content-Type": "audio/wav",
                 "X-Speech-Content": f"format=wav; codec=pcm; sample_rate={rate}; bit_rate=16; channel={ch}; language={lang}"}
         d = _json(_http("POST", f"{link.url()}/api/stt/{urllib.request.quote(engine, safe='._')}", head, wav, who="Home Assistant")[0], "Home Assistant")
         if d.get("result") != "success":
@@ -143,7 +155,7 @@ class HaTts(_Ha):
         path = (d or {}).get("path") if isinstance(d, dict) else None
         if not isinstance(path, str) or not path.startswith("/api/tts_proxy/"):
             raise SpeechError("Home Assistant не озвучив відповідь.")
-        raw, kind = _http("GET", link.url() + path, {"Authorization": "Bearer " + link.token()}, None, who="Home Assistant")
+        raw, kind = _http("GET", link.url() + path, {"Authorization": _bearer(link)}, None, who="Home Assistant")
         return raw, "audio/wav" if path.endswith(".wav") or "wav" in kind else "audio/mpeg"
 
 
