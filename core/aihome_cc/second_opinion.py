@@ -23,7 +23,7 @@ from .os_process import run_bounded
 
 KEY = "agents.second_opinion"
 MODES = ("auto", "ask", "off")  # сама для кожного запиту; лише кнопкою; вимкнено
-DEFAULT = "auto"
+DEFAULT = "ask"                 # кожна думка — запуск із підписки власника: сама лише тоді, коли він так обрав (01.01.2027)
 VERDICTS = ("fine", "doubts", "against")
 TIMEOUT = 60                    # с на одну думку: довша вже не потрібна, власник вирішив сам
 AT_ONCE = 2                     # запусків водночас
