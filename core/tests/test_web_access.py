@@ -290,6 +290,13 @@ check("the trimmed state is what the view device is served", "Таємна" not 
 with c.websocket_connect("ws://192.168.1.2:8790/api/v1/events") as ws:
     a, b = ws.receive_json(), ws.receive_json()
     check("...over the live channel too", a == {"type": "me", "level": "view"} and b["type"] == "state" and "Таємна" not in json.dumps(b, ensure_ascii=False))
+had_setup = getattr(f, "setup", None)
+f.setup = __import__("types").SimpleNamespace(describe=lambda: {"steps": [], "preflight": {"items": [{"id": "antivirus", "detail": "Shield Pro"}]}})
+got_pf = [(lv, w.set_level(sid, lv), c.get("/api/v1/setup").json())[2] for lv in ("view", "act", "full")]
+check("the wizard's check before the start (antivirus names, disk, ports) is served only to the full level",
+      ["preflight" in g for g in got_pf] == [False, False, True] and all("steps" in g for g in got_pf))
+f.setup = had_setup
+w.set_level(sid, "view")
 w.set_level(sid, "full")
 check("the full level sees conversations in the state", "Таємна" in c.get("/api/v1/state").text)
 http_api.state_mod.build = old_build

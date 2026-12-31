@@ -77,13 +77,17 @@
     host = (await agents().catch(() => null))?.host.url ?? "";
   }
   // ---- перевірка перед початком (AH-216) ----
-  let checksOpen = $state<boolean | null>(null);   // null — людина ще не чіпала: відкрито, доки є проблеми
+  let checksOpen = $state<boolean | null>(null);   // вирішується раз, коли стан прийшов: далі картку відкриває й закриває лише людина
   const pre = $derived(data?.preflight ?? null);
-  const checksShown = $derived(checksOpen ?? !!pre?.problems);
+  const checksShown = $derived(checksOpen ?? false);
+  $effect(() => {
+    if (checksOpen === null && pre) checksOpen = pre.problems > 0;
+  });
   async function fix(it: PreflightItem) {
     const f = it.fix;
     if (!f) return;
     if (f.step) { opened = f.step; side = "steps"; }
+    if (isWeb) return;                               // дії — лише у вікні на сервері; тут кнопка тільки відкриває крок
     if (f.action === "terminal") await terminal(f.step ?? "agent", String(f.params?.what ?? ""));
     else if (f.action) await go(null, f.action, f.params ?? {});
   }
@@ -319,9 +323,10 @@
                 <li class={it.state}>
                   <span class="dot" aria-hidden="true"></span>
                   <span class="it"><b>{it.title}<span class="sr">{": " + (it.state === "bad" ? t("проблема") : it.state === "warn" ? t("увага") : it.state === "ok" ? t("гаразд") : t("до відома"))}</span></b>
-                    <span class="muted selectable">{it.detail}</span></span>
-                  {#if it.fix && (!isWeb || !it.fix.action)}
-                    <Button kind={it.state === "bad" || it.state === "warn" ? "accent" : "ghost"} busy={!!it.fix.action && busy === it.fix.action} onclick={() => fix(it)}>{it.fix.label}</Button>
+                    <span class="muted selectable">{it.detail}</span>
+                    {#if it.note}<span class="muted selectable">{it.note}</span>{/if}</span>
+                  {#if it.fix && (!isWeb || it.fix.step)}
+                    <Button kind={it.state === "bad" || it.state === "warn" ? "accent" : "ghost"} busy={!!it.fix.action && busy === it.fix.action} onclick={() => fix(it)}>{isWeb && it.fix.action ? t("Відкрити крок") : it.fix.label}</Button>
                   {/if}
                 </li>
               {/each}

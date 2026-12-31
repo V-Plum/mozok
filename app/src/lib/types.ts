@@ -26,7 +26,13 @@ export interface InboxItem {
   chat?: string; req?: string; seq?: number; name?: string; body?: string; tool?: string; input?: unknown; question?: boolean; plan?: boolean; diff?: FileDiff; budget?: BudgetStop;
   state?: Health; title?: string; detail?: string; group?: string;
 }
+export interface Incident {
+  id: string; started: number; ended: number | null; open: boolean; cause: string; total: number; healed: number; dropped?: number;
+  left: { key: string; message: string }[];
+  events: { ts: number; kind: "new" | "resolved"; key: string; message: string; group: string; severity: string }[];
+}
 export interface SystemState {
+  incident?: { id: string; started: number; cause: string; total: number; healed: number } | null;
   state: Health;
   problems: number;
   groups: Group[];
@@ -498,7 +504,7 @@ export interface SetupStep {
   missing?: string[]; name?: string; ready?: boolean;                          // помічник
 }
 export interface PreflightItem {
-  id: "agent" | "ports" | "home" | "disk" | "antivirus"; title: string; state: "ok" | "info" | "warn" | "bad"; detail: string;
+  id: "agent" | "ports" | "home" | "disk" | "antivirus"; title: string; state: "ok" | "info" | "warn" | "bad"; detail: string; note?: string;
   fix?: { label: string; action?: string; params?: Record<string, unknown>; step?: SetupStep["id"] };
 }
 export interface SetupInfo {

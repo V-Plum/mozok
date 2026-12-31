@@ -507,6 +507,12 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         rows = await run_in_threadpool(facade.journal.tail, 500)      # без рядків про розмови, доручення й сесії агентів
         return _Json({"entries": [e for e in rows if not str(e.get("action", "")).startswith(AGENT_ROWS)][:limit]})      # tail віддає найновіше першим
 
+    async def incidents_get(r):
+        """Інциденти (AH-202): найновіші перші, з хронологією. Тексти — ті самі, що в перевірках огляду."""
+        inc = getattr(facade, "incidents", None)
+        rows = await run_in_threadpool(inc.list, min(_num(r.query_params.get("limit"), 10), 30)) if inc is not None else []
+        return _Json({"items": i18n.localize(rows, lang_of(r)), "enabled": inc is not None})
+
     async def set_mute(r):
         body = await r.json()
         minutes = body.get("minutes")
@@ -1658,8 +1664,11 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         except ProtectError as e:
             return _Json({"error": str(e)}, status_code=400)
 
-    async def setup_get(_r):
-        return _Json(await run_in_threadpool(facade.setup.describe))
+    async def setup_get(r):
+        d = await run_in_threadpool(facade.setup.describe)
+        if level_of(r) != "full":            # назви антивірусів, місце на диску й порти — не для пристрою з рівнем «перегляд» чи «дії»
+            d = {k: v for k, v in d.items() if k != "preflight"}
+        return _Json(d)
 
     async def setup_post(r):
         """{"action", "params"?} або {"telegram": {…}}. Лише з вікна застосунку: натискання людини — це і є згода."""
@@ -1934,6 +1943,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         Route("/api/v1/actions", v1(get_actions)),
         Route("/api/v1/actions/{action_id}/run", v1(run_action, "act"), methods=["POST"]),
         Route("/api/v1/journal", v1(get_journal)),
+        Route("/api/v1/incidents", v1(incidents_get)),
         Route("/api/v1/notifications/mute", v1(set_mute, "act"), methods=["POST"]),
         Route("/api/v1/jobs", v1(jobs_get)),
         Route("/api/v1/jobs/{job_id}", v1(job_post, "act"), methods=["POST"]),
