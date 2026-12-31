@@ -142,7 +142,7 @@ class ChatAsk:
         return out
 
     def _temp(self) -> dict:
-        """Живі тимчасові дозволи {інструмент: до якого часу}; прострочені й неможливі прибираються. Дозвіл, якому
+        """Живі тимчасові дозволи {інструмент: до якого часу}; прострочені й неможливі не рахуються, а з файла зникають із наступною зміною. Дозвіл, якому
         лишилось більше за найдовший можливий термін, — ознака переведеного назад годинника: він не діє."""
         with self.lock:
             have = self.meta.get("allow_until")
@@ -151,8 +151,6 @@ class ChatAsk:
             now = self.reg.now()
             live = {k: v for k, v in have.items() if isinstance(k, str) and isinstance(v, (int, float)) and not isinstance(v, bool)
                     and now < v <= now + MAX_RULE_MINUTES * 60 + 60}
-            if len(live) != len(have):
-                self.meta["allow_until"] = live
             return dict(live)
 
     def answer(self, req: str, allow: bool, message: str, by: str, always: bool = False, answers=None,
@@ -197,7 +195,8 @@ class ChatAsk:
             minutes = None if always else rule_minutes(minutes)
             always = always and bool(name)          # задовгу команду назавжди не дозволити: лише цього разу
             rule, until = False, None
-            with self.lock:                         # правила читаються й пишуться під одним замком — зняте не воскресне
+            self.reg.verify_rules()
+            with self.reg.perms.lock, self.lock:    # правила читаються й пишуться під одним замком — зняте чи відкинуте печаткою не воскресне
                 fixed, temp = list(self.meta.get("allow") or []), self._temp()
                 if allow and always and name not in fixed and len(fixed) < MAX_RULES:
                     rule = True
@@ -223,7 +222,8 @@ class ChatAsk:
 
     def forget(self, tool: str, by: str = "ui") -> bool:
         """Зняти правило (інструмент або команда) — стале «завжди дозволяти» чи тимчасове."""
-        with self.lock:
+        self.reg.verify_rules()
+        with self.reg.perms.lock, self.lock:
             have, temp = self.meta.get("allow") or [], self._temp()
             if tool not in have and tool not in temp:
                 return False

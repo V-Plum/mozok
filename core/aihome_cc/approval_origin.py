@@ -14,5 +14,5 @@ def origin_of(approvals, rid: str) -> dict:
 def named(facade, rows: list[dict]) -> list[dict]:
     """Запити для вікна з назвою розмови: два однакові запити від двох розмов інакше не відрізнити."""
     reg = getattr(facade, "chats", None)
-    chats = getattr(reg, "chats", None) or {}
-    return [dict(r, chat_title=chats[r["chat"]].meta.get("title") or "") if r.get("chat") in chats else r for r in rows]
+    find = (getattr(reg, "chats", None) or {}).get        # розмову можуть закрити просто зараз: питаємо раз
+    return [dict(r, chat_title=c.meta.get("title") or "") if (c := find(r.get("chat"))) is not None else r for r in rows]

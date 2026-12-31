@@ -159,6 +159,22 @@ class Seal:
                 self._warn(e)
                 return None
 
+    def sign(self, name: str, payloads: list[bytes], make: bool = True) -> list[str] | None:
+        """Підписи для записів, які носять їх у собі й ніколи не міняються (роль розмови, AH-326): у сховищі їх не запам'ятовуємо.
+        None — сховище мовчить або секрету в ньому немає (make=True — завести)."""
+        with self._lock:
+            try:
+                rec = self._read()
+                if not (rec and rec["key"]):
+                    if not make:
+                        return None
+                    rec = {"key": secrets.token_hex(32), "macs": {} if rec is None else {"*": "?"}}
+                    self._store(rec)
+                return [self._mac(rec["key"], name, x) for x in payloads]
+            except Exception as e:               # noqa: BLE001
+                self._warn(e)
+                return None
+
     def vault(self):
         """Те саме сховище паролів — для ключів, які треба прибрати."""
         return self._kr()

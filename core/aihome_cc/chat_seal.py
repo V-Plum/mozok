@@ -4,17 +4,26 @@ agent_chats.json — звичайний файл: дописаний туди р
 власник. Тому тут, як і в доручень (errands.py), відбиток дозволів лежить у сховищі паролів (seal.py). Не збігся — жоден
 дозвіл не діє, і агент питає знову.
 
+Роль розмови (AH-235) не міняється від створення, тому в кожної розмови свій підпис номера й ролі, у самому файлі: стерта чи
+дописана роль видна саме в тій розмові, і вона більше не запускається. Спільного відбитка тут не досить: він не каже, чий рядок
+змінено.
+
 Запис розмов через печатку не зупиняється ніколи: він іде посеред ходу агента. Сховище змовкло або файл не записався —
 відбиток і файл розійдуться, і після перезапуску агент просто спитає ще раз. Помилка завжди в цей бік.
+
+Замок `lock` береться після замка реєстру й до замка розмови; під замком розмови його брати не можна.
 """
 from __future__ import annotations
+import hmac
 import json
 import threading
 
-NAME = "chat_allow"
-SAFE_MODES = (None, "", "manual", "plan")      # у цих режимах агент питає про кожну зміну
+NAME, ROLES = "chat_allow", "chat_role"
+SAFE_MODES = ("manual", "plan")      # у цих режимах агент питає про кожну зміну; без режиму CLI взяв би його з налаштувань користувача
 CHANGED = ("Сталі дозволи розмов не підтверджено печаткою Mozok: жоден із них не діє, агенти знову питають про кожну дію. "
            "Потрібні дайте заново, коли агент спитає")
+ROLE_CHANGED = "Роль розмови не підтверджено печаткою Mozok, тож розмова більше не запускається: "
+SEALED = "Сталі дозволи розмов запечатано: зміни не через Mozok тепер буде видно"
 
 
 def payload(rows) -> bytes:
@@ -22,20 +31,14 @@ def payload(rows) -> bytes:
     out = []
     for r in rows if isinstance(rows, list) else []:
         if isinstance(r, dict):
-            mode = r.get("mode") if r.get("mode") not in SAFE_MODES else None
-            if r.get("allow") or r.get("allow_until") or mode or r.get("role"):
-                out.append([r.get("id"), r.get("cwd"), r.get("allow") or [], r.get("allow_until") or {}, mode, r.get("role")])
+            loose = r.get("mode") not in SAFE_MODES
+            if r.get("allow") or r.get("allow_until") or loose or "role" in r:
+                out.append([r.get("id"), r.get("cwd"), r.get("allow") or [], r.get("allow_until") or {}, [r.get("mode")] if loose else None, r.get("role")])
     return json.dumps(sorted((json.dumps(x, ensure_ascii=True, sort_keys=True) for x in out))).encode("ascii")
 
 
-def drop(rows) -> bool:
-    """Прибрати з розмов усе, що діє без запиту. Чи було що прибирати."""
-    found = False
-    for r in rows:
-        if r.get("allow") or r.get("allow_until") or r.get("mode") not in SAFE_MODES:
-            found = True
-            r["allow"], r["allow_until"], r["mode"] = [], {}, r["mode"] if r.get("mode") in SAFE_MODES else "manual"
-    return found
+def _role(r: dict) -> bytes:
+    return json.dumps([r.get("id"), "role" in r, r.get("role")], ensure_ascii=True, sort_keys=True).encode("ascii")
 
 
 class ChatSeal:
@@ -43,49 +46,111 @@ class ChatSeal:
         self.log, self.seal = log, seal                   # seal.Seal; None — тести й інструменти без печатки
         self.notes: list[tuple[str, bool, str]] = []      # рядки журналу; забирає ядро
         self.tell = None                                  # журнал, коли ядро вже працює: (дія, ок, текст)
-        self._lock = threading.RLock()
+        self.lock = threading.RLock()                     # звірка, правка дозволів і запис файла не перемежовуються
+        self.stop: set[str] = set()                       # розмови, чий процес запущено з непідтвердженим режимом чи роллю
+        self.dropped = False                              # щось прибрано або вперше запечатується: файл треба переписати
         self._sealed: bytes | None = None                 # останній вміст, відомий сховищу
         self._unchecked: bytes | None = None              # сховище на старті мовчало: цей вміст ще звіримо
+        self._first = False                               # файл із версії без печатки ще не переписано
+        self._doubt: set = set()                          # … і ролі саме цих розмов
 
     def loaded(self, rows) -> None:
-        """Розмови щойно прочитано з файла."""
-        if self.seal is None or not isinstance(rows, list):
+        """Розмови щойно прочитано з файла (порожній перелік — файла немає)."""
+        if not isinstance(rows, list):
             return
-        rows, was = [r for r in rows if isinstance(r, dict)], payload(rows)
+        seen: set = set()                                 # другий рядок із тим самим номером підмінив би першого
+        rows[:] = [r for r in rows if isinstance(r, dict) and not (str(r.get("id")) in seen or seen.add(str(r.get("id"))))]
+        if self.seal is None:
+            return
+        was = payload(rows)
         st = self.seal.check(NAME, was)
-        if st == "bad":
-            self._refuse(rows)
-        elif st == "off":
-            self._unchecked = was
-        elif st == "ok":
-            self._sealed = was
-        else:                                             # файл ще з версії без печатки: приймаємо один раз
+        if st == "off":
+            self._unchecked, self._doubt = was, {r.get("id") for r in rows}
+            return
+        self._judge(st, was, rows, rows)
+        if not rows and st == "bad":                      # файл стерто: давня його копія дозволів уже не поверне
             self._stamp(was)
 
     def verify(self, metas) -> None:
         """Сховище мовчало на старті: щойно воно озветься, звірити прочитане — раніше, ніж дозвіл спрацює чи його запечатають."""
         if self._unchecked is None:
             return
-        with self._lock:
+        with self.lock:
             if self._unchecked is None:
                 return
             st = self.seal.check(NAME, self._unchecked)
-            if st == "off":
-                return
-            if st == "bad":
-                self._refuse(metas)
-            elif st == "ok":
-                self._sealed = self._unchecked
-            self._unchecked = None
+            if st != "off":
+                was, self._unchecked = self._unchecked, None
+                self._judge(st, was, metas, [r for r in metas if r.get("id") in self._doubt])
+                self._doubt = set()
 
-    def saving(self, rows) -> None:
-        """Розмови зараз запишуться у файл саме такими."""
-        if self.seal is None or self._unchecked is not None:      # неперевіреного не запечатуємо
+    def _judge(self, st: str, was: bytes, rows: list, old: list) -> None:
+        """rows — усі розмови, old — ті з них, що прочитано з файла."""
+        if st == "new":                                   # файл ще з версії без печатки (або його немає): приймаємо один раз
+            for r in old:
+                r.pop("sig", None)
+            if not old:
+                self._stamp(was)
+            self._first = self.dropped = bool(old)        # відбиток і підписи ролей лягають разом, одним записом файла
+            if was != payload([]):
+                self._say("chat.allow.seal", True, SEALED)
             return
-        now = payload(rows)
-        with self._lock:
-            if now != self._sealed:
-                self._stamp(now)
+        self._roles(old)
+        if st == "bad":
+            self._refuse(rows)
+        else:
+            self._sealed = was
+
+    def _roles(self, rows: list) -> None:
+        want = self.seal.sign(ROLES, [_role(r) for r in rows], make=False)
+        if want is None:                                  # запис сховища зіпсовано: звіряти нема з чим, підпишемо наново
+            for r in rows:
+                r.pop("sig", None)
+            return
+        for r, sig in zip(rows, want):
+            if not (isinstance(r.get("sig"), str) and hmac.compare_digest(r["sig"].encode("utf-8", "replace"), sig.encode("ascii"))):
+                r.pop("sig", None)
+                r["role"] = "?"
+                self.stop.add(r.get("id"))
+                self.dropped = True
+                self._say("chat.role.unsigned", False, ROLE_CHANGED + f"«{str(r.get('title') or '')[:60]}»")
+
+    def sign(self, metas) -> None:
+        """Підписати ролі розмов, які підпису ще не мають; сховище мовчить — іншим разом."""
+        if self.seal is None:
+            return
+        bare = [m for m in metas if "sig" not in m and m.get("id") not in self._doubt]
+        got = self.seal.sign(ROLES, [_role(m) for m in bare]) if bare else None
+        for m, sig in zip(bare, got or []):
+            m["sig"] = sig
+
+    def saving(self, rows) -> bytes | None:
+        """Розмови зараз запишуться у файл саме такими. Повертає попередній відбитий вміст — для back()."""
+        if self.seal is None or self._unchecked is not None:      # неперевіреного не запечатуємо
+            return None
+        if self.notes and self.tell is not None:          # минулого разу журнал не прийняв
+            late, self.notes = self.notes, []
+            for row in late:
+                self._say(*row)
+        was, now = self._sealed, payload(rows)
+        if now != was:
+            self._stamp(now)
+        return was
+
+    def back(self, was: bytes | None) -> None:
+        """Файл не записався: у сховищі знову має бути відбиток того, що лежить на диску."""
+        if self._first:                                   # файл лишився без підписів: для сховища він ще не запечатаний
+            self._sealed = None
+            try:
+                self.seal.put_macs({NAME: None})
+            except OSError as e:
+                self.log.warning("розмови: відбиток не прибрано (%s)", e)
+        elif was is not None and was != self._sealed:
+            self._stamp(was)
+
+    def kept(self) -> None:
+        """Файл записано."""
+        self.dropped = self._first = False
 
     def _stamp(self, now: bytes) -> None:
         try:
@@ -95,9 +160,20 @@ class ChatSeal:
             self.log.warning("розмови: дозволи не запечатано (%s)", e)
 
     def _refuse(self, rows) -> None:
-        if drop(rows):
-            self.log.error("розмови: сталі дозволи не підтверджено печаткою — жоден із них не діє")
+        """Прибрати з розмов усе, що діє без запиту, і сказати про це — навіть коли прибирати нема чого: файл однаково чужий."""
+        for r in rows:
+            if r.get("mode") not in SAFE_MODES:
+                r["mode"] = "manual"
+                self.stop.add(r.get("id"))
+            r["allow"], r["allow_until"] = [], {}
+        self.dropped = True
+        self.log.error("розмови: сталі дозволи не підтверджено печаткою — жоден із них не діє")
+        self._say("chat.allow.unsigned", False, CHANGED)
+
+    def _say(self, *row) -> None:
+        try:
             if self.tell is not None:
-                self.tell("chat.allow.unsigned", False, CHANGED)
-            else:
-                self.notes.append(("chat.allow.unsigned", False, CHANGED))
+                return self.tell(*row)
+        except Exception as e:                            # noqa: BLE001 — журнал зайнятий: ні запис, ні запит через нього не падають
+            self.log.warning("розмови: рядок журналу відкладено: %r", e)
+        self.notes.append(row)

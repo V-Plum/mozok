@@ -701,8 +701,7 @@ V0 = ("/status", "/telemetry", "/behavior", "/behavior/summary", "/patterns", "/
 AG = {"Authorization": "Bearer " + load_agent_token()}
 shut = TestClient(http_api.build_app(f, "SHELLTOKEN" * 4), base_url="http://127.0.0.1:8787")
 # ---- AH-238: журнал сам знає розмову й запит, з яких прийшла дія агента ----
-from aihome_cc.actions import Journal as _J
-from aihome_cc.actions import ORIGIN as _OR
+from aihome_cc.actions import Journal as _J, ORIGIN as _OR
 from aihome_cc import agent_log as _al
 keep_ = (f.gateway, f.journal, getattr(f, "chats", None))
 f.journal = _J(pathlib.Path(_tf.mkdtemp()) / "journal.jsonl")
@@ -712,8 +711,7 @@ class GW3:
     def call(self, tool, args, actor, errand=False):
         if tool == "job_run":
             f.journal.add(actor, "jobs.run", True, "Запущено завдання «Копія»"); return {"status": "ok", "result": "ok"}
-        GW3.recs["ap_1"]["chat"] = (_OR.get() or {}).get("chat") or ""      # так робить Approvals.request (AH-308)
-        f.journal.add(actor, "mcp.request", True, "Запит"); return {"status": "approval_required", "approval_id": "ap_1"}
+        GW3.recs["ap_1"]["chat"] = (_OR.get() or {}).get("chat") or ""; f.journal.add(actor, "mcp.request", True, "Запит"); return {"status": "approval_required", "approval_id": "ap_1"}
     def decide(self, rid, approve, by, always=False, minutes=None):
         f.journal.add(by, "mcp.approve", True, "Дозволено"); f.journal.add("mcp:Claude Code (дозволив ui)", "failed.ha_call", False, "500", {"title": "Увімкнути", "target": "Лампа", "error": "500"}); return dict(self.recs[rid])
     def describe(self): return {"pending": [], "recent": [], "rules": []}

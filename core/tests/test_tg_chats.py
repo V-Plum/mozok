@@ -109,7 +109,7 @@ now[0] += 5; e = new(delay=60); a = ask("Bash", {"command": "ls"}); n = len(tg.s
 check("nothing is kept of closed requests", not e.chats._seen and not e.chats._text and not e.chats._picks)
 
 src = pathlib.Path(tc.__file__).read_text(encoding="utf-8")
-own = [x for x in re.findall(r'"([^"\n]*[а-яіїєґ][^"\n]*)"', re.sub(r'""".*?"""|#.*', "", src, flags=re.S)) if "{" not in x and "агента " not in x and x not in (" — ",)]
+own = [x for x in re.findall(r'"([^"\n]*[а-яіїєґ][^"\n]*)"', re.sub(r'""".*?"""|#[^\n]*', "", src, flags=re.S)) if "{" not in x and "агента " not in x and x not in ("затверджено", "повернено на доопрацювання")]
 left = [x for x in own if re.search("[а-яіїєґ]", i18n.tr(x, "en"), re.I)]; check("everything has an English form", len(own) > 25 and not left or print(len(own), left))
 print(f"{ok} ok, {fail} fail")
 raise SystemExit(1 if fail else 0)

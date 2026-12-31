@@ -80,7 +80,7 @@ class ChatSend:
 
     def _known_role(self) -> None:
         if not agent_roles.known(agent_roles.role_of(self.meta)):
-            raise ChatError("Роль цієї розмови невідома цій версії Mozok, тож вона не запускається. Створіть нову розмову.")
+            raise ChatError("Роль цієї розмови невідома або не підтверджена, тож вона не запускається. Створіть нову розмову.")
 
     def send(self, text: str, by: str, files: list | None = None, context: str = ""):
         """context — довідка від ядра (AH-212): агент отримує її перед текстом, а в стрічці вона окремим полем події, не в словах людини."""

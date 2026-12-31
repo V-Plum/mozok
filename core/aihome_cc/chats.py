@@ -235,6 +235,10 @@ class ChatRegistry:
                 if meta.get("allow"):
                     meta["allow"] = chat_rules.narrow(meta["allow"])
                 self.chats[meta["id"]] = self._kind(meta.get("provider"))(self, meta)
+            if self.perms.dropped:                       # щоб наступний старт не казав про те саме
+                self.save()
+        except FileNotFoundError:
+            self.perms.loaded([])                        # файла ще немає: підкладений до першого запису теж буде видно
         except (OSError, ValueError, KeyError, TypeError):
             pass
         if reaper:
@@ -353,17 +357,28 @@ class ChatRegistry:
         return "[]"
 
     def save(self):
-        with self._lock:
+        with self._lock, self.perms.lock:
             self.verify_rules()
-            text = json.dumps([c.meta for c in self.chats.values()], ensure_ascii=False, indent=1)
-            self.perms.saving(json.loads(text))          # запечатується рівно те, що піде у файл
+            metas = [c.meta for c in list(self.chats.values())]
+            self.perms.sign(metas)
+            text = json.dumps(metas, ensure_ascii=False, indent=1)
+            was = self.perms.saving(json.loads(text))    # запечатується рівно те, що піде у файл
             tmp = self.file.with_suffix(".tmp")
-            tmp.write_text(text, encoding="utf-8")
-            tmp.replace(self.file)
+            try:
+                tmp.write_text(text, encoding="utf-8")
+                tmp.replace(self.file)
+            except OSError:
+                self.perms.back(was)
+                raise
+            self.perms.kept()
 
     def verify_rules(self) -> None:
         """Дозволи, яких на старті не було з чим звірити, — звірити раніше, ніж вони спрацюють."""
         self.perms.verify([c.meta for c in list(self.chats.values())])
+        while self.perms.stop:                           # процес, запущений із непідтвердженим режимом, із ним би й працював далі
+            chat = self.chats.get(self.perms.stop.pop())
+            if chat is not None and chat.alive():        # окремим потоком: тут можуть тримати замок реєстру
+                threading.Thread(target=chat.stop, args=("Дозволи розмови не підтверджено, агента зупинено.",), daemon=True).start()
 
     def perm_config(self, chat: Chat) -> pathlib.Path | str:
         """Файл `--mcp-config` для містка дозволів; ключ у ньому одноразовий, на час життя процесу."""

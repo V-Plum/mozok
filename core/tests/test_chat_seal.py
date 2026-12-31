@@ -85,13 +85,12 @@ cid = old.create(cwd=str(tmp)).meta["id"]
 grant(old.get(cid), "Bash", LS, always=True)
 
 reg = start()
-check("a file from a version without the seal is accepted once", reg.get(cid).meta["allow"] == ["Bash: ls"] and reg.perms.notes == [])
+check("a file from a version without the seal is accepted once", reg.get(cid).meta["allow"] == ["Bash: ls"] and [n[:2] for n in reg.perms.notes] == [("chat.allow.seal", True)] and start().perms.notes == [])
 edit(allow=["Bash: ls", "Bash: rm -rf x"])
 reg = start()
 c = reg.get(cid)
 check("a rule written into the file by hand: none is in force", c.meta["allow"] == [] and asks(c, "Bash", RM) and asks(c, "Bash", LS))
 check("…and the journal is told", reg.perms.notes == [("chat.allow.unsigned", False, CHANGED)] and i18n.tr(CHANGED, "en") != CHANGED)
-reg.save()
 check("said once, not on every start", start().perms.notes == [])
 
 c = reg.get(cid)
@@ -99,20 +98,23 @@ grant(c, "Bash", LS, always=True)
 grant(c, "Edit", {"file_path": "a"}, minutes=60)
 again = start()
 check("what the owner allows survives a restart", again.get(cid).meta["allow"] == ["Bash: ls"] and list(again.get(cid)._temp()) == ["Edit"] and again.perms.notes == [])
-good = FILE.read_text(encoding="utf-8")
+good, vault = FILE.read_text(encoding="utf-8"), dict(ring.d)
+def back():
+    """Файл і сховище знову такі, як їх лишив Mozok: інакше наступна підміна звірялась би вже з іншим відбитком."""
+    FILE.write_text(good, encoding="utf-8"); ring.d = dict(vault)      # noqa: E702
 until = json.loads(good)[0]["allow_until"]
 for name, fields in (("a longer time", {"allow_until": {"Edit": until["Edit"] + 5}}), ("another tool for an hour", {"allow_until": {**until, "Bash": until["Edit"]}}),
-                     ("another folder", {"cwd": "C:/"}), ("a mode that does not ask", {"mode": "acceptEdits"}), ("no role", {"role": "watcher"}), ("odd values", {"allow": "Bash", "allow_until": [1]})):
-    FILE.write_text(good, encoding="utf-8")
+                     ("another folder", {"cwd": "C:/"}), ("a mode that does not ask", {"mode": "acceptEdits"}), ("odd values", {"allow": "Bash", "allow_until": [1]})):
+    back()
     edit(**fields)
     r = start()
     m = r.get(cid).meta
     check(f"changed by hand, {name}: nothing is allowed", m["allow"] == [] and not r.get(cid)._temp() and m["mode"] == "manual" and len(r.perms.notes) == 1)
-FILE.write_text(good, encoding="utf-8")
+back()
 edit(title="Інша назва", last=5)
 check("a title is not a permission", start().get(cid).meta["allow"] == ["Bash: ls"])
 
-FILE.write_text(good, encoding="utf-8")
+back()
 reg = start()
 reg.get(cid).forget("Bash: ls")
 FILE.write_text(good, encoding="utf-8")
@@ -153,5 +155,66 @@ grant(reg.get(cid), "Bash", LS, always=True)
 check("silent at start, then a new rule: confirmed as usual", start().get(cid).meta["allow"] == ["Bash: ls"])
 check("without a seal nothing changes", start(sealed=False).get(cid).meta["allow"] == ["Bash: ls"])
 
+
+# Роль: своя на кожну розмову
+from aihome_cc.chat_base import ChatError      # noqa: E402
+def runs(c):
+    try: c._known_role(); return True      # noqa: E701
+    except ChatError: return False
+def rows(): return json.loads(FILE.read_text(encoding="utf-8"))      # noqa: E704
+def put(r): FILE.write_text(json.dumps(r), encoding="utf-8")      # noqa: E704
+reg = start(); w = reg.create(cwd=str(tmp), role="watcher", title="Вахта").meta["id"]; good, vault = rows(), dict(ring.d)
+check("a role survives a restart; the other conversation has none", start().get(w).meta["role"] == "watcher" and runs(start().get(w)) and runs(start().get(cid)) and start().perms.notes == [])
+def spoil(f):
+    ring.d = dict(vault); r = json.loads(json.dumps(good)); f(next(x for x in r if x["id"] == w), r); put(r); return start()
+for name, f in (("erased", lambda x, r: x.pop("role")), ("erased with its signature", lambda x, r: (x.pop("role"), x.pop("sig"))), ("replaced", lambda x, r: x.update(role="maker")),
+                ("a second row in front of it", lambda x, r: r.insert(0, {k: v for k, v in x.items() if k not in ("role", "sig")})),
+                ("the signature of another conversation", lambda x, r: (x.pop("role"), x.update(sig=next(y["sig"] for y in r if y["id"] == cid))))):
+    r = spoil(f)
+    check(f"role {name}: the conversation does not run, the other one does, the journal names it", not runs(r.get(w)) and runs(r.get(cid)) and any(a == "chat.role.unsigned" and "Вахта" in t and "Вахта" in i18n.tr(t, "en") != t for a, _, t in r.perms.notes)
+          and start().perms.notes == [] and not runs(start().get(w)))
+r = spoil(lambda x, r: r.append({k: v for k, v in x.items() if k not in ("role", "sig")})); check("a second row behind it changes nothing", r.get(w).meta["role"] == "watcher" and runs(r.get(w)))
+r = spoil(lambda x, r: r.append({"id": "new", "title": "чужа", "cwd": str(tmp), "mode": "manual"})); check("a conversation written in by hand does not run", not runs(r.get("new")) and runs(r.get(cid)))
+
+# Порожній режим CLI замінив би режимом із налаштувань користувача
+r = spoil(lambda x, r: next(y for y in r if y["id"] == cid).update(mode=""))
+check("an emptied mode is a change too", r.get(cid).meta["mode"] == "manual" and [n[0] for n in r.perms.notes] == ["chat.allow.unsigned"])
+c = r.get(cid); c.meta["mode"] = None; a = c.argv(); check("…and the CLI is always given a mode", a[a.index("--permission-mode") + 1] == "manual")
+
+# Файла ще не було; стертий файл
+other = pathlib.Path(tempfile.mkdtemp()); keep, tmp2 = FILE, tmp
+tmp, FILE, ring = other, other / "agent_chats.json", Ring()
+start(); put([dict(good[0], allow=["Edit"], mode="auto")]); r = start(); check("a file planted before the first conversation", r.get(good[0]["id"]).meta["allow"] == [] and r.perms.notes and not runs(r.get(good[0]["id"])))
+r = start(); c = r.create(cwd=str(tmp)); grant(c, "Bash", LS, always=True); old = FILE.read_text(encoding="utf-8"); FILE.unlink(); start(); FILE.write_text(old, encoding="utf-8")
+check("the file was erased: its old copy brings no rules back", start().get(c.meta["id"]).meta["allow"] == [])
+
+# Сховище мовчало на старті, а процес уже працює в підкладеному режимі
+r = start(); c = r.create(cwd=str(tmp)); i = c.meta["id"]; x = rows(); next(y for y in x if y["id"] == i).update(mode="auto", allow=["WebFetch"]); put(x)
+ring.down = True; r = start(); c = r.get(i); fresh = r.create(cwd=str(tmp)); halted = []; c.alive = lambda: True; c.stop = lambda why="": halted.append(why); ring.down = False
+grant(c, "Bash", LS, always=True); time.sleep(0.05)
+check("it answers: the process with the planted mode is stopped, the owner's new rule stays without the planted one", halted and c.meta["mode"] == "manual" and c.meta["allow"] == ["Bash: ls"] and start().get(i).meta["allow"] == ["Bash: ls"])
+check("a conversation created meanwhile is not suspected", runs(start().get(fresh.meta["id"])))
+
+# Запис зривається, журнал зайнятий
+r = start(); c = r.get(i); rep = pathlib.Path.replace
+def broken(self, *a): raise OSError("busy")      # noqa: E704
+pathlib.Path.replace = broken
+try: grant(c, "Bash", RM, always=True); check("a failed save is told", False)      # noqa: E701
+except OSError: pass      # noqa: E701
+finally: pathlib.Path.replace = rep
+for p in list(c.pending.values()): c._settle(p, False, "", "mozok", forced=True)      # noqa: E701
+check("the file could not be written: what was confirmed before still is", start().get(i).meta["allow"] == ["Bash: ls"] and start().perms.notes == [])
+x = rows(); next(y for y in x if y["id"] == i)["allow"].append("Edit"); put(x); ring.down = True; r = start(); ring.down = False; said = []
+r.perms.tell = lambda *a: (_ for _ in ()).throw(OSError("журнал")); r.save(); r.perms.tell = lambda *a: said.append(a[0]); grant(r.get(i), "Bash", LS, always=True)
+check("the journal was busy: the save goes on, the line comes later", said == ["chat.allow.unsigned"])
+
+# Перший старт із печаткою, а файл не переписався: розмови не мають через це замовкнути
+x = [{k: v for k, v in y.items() if k != "sig"} for y in rows()]; put(x); ring = Ring(); pathlib.Path.replace = broken
+try: start()      # noqa: E701
+finally: pathlib.Path.replace = rep
+r = start(); check("the first sealing did not reach the disk: tried again, nothing is lost", runs(r.get(i)) and r.get(i).meta["allow"] and runs(start().get(i)) and start().perms.notes == [])
+
+# Запис зіпсовано в самому сховищі
+ring.d = {k: "{}" for k in ring.d}; r = start(); check("a damaged vault record: no rule is in force, conversations still run", r.get(i).meta["allow"] == [] and runs(r.get(i)) and runs(start().get(i)))
 print(f"{ok} ok, {fail} fail")
 sys.exit(bool(fail))

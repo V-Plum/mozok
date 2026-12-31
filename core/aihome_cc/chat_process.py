@@ -32,7 +32,7 @@ class ChatProcess:
         argv += ["--resume", m["id"]] if m.get("started") else ["--session-id", m["id"], "--name", m["title"].translate(_ARG_DROP).strip() or "Mozok"]
         for flag, key in (("--model", "model"), ("--effort", "effort"), ("--permission-mode", "mode")):
             val = m.get(key)
-            if role and key == "mode" and val not in ROLE_MODES:
+            if key == "mode" and (not val or role and val not in ROLE_MODES):
                 val = "manual"            # без прапорця діяв би режим із налаштувань користувача
             if val:
                 argv += [flag, val]
