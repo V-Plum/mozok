@@ -132,7 +132,7 @@ def _tool(name) -> str:
 
 def wording(item: dict, lang: str) -> tuple[str, str, str]:
     """(заголовок, текст, сторінка) для запиту чи завершеного ходу. Назви розмов і текст агента — чужі, їх не перекладаємо."""
-    tr = lambda s: i18n.tr(s, lang)   # noqa: E731
+    tr = lambda s: i18n.tr(s, lang, plugins=False)   # noqa: E731 — тут те, що людина схвалює
     kind, name = item["kind"], str(item.get("title") or "")
     if kind == "approval":
         who = re.sub(r"^mcp:", "", str(item.get("actor") or ""))
