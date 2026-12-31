@@ -781,6 +781,7 @@ EN = {
     "Home Assistant більше не приймає вхід Mozok. Увійдіть знову в налаштуваннях Home Assistant.": "Home Assistant no longer accepts the Mozok sign-in. Sign in again in the Home Assistant settings.",
     "Home Assistant не підтвердив вхід. Спробуйте ще раз.": "Home Assistant did not confirm the sign-in. Try again.",
     "Home Assistant не пускає Mozok: він заблокував цей комп'ютер або користувача. Перевірте список заблокованих адрес (ip_bans.yaml) і самого користувача.": "Home Assistant does not let Mozok in: it has blocked this computer or the user. Check the list of banned addresses (ip_bans.yaml) and the user itself.",
+    "Home Assistant відхилив запит Mozok ще до перевірки входу. Найчастіше це налаштування проксі: перевірте trusted_proxies у розділі http його конфігурації.": "Home Assistant rejected the Mozok request before checking the sign-in. Usually this is a proxy setting: check trusted_proxies in the http section of its configuration.",
     "Адресу або токен Home Assistant задано змінними середовища (HA_URL, HA_TOKEN): вхід через браузер їх не замінить.": "The Home Assistant address or token is set by environment variables (HA_URL, HA_TOKEN): signing in with the browser does not replace them.",
     "Не вдалося записати налаштування Mozok на диск.": "Could not write the Mozok settings to disk.",
     "Home Assistant не приймає вхід Mozok": "Home Assistant does not accept the Mozok sign-in",

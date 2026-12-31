@@ -33,7 +33,7 @@ class Login:
     # ---- для сторінки ----
     def start(self, url: str, lang: str = "uk", actor: str = "") -> dict:
         url = clean_url(url)
-        if self.link.fixed():
+        if self.link.fixed(url):
             raise HomeError("Адресу або токен Home Assistant задано змінними середовища (HA_URL, HA_TOKEN): вхід через браузер їх не замінить.")
         look(url)
         self.cancel()

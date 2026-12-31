@@ -25,15 +25,17 @@
   const open = $derived(!!info && !isWeb && (editing || !info.configured));
   onMount(async () => {
     try {
-      info = await home();
-      url = info.url;
-      if (isWeb) return;
-      const r = await homeLoginState().catch(() => null); // вхід почато, а сторінку відкрили наново
-      if (r?.state === "waiting" && !gone && !waiting) {
-        url = r.url ?? url;
+      const r = isWeb ? null : await homeLoginState().catch(() => null); // вхід почато, а сторінку відкрили наново
+      const h = await home();
+      if (gone) return;
+      info = h;
+      url = r?.url ?? h.url;
+      if (r?.state === "waiting" || r?.state === "checking") {
         editing = true;
         waiting = { open: r.open ?? "" };
         timer = setTimeout(watch, 1000);
+      } else if (r?.state === "error") {
+        error = r.error;
       }
     } catch {
       info = null; // ядро старіше за цю сторінку або мовчить
@@ -76,7 +78,7 @@
       }
       if (r.state === "error" || r.state === "none") {
         waiting = null;
-        error = r.error || t("Вхід перервано: Mozok перезапустився. Почніть ще раз.");
+        error = r.error || t("Вхід перервано. Почніть ще раз.");
         return;
       }
     } catch {
