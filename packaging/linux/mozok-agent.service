@@ -1,0 +1,41 @@
+# AI agents of Mozok (Claude Code, Codex, terminals) under their own user (AH-321).
+# The core never runs anything itself from folders this user can write to.
+[Unit]
+Description=Mozok agents
+Requires=mozok-agent.socket
+After=mozok-agent.socket network-online.target
+Wants=network-online.target
+
+[Service]
+User=mozok-agent
+Group=mozok-agent
+WorkingDirectory=/opt/mozok/core
+ExecStart=/opt/mozok/venv/bin/python -X utf8 -m aihome_cc.agent_place.service
+Environment=MOZOK_CORE_USER=mozok
+Environment=MOZOK_DATA=/var/lib/mozok-agent/mozok
+Restart=on-failure
+RestartSec=2
+
+StateDirectory=mozok-agent
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+# An agent must not take the core's place on its ports while the core restarts.
+SocketBindDeny=8787
+SocketBindDeny=8788
+# No RestrictNamespaces: the CLIs build their own sandbox out of namespaces.
+
+[Install]
+WantedBy=multi-user.target

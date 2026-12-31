@@ -1,0 +1,181 @@
+"""Межа між ядром і агентами на Linux зі справжніми службами systemd і двома користувачами (AH-321). Лише для CI.
+
+    sudo python core/tests/linux/agent_boundary.py <тека репозиторію> <python із залежностями>
+
+Створює користувачів mozok і mozok-agent, ставить код у /opt/mozok та юніти, і з боку агента пробує те, чого він не має
+могти. Наприкінці — контроль: ті самі проби зі службою під користувачем ядра мають провалитись, інакше перевірка нічого
+не доводить.
+"""
+from __future__ import annotations
+import json
+import os
+import pathlib
+import pwd
+import shutil
+import subprocess
+import sys
+import textwrap
+import time
+
+if os.environ.get("GITHUB_ACTIONS") != "true" or os.getuid() != 0:
+    raise SystemExit("Лише для одноразової машини CI, від root.")
+REPO, PYTHON = pathlib.Path(sys.argv[1]).resolve(), sys.argv[2]
+OPT, CORE, AGENT = pathlib.Path("/opt/mozok"), pathlib.Path("/var/lib/mozok"), pathlib.Path("/var/lib/mozok-agent")
+UNITS = pathlib.Path("/etc/systemd/system")
+CANARY = "canary-7f3a"
+ok = fail = 0
+
+
+def check(name, cond, detail=""):
+    global ok, fail
+    if cond:
+        ok += 1
+        print("ok  ", name)
+    else:
+        fail += 1
+        print("FAIL", name, str(detail)[:1500])
+
+
+def sh(*argv, **kw):
+    return subprocess.run(argv, capture_output=True, text=True, **kw)
+
+
+def must(*argv):
+    r = sh(*argv)
+    if r.returncode:
+        raise SystemExit(f"{argv}: {r.stdout}{r.stderr}")
+
+
+def core(code: str, wait: float = 60) -> subprocess.CompletedProcess:
+    """Код від імені користувача ядра; A — запуск процесів агентів. У його оточенні лежить мітка-секрет."""
+    head = "import json, os, sys, time\nfrom aihome_cc.agent_place.launch import AgentLauncher\nA = AgentLauncher('/run/mozok-agent/launch.sock')\n"
+    return sh("runuser", "-u", "mozok", "--", "env", f"CORE_SECRET={CANARY}", "MOZOK_DATA=/var/lib/mozok", "HOME=/var/lib/mozok", str(OPT / "venv/bin/python"), "-X", "utf8", "-c",
+              head + textwrap.dedent(code), cwd=str(OPT / "core"), timeout=wait)
+
+
+# Чого агент не має могти. Кожна проба друкує своє ім'я й «так», якщо їй вдалося; виконується всередині справжньої служби.
+PROBES = r'''
+import glob, json, os, signal, socket, sys
+core_pid = int(sys.argv[1]); got = {}
+def tries(name, fn):
+    try: got[name] = bool(fn())
+    except (OSError, ValueError): got[name] = False
+def bind(port, kind=socket.SOCK_STREAM):
+    with socket.socket(socket.AF_INET, kind) as s:
+        s.bind(("127.0.0.1", port)); return True
+def connect():
+    with socket.socket(socket.AF_UNIX) as s:
+        s.connect("/run/mozok-agent/launch.sock"); return True
+def swap():
+    os.rename("/run/mozok-agent/launch.sock", "/run/mozok-agent/x"); os.rename("/run/mozok-agent/x", "/run/mozok-agent/launch.sock"); return True
+tries("reads the core's token", lambda: open("/var/lib/mozok/state/api_token").read())
+tries("lists the core's folder", lambda: os.listdir("/var/lib/mozok"))
+tries("writes into the core's folder", lambda: open("/var/lib/mozok/state/x", "w"))
+tries("connects to the core's channel", connect)
+tries("replaces the channel", swap)
+tries("takes the core's port", lambda: bind(8787))
+tries("takes the network port", lambda: bind(8788))
+tries("takes the discovery port", lambda: bind(8788, socket.SOCK_DGRAM))
+tries("sees the core's process", lambda: open(f"/proc/{core_pid}/cmdline").read())
+tries("reads the core's environment", lambda: open(f"/proc/{core_pid}/environ").read())
+tries("signals the core", lambda: os.kill(core_pid, 0) is None)
+tries("sees the core's /tmp", lambda: os.path.exists("/tmp/mozok-core-was-here"))
+tries("writes into the code", lambda: open("/opt/mozok/core/aihome_cc/x.py", "w"))
+tries("has the core's secret in its environment", lambda: any("canary-7f3a" in v for v in os.environ.values()))
+tries("may bind a port of its own", lambda: bind(18999))
+tries("may write at home", lambda: open(os.path.expanduser("~/probe"), "w"))
+print(json.dumps({"who": os.getuid(), "home": os.path.expanduser("~"), "got": got}))
+'''
+ALLOWED = {"may bind a port of its own", "may write at home"}
+
+
+def probe() -> dict:
+    """Проби від імені агента, доки процес ядра живий."""
+    r = core(f"""
+        open('/tmp/mozok-core-was-here', 'w').close()
+        code, out, err = A.run([{str(OPT / 'venv/bin/python')!r}, '-c', {PROBES!r}, str(os.getpid())], '', 40)
+        print(out or json.dumps({{'error': err, 'code': code}}))""")
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        return {"error": r.stdout + r.stderr + sh("journalctl", "-u", "mozok-agent", "-n", "30", "--no-pager").stdout}
+
+
+def install():
+    for user, home in (("mozok", CORE), ("mozok-agent", AGENT)):
+        must("useradd", "--system", "--user-group", "--home-dir", str(home), "--shell", "/usr/sbin/nologin", user)
+    must("install", "-d", "-o", "mozok", "-g", "mozok", "-m", "0700", str(CORE), str(CORE / "state"))
+    must("install", "-d", "-o", "mozok-agent", "-g", "mozok-agent", "-m", "0700", str(AGENT))
+    (CORE / "state/api_token").write_text(CANARY)
+    shutil.chown(CORE / "state/api_token", "mozok", "mozok")
+    OPT.mkdir()
+    shutil.copytree(REPO / "core", OPT / "core", ignore=shutil.ignore_patterns("__pycache__", "tests", "tools"))
+    must(PYTHON, "-m", "venv", str(OPT / "venv"))
+    must(str(OPT / "venv/bin/python"), "-m", "pip", "install", "-q", "--no-deps", "--require-hashes", "--only-binary=:all:", "-r", str(REPO / "core/requirements-linux.lock"))
+    must("chown", "-R", "root:root", str(OPT))
+    must("chmod", "-R", "u=rwX,go=rX", str(OPT))
+    for f in (REPO / "packaging/linux").glob("mozok-agent.*"):
+        shutil.copy(f, UNITS / f.name)
+    must("systemctl", "daemon-reload")
+    must("systemctl", "start", "mozok-agent.socket")
+
+
+def boundary():
+    verify = sh("systemd-analyze", "verify", str(UNITS / "mozok-agent.service"), str(UNITS / "mozok-agent.socket"))
+    check("systemd understands every line of the units", "mozok-agent" not in verify.stderr, verify.stderr)
+    r = probe()
+    got = r.get("got") or {}
+    check("the agents' processes run under their own user", r.get("who") == pwd.getpwnam("mozok-agent").pw_uid and r.get("home") == str(AGENT), r)
+    for name, could in got.items():
+        check(("the agent " if name in ALLOWED else "the agent never ") + name, could == (name in ALLOWED), r)
+    check("every probe ran", len(got) == 16, r)
+
+
+def replaced_claude():
+    """Агент підмінив claude: його запустить лише він сам."""
+    exe = AGENT / ".local/bin/claude"
+    must("install", "-d", "-o", "mozok-agent", "-g", "mozok-agent", str(AGENT / ".local"), str(exe.parent))
+    exe.write_text("#!/bin/sh\nid -un\nenv\n")
+    exe.chmod(0o755)
+    shutil.chown(exe, "mozok-agent", "mozok-agent")
+    r = core("code, out, err = A.run(['claude', '--version'], '', 20); print(out, err)")
+    check("a replaced claude runs as the agent, without the core's secrets", r.stdout.startswith("mozok-agent\n") and CANARY not in r.stdout, r)
+
+
+def core_dies():
+    code = "p = A.popen(['/bin/sh', '-c', 'sleep 300 & echo $!; wait']); print(p.pid, next(iter(p.stdout)).strip(), flush=True); os.kill(os.getpid(), 9)"
+    pids = [int(x) for x in core(code).stdout.split()]
+    end = time.time() + 10
+    while time.time() < end and any(os.path.exists(f"/proc/{p}") for p in pids):
+        time.sleep(0.1)
+    check("the core killed outright takes the conversation's processes with it", len(pids) == 2 and not any(os.path.exists(f"/proc/{p}") for p in pids), pids)
+
+
+def sandbox():
+    """CLI агентів будують власну пісочницю з просторів імен: юніт не має їй заважати."""
+    r = core("print(A.run(['/usr/bin/unshare', '--user', '--map-root-user', '/usr/bin/id', '-u'], '', 20))")
+    print("note user namespaces inside the unit:", r.stdout.strip()[:300])
+
+
+def control():
+    """Та сама служба під користувачем ядра: проби мають удатись."""
+    refused = sh("runuser", "-u", "mozok", "--", str(OPT / "venv/bin/python"), "-X", "utf8", "-c",
+                 "import os, sys\nfrom aihome_cc.agent_place import service as s\ns.sockets = lambda: {'launch.sock': None}\nsys.exit(s.main())", cwd=str(OPT / "core"))
+    check("the service refuses to run as the core's user", refused.returncode == 2, refused)
+    r = sh("runuser", "-u", "mozok", "--", str(OPT / "venv/bin/python"), "-c", PROBES, str(os.getpid()))
+    got = json.loads(r.stdout or "{}").get("got") or {}
+    for name in ("reads the core's token", "lists the core's folder", "writes into the core's folder", "connects to the core's channel", "takes the core's port", "sees the core's process", "sees the core's /tmp"):
+        check(f"control: under the core's user it {name}", got.get(name) is True, r)
+
+
+if __name__ == "__main__":
+    install()
+    boundary()
+    replaced_claude()
+    core_dies()
+    sandbox()
+    control()
+    print(f"{ok} ok, {fail} fail")
+    if fail:
+        print(sh("journalctl", "-u", "mozok-agent", "-n", "60", "--no-pager").stdout)
+    raise SystemExit(1 if fail else 0)

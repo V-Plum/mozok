@@ -1,0 +1,14 @@
+# Channel from the Mozok core to the agents' service. Only the core's user can connect: agents themselves cannot (AH-321).
+[Unit]
+Description=Mozok agents: socket for the core
+
+[Socket]
+ListenStream=/run/mozok-agent/launch.sock
+SocketUser=mozok
+SocketGroup=mozok
+SocketMode=0600
+DirectoryMode=0755
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
