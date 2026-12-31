@@ -16,6 +16,7 @@ from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 from .client import CannotConnect, Client, MozokError, NotEncrypted, WrongServer, fetch_ca, short_key
 from .const import AGENT_ADMINS, AGENT_ALL, AGENT_OFF, API, CONF_AGENT, CONF_CA, CONF_ELSEWHERE, CONF_LEVEL, CONF_VOICE, DEFAULT_PORT, DOMAIN
+from .coordinator import move
 from .session import session_of
 
 _LOGGER = logging.getLogger(__name__)
@@ -68,14 +69,11 @@ class MozokConfigFlow(ConfigFlow, domain=DOMAIN):
         port = discovery_info.port or DEFAULT_PORT
         hosts = [str(ip) for ip in discovery_info.ip_addresses or [discovery_info.ip_address]]
         if known := await self.async_set_unique_id(uid):
-            # Anyone can announce this id, so the address changes only when the one we have does not work and the new
-            # one proves the certificate we paired with.
             link = getattr(known, "runtime_data", None)
-            if (link is None or not link.connected) and not (known.data[CONF_PORT] == port and known.data[CONF_HOST] in hosts):
-                for host in hosts:
-                    if await Client(session_of(self.hass), host, port, known.data[CONF_CA]).proves():
-                        self.hass.config_entries.async_update_entry(known, data={**known.data, CONF_HOST: host, CONF_PORT: port})
-                        break
+            if link is None:
+                await move(self.hass, known, hosts, port)
+            else:
+                await link.announced(hosts, port)
             return self.async_abort(reason="already_configured")
         error: str | None = "cannot_connect"
         for host in hosts:
@@ -147,7 +145,13 @@ class MozokConfigFlow(ConfigFlow, domain=DOMAIN):
         if self.source == SOURCE_REAUTH:
             if self._get_reauth_entry().unique_id != info["id"]:
                 return await undo("another_mozok")
-            return self.async_update_reload_and_abort(self._get_reauth_entry(), data=data)
+            entry = self._get_reauth_entry()
+            if entry.data[CONF_TOKEN] != token:  # the old key may still be good (a new certificate does not revoke it)
+                try:
+                    await Client(session_of(self.hass), self._host, self._port, self._ca, entry.data[CONF_TOKEN]).leave()
+                except MozokError:
+                    pass
+            return self.async_update_and_abort(entry, data=data)  # the update listener reloads
         if any(entry.unique_id == info["id"] for entry in self._async_current_entries()):
             return await undo("already_configured")
         return self.async_create_entry(title=f"Mozok ({info.get('name') or self._name})", data=data)

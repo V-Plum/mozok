@@ -254,12 +254,21 @@ class Voice:
                 except (SpeechError, VoiceError) as e:      # текст відповіді є — показати його, а не помилку
                     self._set(t, state="done", error=str(e))
         except (VoiceError, SpeechError, AgentError) as e:
-            self._set(t, state="failed", error=str(e))
+            self._failed(t, str(e), say is None)
         except Exception as e:                   # noqa: BLE001
             self.log.warning("голос: звернення не вдалося: %r", e)
-            self._set(t, state="failed", error="Не вдалося обробити звернення.")
+            self._failed(t, "Не вдалося обробити звернення.", say is None)
         finally:
             self._busy.release()
+
+    def _failed(self, t: Turn, why: str, asked: bool) -> None:
+        """У журналі — і невдале звернення: хто й звідки питав, має бути видно завжди."""
+        if asked:
+            try:
+                self.facade.journal.add(t.actor, "voice.turn", False, f"Голосове звернення з «{t.device}» не вдалося: {why}")
+            except Exception as e:               # noqa: BLE001 — зайнятий журнал не лишає звернення без відповіді
+                self.log.warning("голос: рядок журналу не записано: %r", e)
+        self._set(t, state="failed", error=why)
 
     def _engine(self, provider, side: dict, lang: str) -> str:
         if side.get("engine"):

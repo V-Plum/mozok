@@ -1131,6 +1131,7 @@ _PATTERNS = [
     (re.compile("^Доручення «(.+)»: дозвіл на (.+) не запам'ятався, наступний запуск спитає знову$", re.S), 'Errand “{0}”: the permission for {1} was not remembered, the next run will ask again', ()),
     (re.compile('^Доручення «(.+)»: дозвіл на (.+) без запиту знято$', re.S), 'Errand “{0}”: the permission for {1} without asking was removed', ()),
     (re.compile('^(Доручення «.+»: збережено \\(.+\\)) · дозволи без запиту скинуто, бо змінилась задача$', re.S), '{0} · permissions without asking were reset because the task changed', (0,)),
+    (re.compile(r"^Голосове звернення з «(.+?)» не вдалося: (.+)$", re.S), "A voice request from “{0}” failed: {1}", (1,)),
     (re.compile('^Переадресацію портів на роутері «(.+)» прочитати не вдалося: чи відкрито щось в інтернет, не перевірено\\.$', re.S), 'Port forwards on the router “{0}” could not be read: whether anything is open to the internet was not checked.', ()),
     (re.compile('^поза полем зору: (\\d+)$', re.S), 'out of sight: {0}', ()),
     (re.compile("^Безпека: роутер від'єднано понад (\\d+) год тому — його знахідок прибрано: (\\d+); під'єднаний знову почне з нового відліку$", re.S), 'Security: the router was disconnected over {0} h ago — its findings removed: {1}; connected again, it starts from a new baseline', ()),

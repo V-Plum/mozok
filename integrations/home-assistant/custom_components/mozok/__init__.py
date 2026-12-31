@@ -56,6 +56,7 @@ async def _changed(hass: HomeAssistant, entry: MozokConfigEntry) -> None:
 async def async_unload_entry(hass: HomeAssistant, entry: MozokConfigEntry) -> bool:
     """Disconnect."""
     ir.async_delete_issue(hass, DOMAIN, entry.runtime_data.issue_id)
+    await entry.runtime_data.save()
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 
