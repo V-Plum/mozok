@@ -119,6 +119,32 @@ def diff(a: dict, b: dict) -> dict:
     return out
 
 
+def shrink(rep: dict, now: dict) -> dict:
+    """Звіт прогону проти теперішнього знімка: що з «гіршого» вже повернулось, зі звіту зникає. Лише зменшує —
+    нове лихо, яке сталось пізніше, до цього прогону не дописується."""
+    down = set(now.get("unavailable") or [])
+    loaded = {e["name"] for e in (now.get("entries") or {}).values() if e.get("state") == "loaded"}
+    started = {a["name"] for a in (now.get("addons") or {}).values() if a.get("state") == "started"}
+    autos = now.get("automations") or {}
+    out = dict(rep,
+               newly_unavailable=[e for e in rep.get("newly_unavailable") or [] if e in down],
+               entries=[x for x in rep.get("entries") or [] if x["name"] not in loaded],
+               automations=[x for x in rep.get("automations") or [] if autos.get(x["name"]) != "on"],
+               addons=[x for x in rep.get("addons") or [] if x["name"] not in started])
+    out["worse"] = len(out["newly_unavailable"]) + len(out["entries"]) + len(out["automations"]) + len(out["addons"])
+    out["recovered"] = int(rep.get("recovered") or 0) + int(rep.get("worse") or 0) - out["worse"]
+    return out
+
+
+HOLD_MIN = 10            # хв: найменше «тихе вікно» огляду для прогону без власного вікна тиші
+KEEP_TIMES = 5           # стільки останніх часів повернення пам'ятаємо на сутність
+MAX_LEARNED = 4000       # сутностей на вид прогону
+
+
+def _mins(sec: float) -> int:
+    return max(1, round(sec / 60))
+
+
 def _quiet(minutes: int) -> None:
     if not MAINTENANCE.is_file():
         generic_watch.set_quiet("ha", time.time() + minutes * 60)
@@ -170,12 +196,20 @@ STEP_TITLES = {"snapshot": "Знімок стану до", "check": "Перев�
 
 class HaOps:
     def __init__(self, facade, log, ha=None, directory: pathlib.Path = DIR, quiet=_quiet, pc_reboot=_pc_reboot,
-                 sleep=time.sleep, now=time.time, poll: float = 10, settle_gap: float = 30, settle_max: float = 600,
-                 resume: bool = True):
+                 sleep=time.sleep, now=time.time, poll: float = 10, settle_gap: float = 30, settle_max: float = 900,
+                 resume: bool = True, settle_floor: float = 180, follow_sec: float = 3600, follow_gap: float = 60, follow: bool = True):
         self.facade, self.log, self.ha, self.dir = facade, log, ha or Ha(), directory
         self._quiet, self._pc_reboot, self._sleep, self._now = quiet, pc_reboot, sleep, now
         self.poll, self.settle_gap, self.settle_max = poll, settle_gap, settle_max
+        # AH-290: скільки чекати на сутності, про які ще нічого не відомо; скільки й як часто стежити за звітом «із погіршеннями»
+        self.settle_floor, self.follow_sec, self.follow_gap, self.follow = settle_floor, follow_sec, follow_gap, follow
         self._lock = threading.Lock()
+        try:                             # {вид прогону: {сутність: [секунд до повернення, …]}} — з минулих прогонів
+            raw = json.loads((directory / "recovery.json").read_text(encoding="utf-8"))
+            self._times: dict = {k: {e: [float(x) for x in v][-KEEP_TIMES:] for e, v in d.items() if isinstance(v, list)}
+                                 for k, d in raw.items() if isinstance(d, dict)}
+        except (OSError, ValueError, TypeError, AttributeError):
+            self._times = {}
         self._targets: tuple[float, dict] | None = None
         try:
             self.runs: list[dict] = json.loads((directory / "runs.json").read_text(encoding="utf-8"))
@@ -207,6 +241,10 @@ class HaOps:
             elif resume:
                 r["resumed"] = True
                 threading.Thread(target=self._resume, args=(r, point), daemon=True, name="ha-op-resume").start()
+        if resume and follow:            # звіт «із погіршеннями», за яким ще стежили, коли ядро зупинилось (AH-290)
+            for r in self.runs:
+                if r["state"] == "warn" and isinstance(r.get("follow_until"), (int, float)) and r["follow_until"] > self._now():
+                    threading.Thread(target=self._follow, args=(r,), daemon=True, name="ha-op-follow").start()
 
     def _save(self) -> None:
         for attempt in range(6):         # запис стану не має обривати прогін посеред оновлення
@@ -390,7 +428,8 @@ class HaOps:
         if "settle" in todo:
             cur[0] = "settle"
             self._step(run, cur[0], "running")
-            self._step(run, cur[0], "done", self._settle(len(before["unavailable"]), short=kind in ("entry", "addon")))
+            self._step(run, cur[0], "done", self._settle(run, kind, before))
+            self._recheck()              # вікно тиші огляду скінчилось: вартовий одразу перевіряє дім наново
         cur[0] = "compare"
         self._step(run, cur[0], "running")
         after = snapshot(self.ha)
@@ -399,8 +438,115 @@ class HaOps:
         with self._lock:
             run["report"] = rep
         self._step(run, cur[0], "done", "Без погіршень" if not rep["worse"] else f"Варто глянути: {rep['worse']}")
+        if rep["worse"]:                 # те, що просто довго стартує, ще повернеться: стежимо й знімаємо позначку самі (AH-290)
+            with self._lock:
+                run["follow_until"] = self._now() + self.follow_sec
+                run.setdefault("back_at", self._now())
         self._finish(run, "done" if not rep["worse"] else "warn",
                      "Готово, погіршень немає." if not rep["worse"] else "Готово, але дещо змінилось на гірше — дивіться звіт.")
+        if rep["worse"] and self.follow:
+            threading.Thread(target=self._follow, args=(run,), daemon=True, name="ha-op-follow").start()
+
+    # ---- після прогону: час, який потрібен сутностям, і стеження за звітом (AH-290) ----
+    def _typical(self, kind: str, entity: str) -> float | None:
+        """Скільки цій сутності зазвичай треба, щоб повернутись після такого прогону: медіана останніх разів."""
+        got = sorted((self._times.get(kind) or {}).get(entity) or [])
+        return got[len(got) // 2] if got else None
+
+    def _allow(self, kind: str, missing, floor: float) -> tuple[float, bool]:
+        """(скільки чекати на ці сутності від моменту, коли HA відповів; чи хоч про одну щось відомо).
+        Відомій даємо її звичний час із запасом у півтора раза; невідомій — floor. Більше за settle_max не чекаємо."""
+        known = [t for t in (self._typical(kind, e) for e in missing) if t is not None]
+        want = max([floor] + [t * 1.5 + 30 for t in known])
+        return min(want, max(self.settle_max, floor)), bool(known)
+
+    def _learn(self, kind: str, back: dict) -> None:
+        """Запам'ятати, за скільки секунд сутності повернулись. Довше за settle_max — це вже не «довго стартує»,
+        а полагоджено кимось чи увімкнено пізніше: таке не вчимо, інакше наступний прогін чекав би даремно."""
+        fresh = {e: round(float(s)) for e, s in back.items() if 0 < s <= self.settle_max}
+        if not fresh:
+            return
+        with self._lock:
+            book = self._times.setdefault(kind, {})
+            for e, s in fresh.items():
+                book[e] = (book.get(e) or [])[-(KEEP_TIMES - 1):] + [s]
+            while len(book) > MAX_LEARNED:
+                book.pop(next(iter(book)))
+            try:
+                self.dir.mkdir(parents=True, exist_ok=True)
+                tmp = self.dir / "recovery.tmp"
+                tmp.write_text(json.dumps(self._times, ensure_ascii=False), encoding="utf-8")
+                tmp.replace(self.dir / "recovery.json")
+            except OSError as e:
+                self.log.warning("прогони: часи повернення сутностей не записались: %r", e)
+
+    def _recheck(self) -> None:
+        try:
+            self.facade.run_engine_now("watchdog")
+        except Exception:                # noqa: BLE001 — немає вартового чи фасад тестовий: огляд оновиться за розкладом
+            pass
+
+    def settling(self) -> dict | None:
+        """«Тихе вікно» для огляду: прогін саме перезапускає чи оновлює щось у Home Assistant, і те, що через це
+        зараз не відповідає, — не проблема, а перезапуск. Від надсилання команди до кінця стабілізації, але не довше
+        за вікно тиші цього виду прогону: якщо HA так і не повернувся, огляд має сказати про це прямо."""
+        with self._lock:
+            run = next((r for r in reversed(self.runs) if r["state"] == "running"), None)
+            if run is None or run.get("kind") == "pc":
+                return None
+            steps = {s["id"]: s for s in run["steps"]}
+            act, settle = steps.get("act") or {}, steps.get("settle") or {}
+            if act.get("state") not in ("running", "done") or settle.get("state") not in ("pending", "running"):
+                return None
+            since, kind = act.get("at") or run["started"], run.get("kind")
+            title, target, note = run.get("title"), run.get("target"), settle.get("note") if settle.get("state") == "running" else ""
+        if self._now() - since > max(QUIET.get(kind, 0), HOLD_MIN) * 60:
+            return None
+        whole = kind in ("core", "os", "host")
+        return {"kind": kind, "since": since, "run": f"{title} — {target}",
+                "title": "Home Assistant перезапускається" if whole else "Триває обслуговування Home Assistant",
+                "detail": note or "Пов'язані з цим проблеми покажу, коли все запуститься."}
+
+    def _follow(self, run: dict) -> None:
+        """Звіт «із погіршеннями» не вирок: інтеграція могла просто довго стартувати. Раз на follow_gap звіряємо
+        його з Home Assistant; що повернулось — зникає зі звіту (і вчить, скільки цьому треба часу), а коли
+        не лишилось нічого — прогін стає «готово». За follow_sec стеження закінчується, і звіт лишається, як є."""
+        kind = (run.get("plan") or {}).get("kind") or run.get("kind")
+        try:
+            while True:
+                with self._lock:
+                    until, rep, state = run.get("follow_until"), run.get("report"), run["state"]
+                    busy = any(r["state"] == "running" for r in self.runs)
+                if state != "warn" or not rep or not until or self._now() >= until:
+                    break
+                self._sleep(self.follow_gap)
+                if busy:                 # інший прогін саме щось перезапускає: його недоступні — не наші
+                    continue
+                try:
+                    now = snapshot(self.ha)
+                except Exception:        # noqa: BLE001 — HA саме не відповідає: спробуємо за хвилину
+                    continue
+                left = shrink(rep, now)
+                if left["worse"] >= rep["worse"]:
+                    continue
+                took = self._now() - (run.get("back_at") or run.get("finished") or self._now())
+                self._learn(kind, {e: took for e in set(rep["newly_unavailable"]) - set(left["newly_unavailable"])})
+                with self._lock:
+                    run["report"] = left
+                    if not left["worse"]:
+                        run.update(state="done", recovered_at=self._now(),
+                                   result=f"Готово: усе, що після прогону було недоступне, повернулось (останнє — через {_mins(took)} хв).")
+                    self._save()
+                if not left["worse"]:
+                    self.facade.journal.add("ядро", "ops." + run["op"], True, f"{run['title']} — {run['target']}: {run['result']}")
+                    self.log.info("прогін %s: усе недоступне повернулось за %d с", run["id"], took)
+                    self._recheck()
+        except Exception as e:           # noqa: BLE001 — стеження не має нічого зламати: звіт лишається, як був
+            self.log.warning("прогін %s: стеження за звітом зупинилось: %r", run.get("id"), e)
+        finally:
+            with self._lock:
+                if run.pop("follow_until", None) is not None:
+                    self._save()
 
     # ---- поновлення після перезапуску ядра (AH-171) ----
     @staticmethod
@@ -539,20 +685,41 @@ class HaOps:
                 raise OpsError(f"Не дочекався: {what} (понад {int(timeout // 60)} хв).")
             self._sleep(self.poll)
 
-    def _settle(self, base: int, short: bool) -> str:
-        """Після перезапуску сутності оживають поступово (Zigbee — хвилин п'ять): чекати, доки лічильник
-        недоступних не повернеться до рівня «до» або не перестане зменшуватись."""
-        limit, t0, prev = (60 if short else self.settle_max), self._now(), None
+    def _settle(self, run: dict, kind: str, before: dict) -> str:
+        """Після перезапуску сутності оживають поступово (Zigbee — хвилин п'ять, інвертор — довше). Чекаємо, доки
+        повернеться все, що працювало до прогону. Скільки чекати, кажуть минулі прогони (AH-290): сутності, яка
+        зазвичай повертається за N секунд, даємо півтора N; тій, про яку нічого не відомо, — settle_floor.
+        Що не встигло — піде у звіт, і за ним стежитиме _follow."""
+        was, t0 = set(before["unavailable"]), self._now()
+        floor = 60 if kind in ("entry", "addon") else self.settle_floor
+        with self._lock:
+            run["back_at"] = t0          # від цього моменту рахуємо, за скільки що повернулось
+        late: set = set()                # чого бракувало хоч на одному опитуванні
+        back: dict = {}
+        want, n, missing = floor, None, None
         while True:
             try:
-                n = sum(1 for s in self.ha.get("/api/states", 60) if s["state"] in ("unavailable", "unknown"))
+                down = {s["entity_id"] for s in self.ha.get("/api/states", 60) if s["state"] in ("unavailable", "unknown")}
             except Exception:            # noqa: BLE001
-                n = None
-            if n is not None and (n <= base or n == prev):
-                return f"Недоступних сутностей: {n} (було {base})"
-            if self._now() - t0 >= limit:
-                return f"Недоступних сутностей: {n if n is not None else '?'} (було {base}) — далі не чекаю"
-            prev = n
+                down = None
+            gone = self._now() - t0
+            if down is not None:
+                n, missing = len(down), down - was
+                for e in late - missing:
+                    back.setdefault(e, gone)
+                late |= missing
+                if not missing:
+                    self._learn(kind, back)
+                    return f"Недоступних сутностей: {n} (було {len(was)})"
+                want, known = self._allow(kind, missing, floor)
+            if gone >= want:
+                self._learn(kind, back)
+                if missing is None:
+                    return f"Недоступних сутностей: ? (було {len(was)}) — далі не чекаю"
+                return f"Недоступних сутностей: {n} (було {len(was)}): {len(missing)} не повернулись за {_mins(gone)} хв — стежу далі"
+            if missing:
+                self._step(run, "settle", "running", f"Чекаю на сутності, що ще не повернулись: {len(missing)}"
+                           + (f" (зазвичай їм треба до {_mins(want)} хв)" if known else ""))
             self._sleep(self.settle_gap)
 
 

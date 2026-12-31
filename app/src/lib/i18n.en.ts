@@ -1599,4 +1599,9 @@ export const EN: Record<string, string> = {
   "Файл дозволів змінено не через Mozok (або відновлено зі старої копії), тому жоден сталий дозвіл не діє: агенти знову питають про кожну дію. Потрібні дозволи дайте заново, коли агент попросить.": "The permissions file was changed outside Mozok (or restored from an older copy), so no standing permission is in force: agents ask about every action again. Grant the ones you need anew when an agent asks.",
   "Налаштування доступу з мережі змінено не через Mozok, тому доступ вимкнено. Якщо він потрібен, увімкніть його заново.": "The network access settings were changed outside Mozok, so access is off. Switch it on again if you need it.",
   "Перелік під'єднаних пристроїв змінено не через Mozok (або відновлено зі старої копії), тому жоден пристрій із нього не має доступу. Під'єднайте потрібні пристрої заново.": "The list of paired devices was changed outside Mozok (or restored from an older copy), so no device from it has access. Pair the devices you need again.",
+  "Mozok стежить далі до {time}: що повернеться, зникне зі звіту, а коли повернеться все — позначка зникне.": "Mozok keeps watching until {time}: what comes back leaves the report, and when everything is back the mark goes away.",
+  "повернулись уже після звіту: {n}": "came back after the report: {n}",
+  "Переглянуто, лишити вимкненим": "Seen, keep it off",
+  "Переглянуто, почати перелік заново": "Seen, start the list afresh",
+  "Переглянуто, сховати позначку": "Seen, hide the note",
 };

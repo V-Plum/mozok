@@ -38,6 +38,8 @@ class FakeHa:
         self.entry_state = "loaded"; self.addon_state = "started"
         self.check = {"result": "valid"}
         self.install_fails = None; self.install_noop = False; self.never_down = False; self.after_unavail = None
+        self.late = {}                    # номер сутності → через скільки секунд після повернення HA вона оживає
+        self.down_for = 35
     def _up(self):
         if self.t < self.down_until: raise ConnectionError("down")
     def get(self, path, timeout=30):
@@ -45,7 +47,7 @@ class FakeHa:
         if path == "/api/config": return {"version": self.version, "state": "RUNNING"}
         if path == "/api/states":
             lu = datetime.datetime.fromtimestamp(self.boot, datetime.timezone.utc).isoformat()
-            return [{"entity_id": f"sensor.s{i}", "state": "unavailable" if i < self.unavail else "1", "last_updated": lu} for i in range(20)] + [{"entity_id": "automation.a", "state": "on", "last_updated": lu}]
+            return [{"entity_id": f"sensor.s{i}", "state": "unavailable" if i < self.unavail or (self.down_until >= 0 and self.t < self.down_until + self.late.get(i, -1e9)) else "1", "last_updated": lu} for i in range(20)] + [{"entity_id": "automation.a", "state": "on", "last_updated": lu}]
         if path == "/api/config/config_entries/entry":
             return [{"entry_id": "e1", "domain": "mqtt", "title": "Broker", "state": self.entry_state, "supports_unload": True, "disabled_by": None},
                     {"entry_id": "e2", "domain": "upnp", "title": "Router", "state": "loaded", "supports_unload": False, "disabled_by": None},
@@ -63,7 +65,7 @@ class FakeHa:
                 if body["entity_id"] == o.CORE:
                     self.down_until = self.t + 40; self.version = self.upd["latest"]; raise ConnectionError("reset")
         if path in ("/api/services/homeassistant/restart", "/api/services/hassio/host_reboot") and not self.never_down:
-            self.down_until = self.t + 35
+            self.down_until = self.t + self.down_for
             if self.after_unavail is not None: self.unavail = self.after_unavail
         return []
     def sup(self, endpoint, timeout=30):
@@ -73,9 +75,9 @@ class FakeHa:
         if endpoint == "/addons/z2m/info": return {"state": self.addon_state}
         raise KeyError(endpoint)
 
-def make(ha=None, items=None):
+def make(ha=None, items=None, tmp=None, on_sleep=None, **kw):
     ha = ha or FakeHa()
-    tmp = pathlib.Path(tempfile.mkdtemp())
+    tmp = tmp or pathlib.Path(tempfile.mkdtemp())
     journal, quiet, pc = [], [], []
     items = items if items is not None else [
         {"id": "update.zigbee2mqtt_update", "name": "Zigbee2MQTT", "kind": "software", "available": True, "in_progress": False, "installed": "2.14.4", "latest": "2.15.0", "backup": True, "restart_after": True},
@@ -86,9 +88,14 @@ def make(ha=None, items=None):
                                    updates=types.SimpleNamespace(forgot=[], describe=lambda refresh=False: {
                                        "items": items, "restart": {"needed": True, "for": [{"name": "Thing", "since": None}]}}))
     facade.updates.forget = lambda: facade.updates.forgot.append(1)
-    def sleep(s): ha.t += s
+    box = []
+    def sleep(s):
+        if on_sleep: on_sleep(box[0])
+        ha.t += s
+    facade.rechecks = []; facade.run_engine_now = lambda name: facade.rechecks.append(name)
     ops = o.HaOps(facade, logging.getLogger("t"), ha, tmp, quiet=lambda m: quiet.append(m), pc_reboot=lambda: pc.append(1),
-                  sleep=sleep, now=lambda: ha.t, poll=10, settle_gap=30, settle_max=600)
+                  sleep=sleep, now=lambda: ha.t, poll=10, settle_gap=30, **{"settle_max": 600, "follow": False, **kw})
+    box.append(ops); ops.facade_ = facade
     return ops, ha, types.SimpleNamespace(journal=journal, quiet=quiet, pc=pc, tmp=tmp)
 def read_runs(tmp):
     for _ in range(50):                   # прогін щойно завершився й ще дописує файл — Windows не дає читати під час заміни
@@ -354,6 +361,78 @@ gate.set(); settle(ops)
 from aihome_cc import i18n
 cyr = lambda v: isinstance(v, str) and any("а" <= ch.lower() <= "я" or ch in "іїєґІЇЄҐ" for ch in v)
 left = set()
+# ---- повільні інтеграції після перезапуску (AH-290) ----
+def settle_note(r): return next(s_["note"] for s_ in r["steps"] if s_["id"] == "settle")
+def learned(tmp): return json.loads((tmp / "recovery.json").read_text(encoding="utf-8"))
+# 1. сутність, про яку нічого не відомо, повертається за півтори хвилини: чекаємо (типові три хвилини), звіт чистий, час записано
+ops, ha, x = make(); ha.late = {7: 100}
+r = run(ops, ops.plan_restart("core"))
+check("slow entity inside the default allowance: done, nothing in the report", r["state"] == "done" and r["report"]["worse"] == 0 and settle_note(r) == "Недоступних сутностей: 5 (було 5)" and "follow_until" not in r)
+check("…and how long it took is remembered", list(learned(x.tmp)["core"]) == ["sensor.s7"] and 90 <= learned(x.tmp)["core"]["sensor.s7"][0] <= 130)
+check("…the watchdog is asked to look again once things settled", ops.facade_.rechecks == ["watchdog"])
+# 2. інвертор: сім хвилин, про нього ще нічого не відомо — звіт із погіршенням, але за ним стежать
+ops, ha, x = make(); ha.late = {7: 420, 8: 420}
+r = run(ops, ops.plan_restart("core"))
+check("slower than the default allowance: warn, and the note says it is still watched", r["state"] == "warn" and r["report"]["newly_unavailable"] == ["sensor.s7", "sensor.s8"]
+      and "2 не повернулись за 3 хв — стежу далі" in settle_note(r) and abs(r["follow_until"] - ha.t - 3600) < 5)
+check("…the public run carries the follow-up deadline", "follow_until" in ops._public(r))
+ops._follow(r)
+check("the entities came back afterwards: the run turns to done by itself", r["state"] == "done" and r["report"]["worse"] == 0 and r["report"]["recovered"] == 2
+      and r["result"].startswith("Готово: усе, що після прогону було недоступне, повернулось (останнє — через") and "follow_until" not in r)
+check("…it is journalled, saved, and the overview is refreshed", any("повернулось" in str(a) for a in x.journal) and read_runs(x.tmp)[-1]["state"] == "done" and ops.facade_.rechecks == ["watchdog", "watchdog"])
+t7 = learned(x.tmp)["core"]["sensor.s7"][0]
+check("…and the time is learned from the follow-up too", 400 <= t7 <= 500)
+ALL.append(r)
+# 3. наступний перезапуск на тій самій теці: тепер цим сутностям дають їхній звичний час
+notes = []
+ops2, ha2, x2 = make(tmp=x.tmp, on_sleep=lambda op: notes.append(settle_note(op.runs[-1])) if op.runs and op.runs[-1]["state"] == "running" else None); ha2.late = {7: 420, 8: 420}
+r = run(ops2, ops2.plan_restart("core"))
+check("next restart: the learned time is given before anything is reported", r["state"] == "done" and r["report"]["worse"] == 0
+      and any(n.startswith("Чекаю на сутності, що ще не повернулись: 2 (зазвичай їм треба до") for n in notes))
+check("…times are kept per entity, the last few", len(learned(x.tmp)["core"]["sensor.s7"]) == 2)
+check("english: the waiting notes are translated", notes and not any("\u0400" <= ch <= "\u04ff" for n in set(notes) for ch in i18n.tr(n, "en")))
+ALL.append(r)
+# 4. зламалось насправді: вивчений час не росте, прогін лишається з погіршенням, стеження закінчується саме
+ops3, ha3, x3 = make(tmp=x.tmp, follow_sec=600); ha3.late = {7: 10 ** 6}
+r = run(ops3, ops3.plan_restart("core")); t_end = ha3.t
+check("really broken: warn after the learned allowance, capped by the longest wait", r["state"] == "warn" and r["report"]["newly_unavailable"] == ["sensor.s7"] and "не повернулись за 10 хв" in settle_note(r))
+ops3._follow(r)
+check("…the follow-up gives up after its time and the report stays", r["state"] == "warn" and r["report"]["worse"] == 1 and "follow_until" not in r and 600 <= ha3.t - t_end <= 700
+      and len(learned(x.tmp)["core"]["sensor.s7"]) == 2)
+# 5. стеження не чіпає звіт, поки інший прогін щось перезапускає, і не дописує нового лиха
+ops4, ha4, x4 = make(follow_sec=300); ha4.late = {7: 250}
+r = run(ops4, ops4.plan_restart("core"))
+ha4.unavail = 0; ha4.late = {7: 10 ** 6, 15: 10 ** 6}; ha4.down_until = ha4.t
+ops4._follow(r)
+check("a later failure of something else is not added to this run", r["state"] == "warn" and r["report"]["newly_unavailable"] == ["sensor.s7"])
+# shrink: лише зменшує
+rep0 = {"worse": 4, "newly_unavailable": ["a", "b"], "entries": [{"name": "mqtt: M", "was": "loaded", "now": "setup_retry"}], "automations": [{"name": "automation.x", "was": "on", "now": "unavailable"}], "addons": []}
+sh = o.shrink(rep0, {"unavailable": ["b", "zzz"], "entries": {"e": {"name": "mqtt: M", "state": "loaded"}}, "automations": {"automation.x": "unavailable"}, "addons": {}})
+check("shrink: what came back leaves the report, nothing new enters it", sh["newly_unavailable"] == ["b"] and sh["entries"] == [] and len(sh["automations"]) == 1 and sh["worse"] == 2 and sh["recovered"] == 2)
+check("shrink: counts add up over several passes", o.shrink(sh, {"unavailable": [], "automations": {"automation.x": "on"}})["recovered"] == 4)
+# 6. «тихе вікно» для огляду
+seen = []
+ops5, ha5, x5 = make(on_sleep=lambda op: seen.append((op.ha.t, op.settling()))); ha5.late = {7: 100}
+check("no run: no quiet window", ops5.settling() is None)
+r = run(ops5, ops5.plan_restart("core"))
+held = [h for _, h in seen if h]
+check("while Home Assistant restarts and settles the overview is told to hold", held and all(h["title"] == "Home Assistant перезапускається" and h["kind"] == "core" for h in held)
+      and any(h["detail"].startswith("Чекаю на сутності") for h in held) and ops5.settling() is None)
+seen.clear(); ops6, ha6, x6 = make(on_sleep=lambda op: seen.append((op.ha.t, op.settling()))); ha6.down_for = 25 * 60
+r = run(ops6, ops6.plan_restart("core"))
+check("the hold never outlasts the quiet window of the run: after it the overview speaks plainly", any(h for t_, h in seen if t_ < 19 * 60) and not any(h for t_, h in seen if t_ > 21 * 60) and any(t_ > 21 * 60 for t_, _ in seen))
+seen.clear(); ops7, ha7, x7 = make(on_sleep=lambda op: seen.append((op.ha.t, op.settling())))
+post7 = ha7.post
+def post_addon(path, body=None, timeout=30):
+    out = post7(path, body, timeout)
+    if "addon" in path: ha7.down_until = ha7.t; ha7.late = {7: 45}      # його сутності зникають на хвилину
+    return out
+ha7.post = post_addon
+r = run(ops7, ops7.plan_restart("addon", "z2m"))
+check("an add-on restart holds too, under its own name", r["state"] == "done" and any(h and h["title"] == "Триває обслуговування Home Assistant" for _, h in seen))
+for h in held[:1] + [h for _, h in seen if h][:1]:
+    check("english: hold " + h["title"][:20], not any("\u0400" <= ch <= "\u04ff" for ch in i18n.tr(h["title"], "en") + i18n.tr(h["detail"], "en")))
+
 for r_ in ALL:
     en = i18n.localize(o.HaOps._public(r_), "en")
     for k in ("title", "target", "result"):

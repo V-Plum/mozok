@@ -270,7 +270,8 @@
       {[r.version[0] !== r.version[1] ? `Home Assistant ${r.version[0]} → ${r.version[1]}` : `Home Assistant ${r.version[1]}`,
         r.os[0] !== r.os[1] ? `OS ${r.os[0] ?? "?"} → ${r.os[1] ?? "?"}` : "",
         t("сутностей {a} → {b}", { a: r.states[0], b: r.states[1] }),
-        r.came_back ? t("повернулись до роботи: {n}", { n: r.came_back }) : ""].filter(Boolean).join(" · ")}
+        r.came_back ? t("повернулись до роботи: {n}", { n: r.came_back }) : "",
+        r.recovered ? t("повернулись уже після звіту: {n}", { n: r.recovered }) : ""].filter(Boolean).join(" · ")}
     </span>
     {#if r.newly_unavailable.length}
       <div class="grp">
@@ -292,6 +293,7 @@
     <div class="it">
       <span class="selectable">{opTitle(r)} · {r.target}{r.from && r.to ? ` · ${r.from} → ${r.to}` : ""}</span>
       <span class="muted num selectable">{[stamp(r.started), took(r), r.by, r.state === "running" ? t("виконується") : r.result].filter(Boolean).join(" · ")}</span>
+      {#if r.follow_until && r.state === "warn"}<span class="muted resumed">{t("Mozok стежить далі до {time}: що повернеться, зникне зі звіту, а коли повернеться все — позначка зникне.", { time: new Date(r.follow_until * 1000).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }) })}</span>{/if}
       {#if r.resumed}<span class="muted resumed">{t("ядро Mozok перезапускалось під час прогону — його продовжено й доведено до звіту")}</span>{/if}
     </div>
   </div>

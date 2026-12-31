@@ -480,6 +480,17 @@ EN = {
         "The agents' standing permissions were changed outside Mozok: none of them is in force, agents ask about every action again. Grant the ones you need anew when an agent asks",
     "Сталі дозволи агентів запечатано: зміни не через Mozok тепер буде видно":
         "The agents' standing permissions are sealed: a change made outside Mozok will now show",
+    "Home Assistant перезапускається": "Home Assistant is restarting",
+    "Триває обслуговування Home Assistant": "Home Assistant is being serviced",
+    "Пов'язані з цим проблеми покажу, коли все запуститься.": "Related problems will show once everything has started.",
+    "чекаю, доки Home Assistant запуститься": "waiting for Home Assistant to start",
+    "Зміну не вдалося записати. Спробуйте ще раз.": "The change could not be saved. Try again.",
+    "Сталі дозволи агентів, змінені не через Mozok, переглянуто: перелік почато заново":
+        "The agents' standing permissions changed outside Mozok were reviewed: the list starts anew",
+    "Файл доступу з мережі, змінений не через Mozok, переглянуто: перелік пристроїв почато заново":
+        "The network access file changed outside Mozok was reviewed: the device list starts anew",
+    "Файл доступу з мережі, змінений не через Mozok, переглянуто: доступ лишається вимкненим":
+        "The network access file changed outside Mozok was reviewed: access stays off",
     "Спершу ввімкніть плагін.":
         "Switch the plugin on first.",
     "Список захищеного від агентів не читається: агентам закрито всі вимикачі, кнопки, скрипти й автоматизації, доки файл не прочитається або власник не почне список заново":
@@ -962,6 +973,13 @@ _PATTERNS = [
      "Unavailable entities: {0} (was {1}) — not waiting any longer", ()),
     (re.compile(r"^Недоступних сутностей: (\S+) \(було (\d+)\)$"), "Unavailable entities: {0} (was {1})", ()),
     (re.compile(r"^Варто глянути: (\d+)$"), "Worth a look: {0}", ()),
+    (re.compile(r"^Недоступних сутностей: (\S+) \(було (\d+)\): (\d+) не повернулись за (\d+) хв — стежу далі$"),
+     "Unavailable entities: {0} (was {1}): {2} did not come back in {3} min — still watching", ()),
+    (re.compile(r"^Чекаю на сутності, що ще не повернулись: (\d+) \(зазвичай їм треба до (\d+) хв\)$"),
+     "Waiting for entities that are not back yet: {0} (they usually need up to {1} min)", ()),
+    (re.compile(r"^Чекаю на сутності, що ще не повернулись: (\d+)$"), "Waiting for entities that are not back yet: {0}", ()),
+    (re.compile(r"^Готово: усе, що після прогону було недоступне, повернулось \(останнє — через (\d+) хв\)\.$"),
+     "Done: everything that was unavailable after the run came back (the last one after {0} min).", ()),
     (re.compile(r"^(.+) \(чи дійшла команда до Home Assistant — невідомо\)$"),
      "{0} (it is unknown whether the command reached Home Assistant)", (0,)),
     (re.compile(r"^Не дочекався: (.+) \(понад (\d+) хв\)\.$"), "Timed out waiting for {0} (over {1} min).", (0,)),

@@ -128,6 +128,12 @@ def build(facade) -> dict:
     for gid, rows in (plugins.items(tel) if plugins else {}).items():
         by_group.setdefault(gid, []).extend(rows)
     ha += by_group.get("ha", [])
+    try:                              # прогін саме перезапускає Home Assistant: що через це мовчить — не проблема (AH-290)
+        hold = facade.ops.settling() if getattr(facade, "ops", None) is not None else None
+    except Exception:                 # noqa: BLE001 — прогони не мають зірвати огляд
+        hold = None
+    if hold and ha and ha[0]["id"] == "ha:reachable" and ha[0]["state"] != "ok":
+        ha[0] = _item("ha:reachable", hold["title"], "unknown", "")
 
     jv = tel.get("jarvis_supervisor") or {}
     jv_alive = jv.get("jarvis_alive")
@@ -184,6 +190,8 @@ def build(facade) -> dict:
                if col.get("in_per_sec") is not None else ())] if data else []),
         _group("core", "Ядро", engines + (plugins.problems() if plugins else []) + _protect_row(facade, reach)),
     ]
+    if hold:                          # усе, що залежить від Home Assistant, під час його перезапуску — «чекаю», а не «проблема»
+        groups = [g if g["id"] in HOLD_FREE else _held(g) for g in groups]
     mute_until = facade.mute_until()
     overall = worst(g["state"] for g in groups)
     n_problems = sum(1 for g in groups for i in g["items"] if i["state"] in ("warn", "crit"))
@@ -200,10 +208,23 @@ def build(facade) -> dict:
         # запити агентів, що чекають рішення власника (AH-164)
         "approvals": approvals,
         "inbox": box,
+        "hold": hold,                                                   # AH-290: «Home Assistant перезапускається» — заголовок огляду
         "incident": _incident(facade),                                  # AH-202: відкритий інцидент, якщо є
         "badges": badges(facade, groups, box, wants, bool(reach)),      # AH-273: що варто побачити в кожному розділі
         "at": time.time(),
     }
+
+
+# Групи, яким перезапуск Home Assistant не заважає: їхні проблеми видно й у «тихому вікні» (AH-290).
+HOLD_FREE = frozenset({"jobs", "agents", "core", "backups", "pc", "network"})
+HELD = "чекаю, доки Home Assistant запуститься"
+
+
+def _held(group: dict) -> dict:
+    """Картка огляду на час перезапуску Home Assistant: її проблеми стають «чекаю» — без тривоги, бейджа й рядка у «Вхідних»."""
+    items = [dict(i, state="unknown", detail=HELD, held=True) if i["state"] in ("warn", "crit") and not i.get("paused") else i
+             for i in group["items"]]
+    return _group(group["id"], group["title"], items, group.get("metrics") or ()) if any(i.get("held") for i in items) else group
 
 
 # Група огляду → розділ, де її проблему розбирають. Решта груп (HA, камери, живлення, радіо, комп'ютер) мають лише «Огляд».

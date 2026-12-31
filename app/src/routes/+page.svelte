@@ -130,6 +130,7 @@
       : !core.seen ? t("Під'єднуюсь до ядра…")
       : !core.online ? (isWeb && core.web.host ? t("Сервер {name} не відповідає", { name: core.web.host }) : t("Ядро не відповідає"))
       : !st?.problems && noHome ? t("Під'єднайте Home Assistant")
+      : st?.hold && !st.problems ? st.hold.title + "…"
       : !st || (st.state === "unknown" && st.core.uptime_sec < 180) ? t("Перевіряю дім…")
       : st.problems === 0 ? t("Усе гаразд")
       : st.problems === 1 ? t("Одна проблема") : t("Проблем: {n}", { n: st.problems }),
@@ -143,6 +144,7 @@
       : !core.online && isWeb ? t("Можливо, комп'ютер вимкнено, він перезавантажується або з Mozok на ньому вийшли. Пробую знову кожні кілька секунд.")
       : !core.online ? t("Вартовий, завдання й сповіщення зараз не працюють. Пробую під'єднатись знову.")
       : st && st.problems > 0 ? t("Картки з проблемами розкрито нижче.")
+      : st?.hold ? st.hold.detail
       : noHome ? t("Поки що Mozok стежить лише за цим комп'ютером і мережею.")
       : !st || (st.state === "unknown" && st.core.uptime_sec < 180) ? t("Перша перевірка триває до хвилини.")
       : t("Вартовий стежить за домом. Проблем не знайдено."),

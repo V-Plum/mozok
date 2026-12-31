@@ -33,6 +33,8 @@ export interface Incident {
 }
 export interface SystemState {
   incident?: { id: string; started: number; cause: string; total: number; healed: number } | null;
+  /** AH-290: прогін саме перезапускає Home Assistant — пов'язані проблеми не показуються, заголовок каже про перезапуск. */
+  hold?: { kind: string; since: number; run: string; title: string; detail: string } | null;
   state: Health;
   problems: number;
   groups: Group[];
@@ -414,6 +416,8 @@ export interface OpReport {
   addons: OpChange[];
   addon_versions: OpChange[];
   worse: number;
+  /** AH-290: скільки з «гіршого» повернулось уже після звіту. */
+  recovered?: number;
 }
 export type OpKind = "core" | "os" | "supervisor" | "software" | "host" | "addon" | "entry" | "pc";
 export interface OpRun {
@@ -430,6 +434,8 @@ export interface OpRun {
   from: string | null;
   to: string | null;
   report: OpReport | null;
+  /** AH-290: до якого часу Mozok ще стежить за звітом із погіршеннями; що повернеться — зникне з нього. */
+  follow_until?: number;
   /** AH-171: ядро перезапускалось під час прогону, і його продовжено. */
   resumed?: boolean;
   steps: OpStep[];

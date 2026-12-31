@@ -173,5 +173,25 @@ check("updates: nothing known yet is None", u.waiting() is None)
 u._cache = (50.0, [{"available": True}, {"available": False}, {"available": True}])
 check("updates: the last known count, without waiting for Home Assistant", u.waiting() == 2)
 
+# ---- «тихе вікно»: Home Assistant саме перезапускають із Mozok (AH-290) ----
+HOLD = {"kind": "core", "since": 1.0, "run": "Перезапустити — Home Assistant", "title": "Home Assistant перезапускається", "detail": "Чекаю на сутності, що ще не повернулись: 45"}
+h = Fac(); h.tel = {"watchdog": {"ha_reachable": False, "problems": {"inverter_silent": "Інвертор не надсилає дані"}}, "jarvis_supervisor": {"jarvis_alive": True}, "collector": {"live": False, "last_event_age_sec": 900}}
+plain = st.build(h)
+check("without a run, an unreachable Home Assistant and a silent inverter are problems", plain["hold"] is None and plain["problems"] >= 2 and plain["state"] in ("warn", "crit"))
+h.ops = types.SimpleNamespace(settling=lambda: HOLD)
+b = st.build(h); ha_row = next(i for g in b["groups"] for i in g["items"] if i["id"] == "ha:reachable")
+check("during the restart the row says so and nothing counts as a problem", b["hold"] == HOLD and ha_row["title"] == HOLD["title"] and ha_row["state"] == "unknown"
+      and b["problems"] == 0 and b["state"] not in ("warn", "crit") and not [i for i in b["inbox"] if i["kind"] == "alert"])
+check("…what waits says why, in both languages", any(i.get("held") and i["detail"] == st.HELD for g in b["groups"] for i in g["items"]) and i18n.tr(st.HELD, "en") != st.HELD
+      and i18n.tr(HOLD["title"], "en") == "Home Assistant is restarting")
+g_jobs = st._group("jobs", "Завдання", [st._item("job:x", "Завдання впало", "warn", "")])
+g_ha = st._group("power", "Живлення", [st._item("p:1", "Інвертор мовчить", "crit", ""), dict(st._item("p:2", "На паузі", "warn", ""), paused=True), st._item("p:3", "Гаразд", "ok", "")])
+hg = st._held(g_ha)
+check("held: problems of a group that depends on Home Assistant become «waiting», paused and healthy rows stay", [i["state"] for i in hg["items"]] == ["unknown", "warn", "ok"] and hg["items"][0]["held"]
+      and "jobs" in st.HOLD_FREE and "power" not in st.HOLD_FREE and st._held(st._group("x", "X", [st._item("a", "A", "ok", "")]))["items"][0].get("held") is None)
+def boom_hold(): raise RuntimeError("x")
+h.ops = types.SimpleNamespace(settling=boom_hold)
+check("a failing quiet-window check never breaks the overview", st.build(h)["hold"] is None)
+
 print(f"{ok} ok, {fail} fail")
 raise SystemExit(1 if fail else 0)
