@@ -17,6 +17,7 @@ from . import generic_watch
 from . import radio
 from . import network as network_mod
 from . import voice as voice_mod
+from . import ha_link
 from .home import link
 from .plugins import Plugins
 from .telegram import TelegramSettings
@@ -180,6 +181,7 @@ class AppCore:
 
         self.facade.push = WebPush(self.facade, self.log, seal=self.seal)      # AH-210: ті самі сповіщення — на під'єднані телефони
         self.notifier.also, web.push_ids, web.on_rekey = self.facade.push.alert, self.facade.push.on_ids, self.facade.push.forget
+        self.advert = ha_link.Advert(web, self.log, lan_addresses)             # AH-186: Home Assistant сам знаходить Mozok
         self.engines = [JobsEngine(self.facade, self.log)]
         if self.config.get("agents.enabled", True):
             self.engines.append(AgentsEngine(self.facade, self.log))
@@ -289,6 +291,7 @@ class AppCore:
         self.mcp.start()
         self.facade.beat.start()
         self.facade.push.start()
+        self.advert.start()
         threading.Thread(target=self._learn_home, daemon=True).start()
 
         stop = self._stop = asyncio.Event()
@@ -311,6 +314,7 @@ class AppCore:
                 t.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             self.facade.push.stop()
+            self.advert.stop()
             self.facade.services.stop_all()
             self.mqtt.stop()
             self.mcp.stop()
