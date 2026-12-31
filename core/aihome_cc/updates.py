@@ -182,6 +182,13 @@ class Updates:
         self._warm(max_age)
         return list(self._restart)
 
+    def waiting(self, max_age: float = 600.0) -> int | None:
+        """Скільки оновлень чекає — останнє відоме, без очікування (для бейджа розділу, AH-273). None — ще не знаємо.
+        Застаріле не ховаємо (бейдж не має блимати), а оновлюємо у фоні."""
+        self._warm(max_age)
+        cache = self._cache
+        return None if cache is None else sum(1 for x in cache[1] if x["available"])
+
     def forget(self) -> None:
         """Після оновлення чи перезапуску перелік уже не той: наступний запит прочитає його заново."""
         self._stale, self._tried = True, None

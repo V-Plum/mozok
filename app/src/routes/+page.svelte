@@ -139,6 +139,23 @@
   const inbox = $derived(st?.inbox ?? []);
   const needs = $derived(inbox.filter((i) => i.kind === "ask" || i.kind === "approval").length);
   const unread = $derived(inbox.filter((i) => i.kind === "done" || i.kind === "failed").length);
+  // Бейдж розділу (AH-273): число подій, які варто побачити, і колір за найважчою з них. Рахує ядро; старіше ядро
+  // бейджів не віддає — тоді лишається лічильник «Вхідних», як був.
+  function badge(id: string): { n: number; level: "info" | "warn" | "crit"; title: string } | null {
+    if (!core.online) return null;
+    const all = st?.badges;
+    const b = all ? all[id] : id === "inbox" && needs + unread ? { n: needs + unread, level: needs ? ("warn" as const) : ("info" as const) } : null;
+    if (!b || !b.n) return null;
+    const title =
+      id === "inbox" && needs ? t("чекає на вас: {n}", { n: needs })
+      : id === "inbox" ? t("непрочитаного: {n}", { n: b.n })
+      : id === "updates" ? t("чекає оновлень чи перезапуску: {n}", { n: b.n })
+      : b.level === "crit" ? t("не працює або зламано: {n}", { n: b.n })
+      : b.level === "warn" ? t("потребує уваги: {n}", { n: b.n })
+      : t("нового: {n}", { n: b.n });
+    return { ...b, title };
+  }
+  const marks = $derived(Object.fromEntries(pages.map((p) => [p.id, badge(p.id)])) as Record<string, ReturnType<typeof badge>>);
   function openChat(id: string) {
     if (!id) return;
     localStorage.setItem("cc.chat", id);
@@ -446,7 +463,7 @@
       <button class={["nav", { active: page === p.id }]} onclick={() => (page = p.id)} title={p.title()}>
         <Icon name={p.id} />
         <span>{p.title()}</span>
-        {#if p.id === "inbox" && needs + unread}<i class={["count", "num", { hot: needs > 0 }]} title={needs ? t("чекає на вас: {n}", { n: needs }) : t("непрочитаного: {n}", { n: unread })}>{needs + unread}</i>{/if}
+        {#if marks[p.id]}<i class={["count", "num", marks[p.id]!.level]} title={marks[p.id]!.title} aria-label={marks[p.id]!.title}>{marks[p.id]!.n > 99 ? "99+" : marks[p.id]!.n}</i>{/if}
       </button>
     {/each}
     <div class="grow"></div>
@@ -901,8 +918,10 @@
   }
   .nav:hover { background: var(--hover); color: var(--text); }
   .count { margin-left: auto; font-style: normal; font-size: 11px; font-weight: 700; padding: 0 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
-  .count.hot { background: var(--warn); color: #1b1300; }
-  .nav.active .count:not(.hot) { background: rgb(255 255 255 / 0.25); color: inherit; }
+  .count.warn { background: var(--warn); color: #1b1300; }
+  .count.crit { background: oklch(0.55 0.2 22); color: #fff; } /* сталий темніший червоний: білі цифри читаються в обох темах */
+  .nav.active .count.info { background: rgb(255 255 255 / 0.25); color: inherit; }
+  .nav.active .count.warn, .nav.active .count.crit { box-shadow: 0 0 0 1.5px rgb(255 255 255 / 0.7); }
   .slim .nav { position: relative; }
   .slim .count { position: absolute; top: 2px; right: 8px; padding: 0 5px; }
   .nav.active { background: var(--accent); color: var(--on-accent); font-weight: 600; box-shadow: 0 6px 18px oklch(0.7 0.13 var(--hue) / 0.28); }

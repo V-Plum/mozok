@@ -389,6 +389,13 @@ class Protect:
         except (OSError, ValueError, AttributeError):
             return False
 
+    def known_problems(self) -> list[tuple[str, str]]:
+        """Те саме, що problems(), але лише вже відоме: без звернення до Home Assistant (для бейджа розділу, AH-273)."""
+        out = []
+        if self.broken or self.unsigned:
+            out.append(("protect:list", ""))
+        return out + list(self._remind[1] if self._remind else [])
+
     def problems(self) -> list[tuple[str, str]]:
         """Для вартового: список зламано чи змінено не через Mozok; є нові кандидати; записам уже нічого не відповідає.
         Стани HA заради цього читаються раз на кілька годин, а новий кандидат має провисіти добу."""

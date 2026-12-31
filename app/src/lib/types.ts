@@ -34,6 +34,8 @@ export interface SystemState {
   mute: { active: boolean; until: number | null };
   approvals?: Approval[];
   inbox?: InboxItem[]; // AH-209: усе, що чекає на людину
+  /** AH-273: що варто побачити в розділі — скільки подій і найважча з них. Розділів без подій тут немає. */
+  badges?: Record<string, { n: number; level: "info" | "warn" | "crit" }>;
   at: number;
 }
 /** Оновлення в Home Assistant (AH-158): сутність update.*. */

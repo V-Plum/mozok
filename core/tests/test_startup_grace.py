@@ -120,5 +120,49 @@ check("English wording of the pause", i18n.localize({"title": "Jarvis на па�
 loc = lambda s: i18n.localize({"title": s}, "en")["title"]
 check("English wording", loc("Jarvis запускається") == "Jarvis is starting" and loc("Помічник запускається") == "Помічник is starting" and i18n.localize({"result": "запускається"}, "en")["result"] == "starting")
 
+# ---- AH-273: бейджі розділів ----
+def it(iid, state, paused=False): return {"id": iid, "title": "t", "state": state, "detail": "", "paused": paused}
+G = [{"id": "ha", "items": [it("ha:reachable", "crit"), it("ha:x", "ok")]},
+     {"id": "backups", "items": [it("backup:a", "warn"), it("backup:b", "warn", paused=True), it("backup:c", "ok")]},
+     {"id": "jobs", "items": [it("job:x", "warn"), it("errand:y", "crit")]},
+     {"id": "network", "items": [it("lan:ok", "ok")]},
+     {"id": "core", "items": [it("plugin:p", "warn"), it("engine:e", "unknown")]}]
+BOX = [{"id": "a", "kind": "approval"}, {"id": "b", "kind": "ask"}, {"id": "c", "kind": "done"}, {"id": "d", "kind": "alert"}]
+class Ups:
+    n = 2
+    def waiting(self): return self.n
+class Prot:
+    rows = []
+    def known_problems(self): return self.rows
+fb = types.SimpleNamespace(updates=Ups(), protect=Prot())
+b = st.badges(fb, G, BOX)
+check("badges: the overview counts every live problem and takes the worst colour", b["overview"] == {"n": 5, "level": "crit"})
+check("badges: a section gets its own group's problems; paused and healthy rows do not count", b["backups"] == {"n": 1, "level": "warn"} and b["jobs"] == {"n": 2, "level": "crit"})
+check("badges: a section with nothing to see is simply absent", "network" not in b and "data" not in b and "journal" not in b)
+check("badges: the inbox is amber while something waits for the owner", b["inbox"] == {"n": 3, "level": "warn"} and b["agents"] == {"n": 2, "level": "warn"})
+check("badges: a finished turn alone is just news", st.badges(fb, [], [{"id": "c", "kind": "done"}])["inbox"] == {"n": 1, "level": "info"}
+      and "agents" not in st.badges(fb, [], [{"id": "c", "kind": "done"}]))
+check("badges: a failed turn asks for attention", st.badges(fb, [], [{"id": "c", "kind": "failed"}])["inbox"]["level"] == "warn")
+check("badges: pending updates", b["updates"] == {"n": 2, "level": "warn"})
+check("badges: Home Assistant waiting for a restart counts as one more", st.badges(fb, [], [], [{"name": "x"}, {"name": "y"}])["updates"] == {"n": 3, "level": "warn"})
+check("badges: a broken plugin shows on Settings", b["settings"] == {"n": 1, "level": "warn"})
+Prot.rows = [("protect:list", ""), ("protect:new", "")]
+check("badges: a tampered protected list is the red one on Settings", st.badges(fb, [], [])["settings"] == {"n": 2, "level": "crit"})
+Prot.rows = []; Ups.n = None
+check("badges: updates not read yet: no badge, not a zero", "updates" not in st.badges(fb, [], []))
+def boom(): raise RuntimeError("x")
+fb.updates.waiting = boom; fb.protect.known_problems = boom
+check("badges: a failing source never breaks the overview", st.badges(fb, G, BOX)["overview"]["n"] == 5)
+check("badges: a core without those parts still answers", st.badges(types.SimpleNamespace(), [], []) == {})
+f.tel = {"watchdog": {"ha_reachable": False}}; f.uptime = 5000
+full = st.build(f)
+check("badges: part of the state every client gets", full["badges"]["overview"]["level"] == "crit" and full["badges"]["overview"]["n"] == full["problems"])
+from aihome_cc import updates as up_mod
+u = up_mod.Updates(logging.getLogger("t"), states=lambda: [], extra=lambda want=True: (None, None), now=lambda: 50.0)
+u._tried = 50.0                                  # щойно пробували: фонове оновлення не стартує й не заважає перевірці
+check("updates: nothing known yet is None", u.waiting() is None)
+u._cache = (50.0, [{"available": True}, {"available": False}, {"available": True}])
+check("updates: the last known count, without waiting for Home Assistant", u.waiting() == 2)
+
 print(f"{ok} ok, {fail} fail")
 raise SystemExit(1 if fail else 0)

@@ -1507,4 +1507,8 @@ export const EN: Record<string, string> = {
   "Прийняти список": "Accept the list",
   "Файл списку запечатано: зміну не через Mozok буде видно.": "The list file is sealed: a change made outside Mozok will show.",
   "Печатки на файлі списку немає: сховище паролів Windows недоступне.": "The list file has no seal: the Windows password store is unavailable.",
+  "чекає оновлень чи перезапуску: {n}": "waiting for an update or a restart: {n}",
+  "не працює або зламано: {n}": "not working or broken: {n}",
+  "потребує уваги: {n}": "needs attention: {n}",
+  "нового: {n}": "new: {n}",
 };
