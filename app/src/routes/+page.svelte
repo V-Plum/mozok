@@ -349,11 +349,16 @@
   });
   // «Безпека» (AH-295): чи діє дозвіл, даний у розмові доручення, в усіх його запусках. null — ядро старіше або доступу немає.
   let errandPolicy = $state<"errand" | "run" | null>(null);
+  let policyBusy = $state(false);
   async function setErrandPolicy(v: "errand" | "run") {
+    if (v === errandPolicy) return;
+    policyBusy = true;
     try {
       errandPolicy = (await errandsPost({ policy: v })).allow_policy ?? v;
     } catch (e) {
       toast(false, why(e, t("Ядро не відповіло.")));
+    } finally {
+      policyBusy = false;
     }
   }
   let rollAsk = $state(false);
@@ -499,7 +504,7 @@
   $effect(() => {
     void lang();
     if (page === "settings" && core.online && !isWeb) telegram().then((info) => (tg = info)).catch(() => {});
-    if (page === "settings" && core.online) errandsGet().then((e) => (errandPolicy = e.allow_policy ?? null)).catch(() => (errandPolicy = null));
+    if (page === "settings" && core.online) errandsGet().then((e) => (errandPolicy = e.allow_policy ?? null)).catch(() => {});
   });
   async function tgSave(body: Parameters<typeof saveTelegram>[0], done: string) {
     tgBusy = true;
@@ -844,11 +849,11 @@
           <article class="card glass-2 rise form" style:--i={1}>
             <h3>{t("Безпека")}</h3>
             <div class="field"><span>{t("«Завжди дозволяти» в розмові доручення діє")}</span>
-              <Seg value={errandPolicy} label={t("«Завжди дозволяти» в розмові доручення діє")} onchange={setErrandPolicy}
+              <Seg value={errandPolicy} label={t("«Завжди дозволяти» в розмові доручення діє")} onchange={setErrandPolicy} disabled={policyBusy}
                    options={[["errand", t("У всіх запусках доручення")], ["run", t("Лише в цьому запуску")]]} />
             </div>
             <p class="muted">{errandPolicy === "errand"
-              ? t("Дозвіл на інструмент, який ви дали в розмові доручення, запам'ятовується в самому дорученні: наступні запуски за розкладом про нього не питають. Дозволи видно на картці доручення, там же їх можна зняти; зміна задачі чи теки доручення скидає їх.")
+              ? t("Дозвіл на інструмент, який ви дали в розмові доручення, запам'ятовується в самому дорученні: наступні запуски за розкладом про нього не питають. Дозволи видно на картці доручення, там же їх можна зняти; зміна задачі чи теки доручення скидає їх. Перемикання на «Лише в цьому запуску» теж скидає всі запам'ятані дозволи.")
               : t("Кожен запуск доручення починає без дозволів: агент чекатиме на вас щоразу, коли йому потрібна команда чи правка.")}</p>
             <p class="muted">{t("Дозволи на дії самого Mozok — у розділі «Агенти» → «Дозволи».")}</p>
           </article>

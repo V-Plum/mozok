@@ -14,6 +14,7 @@
 
   const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
   const dayName = (d: string) => (({ mon: t("понеділок"), tue: t("вівторок"), wed: t("середа"), thu: t("четвер"), fri: t("п'ятниця"), sat: t("субота"), sun: t("неділя") } as Record<string, string>)[d] ?? d);
+  const toolName = (n: string) => n.replace(/^mcp__([^_]+(?:_[^_]+)*?)__/, "$1 · ");      // як на кнопці в розмові
   const MODEL: Record<string, string> = { fable: "Fable", opus: "Opus", sonnet: "Sonnet", haiku: "Haiku" };
 
   let info = $state<ErrandsInfo | null>(null);
@@ -140,7 +141,7 @@
         {#if e.allow?.length}
           <p class="muted meta allow">{t("Без запиту в кожному запуску:")}
             {#each e.allow as tool (tool)}
-              <span class="chip num">{tool}{#if canAct}<button aria-label={t("Зняти дозвіл на {tool}", { tool })} title={t("Зняти дозвіл на {tool}", { tool })} disabled={busy !== null}
+              <span class="chip num">{toolName(tool)}{#if canAct}<button aria-label={t("Зняти дозвіл на {tool}", { tool: toolName(tool) })} title={t("Зняти дозвіл на {tool}", { tool: toolName(tool) })} disabled={busy !== null}
                   onclick={() => act("forget:" + e.id + tool, { forget: { id: e.id, tool } }, t("Дозвіл знято: наступний запуск спитає."))}>×</button>{/if}</span>
             {/each}
           </p>

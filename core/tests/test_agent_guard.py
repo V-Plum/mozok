@@ -32,6 +32,8 @@ check("agent links, bridge keys, sessions, terminal host", all(B({"file_path": S
     "agent" + "_token", "agent_links.json", "web_sessions.json", "web_access.json", "ptyhost.json", "agent_chats/abc.mcp.json", "agent_chats/guard.settings.json")))
 check("files whose edit equals an approval, and their temporary copies", B({"file_path": SD + "/approvals.json", "content": "{}"})
       and B({"file_path": SD + "/approval_rules.json"}) and B({"file_path": SD + "/approvals.tmp"}) and B({"file_path": SD + "/approval_rules.tmp"}))
+check("errands and chats carry standing permissions: closed, with their temporary and broken copies", all(B({"file_path": SD + "/" + n}, tool="Edit") for n in (
+    "errands.json", "errands.tmp", "errands.20261231-120000.bad", "agent_chats.json", "agent_chats.tmp")) and cmd("more data/state/errands.json"))
 check("local secrets and the update signing key, wherever they lie", cmd("more " + LOCAL) and B({"path": "keys/mozok_updater" + ".key"}) and cmd("more data/secrets.loc*"))
 check("the folder of bridge keys: search, listing, change of folder", B({"pattern": "key", "path": SD + "\\agent_chats"}) and cmd("ls data/state/agent_chats/")
       and cmd("ls data/state/agent_chats -la") and cmd("cd data/state/agent_chats && more a.json") and cmd("more data/state/agent_chats/*.json"))
@@ -58,7 +60,7 @@ check("text fields of other tools are not addresses", not B({"commentBody": "see
       and not B({"activeForm": "reading approvals.json"}) and not B({"prompt": "open data/state/agent_chats/"}))
 check("attachments of old chats stay readable", not B({"file_path": SD + "\\agent_chats\\c1\\photo.png"}))
 check("ordinary work is untouched", not B({"file_path": SD + "\\journal.jsonl"}) and not B({"file_path": "core/aihome_cc/state.py"}) and not cmd("git status")
-      and not B({"file_path": SD + "\\agent_chat_files\\a.png"}) and not B({"file_path": SD + "\\agent_chats.json"}) and not B(None) and not B({"n": 5})
+      and not B({"file_path": SD + "\\agent_chat_files\\a.png"}) and not B(None) and not B({"n": 5})
       and not B("text") and not cmd("python -X utf8 core/tests/run_all.py test_state") and not cmd("cd core && ls") and not cmd("dir /d C:\\Home"))
 check("without the state folder only the names that are keys anywhere still count", g.blocked({"file_path": "x/" + LOCAL}) and not g.blocked({"file_path": SD + "/" + TOKEN}))
 

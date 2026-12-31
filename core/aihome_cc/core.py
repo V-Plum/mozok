@@ -136,7 +136,10 @@ class AppCore:
         self.facade.behavior = BehaviorData(self.facade, self.log)
         self.facade.vitals = Vitals(self.facade, self.log)
         self.facade.chats = ChatRegistry(self.log, f"http://127.0.0.1:{self.config.get('http.port', 8787)}")
-        self.facade.errands = Errands(self.facade, self.log)                         # AH-203
+        self.facade.errands = Errands(self.facade, self.log, seal=self.seal)         # AH-203
+        for action, ok, text in self.facade.errands.notes:                           # що печатка сказала про сталі дозволи доручень
+            self.facade.journal.add("ядро", action, ok, text)
+        self.facade.errands.notes = []
         self.facade.chats.on_rule = self.facade.errands.rule_changed                 # AH-295: дозвіл із розмови доручення — в усі його запуски
         self.facade.chats.snapshot_fn = lambda: snapshot_mod.build(self.facade)      # AH-229
         self.facade.chats.limits_fn = lambda: self.facade.agents.limits() if self.facade.agents else None   # AH-176

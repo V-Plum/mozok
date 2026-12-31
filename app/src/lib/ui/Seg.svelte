@@ -1,13 +1,14 @@
 <script lang="ts" generics="T extends string | boolean">
-  let { value = $bindable(), options, label, onchange }: {
+  let { value = $bindable(), options, label, onchange, disabled = false }: {
     value: T; options: readonly (readonly [T, string])[]; label: string;
     onchange?: (v: T) => void; // якщо задано — значення міняє власник (напр. після відповіді системи)
+    disabled?: boolean;
   } = $props();
 </script>
 
 <div class="seg" role="radiogroup" aria-label={label}>
   {#each options as [id, text] (id)}
-    <button role="radio" aria-checked={value === id} class={{ on: value === id }}
+    <button role="radio" aria-checked={value === id} class={{ on: value === id }} {disabled}
             onclick={() => (onchange ? onchange(id) : (value = id))}>{text}</button>
   {/each}
 </div>

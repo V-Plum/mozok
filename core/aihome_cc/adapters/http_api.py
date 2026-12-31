@@ -1069,7 +1069,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             elif isinstance(body.get("policy"), str):        # дозвіл у розмові доручення: на всі запуски чи на один
                 value = await run_in_threadpool(er.set_policy, body["policy"])
                 facade.journal.add(who, "errand.policy", True, "Доручення: дозвіл, даний у розмові, діє в усіх наступних запусках" if value == "errand"
-                                   else "Доручення: дозвіл, даний у розмові, діє лише в цьому запуску")
+                                   else "Доручення: дозвіл, даний у розмові, діє лише в цьому запуску; запам'ятані дозволи скинуто")
             elif body.get("run"):
                 got = await run_in_threadpool(er.run_now, str(body["run"]), who)
                 return _Json(dict(await run_in_threadpool(er.describe), opened=got["chat"]))
@@ -1273,7 +1273,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
                 facade.journal.add(who, "chats.branch", True, f"Розмова «{chat.meta['title']}»: відгалужено нову розмову")
                 return _Json(dict(reg.describe(), opened=new.meta["id"]))
             elif body.get("forget"):
-                if chat.forget(str(body["forget"])):
+                if chat.forget(str(body["forget"]), who):
                     facade.journal.add(who, "chats.rule", True, f"Розмова «{chat.meta['title']}»: знято правило для {body['forget']}")
             elif body.get("close"):
                 title = await run_in_threadpool(reg.close, cid)

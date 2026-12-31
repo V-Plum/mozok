@@ -1763,7 +1763,10 @@ export const EN: Record<string, string> = {
   "«Завжди дозволяти» в розмові доручення діє": "“Always allow” in an errand chat holds",
   "У всіх запусках доручення": "In every run of the errand",
   "Лише в цьому запуску": "In this run only",
-  "Дозвіл на інструмент, який ви дали в розмові доручення, запам'ятовується в самому дорученні: наступні запуски за розкладом про нього не питають. Дозволи видно на картці доручення, там же їх можна зняти; зміна задачі чи теки доручення скидає їх.": "A permission for a tool that you gave in an errand chat is remembered in the errand itself: later scheduled runs do not ask about it. The permissions are shown on the errand card and can be removed there; changing the errand's task or folder resets them.",
+  "Дозвіл на інструмент, який ви дали в розмові доручення, запам'ятовується в самому дорученні: наступні запуски за розкладом про нього не питають. Дозволи видно на картці доручення, там же їх можна зняти; зміна задачі чи теки доручення скидає їх. Перемикання на «Лише в цьому запуску» теж скидає всі запам'ятані дозволи.": "A permission for a tool that you gave in an errand chat is remembered in the errand itself: later scheduled runs do not ask about it. The permissions are shown on the errand card and can be removed there; changing the errand's task or folder resets them. Switching to “In this run only” also resets every remembered permission.",
   "Кожен запуск доручення починає без дозволів: агент чекатиме на вас щоразу, коли йому потрібна команда чи правка.": "Every run of an errand starts without permissions: the agent will wait for you each time it needs a command or an edit.",
   "Дозволи на дії самого Mozok — у розділі «Агенти» → «Дозволи».": "Permissions for Mozok's own actions are in Agents → Permissions.",
+  "Дозвіл доручення": "Errand permission",
+  "Дозволи доручень змінено не через Mozok": "Errand permissions changed outside Mozok",
+  "Довіра до доручень": "Trust in errands",
 };

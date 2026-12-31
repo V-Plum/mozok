@@ -962,7 +962,7 @@ class Chat:
             if rule or until:
                 self.reg.save()
             if rule:                                # доручення запам'ятовує сталий дозвіл для наступних запусків (AH-295)
-                self.reg.rule_changed(self, tool, True)
+                self.reg.rule_changed(self, tool, True, by)
             self._settle(p, bool(allow), (message or "").strip()[:500] or ("" if allow else "Власник відмовив у цій дії."), by, rule,
                          until=until, claimed=True)
             return tool if rule or until else None
@@ -972,7 +972,7 @@ class Chat:
                     p["claimed"] = False
             raise
 
-    def forget(self, tool: str) -> bool:
+    def forget(self, tool: str, by: str = "ui") -> bool:
         """Зняти правило для інструмента — стале «завжди дозволяти» чи тимчасове."""
         with self.lock:
             have, temp = self.meta.get("allow") or [], self._temp()
@@ -981,7 +981,8 @@ class Chat:
             self.meta["allow"] = [x for x in have if x != tool]
             self.meta["allow_until"] = {k: v for k, v in temp.items() if k != tool}
         self.reg.save()
-        self.reg.rule_changed(self, tool, False)
+        if tool in have:                            # тимчасовий дозвіл доручення не стосується
+            self.reg.rule_changed(self, tool, False, by)
         self.touch()
         return True
 
@@ -1095,10 +1096,10 @@ class ChatRegistry:
         if problem:
             self.log.warning("запобіжник ключів для агентів не працює (%s): сесії йдуть без нього", problem)
 
-    def rule_changed(self, chat, tool: str, on: bool) -> None:
+    def rule_changed(self, chat, tool: str, on: bool, by: str = "ui") -> None:
         if self.on_rule is not None:
             try:
-                self.on_rule(chat, tool, on)
+                self.on_rule(chat, tool, on, by)
             except Exception as e:       # noqa: BLE001 — дозвіл у розмові вже діє; не запам'яталось у дорученні — наступний запуск спитає
                 self.log.warning("розмови: дозвіл %s не записався в доручення: %r", tool, e)
 
