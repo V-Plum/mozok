@@ -93,7 +93,7 @@ d0 = p.describe()
 check("describe: candidates, groups with titles, everything is new", len(d0["candidates"]) == 5 and d0["new"] == 5 and d0["groups"][0] == {"id": "gate", "title": "Ворота, хвіртки, двері"}
       and all(x["new"] for x in d0["candidates"]) and d0["reviewed"] is None and d0["error"] is None)
 res = p.save(["switch.gate_relay", "Button.Car_HomeLink", "automation.gates_*"], [], "ui")
-check("save: stores the marked entries and the review time", res == {"added": ["automation.gates_*", "button.car_homelink", "switch.gate_relay"], "removed": [], "repaired": False, "kept": None}
+check("save: stores the marked entries and the review time", res == {"added": ["automation.gates_*", "button.car_homelink", "switch.gate_relay"], "removed": [], "repaired": False, "kept": None, "accepted": False}
       and p.patterns() == ["automation.gates_*", "button.car_homelink", "switch.gate_relay"] and p.summary()["reviewed"] == 5000
       and json.loads(path.read_text(encoding="utf-8"))["patterns"] == p.patterns())
 d1 = p.describe()
@@ -314,6 +314,126 @@ except ImportError:
     print("starlette is not installed: route checks skipped")
 check("journal rows have an English form", i18n.tr("Закрито від агентів: switch.a, switch.b і ще 3", "en") == "Closed to agents: switch.a, switch.b and 3 more"
       and i18n.tr("Знято захист від агентів: switch.a", "en") == "Released from protection: switch.a" and i18n.tr("Захищено записів: 4", "en") == "Protected entries: 4")
+
+# ---- печатка файла списку (AH-269) ----
+from aihome_cc import seal as sl
+class Ring:
+    def __init__(self): self.d = {}; self.down = False
+    def get_password(self, s, u):
+        if self.down: raise RuntimeError("no keyring")
+        return self.d.get((s, u))
+    def set_password(self, s, u, v):
+        if self.down: raise RuntimeError("no keyring")
+        self.d[(s, u)] = v
+ring = Ring(); seal = sl.Seal(logging.getLogger("t"), lambda: ring, "T")
+sd = pathlib.Path(tempfile.mkdtemp()); sp = sd / "p.json"
+def sealed(cfg=None, clock=lambda: 5000.0, states=lambda: STATES, s=seal):
+    f = F(); f.config = Cfg(cfg or {}); f.journal = J()
+    return f, pr.Protect(f, logging.getLogger("t"), sp, states=states, now=clock, seal=s)
+fs, ps = sealed()
+check("seal: a new home has an empty unsealed list and nothing is closed", ps.patterns() == [] and not ps.unsigned and not ps.broken and not sp.exists())
+ps.save(["switch.gate_relay", "automation.gates_*"], [], "ui")
+raw = json.loads(sp.read_text(encoding="utf-8"))
+check("seal: a saved list carries a seal and the window says so", isinstance(raw.get("seal"), str) and len(raw["seal"]) == 64 and ps.describe()["sealed"]
+      and ring.d.get(("T", "sealed:ha_protected")) == "1")
+fs, ps = sealed()
+check("seal: an untouched file loads as before", not ps.unsigned and ps.patterns() == ["automation.gates_*", "switch.gate_relay"] and not fs.journal.rows)
+# хтось прибрав запис просто у файлі
+raw2 = dict(raw, patterns=["automation.gates_*"]); sp.write_text(json.dumps(raw2), encoding="utf-8")
+fs, ps = sealed({"ha.protected": ["switch.from_config"]})
+pats = ps.patterns()
+check("seal: an entry removed behind Mozok's back closes every actionable domain, and what is left still applies",
+      ps.unsigned and "switch.*" in pats and "button.*" in pats and "automation.gates_*" in pats and "switch.from_config" in pats
+      and any(a == "protect.unsigned" and not good for _who, a, good, _t in fs.journal.rows))
+check("seal: nothing from config.yaml is written into a list the owner has not looked at", "switch.from_config" not in sp.read_text(encoding="utf-8"))
+d = ps.describe()
+check("seal: the window is told, and the watchdog too", d["unsigned"] and not d["sealed"] and not d["broken"] and ps.summary()["broken"]
+      and any(k == "protect:list" and "не через Mozok" in t for k, t in ps.problems()))
+check("seal: a save without the owner's word is refused", refused(ps.save, ["switch.x_relay"], [], "ui", part="не через Mozok") and ps.unsigned)
+res = ps.save(["switch.gate_relay"], [], "ui", repair=True)
+check("seal: the owner accepts the list, it is sealed again and the domains reopen", res["accepted"] and not res["repaired"] and not ps.unsigned
+      and ps.patterns() == ["automation.gates_*", "switch.from_config", "switch.gate_relay"] and ps.describe()["sealed"])
+fs, ps = sealed()
+check("seal: after that the file loads clean", not ps.unsigned and "switch.*" not in ps.patterns())
+# додали запис — теж видно (той, хто додає, може прикрити зняття іншого)
+raw = json.loads(sp.read_text(encoding="utf-8")); raw["patterns"].append("switch.zzz_added"); sp.write_text(json.dumps(raw), encoding="utf-8")
+check("seal: an added entry is noticed as well", sealed()[1].unsigned)
+raw["patterns"].remove("switch.zzz_added"); sp.write_text(json.dumps(raw), encoding="utf-8")
+fs, ps = sealed()
+check("seal: the file put back as Mozok wrote it is fine again", not ps.unsigned)
+raw["seen"] = ["switch.seen_one"]; raw["reviewed"] = 1; sp.write_text(json.dumps(raw), encoding="utf-8")
+check("seal: review marks are not sealed (they protect nothing)", not sealed()[1].unsigned)
+# печатку зняли з файла
+raw.pop("seal"); sp.write_text(json.dumps(raw), encoding="utf-8")
+check("seal: a file stripped of its seal is not taken for an old one", sealed()[1].unsigned)
+# файл стерли
+sp.unlink(); fs, ps = sealed()
+check("seal: a vanished sealed file is a lost list, not a new home", ps.broken and ps.vanished and "switch.*" in ps.patterns() and ps.describe()["vanished"]
+      and any("зник" in t for k, t in ps.problems()))
+res = ps.save(["switch.gate_relay"], [], "ui", repair=True)
+check("seal: the owner starts the vanished list anew", res["repaired"] and res["kept"] is None and not ps.broken and not ps.vanished and ps.patterns() == ["switch.gate_relay"])
+# жива підміна: файл змінили, поки ядро працює — у пам'яті лишається прочитане, наступний запис кладе своє
+t9 = [5000.0]; fs, ps = sealed(clock=lambda: t9[0])
+sp.write_text(json.dumps({"patterns": []}), encoding="utf-8")
+check("seal: a file swapped under a running core changes nothing in memory", ps.patterns() == ["switch.gate_relay"])
+ps.save(["switch.pump_outlet"], [], "ui")
+check("seal: and the next save from the window puts the real list back", sealed()[1].patterns() == ["switch.gate_relay", "switch.pump_outlet"])
+# давній файл без печатки: приймаємо й запечатуємо один раз
+ring2 = Ring(); seal2 = sl.Seal(None, lambda: ring2, "T")
+sp.write_text(json.dumps({"patterns": ["switch.old_relay"], "legacy": [], "seen": [], "reviewed": None}), encoding="utf-8")
+fs, ps = sealed(s=seal2)
+check("seal: a list from before the seal is adopted and sealed once, with a journal row", not ps.unsigned and ps.patterns() == ["switch.old_relay"]
+      and isinstance(json.loads(sp.read_text(encoding="utf-8")).get("seal"), str) and [a for _w, a, _g, _t in fs.journal.rows] == ["protect.seal"])
+fs, ps = sealed(s=seal2)
+check("seal: adopted once, not on every start", not fs.journal.rows and not ps.unsigned)
+# сховище паролів недоступне: працюємо без печатки, нічого не закриваємо й не ламаємо
+ring2.down = True; seal3 = sl.Seal(None, lambda: ring2, "T")
+fs, ps = sealed(s=seal3)
+check("seal: without the password store the list still works and nothing is closed by mistake", not ps.unsigned and not ps.broken and ps.patterns() == ["switch.old_relay"])
+ps.save(["switch.gate_relay"], [], "ui")
+check("seal: and a save goes through, unsealed", "seal" not in json.loads(sp.read_text(encoding="utf-8")) and sealed(s=seal3)[1].patterns() == ["switch.gate_relay", "switch.old_relay"])
+ring2.down = False
+fs, ps = sealed(s=sl.Seal(None, lambda: ring2, "T"))
+check("seal: the store is back, but the list was saved without a seal meanwhile: the owner is asked to look", ps.unsigned)
+# зіпсований файл із печаткою лишається «не читається»
+sp.write_text("{oops", encoding="utf-8")
+check("seal: an unreadable file is still the broken case", sealed()[1].broken)
+sp.unlink()
+
+# ---- нагадування вартового (AH-269) ----
+clock = [100000.0]; live = [list(STATES)]
+rd = pathlib.Path(tempfile.mkdtemp()); fr = F(); fr.config = Cfg({}); fr.journal = J()
+pw = pr.Protect(fr, logging.getLogger("t"), rd / "p.json", states=lambda: live[0], now=lambda: clock[0])
+check("reminder: a list nobody has reviewed yet is the wizard's business, not the watchdog's", pw.problems() == [])
+pw.save(["switch.gate_relay"], [], "ui")
+check("reminder: reviewed, nothing new, every entry matches something", pw.problems() == [])
+live[0] = live[0] + [ent("switch.new_pump", "New pump")]; clock[0] += pr.REMIND_EVERY + 1
+check("reminder: a fresh candidate is not reported at once (devices are renamed while being paired)", pw.problems() == [])
+clock[0] += pr.REMIND_AFTER + 1
+rows = pw.problems()
+check("reminder: after a day it is", [k for k, _t in rows] == ["protect:new"] and ": 1." in rows[0][1])
+calls = [0]
+def counted(): calls[0] += 1; return live[0]
+pw._states = counted; pw.problems(); pw.problems()
+check("reminder: Home Assistant is not asked on every tick", calls[0] == 0)
+pw.save([], [], "ui")
+check("reminder: a review clears it at once", pw.problems() == [] and calls[0] >= 1)
+live[0] = [s for s in live[0] if not (isinstance(s, dict) and s.get("entity_id") == "switch.gate_relay")]; clock[0] += pr.REMIND_EVERY + 1
+rows = pw.problems()
+check("reminder: an entry that matches nothing any more is reported", [k for k, _t in rows] == ["protect:stale"])
+def down(): raise OSError("ha down")
+pw._states = down; clock[0] += pr.REMIND_EVERY + 1
+check("reminder: Home Assistant is silent: the last known answer stays, nothing is invented", [k for k, _t in pw.problems()] == ["protect:stale"])
+pw._states = lambda: []; clock[0] += pr.REMIND_EVERY + 1
+check("reminder: an empty answer (HA still starting) does not turn every entry into a stale one", [k for k, _t in pw.problems()] == ["protect:stale"])
+from aihome_cc.checks import CheckRegistry
+reg = CheckRegistry(rd / "c.json"); pr.register(reg, pw)
+check("reminder: registered as a watchdog check", reg.get("protect").prefixes == ("protect:",) and reg.get("protect").run(None, {}, True) == pw.problems())
+for uk in ("Список захищеного від агентів змінено не через Mozok: перегляньте його в налаштуваннях", "Файл списку захищеного від агентів зник",
+           "Записам списку захищеного від агентів уже нічого не відповідає: 2. Можливо, сутності перейменовано",
+           "З'явились пристрої, які, можливо, небезпечно вмикати агентам: 3. Перегляньте список у налаштуваннях",
+           "Список захищеного від агентів запечатано: зміни не через Mozok тепер буде видно", "Список захищеного цілий і переглянутий"):
+    check("English for: " + uk[:40], i18n.tr(uk, "en") != uk and not any("а" <= ch <= "я" for ch in i18n.tr(uk, "en").lower()))
 
 print(f"{ok} ok, {fail} fail")
 sys.exit(1 if fail else 0)

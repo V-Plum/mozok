@@ -478,6 +478,8 @@ export interface ProtectInfo {
   reviewed: number | null; new: number; protected: number; error: string | null; broken: boolean;
   /** lost — записів у файлі не прочитано; hidden — кандидатів не вмістилось; stale — записів, яким зараз нічого не відповідає. */
   lost: number; hidden: number; stale: number;
+  /** unsigned — список змінено не через Mozok; vanished — його файл зник; sealed — файл із печаткою; over — записи config.yaml понад межу. */
+  unsigned?: boolean; vanished?: boolean; sealed?: boolean; over?: string[];
 }
 export interface SetupStep {
   id: "agent" | "home" | "vm" | "protect" | "heartbeat" | "autostart" | "alerts" | "assistant";
@@ -502,7 +504,7 @@ export interface PluginRow {
   id: string; name: string; version: string; summary: string; author: string; has_code: boolean; trusted: boolean; enabled: boolean;
   changed: boolean; restart: boolean; error: string | null; checks?: number; actions?: number; jobs?: number; engines?: number;
 }
-export interface PluginsInfo { folder: string; api: number; plugins: PluginRow[] }
+export interface PluginsInfo { folder: string; api: number; plugins: PluginRow[]; unsigned?: boolean; ignored?: string[] }
 export type OpRequest = { update: string } | { restart: "core" | "host" | "addon" | "entry" | "pc"; target?: string };
 
 // Дані (AH-160): модель будинку, колектор, база.

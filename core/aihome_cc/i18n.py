@@ -355,6 +355,40 @@ EN = {
     "Що небезпечно вмикати": "What is dangerous to switch",
     "Реле воріт, насоси, кнопки машини: відмітьте, чого агенти не мають чіпати ніколи.": "Gate relays, pumps, car buttons: mark what agents must never touch.",
     "Список не читається: почніть його заново": "The list cannot be read: start it again",
+    "Файл списку захищеного від агентів зник: агентам закрито всі вимикачі, кнопки, скрипти й автоматизації, доки власник не почне список заново":
+        "The file with the list protected from agents is gone: every switch, button, script and automation is closed to agents until the owner starts the list anew",
+    "Список захищеного від агентів запечатано: зміни не через Mozok тепер буде видно":
+        "The list protected from agents is sealed: a change made outside Mozok will now show",
+    "Список захищеного від агентів змінено не через Mozok: записи з нього діють, і разом із ними агентам закрито всі вимикачі, кнопки, скрипти й автоматизації, доки власник не перегляне список у вікні":
+        "The list protected from agents was changed outside Mozok: its entries apply, and every switch, button, script and automation is closed to agents as well until the owner reviews the list in the window",
+    "Список захищеного від агентів знову з печаткою Mozok":
+        "The list protected from agents carries Mozok's seal again",
+    "Список захищеного від агентів, змінений не через Mozok, переглянуто й прийнято":
+        "The list protected from agents, changed outside Mozok, was reviewed and accepted",
+    "Файл списку захищеного від агентів зник":
+        "The file with the list protected from agents is gone",
+    "Список захищеного від агентів не читається":
+        "The list protected from agents cannot be read",
+    "Список захищеного від агентів змінено не через Mozok: перегляньте його в налаштуваннях":
+        "The list protected from agents was changed outside Mozok: review it in Settings",
+    "Список захищеного від агентів":
+        "List protected from agents",
+    "Список захищеного цілий і переглянутий":
+        "The protected list is intact and reviewed",
+    "Чи читається список того, що агентам заборонено вмикати, чи не змінено його не через Mozok, чи не з'явились нові небезпечні пристрої й чи не зникли сутності, на які він посилається.":
+        "Whether the list of what agents must never switch can be read, whether it was changed outside Mozok, whether new risky devices have appeared and whether the entities it names still exist.",
+    "Список змінено не через Mozok. Перегляньте його й підтвердьте у вікні Mozok, що приймаєте таким.":
+        "The list was changed outside Mozok. Review it and confirm in the Mozok window that you accept it as it is.",
+    "Перелік увімкнених плагінів змінено не через Mozok: жоден плагін не завантажено. Увімкніть потрібні заново в налаштуваннях":
+        "The list of enabled plugins was changed outside Mozok: no plugin was loaded. Switch the ones you need on again in Settings",
+    "Перелік увімкнених плагінів змінено не через Mozok":
+        "The list of enabled plugins was changed outside Mozok",
+    "Жоден плагін не завантажено. Увімкніть потрібні заново в налаштуваннях.":
+        "No plugin was loaded. Switch the ones you need on again in Settings.",
+    "plugins.trusted у config.yaml більше не діє":
+        "plugins.trusted in config.yaml no longer applies",
+    "Спершу ввімкніть плагін.":
+        "Switch the plugin on first.",
     "Список захищеного від агентів не читається: агентам закрито всі вимикачі, кнопки, скрипти й автоматизації, доки файл не прочитається або власник не почне список заново":
         "The list protected from agents cannot be read: all switches, buttons, scripts and automations are closed to agents until the file reads again or the owner starts the list again",
     "Список захищеного від агентів почато заново: старий файл не читався, а потім зник":
@@ -644,6 +678,13 @@ _PATTERNS = [
      "The list protected from agents was started again: the old file could not be read, its copy is {0}", ()),
     (re.compile(r"^(\S+): власник захистив це від агентів, тож і змінити чи видалити його агент не може\. Це робить людина в Home Assistant\.$"),
      "{0}: the owner protected this from agents, so an agent can neither change nor delete it. A person does that in Home Assistant.", ()),
+    (re.compile(r"^З'явились пристрої, які, можливо, небезпечно вмикати агентам: (\d+)\. Перегляньте список у налаштуваннях$"), "Devices have appeared that may be risky for agents to switch: {0}. Review the list in Settings", ()),
+    (re.compile(r"^Записам списку захищеного від агентів уже нічого не відповідає: (\d+)\. Можливо, сутності перейменовано$"), "Entries of the protected list that match nothing any more: {0}. The entities may have been renamed", ()),
+    (re.compile(r"^Довіру до плагінів перенесено з config\.yaml у теку стану: (.+)$"), "Plugin trust moved from config.yaml into the state folder: {0}", ()),
+    (re.compile(r"^Плагін «(.+)»: змінам файлів довіряємо без перепитування$"), "Plugin “{0}”: file changes are trusted without asking", ()),
+    (re.compile(r"^Плагін «(.+)»: зміни файлів знову треба підтверджувати$"), "Plugin “{0}”: file changes need a confirmation again", ()),
+    (re.compile(r"^Не завантажено за цим рядком: (.+)\. Довіру до плагіна вмикають у налаштуваннях Mozok\.$"), "Not loaded by that line: {0}. Trust in a plugin is switched on in Mozok's Settings.", ()),
+    (re.compile(r"^Не записано на диск: (.+)$"), "Not written to disk: {0}", ()),
     (re.compile(r"^Захищено записів: (\d+)$"), "Protected entries: {0}", ()),
     (re.compile(r"^Закрито від агентів: (.+) і ще (\d+)$"), "Closed to agents: {0} and {1} more", ()),
     (re.compile(r"^Закрито від агентів: (.+)$"), "Closed to agents: {0}", ()),

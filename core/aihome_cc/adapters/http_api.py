@@ -1549,6 +1549,8 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
 
         def go():
             res = facade.protect.save(b.get("protect", []), b.get("release", []), r.state.actor, repair=b.get("repair") is True)
+            if res.get("accepted"):
+                facade.journal.add(r.state.actor, "protect.repair", True, "Список захищеного від агентів, змінений не через Mozok, переглянуто й прийнято")
             if res["repaired"]:
                 facade.journal.add(r.state.actor, "protect.repair", True, "Список захищеного від агентів почато заново: старий файл не читався"
                                    + (f", його копія — {res['kept']}" if res["kept"] else ", а потім зник"))
@@ -1558,7 +1560,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             if res["removed"]:
                 facade.journal.add(r.state.actor, "protect.release", True, "Знято захист від агентів: " + ", ".join(res["removed"][:20])
                                    + (f" і ще {len(res['removed']) - 20}" if len(res["removed"]) > 20 else ""))
-            if not res["added"] and not res["removed"] and not res["repaired"]:
+            if not res["added"] and not res["removed"] and not res["repaired"] and not res.get("accepted"):
                 facade.journal.add(r.state.actor, "protect.review", True, "Список захищеного від агентів переглянуто без змін")
             return facade.protect.describe()
         try:
@@ -1596,9 +1598,11 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             body = await r.json()
         except ValueError:
             body = {}
-        if not isinstance(body, dict) or not isinstance(body.get("enabled"), bool):
-            return _Json({"error": "enabled: true або false"}, status_code=400)
+        if not isinstance(body, dict) or sum(isinstance(body.get(k), bool) for k in ("enabled", "trusted")) != 1:
+            return _Json({"error": "enabled: true або false (або trusted: true чи false)"}, status_code=400)
         try:
+            if isinstance(body.get("trusted"), bool):
+                return _Json(await run_in_threadpool(facade.plugins.set_trusted, r.path_params["plugin_id"], body["trusted"], r.state.actor))
             return _Json(await run_in_threadpool(facade.plugins.set_enabled, r.path_params["plugin_id"], body["enabled"], r.state.actor))
         except PluginError as e:
             return _Json({"error": str(e)}, status_code=400)

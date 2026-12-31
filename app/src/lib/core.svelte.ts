@@ -379,6 +379,9 @@ export async function plugins(): Promise<import("./types").PluginsInfo> {
 export async function pluginSet(id: string, enabled: boolean): Promise<import("./types").PluginsInfo> {
   return call("/api/v1/plugins/" + encodeURIComponent(id), { enabled });
 }
+export async function pluginTrust(id: string, trusted: boolean): Promise<import("./types").PluginsInfo> {
+  return call("/api/v1/plugins/" + encodeURIComponent(id), { trusted });
+}
 export async function chats(): Promise<ChatsInfo> {
   return call<ChatsInfo>("/api/v1/chats");
 }

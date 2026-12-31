@@ -1,7 +1,7 @@
 <script lang="ts">
   // Налаштування → Плагіни (AH-159): перевірки, дії й завдання, написані для конкретного дому.
   import { onMount } from "svelte";
-  import { core, isWeb, plugins, pluginSet, shutdownCore, why } from "$lib/core.svelte";
+  import { core, isWeb, plugins, pluginSet, pluginTrust, shutdownCore, why } from "$lib/core.svelte";
   import { t } from "$lib/i18n.svelte";
   import type { PluginRow, PluginsInfo } from "$lib/types";
   import Button from "$lib/ui/Button.svelte";
@@ -12,6 +12,7 @@
   let info = $state<PluginsInfo | null>(null);
   let busy = $state<string | null>(null);
   let ask = $state<PluginRow | null>(null); // код плагіна вмикається лише після попередження
+  let askTrust = $state<PluginRow | null>(null); // «довіряти змінам» — теж
   let restarting = $state(false);
   const restart = $derived(!!info?.plugins.some((p) => p.restart));
 
@@ -36,6 +37,17 @@
       busy = null;
     }
   }
+  async function trust(p: PluginRow, on: boolean) {
+    askTrust = null;
+    busy = p.id;
+    try {
+      info = await pluginTrust(p.id, on);
+    } catch (e) {
+      toast(false, why(e, t("Ядро не відповіло.")));
+    } finally {
+      busy = null;
+    }
+  }
   async function apply() {
     restarting = true;
     await shutdownCore(false).catch(() => {});
@@ -53,12 +65,15 @@
   <article class="card glass-2 rise form">
     <h3>{t("Плагіни")}</h3>
     <p class="muted">{t("Додають перевірки, дії й завдання для вашого дому. Плагін — тека з описом; кладуть її сюди:")} <code class="selectable">{info.folder}</code></p>
+    {#if info.unsigned}<p class="error">{t("Перелік увімкнених плагінів змінено не через Mozok, тому жоден плагін не завантажено. Увімкніть потрібні заново.")}</p>{/if}
+    {#if info.ignored?.length}<p class="error">{t("Рядок plugins.trusted у config.yaml більше не діє. Не завантажено: {list}. Увімкніть плагін тут.", { list: info.ignored.join(", ") })}</p>{/if}
     {#each info.plugins as p (p.id)}
       <div class="plugin">
         <div class="field">
           <span class="name"><Dot state={p.error ? "warn" : p.enabled && !p.restart ? "ok" : "unknown"} size="s" />
             {p.name} <span class="muted num">{p.version}</span></span>
-          {#if !isWeb && !p.trusted}
+          {#if !isWeb}
+            {#if p.enabled && p.has_code}<Button kind="ghost" disabled={busy !== null} onclick={() => (p.trusted ? trust(p, false) : (askTrust = p))}>{p.trusted ? t("Знову підтверджувати зміни") : t("Довіряти змінам…")}</Button>{/if}
             {#if p.enabled && p.changed}<Button kind="accent" busy={busy === p.id} disabled={busy !== null} onclick={() => (ask = p)}>{t("Підтвердити зміни…")}</Button>{/if}
             {#if p.enabled}<Button busy={busy === p.id} disabled={busy !== null} onclick={() => set(p, false)}>{t("Вимкнути")}</Button>
             {:else}<Button busy={busy === p.id} disabled={busy !== null || !!p.error} onclick={() => (p.has_code ? (ask = p) : set(p, true))}>{t("Увімкнути")}</Button>{/if}
@@ -67,6 +82,14 @@
         {#if p.summary}<p class="muted">{p.summary}</p>{/if}
         {#if p.error}<p class="error">{p.error}</p>
         {:else if parts(p)}<p class="muted num">{parts(p)}</p>{/if}
+        {#if p.trusted}<p class="muted">{t("Змінам файлів цього плагіна Mozok довіряє без перепитування.")}</p>{/if}
+        {#if askTrust?.id === p.id}
+          <div class="ask" role="alertdialog" aria-label={p.name}>
+            <p>{t("Після цього Mozok запускатиме код плагіна, хай як зміняться його файли, і не перепитуватиме. Вмикайте лише для плагіна, який правите самі: будь-яка програма, що може писати в його теку, отримає права Mozok.")}</p>
+            <div class="row"><Button onclick={() => (askTrust = null)}>{t("Скасувати")}</Button>
+              <Button kind="danger" onclick={() => trust(p, true)}>{t("Довіряти змінам")}</Button></div>
+          </div>
+        {/if}
         {#if ask?.id === p.id}
           <div class="ask" role="alertdialog" aria-label={p.name}>
             <p>{t("У плагіні є програмний код. Він працюватиме з правами Mozok: бачитиме Home Assistant, файли й мережу. Вмикайте лише те, чому довіряєте.")}</p>

@@ -113,12 +113,9 @@ def setup(api):
 p.set_enabled("coded", True, "ui"); f, p = load()
 check("code plugin: engine, check, group, status, relative import", p.loaded["coded"]["error"] is None and p.engines[0].tick() == {"v": 7} and "media" in GROUPS and p.items({"coded_engine": {"v": 7}})["media"][0]["title"] == "7" and state.ENGINE_TITLES["coded_engine"] == "Мій двигун")
 p.status.append(("coded", "media", lambda tel: 1 / 0)); check("failing status row is shown, not raised", any("не віддав стан" in x["title"] for x in p.items({})["media"]))
-put("clash", "name: C", "def setup(api):\n    api.check('other', 'x', 'media', ('mine:',), 'k', lambda *a: [])\n"); cfg.set("plugins.trusted", ["clash", "coded"]); f, p = load()
-check("trusted runs without the switch; prefix clash refused", "зайнятий" in (p.loaded["coded"]["error"] or "") and row(p, "coded")["trusted"])
-try: p.set_enabled("coded", False, "ui"); check("trusted cannot be switched here", False)
-except pl.PluginError: check("trusted cannot be switched here", True)
+put("clash", "name: C", "def setup(api):\n    api.check('other', 'x', 'media', ('mine:',), 'k', lambda *a: [])\n"); p.set_enabled("clash", True, "ui"); p.set_trusted("coded", True, "ui"); f, p = load()
+check("a trusted plugin runs; prefix clash refused", "зайнятий" in ((p.loaded["coded"]["error"] or "") + (p.loaded["clash"]["error"] or "")) and row(p, "coded")["trusted"])
 # ---- приклади з документації ----
-cfg.set("plugins.trusted", [])
 for ex in (_env.CORE.parent / "docs" / "examples").iterdir():
     shutil.copytree(ex, paths.PLUGINS / ex.name); p.set_enabled(ex.name, True, "ui")
 f, p = load(); pl.link.states = lambda max_age=20: [S("light.a", "on")]
@@ -133,4 +130,52 @@ r1 = f.actions.run("batteries.lamp", "ui")
 f.protect = types.SimpleNamespace(patterns=lambda: ["light.a"])
 r2 = f.actions.run("batteries.lamp", "ui")
 check("a plugin action runs until the owner protects its entity, then it is refused and nothing is sent", r1["ok"] and sent == ["/api/services/light/turn_on"] and not r2["ok"] and "захистив" in str(r2))
+
+# ---- довіра й печатка у теці стану (AH-269) ----
+from aihome_cc import seal as sl
+class Ring:
+    def __init__(self): self.d = {}
+    def get_password(self, s, u): return self.d.get((s, u))
+    def set_password(self, s, u, v): self.d[(s, u)] = v
+ring = Ring(); seal = sl.Seal(log, lambda: ring, "T")
+sf = _env.DATA / "plugins_sealed.json"
+def sload(): f = facade(); p = pl.Plugins(f, log, state_file=sf, seal=seal); p.load_all(); return f, p
+cfg.set("plugins.trusted", ["coded", "No Such!"]); sf.write_text(json.dumps({"batteries": "stale-fingerprint"}), encoding="utf-8")
+f, p = sload()
+raw = json.loads(sf.read_text(encoding="utf-8"))
+check("trust moves from config.yaml into the state file once, sealed, with a journal row", raw["_v"] == 2 and raw["trusted"] == ["coded"] and raw["on"] == {"batteries": "stale-fingerprint"}
+      and isinstance(raw.get("seal"), str) and cfg.get("plugins.trusted") == [] and row(p, "coded")["trusted"] and "coded" in p.loaded
+      and any(e["action"] == "plugin.trust" for e in f.journal.tail(20)))
+cfg.set("plugins.trusted", ["clash"]); f, p = sload()
+check("a line added to config.yaml later no longer runs a plugin, and the owner is told", "clash" not in p.loaded and not row(p, "clash")["trusted"] and p.describe()["ignored"] == ["clash"]
+      and any(x["id"] == "plugin:config-trusted" for x in p.problems()) and cfg.get("plugins.trusted") == ["clash"])
+cfg.set("plugins.trusted", [])
+try: p.set_trusted("clash", True, "ui"); check("trust only for a plugin that is on", False)
+except pl.PluginError: check("trust only for a plugin that is on", True)
+p.set_enabled("hello_code", True, "ui"); p.set_trusted("hello_code", True, "ui")
+(paths.PLUGINS / "hello_code" / "plugin.py").write_text((paths.PLUGINS / "hello_code" / "plugin.py").read_text(encoding="utf-8") + "\n# edited\n", encoding="utf-8")
+f, p = sload()
+check("a trusted plugin loads after its files change", p.loaded["hello_code"]["error"] is None and not row(p, "hello_code")["changed"])
+p.set_trusted("hello_code", False, "ui"); f, p = sload()
+check("trust withdrawn: the files as they are now become the reference", p.loaded["hello_code"]["error"] is None and not row(p, "hello_code")["trusted"])
+(paths.PLUGINS / "hello_code" / "plugin.py").write_text((paths.PLUGINS / "hello_code" / "plugin.py").read_text(encoding="utf-8") + "\n# again\n", encoding="utf-8")
+f, p = sload()
+check("and the next change needs a confirmation again", "змінились" in (p.loaded["hello_code"]["error"] or ""))
+p.set_enabled("coded", False, "ui")
+check("switching a trusted plugin off drops its trust too", not row(p, "coded")["trusted"] and not row(p, "coded")["enabled"])
+# файл стану підправили не через Mozok
+raw = json.loads(sf.read_text(encoding="utf-8")); raw["trusted"] = ["clash"]; raw["on"]["clash"] = "x"; sf.write_text(json.dumps(raw), encoding="utf-8")
+f, p = sload()
+check("a state file edited behind Mozok's back enables nothing at all", p.unsigned and p.loaded == {} and p.describe()["unsigned"] and not any(r["enabled"] for r in p.describe()["plugins"])
+      and any(x["id"] == "plugin:unsigned" for x in p.problems()) and any(e["action"] == "plugin.unsigned" for e in f.journal.tail(20)))
+sf.write_text(json.dumps({"clash": "x"}), encoding="utf-8"); f, p = sload()
+check("an old-style file dropped in place of the sealed one is not taken for an upgrade", p.unsigned and p.loaded == {})
+sf.unlink(); f, p = sload()
+check("a deleted sealed file is told apart from a new install", p.unsigned and p.loaded == {})
+p.set_enabled("batteries", True, "ui"); f, p = sload()
+check("the owner switches a plugin on again: the file is sealed and loads", not p.unsigned and "batteries" in p.loaded and json.loads(sf.read_text(encoding="utf-8"))["on"].keys() == {"batteries"})
+from aihome_cc import agent_guard
+st = str(_env.DATA / "state")
+check("the file guard keeps agents away from the plugin state file", agent_guard.blocked({"file_path": st + "/plugins.json"}, st, "", "Write")
+      and not agent_guard.blocked({"file_path": str(_env.DATA / "plugins" / "x" / "plugin.py")}, st, "", "Write"))
 print(f"{ok} ok, {fail} fail")

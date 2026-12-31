@@ -5,7 +5,14 @@ plugin.py з функцією setup(api). Документація — docs/PLUG
 
 Довіра: код плагіна працює в процесі ядра з усіма його правами. Тому знайдений плагін вимкнений, доки
 людина не ввімкне його в застосунку; разом із увімкненням запам'ятовується відбиток файлів. Змінились
-файли — плагін не завантажиться до нового підтвердження (крім перелічених у config.yaml → plugins.trusted).
+файли — плагін не завантажиться до нового підтвердження. Власний плагін, який людина править сама, можна
+позначити «довіряти змінам»: тоді відбиток не звіряється.
+
+Де це лежить (AH-269): і ввімкнення, і довіра — у теці стану (`state/plugins.json`), куди вартовий файлів не пускає
+агентів, і з печаткою (seal.py). Раніше довірені плагіни перелічувались у config.yaml → plugins.trusted, який агент
+може правити: рядок там означав «виконай цю теку з правами Mozok». Тепер той перелік один раз переноситься у файл
+стану, з config.yaml прибирається й більше не читається. Файл стану, змінений не через Mozok, не діє зовсім:
+жоден плагін не завантажиться, доки людина не ввімкне потрібні заново.
 Зміни діють після перезапуску ядра.
 """
 from __future__ import annotations
@@ -28,6 +35,7 @@ from . import paths
 from .home import HomeError, link
 
 API = 1
+SEAL = "plugins"
 _ID = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
 # Фізично небезпечне: описом без коду не вмикається взагалі, хоч би який ризик записано.
 FORBIDDEN = ("lock", "alarm_control_panel", "valve", "cover", "siren", "lawn_mower")
@@ -222,18 +230,103 @@ class Api:
 
 
 class Plugins:
-    def __init__(self, facade, log, root: pathlib.Path | None = None, state_file: pathlib.Path | None = None):
+    def __init__(self, facade, log, root: pathlib.Path | None = None, state_file: pathlib.Path | None = None, seal=None):
         self.facade, self.log = facade, log
         self.root = root or paths.PLUGINS
         self.file = state_file or paths.STATE / "plugins.json"
+        self.seal = seal                           # seal.Seal або None (тести без печатки)
+        self.unsigned = False                      # файл стану змінено чи стерто не через Mozok: нічого не вмикаємо
+        self.ignored: list[str] = []               # записи plugins.trusted у config.yaml, які вже не діють
         self._lock = threading.Lock()
         self.engines: list = []
         self.status: list[tuple] = []
         self.loaded: dict[str, dict] = {}
+        self._on: dict[str, str] = {}
+        self._trust: set[str] = set()
+        self._read()
+
+    @staticmethod
+    def _payload(on: dict, trust) -> bytes:
+        return json.dumps({"on": on, "trusted": sorted(trust)}, ensure_ascii=False, sort_keys=True).encode("utf-8")
+
+    def _read(self) -> None:
+        """Прочитати файл стану (новий вигляд або давній плаский), звірити печатку, один раз перенести plugins.trusted."""
+        from . import seal as sl
+        moved, raw, exists = False, None, True
         try:
-            self._on: dict[str, str] = {str(k): str(v) for k, v in json.loads(self.file.read_text(encoding="utf-8")).items()}
-        except (OSError, ValueError, AttributeError):
-            self._on = {}
+            raw = json.loads(self.file.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            exists = False
+        except (OSError, ValueError):
+            raw = None
+        on, trust = {}, set()
+        if isinstance(raw, dict) and raw.get("_v") == 2:
+            moved = True
+            if isinstance(raw.get("on"), dict):
+                on = {str(k): str(v) for k, v in raw["on"].items() if _ID.match(str(k))}
+            if isinstance(raw.get("trusted"), list):
+                trust = {str(x) for x in raw["trusted"] if isinstance(x, str) and _ID.match(x)}
+        elif isinstance(raw, dict):                # давній вигляд: {id: відбиток}
+            on = {str(k): str(v) for k, v in raw.items() if _ID.match(str(k))}
+        if self.seal is not None:
+            if not exists:
+                st = sl.BAD if self.seal.missing(SEAL) else sl.NEW
+            elif isinstance(raw, dict) and raw.get("_v") == 2:
+                listed = raw.get("trusted")
+                whole = isinstance(raw.get("on"), dict) and isinstance(listed, list) and all(isinstance(x, str) for x in listed)
+                st = self.seal.state(SEAL, self._payload(raw["on"], listed) if whole else b"?", raw.get("seal"))
+            else:
+                st = self.seal.state(SEAL, b"?", None)       # давній чи нечитаний файл: або ще не запечатували, або підмінили
+            if st == sl.BAD:
+                self.unsigned = True
+                self.log.error("плагіни: файл стану змінено чи стерто не через Mozok — жоден плагін не вмикається, доки людина не ввімкне їх заново")
+                self._say("plugin.unsigned", False, "Перелік увімкнених плагінів змінено не через Mozok: жоден плагін не завантажено. "
+                          "Увімкніть потрібні заново в налаштуваннях")
+                return
+        self._on, self._trust = on, trust
+        try:
+            listed = self.facade.config.get("plugins.trusted", []) or []
+        except Exception:                                    # noqa: BLE001
+            listed = []
+        listed = [str(x) for x in listed if isinstance(x, str) and _ID.match(x)] if isinstance(listed, list) else []
+        if not moved:                              # перше читання новою версією: переносимо перелік із config.yaml
+            self._trust |= set(listed)
+            try:
+                self._write()
+                if listed:
+                    self._say("plugin.trust", True, "Довіру до плагінів перенесено з config.yaml у теку стану: " + ", ".join(sorted(listed)))
+            except OSError as e:
+                self.log.error("плагіни: перелік довірених не перенесено на диск (%r); до перезапуску він діє", e)
+                return
+        elif listed:
+            self.ignored = sorted(set(listed) - self._trust)
+        if listed and not self.ignored:            # перенесене прибираємо, щоб рядок у config.yaml не вводив в оману
+            try:
+                self.facade.config.set("plugins.trusted", [])
+            except Exception as e:                           # noqa: BLE001
+                self.log.info("плагіни: plugins.trusted не прибрано з config.yaml: %r", e)
+        if self.ignored:
+            self.log.warning("плагіни: plugins.trusted у config.yaml більше не діє (%s) — довіру вмикають у вікні Mozok", ", ".join(self.ignored))
+
+    def _say(self, action: str, ok: bool, text: str) -> None:
+        journal = getattr(self.facade, "journal", None)
+        if journal is not None:
+            try:
+                journal.add("ядро", action, ok, text)
+            except Exception:                                # noqa: BLE001
+                self.log.exception("плагіни: рядок журналу не записано")
+
+    def _write(self) -> None:
+        self.file.parent.mkdir(parents=True, exist_ok=True)
+        data = {"_v": 2, "on": dict(self._on), "trusted": sorted(self._trust)}
+        mac = self.seal.stamp(SEAL, self._payload(data["on"], data["trusted"])) if self.seal is not None else None
+        if mac:
+            data["seal"] = mac
+        tmp = self.file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(self.file)
+        if mac:
+            self.seal.mark(SEAL)
 
     def _manifest(self, folder: pathlib.Path) -> dict:
         try:
@@ -257,7 +350,7 @@ class Plugins:
             return []
 
     def _trusted(self, pid: str) -> bool:
-        return pid in (self.facade.config.get("plugins.trusted", []) or [])
+        return pid in self._trust
 
     def load_all(self) -> None:
         for folder in self._scan():
@@ -367,8 +460,15 @@ class Plugins:
         return out
 
     def problems(self) -> list[dict]:
-        return [{"id": f"plugin:{pid}", "title": f"Плагін «{pid}» не працює", "state": "warn", "detail": r["error"],
-                 "actions": [], "check": None, "paused": False} for pid, r in self.loaded.items() if r["error"]]
+        def row(key, title, detail):
+            return {"id": key, "title": title, "state": "warn", "detail": detail, "actions": [], "check": None, "paused": False}
+        out = [row(f"plugin:{pid}", f"Плагін «{pid}» не працює", r["error"]) for pid, r in self.loaded.items() if r["error"]]
+        if self.unsigned:
+            out.append(row("plugin:unsigned", "Перелік увімкнених плагінів змінено не через Mozok", "Жоден плагін не завантажено. Увімкніть потрібні заново в налаштуваннях."))
+        if self.ignored:
+            out.append(row("plugin:config-trusted", "plugins.trusted у config.yaml більше не діє", "Не завантажено за цим рядком: " + ", ".join(self.ignored)
+                           + ". Довіру до плагіна вмикають у налаштуваннях Mozok."))
+        return out
 
     # ---- для інтерфейсу ----
     def describe(self) -> dict:
@@ -387,7 +487,7 @@ class Plugins:
                 row.update({k: live[k] for k in ("checks", "actions", "jobs", "engines")}, error=live["error"] or row["error"])
             row["restart"] = row["enabled"] != bool(live) or bool(live and live["error"] and not row["changed"] and self._confirmed_since(pid))
             rows.append(row)
-        return {"folder": str(self.root), "api": API, "plugins": rows}
+        return {"folder": str(self.root), "api": API, "plugins": rows, "unsigned": self.unsigned, "ignored": list(self.ignored)}
 
     def _confirmed_since(self, pid: str) -> bool:
         return pid in getattr(self, "_fresh", set())
@@ -396,19 +496,45 @@ class Plugins:
         folder = self.root / pid
         if not _ID.match(pid) or not folder.is_dir():
             raise PluginError("Такого плагіна немає.")
-        if self._trusted(pid):
-            raise PluginError("Цей плагін увімкнено в config.yaml (plugins.trusted).")
         m = self._manifest(folder)
         with self._lock:
+            was = dict(self._on), set(self._trust)
             if on:
                 self._on[pid] = fingerprint(folder)
                 self._fresh = getattr(self, "_fresh", set()) | {pid}
             else:
                 self._on.pop(pid, None)
-            self.file.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.file.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self._on), encoding="utf-8")
-            tmp.replace(self.file)
+                self._trust.discard(pid)           # вимкнений плагін довіри не зберігає: наступне ввімкнення — знову з попередженням
+            self._store(was)
         if self.facade.journal is not None:
             self.facade.journal.add(by, "plugin.set", True, f"Плагін «{m['name']}» " + ("увімкнено" if on else "вимкнено"))
+        return self.describe()
+
+    def _store(self, was: tuple) -> None:
+        """Записати стан; не вдалося — повернути попередній у пам'яті. Запис людини заодно знімає «змінено не через Mozok»."""
+        try:
+            self._write()
+        except OSError as e:
+            self._on, self._trust = was
+            raise PluginError(f"Не записано на диск: {e}") from None
+        self.unsigned = False
+
+    def set_trusted(self, pid: str, on: bool, by: str) -> dict:
+        """«Довіряти змінам»: файли плагіна більше не звіряються з відбитком. Лише для вже ввімкненого плагіна."""
+        folder = self.root / pid
+        if not _ID.match(pid) or not folder.is_dir():
+            raise PluginError("Такого плагіна немає.")
+        m = self._manifest(folder)
+        with self._lock:
+            if on and pid not in self._on and pid not in self._trust:
+                raise PluginError("Спершу ввімкніть плагін.")
+            was = dict(self._on), set(self._trust)
+            if on:
+                self._trust.add(pid)
+            else:
+                self._trust.discard(pid)
+                self._on[pid] = fingerprint(folder)          # далі звіряємо з тим, що є зараз
+            self._store(was)
+        if self.facade.journal is not None:
+            self.facade.journal.add(by, "plugin.trust", True, f"Плагін «{m['name']}»: " + ("змінам файлів довіряємо без перепитування" if on else "зміни файлів знову треба підтверджувати"))
         return self.describe()

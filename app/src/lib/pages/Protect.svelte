@@ -17,7 +17,8 @@
   let busy = $state(false);
   let open = $state(false);
   let failed = $state(false); // ядро не відповіло на перший запит
-  let again = $state(false); // згода почати список заново, коли старий файл не читається
+  let again = $state(false); // згода почати список заново, коли старий файл не читається, або прийняти змінений не через Mozok
+  const needAgain = $derived(!!info?.broken || !!info?.unsigned);
 
   const canAct = $derived(!isWeb || core.web.can_act);
   const adds = $derived((info?.candidates ?? []).filter((c) => !c.protected && on[c.id]).map((c) => c.id));
@@ -40,7 +41,7 @@
   onMount(async () => {
     try {
       take(await load());
-      open = bare || !info?.reviewed || !!info?.broken;
+      open = bare || !info?.reviewed || !!info?.broken || !!info?.unsigned;
     } catch {
       failed = true; // ядро старіше за цю сторінку або мовчить
     }
@@ -48,7 +49,7 @@
   async function save() {
     busy = true;
     try {
-      take(await protectSave([...adds, ...extras], drops, !!info?.broken && again));
+      take(await protectSave([...adds, ...extras], drops, needAgain && again));
       toast(true, t("Список захищеного збережено."));
       onsaved?.();
     } catch (e) {
@@ -70,7 +71,11 @@
     <p class="muted">
       {t("Замки, ворота, клапани, сигналізація й сирени закриті для агентів завжди. Але реле воріт чи насос — звичайний вимикач: відмітьте тут те, чого агенти не мають чіпати ніколи, навіть із вашого дозволу.")}
     </p>
-    {#if info.broken}
+    {#if info.unsigned}
+      <p class="warn">{t("Список змінено не через Mozok: хтось правив його файл напряму. Записи з файла діють, і разом із ними агентам закрито всі вимикачі, кнопки, скрипти й автоматизації. Перегляньте список нижче: чи нічого не зникло й чи немає зайвого, — і підтвердьте.")}</p>
+    {:else if info.broken && info.vanished}
+      <p class="warn">{t("Файл списку зник: що в ньому було, Mozok не знає. Доки ви не почнете список заново, агентам закрито всі вимикачі, кнопки, скрипти й автоматизації.")}</p>
+    {:else if info.broken}
       <p class="warn">{t("Попередній список не читається: що в ньому було, Mozok не знає. Доки ви не почнете його заново, агентам закрито всі вимикачі, кнопки, скрипти й автоматизації. Старий файл лишиться поруч копією.")}</p>
     {:else if info.lost}
       <p class="warn">{t("Не прочитано записів списку: {n}. Решта діє; перегляньте, чи нічого не бракує.", { n: info.lost })}</p>
@@ -81,6 +86,7 @@
       </p>
     {:else}
       {#if info.error}<p class="muted">{info.error}</p>{/if}
+      {#if info.over?.length}<p class="warn">{t("У config.yaml записів більше, ніж уміщає список. Ці діють лише до перезапуску ядра — об'єднайте схожі шаблоном:")} <span class="selectable">{info.over.join(", ")}</span></p>{/if}
       {#each info.groups as g (g.id)}
         {#if byGroup[g.id]?.length}
           <fieldset disabled={!canAct || busy}>
@@ -119,19 +125,22 @@
         <label class="field"><span>{t("Додати за id або шаблоном")}</span>
           <input type="text" bind:value={more} autocomplete="off" spellcheck="false" placeholder="switch.gate_relay, automation.gates_*" />
         </label>
-        {#if info.broken}
+        {#if info.unsigned}
+          <label class="pick"><input type="checkbox" bind:checked={again} /> <span>{t("Список переглянуто: приймаю його таким, як він є зараз, разом із моїми позначками.")}</span></label>
+        {:else if info.broken}
           <label class="pick"><input type="checkbox" bind:checked={again} /> <span>{t("Я розумію, що попередній список втрачено, і починаю його заново з того, що відмічено вище.")}</span></label>
         {/if}
         <div class="row">
-          <Button kind="accent" {busy} disabled={info.broken && !again} onclick={save}>
-            {info.broken ? t("Почати список заново") : dirty ? t("Зберегти") : info.reviewed ? t("Переглянуто, без змін") : t("Нічого не додавати")}
+          <Button kind="accent" {busy} disabled={needAgain && !again} onclick={save}>
+            {info.unsigned ? t("Прийняти список") : info.broken ? t("Почати список заново") : dirty ? t("Зберегти") : info.reviewed ? t("Переглянуто, без змін") : t("Нічого не додавати")}
           </Button>
           {#if dirty}<span class="muted num">{t("додати: {a} · зняти: {d}", { a: adds.length + extras.length, d: drops.length })}</span>{/if}
         </div>
       {:else}
         <p class="muted">{t("Цей пристрій може лише дивитись.")}</p>
       {/if}
-      <p class="muted">{t("Список змінюєте лише ви у вікні Mozok: інструмента для агентів немає, а кожна зміна лишається в журналі.")}</p>
+      <p class="muted">{t("Список змінюєте лише ви у вікні Mozok: інструмента для агентів немає, а кожна зміна лишається в журналі.")}
+        {info.sealed ? t("Файл списку запечатано: зміну не через Mozok буде видно.") : info.sealed === false && !needAgain && info.protected ? t("Печатки на файлі списку немає: сховище паролів Windows недоступне.") : ""}</p>
     {/if}
   </article>
 {:else if failed}

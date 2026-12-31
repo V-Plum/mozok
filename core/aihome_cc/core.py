@@ -107,8 +107,11 @@ class AppCore:
         self.facade.updates = Updates(self.log)
         from .update_review import Reviews
         self.facade.reviews = Reviews(self.facade, self.log)
-        from .protect import Protect
-        self.facade.protect = Protect(self.facade, self.log)
+        from . import protect as protect_mod
+        from .seal import Seal
+        self.seal = Seal(self.log)                                             # AH-269: печатка файлів стану
+        self.facade.protect = protect_mod.Protect(self.facade, self.log, seal=self.seal)
+        protect_mod.register(self.facade.checks, self.facade.protect)
         self.facade.ops = HaOps(self.facade, self.log)
         ha_ops_mod.jobs_registry = self.facade.jobs      # AH-177: плановий перезапуск ПК — завдання ядра після міграції
         self.facade.model = HouseModel(self.facade, self.log)
@@ -159,7 +162,7 @@ class AppCore:
         self.facade.voice = voice_mod.Voice(self.facade, self.log)                # AH-196: голосові звернення
         network_mod.register(self.facade.checks, self.facade.network)
         self.engines.append(self.facade.network)
-        self.facade.plugins = Plugins(self.facade, self.log)          # AH-159: останніми — їм потрібен увесь фасад
+        self.facade.plugins = Plugins(self.facade, self.log, seal=self.seal)          # AH-159: останніми — їм потрібен увесь фасад
         self.facade.plugins.load_all()
         self.engines += self.facade.plugins.engines
 
