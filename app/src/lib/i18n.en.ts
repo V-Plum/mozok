@@ -2069,4 +2069,12 @@ export const EN: Record<string, string> = {
   "За розкладом, остання доба": "Scheduled, last 24 hours",
   "Повернути задачу в чергу": "Put the task back in the queue",
   "Попереднього агента це не зупиняє: якщо він ще працює, зупиніть його, перш ніж задачу візьме інший.": "This does not stop the previous agent: if it is still working, stop it before another one takes the task.",
+  "Налаштування плагіна": "Plugin settings",
+  "Плагін додано з каталогу": "Plugin added from the catalog",
+  "Каталог": "Catalog",
+  "Готові плагіни Mozok. Вони лише стежать і попереджають: нічого в домі не вмикають і коду не мають.": "Ready-made Mozok plugins. They only watch and warn: they switch nothing at home and contain no code.",
+  "Додати плагін «{name}»": "Add the plugin “{name}”",
+  "Налаштування плагіна «{name}»": "Settings of the plugin “{name}”",
+  "Щоб увімкнути, заповніть: {list}": "To turn it on, fill in: {list}",
+  "Збережено": "Saved",
 };

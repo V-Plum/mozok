@@ -570,11 +570,6 @@ export interface HomeInfo {
 }
 export interface HomeLogin { state: "none" | "waiting" | "checking" | "done" | "error"; error: string; open?: string; url?: string; opened?: boolean }
 export interface FoundHome { url: string; name: string; version: string }
-export interface PluginRow {
-  id: string; name: string; version: string; summary: string; author: string; has_code: boolean; trusted: boolean; enabled: boolean;
-  changed: boolean; restart: boolean; error: string | null; checks?: number; actions?: number; jobs?: number; engines?: number;
-}
-export interface PluginsInfo { folder: string; api: number; plugins: PluginRow[]; unsigned?: boolean; unreadable?: boolean; ignored?: string[]; sealed?: boolean }
 export type OpRequest = { update: string } | { restart: "core" | "host" | "addon" | "entry" | "pc"; target?: string };
 
 // Дані (AH-160): модель будинку, колектор, база.

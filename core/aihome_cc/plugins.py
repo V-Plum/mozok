@@ -31,7 +31,7 @@ import urllib.request
 
 import yaml
 
-from . import paths, plugin_early
+from . import paths, plugin_early, plugin_settings, plugin_shelf
 from .extensions import Helper, ext
 from .home import HomeError, link
 
@@ -172,7 +172,7 @@ class Api:
     @property
     def settings(self) -> dict:
         """Налаштування плагіна: config.yaml → plugins.settings.<id>."""
-        return self.facade.config.get(f"plugins.settings.{self.id}", {}) or {}
+        return plugin_settings.current(self.facade.config, self.id, self._rec.get("fields") or [])
 
     def group(self, id: str, title: str) -> None:
         from .checks import GROUPS
@@ -491,10 +491,17 @@ class Plugins:
 
     def _load(self, folder: pathlib.Path, rec: dict) -> None:
         m, api = self._manifest(folder), Api(self, rec, folder)
+        try:
+            rec["fields"] = plugin_settings.fields(m)
+            rec["applied"] = vals = plugin_settings.values(rec["fields"], api.settings)
+            plugin_settings.need(rec["fields"], vals)
+            checks = [{**plugin_settings.fill(c, vals), "id": c.get("id")} for c in m.get("checks") or []]
+        except plugin_settings.SettingsError as e:
+            raise PluginError(str(e)) from None
         api.english(m.get("en"))
         for g in m.get("groups") or []:
             api.group(str(g["id"]), str(g["title"]))
-        for c in m.get("checks") or []:
+        for c in checks:
             self._yaml_check(api, c)
         for a in m.get("actions") or []:
             self._yaml_action(api, a)
@@ -629,20 +636,24 @@ class Plugins:
     def describe(self) -> dict:
         rows = []
         for folder in self._scan():
-            pid, live = folder.name, self.loaded.get(folder.name)
+            pid, live, vals = folder.name, self.loaded.get(folder.name), None
             row = {"id": pid, "name": pid, "version": "", "summary": "", "author": "", "has_code": (folder / "plugin.py").is_file(),
                    "trusted": self._trusted(pid), "enabled": pid in self._on or self._trusted(pid), "error": None}
             try:
                 m = self._manifest(folder)
                 row.update(name=str(m["name"]), version=str(m.get("version") or ""), summary=str(m.get("summary") or ""), author=str(m.get("author") or ""))
+                fs = plugin_settings.fields(m)
+                vals = plugin_settings.values(fs, self.facade.config.get(f"plugins.settings.{pid}"))
+                row.update(settings=[{**f, "value": vals[f["key"]]} for f in fs], missing=plugin_settings.missing(fs, vals), en=m.get("en") or {})
                 row["changed"] = pid in self._on and not self._trusted(pid) and self._on[pid] != fingerprint(folder)
             except (PluginError, OSError, ValueError) as e:
                 row.update(error=str(e), changed=False)
             if live:
                 row.update({k: live[k] for k in ("checks", "actions", "jobs", "engines")}, error=live["error"] or row["error"])
-            row["restart"] = row["enabled"] != bool(live) or bool(live and live["error"] and not row["changed"] and self._confirmed_since(pid))
+                row["reload"] = row["enabled"] and not row["changed"] and vals is not None and live.get("applied", vals) != vals      # форму змінено
+            row["restart"] = row.pop("reload", False) or row["enabled"] != bool(live) or bool(live and live["error"] and not row["changed"] and self._confirmed_since(pid))
             rows.append(row)
-        return {"folder": str(self.root), "api": API, "plugins": rows, "unsigned": self.unsigned, "unreadable": self.unreadable,
+        return {"folder": str(self.root), "api": API, "plugins": rows, "offers": plugin_shelf.offers(self.root), "unsigned": self.unsigned, "unreadable": self.unreadable,
                 "ignored": list(self.ignored), "sealed": self.seal is not None and not self.unsigned and not self.unsealed}
 
     def reset(self, by: str) -> dict:
@@ -665,6 +676,12 @@ class Plugins:
         if not _ID.match(pid) or not folder.is_dir():
             raise PluginError("Такого плагіна немає.")
         m = self._manifest(folder)
+        if on:
+            fs = self._fields(m)
+            try:
+                plugin_settings.need(fs, plugin_settings.values(fs, self.facade.config.get(f"plugins.settings.{pid}")))
+            except plugin_settings.SettingsError as e:
+                raise PluginError(str(e)) from None
         with self._lock:
             was = dict(self._on), set(self._trust)
             if on:
@@ -676,6 +693,47 @@ class Plugins:
             self._store(was)
         if self.facade.journal is not None:
             self.facade.journal.add(by, "plugin.set", True, f"Плагін «{m['name']}» " + ("увімкнено" if on else "вимкнено"))
+        return self.describe()
+
+    @staticmethod
+    def _fields(m: dict) -> list[dict]:
+        try:
+            return plugin_settings.fields(m)
+        except plugin_settings.SettingsError as e:
+            raise PluginError(str(e)) from None
+
+    def set_settings(self, pid: str, given: dict, by: str) -> dict:
+        """Форма налаштувань плагіна (AH-189): перевірити й записати в config.yaml; діє після перезапуску ядра."""
+        folder = self.root / pid
+        if not _ID.match(pid) or not folder.is_dir():
+            raise PluginError("Такого плагіна немає.")
+        m = self._manifest(folder)
+        fs = self._fields(m)
+        with self._lock:
+            try:
+                changed = plugin_settings.save(self.facade.config, pid, fs, given)
+            except plugin_settings.SettingsError as e:
+                raise PluginError(str(e)) from None
+            except OSError as e:
+                raise PluginError(f"Не записано на диск: {e}") from None
+        if changed and self.facade.journal is not None:
+            self.facade.journal.add(by, "plugin.settings", True, f"Плагін «{m['name']}»: змінено налаштування — " + ", ".join(changed))
+        return self.describe()
+
+    def add(self, pid: str, by: str) -> dict:
+        """Додати плагін із каталогу Mozok: лише файли, вмикає його людина окремо."""
+        with self._lock:
+            if (pid in self._on or pid in self._trust) and not (self.root / pid).exists():
+                was = dict(self._on), set(self._trust)       # дозвіл колишнього плагіна з тією самою назвою нового не вмикає
+                self._on.pop(pid, None)
+                self._trust.discard(pid)
+                self._store(was)
+            try:
+                name = plugin_shelf.add(pid, self.root)
+            except ValueError as e:
+                raise PluginError(str(e)) from None
+        if self.facade.journal is not None:
+            self.facade.journal.add(by, "plugin.add", True, f"Плагін «{name}» додано з каталогу")
         return self.describe()
 
     def _store(self, was: tuple) -> None:
