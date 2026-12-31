@@ -24,6 +24,7 @@ KINDS = [(re.compile(name), frozenset(takes.split()), re.compile(inline)) for na
 AROUND = {"env": 0, "nice": 0, "ionice": 0, "timeout": 0, "nohup": 0, "setsid": 0, "stdbuf": 0, "taskset": 0, "chrt": 0, "time": 0, "sudo": 0,
           "flock": 1}                         # запускають іншу програму; число — скільки шляхів перед нею ще не код (файл замка)
 NUMBER = re.compile(r"0x[\da-f]+|[\d.,:-]+[smhd]?")
+FLAG = re.compile(r"-[inEHvxe]|-[a-z][\dA-Z].*|--[\w-]+=.*|--(foreground|preserve-status|nonblock|ignore-environment|non-interactive|wait|fork)|--")     # значення не беруть
 OF_AROUND = ("-C", "--chdir", "-o", "--output", "-u", "-g")     # їхні параметри, за якими йде не програма
 
 
@@ -56,7 +57,7 @@ def named(words: list[str]) -> tuple[set[int], set[int]]:
             kind = _kind(w)
             if kind is None:                  # програма не інтерпретатор: далі — її дані
                 break
-        elif not words[k - 2].startswith("-"):      # nice cp /a /b; слово після незнайомого параметра — може, його значення
+        elif not words[k - 2].startswith("-") or FLAG.fullmatch(words[k - 2]):      # nice cp /a /b; після незнайомого параметра — може, його значення
             break
     if kind is None:
         return code, text

@@ -47,6 +47,13 @@ def request(who="mcp:x", origin=None):
 opinion = lambda rid: G.approvals.get(rid).get("opinion") or {}
 done = lambda rid: settle(lambda: opinion(rid).get("state") in ("done", "failed"))
 
+# ---- типово: лише кнопкою ----
+for v in (None, "junk", 5, ["auto"], {"mode": "auto"}, "AUTO"):
+    f.config.clear() if v is None else f.config.set(so.KEY, v); r = request(); time.sleep(0.05)
+    check(f"not chosen or broken ({v}): only by button", op.describe()["mode"] == "ask" and not runs and opinion(r) == {}); G.approvals.decide(r, False, "ui")
+f.config.clear(); r = request(); op.ask(r); check("…and the button works without any setting", done(r) and len(runs) == 1); G.approvals.decide(r, False, "ui")
+f.config[so.KEY] = "auto"; runs.clear(); n[0] = 0
+
 # ---- сама ----
 a = request(origin={"chat": "c1"}); check("a request gets an opinion by itself", done(a) and opinion(a)["verdict"] == "doubts" and opinion(a)["uk"] == "Спершу спитайте.")
 args, data = runs[-1]
@@ -85,7 +92,7 @@ gate.set(); check("and brings the opinion", done(r) and opinion(r)["state"] == "
 check("unknown or decided requests are refused", no(op.ask, "nope") and (G.approvals.decide(r, False, "ui") or True) and no(op.ask, r))
 r = request(); op.set_mode("off"); check("off means off", no(op.ask, r) and op.describe() == {"mode": "off", "available": True})
 check("a wrong mode is refused", no(op.set_mode, "x") and no(op.set_mode, None) and op.mode() == "off")
-f.config[so.KEY] = "junk"; check("a broken setting is the default", op.mode() == so.DEFAULT)
+f.config[so.KEY] = "auto"
 exe[0] = None; check("no Claude Code: no opinion", not op.available()); exe[0] = "claude"
 f.agents_on = False; k = len(runs); request(); time.sleep(0.05); check("agents off: nothing runs", len(runs) == k); f.agents_on = True
 for x in G.approvals.pending(): G.approvals.decide(x["id"], False, "ui")
