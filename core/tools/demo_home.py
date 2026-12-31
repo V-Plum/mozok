@@ -44,13 +44,61 @@ class Home:
         self.devices: list[dict] = []
         self.issues: list[dict] = []
         self.calls: list[dict] = []
+        self.reloaded: set[str] = set()              # інтеграції, які після перезавантаження ожили
         self._build()
+        self.automations = self._automations()
 
     def t(self, uk: str, en: str) -> str:
         return en if self.en else uk
 
     def area(self, key: str) -> str:
         return next(self.t(u, e) for k, u, e in AREAS if k == key)
+
+    def _automations(self) -> dict[str, dict]:
+        """Тексти автоматизацій: id → те, що віддає /api/config/automation/config/<id>."""
+        def one(key: str, triggers: list, actions: list) -> dict:
+            return {"id": key, "alias": self.states[f"automation.{key}"]["attributes"]["friendly_name"], "description": "", "triggers": triggers, "conditions": [], "actions": actions, "mode": "single"}
+
+        def on(service: str, eid: str, **data) -> dict:
+            return {"action": service, "target": {"entity_id": eid}, **({"data": data} if data else {})}
+        said = self.t("Протікання у ванній", "A leak in the bathroom")
+        rows = [one("evening_lights", [{"trigger": "sun", "event": "sunset"}], [on("light.turn_on", "light.living_ceiling_light", brightness_pct=70)]),
+                one("away_heating", [{"trigger": "state", "entity_id": ["person.resident_a", "person.resident_b"], "to": "not_home", "for": "00:30:00"}], [on("climate.set_temperature", "climate.living", temperature=18)]),
+                one("leak_alarm", [{"trigger": "state", "entity_id": "binary_sensor.bath_leak", "to": "on"}], [on("switch.turn_off", "switch.yard_pump"), {"action": "notify.persistent_notification", "data": {"message": said}}]),
+                one("night_mode", [{"trigger": "time", "at": "23:30:00"}], [on("light.turn_off", "light.living_ceiling_light"), on("cover.close_cover", "cover.living_blinds")]),
+                one("garden_watering", [{"trigger": "time", "at": "06:00:00"}], [on("switch.turn_on", "switch.yard_pump"), {"delay": "00:20:00"}, on("switch.turn_off", "switch.yard_pump")])]
+        return {r["id"]: r for r in rows}
+
+    def automation_state(self, key: str) -> dict | None:
+        return next((s for e, s in self.states.items() if e.startswith("automation.") and s["attributes"].get("id") == key), None)
+
+    def save_automation(self, key: str, cfg: dict) -> None:
+        self.calls.append({"t": time.time(), "automation": key})
+        self.automations[key] = {**cfg, "id": key}
+        name, s = str(cfg.get("alias") or key), self.automation_state(key)
+        if s:
+            s["attributes"]["friendly_name"], s["last_updated"] = name, _now()
+        else:
+            self.add(f"automation.{key}", "on", name, last_triggered=None, mode=cfg.get("mode", "single"), id=key, ago=0)
+
+    def drop_automation(self, key: str) -> bool:
+        self.calls.append({"t": time.time(), "automation_removed": key})
+        s = self.automation_state(key)
+        if s:
+            self.states.pop(s["entity_id"])
+            self.entities = [e for e in self.entities if e["entity_id"] != s["entity_id"]]
+        return self.automations.pop(key, None) is not None
+
+    def runs(self, key: str) -> list[dict]:
+        """Прогони автоматизації: один, у мить її last_triggered."""
+        s, cfg = self.automation_state(key), self.automations.get(key)
+        at = s and s["attributes"].get("last_triggered")
+        if not at or not cfg:
+            return []
+        steps = ["trigger/0", *[f"action/{i}" for i in range(len(cfg.get("actions") or []))]]
+        return [{"run_id": f"demo-{key}", "domain": "automation", "item_id": key, "state": "stopped", "script_execution": "finished", "last_step": steps[-1], "error": None,
+                 "trigger": str(((cfg.get("triggers") or [{}])[0] or {}).get("trigger") or ""), "timestamp": {"start": at, "finish": at},
+                 "trace": {p: [{"path": p, "timestamp": at, "result": {}}] for p in steps}, "config": cfg}]
 
     def add(self, entity_id: str, state: str, name: str, area: str | None = None, device: str | None = None, ago: float = 600, **attrs) -> None:
         self.states[entity_id] = {"entity_id": entity_id, "state": state, "attributes": {"friendly_name": name, **attrs},
@@ -136,12 +184,14 @@ class Home:
                 ("entry_backup", "backup", "Backup", "loaded", None), ("entry_inverter", "demo_inverter", t("Інвертор", "Inverter"), "loaded", None),
                 ("entry_meter", "demo_meter", t("Лічильник на вводі", "Mains meter"), "loaded", None), ("entry_tv", "demo_tv", t("Телевізор", "TV"), "setup_retry", t("пристрій не відповідає", "the device does not answer")),
                 ("entry_al", "adaptive_lighting", "Adaptive Lighting", "loaded", None), ("entry_thread", "otbr", "Open Thread Border Router", "loaded", None)]
+        rows = [(i, d, n, "loaded", None) if i in self.reloaded else (i, d, n, s, r) for i, d, n, s, r in rows]
         return [{"entry_id": i, "domain": d, "title": n, "state": s, "reason": r, "disabled_by": None, "source": "user", "supports_options": False, "supports_unload": True,
                  "supports_remove_device": False, "supports_reconfigure": False, "pref_disable_new_entities": False, "pref_disable_polling": False, "error_reason_translation_key": None,
                  "error_reason_translation_placeholders": None, "num_subentries": 0} for i, d, n, s, r in rows]
 
     def addons(self) -> list[dict]:
-        rows = [("core_mosquitto", "Mosquitto broker", "6.5.2", "6.5.2", "started"), ("zigbee2mqtt", "Zigbee2MQTT", "2.14.3", "2.14.4", "started"),
+        z2m = self.states["update.zigbee2mqtt_update"]["attributes"]["installed_version"]      # те саме, що каже сутність оновлення
+        rows = [("core_mosquitto", "Mosquitto broker", "6.5.2", "6.5.2", "started"), ("zigbee2mqtt", "Zigbee2MQTT", z2m, "2.14.4", "started"),
                 ("core_ssh", "Terminal & SSH", "10.1.0", "10.1.0", "started"), ("core_samba", "Samba share", "12.6.0", "12.6.0", "started"),
                 ("core_openthread_border_router", "OpenThread Border Router", "2.16.1", "2.16.1", "started"), ("esphome", "ESPHome Device Builder", "2026.12.1", "2026.12.1", "stopped")]
         return [{"slug": s, "name": n, "version": v, "version_latest": l, "state": st, "update_available": v != l, "repository": "core", "description": "", "icon": False, "logo": False,
@@ -226,7 +276,13 @@ class Home:
         if kind == "system_log/list":
             return True, [{"name": "homeassistant.components.demo_tv", "message": [self.t("Телевізор не відповідає, спробую пізніше", "The TV does not answer, will retry later")], "level": "WARNING",
                            "source": ["components/demo_tv/__init__.py", 42], "timestamp": time.time() - 1800, "exception": "", "count": 6, "first_occurred": time.time() - 5 * 3600}], None
-        if kind in ("trace/list", "search/related", "logbook/get_events", "recorder/statistics_during_period"):
+        if kind == "trace/list":
+            keep = ("trace", "config")
+            return True, [{k: v for k, v in r.items() if k not in keep} for r in self.runs(str(cmd.get("item_id") or ""))] if cmd.get("domain") == "automation" else [], None
+        if kind == "trace/get":
+            run = next((r for r in self.runs(str(cmd.get("item_id") or "")) if r["run_id"] == cmd.get("run_id")), None) if cmd.get("domain") == "automation" else None
+            return run is not None, run, None
+        if kind in ( "search/related", "logbook/get_events", "recorder/statistics_during_period"):
             return True, [] if kind != "search/related" else {}, None
         if kind == "validate_config":
             return True, {k: {"valid": True, "error": None} for k in ("triggers", "conditions", "actions") if k in cmd}, None
@@ -329,7 +385,26 @@ def app_for(home: Home) -> Starlette:
 
     async def entry_reload(request):
         home.calls.append({"t": time.time(), "reload": request.path_params["entry_id"]})
+        if not any(e["entry_id"] == request.path_params["entry_id"] for e in home.entries()):
+            return JSONResponse({"message": "Invalid entry specified"}, status_code=404)
+        home.reloaded.add(request.path_params["entry_id"])
         return JSONResponse({"require_restart": False})
+
+    async def automation(request):
+        key = request.path_params["key"]
+        if request.method == "POST":
+            try:
+                cfg = await request.json()
+            except ValueError:
+                cfg = None
+            if not isinstance(cfg, dict):
+                return JSONResponse({"message": "Invalid JSON specified"}, status_code=400)
+            home.save_automation(key, cfg)
+            return JSONResponse({"result": "ok"})
+        if request.method == "DELETE":
+            return JSONResponse({"result": "ok"}) if home.drop_automation(key) else JSONResponse({"message": "Resource not found"}, status_code=404)
+        cfg = home.automations.get(key)
+        return JSONResponse(cfg) if cfg else JSONResponse({"message": "Resource not found"}, status_code=404)
 
     async def services(request):
         return JSONResponse([{"domain": d, "services": s} for d, s in home.services().items()])
@@ -400,6 +475,7 @@ def app_for(home: Home) -> Starlette:
         Route("/manifest.json", manifest),
         Route("/api/", guard(root)), Route("/api/config", guard(config)), Route("/api/states", guard(states)), Route("/api/states/{entity_id}", guard(state)),
         Route("/api/config/config_entries/entry", guard(entries)), Route("/api/config/config_entries/entry/{entry_id}/reload", guard(entry_reload), methods=["POST"]),
+        Route("/api/config/automation/config/{key}", guard(automation), methods=["GET", "POST", "DELETE"]),
         Route("/api/services", guard(services)), Route("/api/services/{domain}/{service}", guard(service), methods=["POST"]),
         Route("/api/template", guard(template), methods=["POST"]), Route("/api/config/core/check_config", guard(check_config), methods=["POST"]), Route("/api/history/period/{start:path}", guard(history)), Route("/api/history/period", guard(history)),
         WebSocketRoute("/api/websocket", websocket),

@@ -207,7 +207,7 @@
   }
   // «Спитати агента про це» (AH-212): ядро відкриває розмову з довідкою про проблему, картку чи запис журналу.
   let asking = $state("");
-  const canAsk = $derived(!isWeb || core.web.level === "full"); // «Спитати агента» починає розмову: лише повний рівень (AH-257)
+  const canAsk = $derived((!isWeb || core.web.level === "full") && core.features?.agents !== false); // «Спитати агента» починає розмову: лише повний рівень (AH-257) і лише де є агент
   async function askAgent(kind: "alert" | "journal" | "incident", id: string) {
     if (asking) return;
     asking = kind + ":" + id;
@@ -746,7 +746,7 @@
             {/each}
           </div>
         {:else if page === "inbox"}
-          <Inbox {toast} onchat={openChat} onoverview={() => (page = "overview")} onask={askAgent} {asking} />
+          <Inbox {toast} onchat={openChat} onoverview={() => (page = "overview")} onask={canAsk ? askAgent : undefined} {asking} />
         {:else if page === "jobs"}
           <Jobs {toast} />
         {:else if page === "backups"}
@@ -828,7 +828,7 @@
           <HomeLink {toast} />
           <Protect {toast} />
           <RouterLink {toast} />
-          <VoiceCard {toast} />
+          {#if core.features?.agents !== false}<VoiceCard {toast} />{/if}
           {#if !isWeb}
             <article class="card glass-2 rise form">
               <h3>{t("Майстер налаштування")}</h3>

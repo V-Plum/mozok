@@ -1,5 +1,5 @@
 """Демо-режим (AH-271): заступник Home Assistant відповідає так, як ядро читає справжній; демо нічого справжнього не чіпає."""
-import asyncio, json, os, pathlib, socket, subprocess, sys, threading, time
+import asyncio, json, os, pathlib, re, socket, subprocess, sys, threading, time
 import _env  # noqa: F401 — ізольована тека даних
 import yaml
 
@@ -60,6 +60,27 @@ try:
     check("an unknown command gives None, like a failed one in Home Assistant", hm.ws_call(url, demo_home.TOKEN, {"type": "nope/x"}) == [None])
     hist = hm.request(url, demo_home.TOKEN, "GET", "/api/history/period/2026-01-01T00:00:00+00:00?filter_entity_id=sensor.power_now,sensor.solar_power")
     check("a day of history: 96 points per sensor, the last one is the current state", [len(r) for r in hist] == [96, 96] and hist[0][-1]["state"] == home.states["sensor.power_now"]["state"])
+    api = lambda m, path, body=None: hm.request(url, demo_home.TOKEN, m, path, body)   # noqa: E731
+    def refused(m, path, body=None):
+        try: api(m, path, body); return 0
+        except Exception as e: return getattr(e, "code", -1)
+    check("every automation of the home has a text that names only entities the home has", len(home.automations) == 5
+          and all(api("GET", f"/api/config/automation/config/{s['attributes']['id']}")["alias"] == s["attributes"]["friendly_name"] for s in states if s["entity_id"].startswith("automation."))
+          and set(re.findall(r"\b(?:light|switch|climate|cover|person|binary_sensor)\.\w+(?=[\"'])", json.dumps(home.automations))) - {"light.turn_on", "light.turn_off", "switch.turn_on", "switch.turn_off", "climate.set_temperature", "cover.close_cover"} <= set(home.states))
+    run = hm.ws_call(url, demo_home.TOKEN, {"type": "trace/list", "domain": "automation", "item_id": "leak_alarm"})[0]
+    one = hm.ws_call(url, demo_home.TOKEN, {"type": "trace/get", "domain": "automation", "item_id": "leak_alarm", "run_id": run[0]["run_id"]})[0]
+    check("its runs can be listed and opened", len(run) == 1 and "trace" not in run[0] and list(one["trace"]) == ["trigger/0", "action/0", "action/1"])
+    api("POST", "/api/config/automation/config/new_one", {"alias": "New", "triggers": [], "actions": []})
+    new = home.states.get("automation.new_one")
+    api("DELETE", "/api/config/automation/config/new_one")
+    check("an automation can be written and removed, in the made-up home only", new and new["attributes"]["friendly_name"] == "New" and "automation.new_one" not in home.states
+          and refused("GET", "/api/config/automation/config/new_one") == 404)
+    api("POST", "/api/config/config_entries/entry/entry_tv/reload", {})
+    check("reloading the integration that is not working brings it back; an unknown one is refused",
+          all(e["state"] == "loaded" for e in api("GET", "/api/config/config_entries/entry")) and refused("POST", "/api/config/config_entries/entry/nope/reload", {}) == 404)
+    api("POST", "/api/services/update/install", {"entity_id": "update.zigbee2mqtt_update"})
+    z = next(a for a in hm.ws_call(url, demo_home.TOKEN, {"type": "supervisor/api", "endpoint": "/addons", "method": "get"})[0]["addons"] if a["slug"] == "zigbee2mqtt")
+    check("an updated add-on has the new version", z["version"] == "2.14.4" and z["update_available"] is False)
     home.down_until = time.time() + 30
     try: hm.request(url, demo_home.TOKEN, "GET", "/api/"); check("while 'restarting' the home does not answer", False)
     except Exception: check("while 'restarting' the home does not answer", True)
