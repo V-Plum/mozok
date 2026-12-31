@@ -152,8 +152,9 @@ def shared(facade: ServiceFacade, token: str, lan: bool, static_dir: pathlib.Pat
     def features() -> dict:
         """Що є в цьому встановленні: сторінки й кнопки без підтримки інтерфейс не показує."""
         from .. import paths
+        from ..extensions import ext
         eng = facade._engine_objs
-        return {"home": link.configured(), "supervisor": link.supervisor(), "collector": "collector" in eng, "jarvis": "jarvis_supervisor" in eng or facade.assistant.ready(), "setup": facade.setup.active(),
+        return {"home": link.configured(), "supervisor": link.supervisor(), "collector": "collector" in eng, "jarvis": ext.helper is not None or facade.assistant.ready(), "setup": facade.setup.active(),
                 "agents": bool(getattr(facade, "agents_shown", False) or getattr(facade, "agents_on", True)),     # shown — демо з вигаданим агентом (AH-284)
                 "demo": bool(getattr(facade, "agents_shown", False)),      # у демо термінали й розбір приміток нічого не роблять: вікно їх не показує
                 "helper": facade.agents.helper_name() if facade.agents else None,

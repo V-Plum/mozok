@@ -62,6 +62,7 @@ def routes(facade: ServiceFacade, g) -> list:
 
     async def agent_post(r):
         from ..agents import AgentError, JARVIS_ID
+        from ..extensions import ext
         try:
             body = await r.json()
         except ValueError:
@@ -73,14 +74,14 @@ def routes(facade: ServiceFacade, g) -> list:
                 if isinstance(body.get("paused"), bool):
                     await run_in_threadpool(ag.set_jarvis_paused, body["paused"])
                     facade.journal.add(r.state.actor, "agents.jarvis", True,
-                                       f"{ag.helper_name() or 'Jarvis'} зупинено (стоп-кран)" if body["paused"] else f"{ag.helper_name() or 'Jarvis'} увімкнено")
+                                       f"{ag.helper_name() or 'Помічника'} зупинено (стоп-кран)" if body["paused"] else f"{ag.helper_name() or 'Помічника'} увімкнено")
                 elif body.get("restart"):
                     await run_in_threadpool(ag.stop_jarvis)
                     await asyncio.sleep(1.5)
-                    facade.journal.add(r.state.actor, "agents.jarvis", True, f"{ag.helper_name() or 'Jarvis'} перезапущено")
+                    facade.journal.add(r.state.actor, "agents.jarvis", True, f"{ag.helper_name() or 'Помічника'} перезапущено")
                 else:
                     return _Json({"error": "paused або restart"}, status_code=400)
-                facade.run_engine_now("jarvis_supervisor" if "jarvis_supervisor" in facade._engine_objs else "assistant")
+                facade.run_engine_now(ext.helper.engine if ext.helper else "assistant")
                 await asyncio.sleep(2.5)
             elif body.get("close"):
                 title = await run_in_threadpool(ag.close, sid)

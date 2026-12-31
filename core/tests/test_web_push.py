@@ -170,12 +170,12 @@ web.set_level(full["id"], "full"); p.set(full["id"], P.sub(), "all", True, "en")
 check("a broken character does not stop the rest", len(flush()) == 3); talk.clear(); enc, wp.encrypt = wp.encrypt, lambda *a: 1 / 0; say("⚠️ x"); p.flush(); wp.encrypt = enc; say("⚠️ y")
 check("…nor does anything else in one message", len(flush()) == 2 and not p._out); p.set(full["id"], P.sub(), "all", False, "en")
 tags = []; [say("⚠️ same") for _ in range(2)]; tags = [m["tag"] for _, m in flush()]; check("the same problem again is a new notification", len(set(tags)) == 2)
-for uk, en in {"🚨 Home Assistant НЕ ВІДПОВІДАЄ (~3 хв). Вартовий (ядро Control Center) не достукався. Перевір HA-машину/мережу.": ("Problem at home", "Home Assistant is NOT"),
+for uk, en in {"🚨 Home Assistant НЕ ВІДПОВІДАЄ (~3 хв). Mozok не достукався. Перевір HA-машину/мережу.": ("Problem at home", "Home Assistant is NOT"),
                "✅ Home Assistant знову відповідає.": ("Resolved", "Home Assistant answers again."),
                "⚠️ Інцидент: збоїв одразу — 3. Спільну причину Mozok не визначив.\n• A\n… і ще 2\nMozok збирає їх в одну подію й повідомить, коли все відновиться.": ("Problem at home", "Incident: 3 failures at once. Mozok found no common cause.\n• A\n… and 2 more\nMozok collects"),
                "✅ Інцидент завершено за 5 хв: проблем не лишилось, збоїв було 3. Спільну причину Mozok не визначив.": ("Resolved", "Incident over in 5 min:")}.items():
     got = wp.alert_wording(uk, "en"); check(f"in English: {en[1][:30]}", got[0] == en[0] and got[1].startswith(en[1]) and not any("а" <= c <= "я" for c in got[1].lower()))
-src = (pathlib.Path(wp.__file__).parent / "engines" / "watchdog_engine.py").read_text(encoding="utf-8"); check("the watchdog still says it with these words", "🚨 Home Assistant НЕ ВІДПОВІДАЄ (~3 хв). Вартовий (ядро " in src and "Control Center) не достукався. Перевір HA-машину/мережу." in src)
+src = (pathlib.Path(wp.__file__).parent / "engines" / "watchdog_engine.py").read_text(encoding="utf-8"); check("the watchdog still says it with these words", "🚨 Home Assistant НЕ ВІДПОВІДАЄ (~3 хв). Mozok " in src and "не достукався. Перевір HA-машину/мережу." in src)
 check("the device's secret address never gets into the log", not any("/two" in x or "/one" in x for x in lines))
 p.set(act["id"], P.sub(), "all", True, "en"); check("one address belongs to one device", p.on_ids() == {act["id"], view["id"]}); p.set(full["id"], P.sub()); p.set(act["id"], A.sub())
 

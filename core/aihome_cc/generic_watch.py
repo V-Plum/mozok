@@ -1,4 +1,4 @@
-"""Вартовий для дому без власних скриптів (AH-159): той самий набір функцій, що двигун чекає від watchdog.py.
+"""Загальний вартовий (AH-159): набір функцій, яких чекає двигун. Дім може дати власний (extensions.watch).
 
 Нічого не знає про конкретний дім: лише Home Assistant через home.link, цей комп'ютер і Telegram із
 налаштувань застосунку. Специфічні перевірки додають плагіни.
@@ -79,6 +79,16 @@ def _ha_state(entity: str):
         return None
 
 
+def has_channel() -> bool:
+    """Чи є куди надіслати сповіщення просто зараз (без Telegram — лише Home Assistant, і він має відповідати)."""
+    if telegram is not None and telegram.creds()[2] != "none":
+        return True
+    try:
+        return link.configured() and bool(link.request("GET", "/api/", timeout=5))
+    except Exception:                    # noqa: BLE001
+        return False
+
+
 def telegram_direct(text: str) -> None:
     if telegram is not None and telegram.creds()[2] != "none":
         telegram.send(text)
@@ -129,7 +139,8 @@ def check_internet() -> list:
     return [("net:internet", "Немає зв'язку з інтернетом")]
 
 
-def register(reg) -> None:
+def register(reg, free: bool = False) -> None:
+    """free — лише ті перевірки, чиї назви й ключі ще ніхто не зайняв (поруч із частиною плагіна, що не завантажився)."""
     from .checks import Check
     simple = lambda fn: (lambda _wd, _mem, _auth: fn())
     for a in (
@@ -140,4 +151,6 @@ def register(reg) -> None:
         ("internet", "Інтернет", "network", ("net:internet",), "Зв'язок з інтернетом є", simple(check_internet)),
         ("pc_disk", "Місце на диску", "pc", ("pcdisk:",), "На диску досить місця", simple(check_pc_disk)),
     ):
-        reg.register(Check(*a))
+        c = Check(*a)
+        if not free or not any(o.id == c.id or p.startswith(q) or q.startswith(p) for o in reg.all() for p in c.prefixes for q in o.prefixes):
+            reg.register(c)

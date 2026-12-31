@@ -265,25 +265,31 @@ EN = {
     "Такого плагіна немає.": "There is no such plugin.", "Цей плагін увімкнено в config.yaml (plugins.trusted).": "This plugin is turned on in config.yaml (plugins.trusted).",
     "файли змінились після ввімкнення — перегляньте й підтвердьте ще раз": "the files changed after it was turned on: review and confirm again",
     "у plugin.py немає функції setup(api)": "plugin.py has no setup(api) function", "немає plugin.yaml": "plugin.yaml is missing",
-    "Цей будинок": "This house", "Home Assistant від'єднано": "Home Assistant disconnected",
+    "Home Assistant від'єднано": "Home Assistant disconnected",
     # групи
     "Home Assistant": "Home Assistant", "Камери й Frigate": "Cameras and Frigate", "Живлення": "Power",
-    "Мережа": "Network", "Цей комп'ютер": "This computer", "Бекапи": "Backups", "Plex": "Plex",
+    # AH-248: плагін, на якому тримається дім
+    "Плагін вимкнено, він застарів або не завантажився. Непотрібний двигун вимкніть у config.yaml.":
+        "The plugin is off, outdated or failed to load. If you do not need the engine, turn it off in config.yaml.",
+    "Плагіни не завантажено: перелік увімкнених змінено не через Mozok або він не читається. Увімкніть потрібні заново в налаштуваннях":
+        "Plugins were not loaded: the list of enabled ones was changed outside Mozok or cannot be read. Turn the needed ones on again in the settings",
+    "Плагін дому знову завантажується: ядро перезапускається": "The house plugin loads again: the core is restarting",
+    "Плагіни ще не завантажено": "Plugins are not loaded yet",
+    "Перезапустіть Mozok, щоб увімкнені плагіни запрацювали.": "Restart Mozok so that the enabled plugins start working.",
+    "plugin.yaml зараз не читається: файл зайнятий": "plugin.yaml cannot be read right now: the file is busy",
+    "рання фаза не завершилась вчасно": "the early phase did not finish in time",
+    "наглядача помічника вже дав інший плагін": "another plugin already provides the assistant supervisor",
+    "Мережа": "Network", "Цей комп'ютер": "This computer", "Бекапи": "Backups",
     "Агенти": "Agents", "Дані": "Data", "Ядро": "Core",
     # стан
     "Home Assistant відповідає": "Home Assistant is responding",
     "Home Assistant не відповідає": "Home Assistant is not responding",
     "Home Assistant ще не перевірено": "Home Assistant has not been checked yet",
-    "Plex працює, вебхуки завантажено": "Plex is running, webhooks loaded",
-    "Plex не запущений": "Plex is not running",
     "Home Assistant чекає на перезапуск": "Home Assistant is waiting for a restart",
     "Зміни приймаються лише з вікна Mozok: токена з файлу для цього не досить.":
         "Changes are accepted only from the Mozok window: the token from the file is not enough for that.",
-    "Jarvis працює": "Jarvis is running", "Jarvis запускається": "Jarvis is starting", "Jarvis на паузі": "Jarvis is paused",
     "файл аварійної паузи на місці": "the emergency pause file is in place",
     "Колектор запускається": "The collector is starting", "запускається": "starting",
-    "Jarvis не запущений": "Jarvis is not running",
-    "Jarvis ще не перевірено": "Jarvis has not been checked yet",
     "Колектор отримує події": "The collector is receiving events",
     "Колектор на паузі": "The collector is paused",
     "Колектор не отримує подій": "The collector is not receiving events",
@@ -294,15 +300,8 @@ EN = {
     # завдання
     "Завдання": "Jobs", "Завдання й пастки": "Jobs and probes", "Завдання вимкнено": "Jobs are off",
     "Завдання відпрацьовують без збоїв": "Jobs are running without failures",
-    "Пастка навантаження хоста Home Assistant": "Home Assistant host load probe",
-    "Щохвилини пише load хоста; на сплеску збирає, хто саме їсть процесор. Лише читання.":
-        "Logs the host load every minute; on a spike it records what is using the CPU. Read-only.",
-    "Бекап на Home Assistant": "Backup to Home Assistant", "Дзеркало на NAS": "Mirror to NAS",
-    "Бекап restic на NAS": "Restic backup to NAS", "Чищення диска": "Disk cleanup",
-    "Чищення записів Frigate": "Frigate recordings cleanup",
+    "Дзеркало на NAS": "Mirror to NAS",
     "Плановий перезапуск комп'ютера": "Planned computer restart",
-    "Вікно тиші при вимкненні": "Quiet window on shutdown",
-    "Монітор навантаження фаз": "Phase load monitor", "ONVIF-прокладка камери G3": "ONVIF shim for the G3 camera",
     "щохвилини": "every minute", "вручну або за потребою": "manually or on demand",
     "при вході в систему": "at sign-in", "за подією системи": "on a system event",
     "Завдання на паузі.": "The job is paused.", "Завдання ввімкнено.": "The job is on.", "потрібне підтвердження": "confirmation required",
@@ -323,52 +322,19 @@ EN = {
     "Це завдання із застосунку не запускається.": "This job cannot be started from the app.",
     # двигуни
     "Вартовий": "Watchdog", "Колектор подій": "Event collector",
-    "Відновлення після блекауту": "Blackout recovery", "Нагляд за Jarvis": "Jarvis supervisor",
-    "Відновлення Plex": "Plex recovery",
     # перевірки
     "Інтеграції Home Assistant": "Home Assistant integrations",
     "Усі інтеграції завантажено": "All integrations are loaded",
     "Інтеграції у стані setup_retry / setup_error, крім свідомо вимкнених.":
         "Integrations in setup_retry / setup_error, except the ones turned off on purpose.",
-    "Навантаження й пам'ять хоста": "Host load and memory",
-    "Навантаження й пам'ять хоста в нормі": "Host load and memory are normal",
-    "Стале навантаження (load5) і вільна пам'ять на хості Home Assistant.":
-        "Sustained load (load5) and free memory on the Home Assistant host.",
-    "Температура хоста": "Host temperature", "Температура хоста в нормі": "Host temperature is normal",
-    "Диск із записами": "Recordings disk", "На диску /media досить місця": "The /media disk has enough space",
-    "Frigate": "Frigate",
-    "Frigate відповідає, детектор і сховище в нормі": "Frigate is responding; detector and storage are fine",
-    "API Frigate, швидкість детектора, місце під записи.": "Frigate API, detector speed, space for recordings.",
-    "Камери": "Cameras", "Усі камери дають картинку": "All cameras are delivering video",
-    "Кожна камера справді працює; завислу вартовий перезапускає сам.":
-        "Every camera is really working; the watchdog restarts a stuck one by itself.",
-    "Інвертор": "Inverter", "Інвертор на зв'язку": "The inverter is online",
-    "Фази 2-го поверху": "2nd floor phases", "Усі фази на 2-му поверсі є": "All phases are present on the 2nd floor",
-    "Інтернет у Home Assistant": "Home Assistant internet",
-    "Home Assistant бачить інтернет": "Home Assistant can reach the internet",
     "Thread": "Thread", "Мережа Thread працює": "The Thread network is up",
-    "Matter-пристрої": "Matter devices", "Усі Matter-пристрої на зв'язку": "All Matter devices are online",
-    "Пристрої Matter, що зникли з Home Assistant довше ніж на пів години.":
-        "Matter devices missing from Home Assistant for more than half an hour.",
-    "IPv6-адреси Home Assistant": "Home Assistant IPv6 addresses",
-    "Чужих IPv6-префіксів немає": "No foreign IPv6 prefixes",
-    "Лишки адрес після змін VLAN ламають Matter і Thread.": "Leftover addresses after VLAN changes break Matter and Thread.",
-    "Служба віддаленого стола": "Remote Desktop service",
-    "Служба віддаленого стола не тече": "The Remote Desktop service is not leaking memory",
     "Свіжість копій": "Backup freshness", "Копії свіжі": "Backups are fresh",
-    "Архів на Home Assistant, дзеркало на NAS і restic: чи була вдала копія за останні 50 годин.":
-        "The archive on Home Assistant, the NAS mirror and restic: was there a successful backup in the last 50 hours.",
     # дії
     "Перевірити зараз": "Check now",
     "Позачергова перевірка вартового: Home Assistant, інтеграції та решта ввімкнених перевірок.":
         "An extra watchdog pass: Home Assistant, integrations, cameras, disk, backups.",
     "Перевірку запущено, стан оновиться за хвилину.": "The check has started; the state will update within a minute.",
     "Вартовий ще не стартував.": "The watchdog has not started yet.",
-    "Перезапустити Plex": "Restart Plex",
-    "Plex Media Server буде штатно закрито й запущено знову (до 3 хвилин). "
-    "Якщо хтось зараз дивиться — перезапуск не почнеться.":
-        "Plex Media Server will be closed gracefully and started again (up to 3 minutes). "
-        "If someone is watching right now, the restart will not begin.",
     "Надіслати тестове": "Send a test message",
     "У чат Telegram, куди йдуть сповіщення, прийде одне коротке тестове повідомлення. "
     "Його побачать усі учасники чату.":
@@ -385,9 +351,9 @@ EN = {
     "Разом із токеном вкажіть чат.": "Enter the chat together with the token.",
     "Не вдалося зберегти токен у сховищі облікових даних Windows.":
         "Could not save the token to Windows Credential Manager.",
-    "Щоб змінити чат, вкажіть і токен бота: старий токен лежить у файлі вартового, "
+    "Щоб змінити чат, вкажіть і токен бота: нинішній токен дає плагін дому, "
     "а нові налаштування зберігаються окремо.":
-        "To change the chat, enter the bot token as well: the old token lives in the watchdog's file, "
+        "To change the chat, enter the bot token as well: the current token comes from the house plugin, "
         "and new settings are stored separately.",
     "Telegram не прийняв токен бота.": "Telegram rejected the bot token.",
     "Telegram не налаштовано.": "Telegram is not set up.",
@@ -432,7 +398,7 @@ EN = {
     "Браузер скасував сповіщення для Mozok. Увімкніть їх знову.": "The browser cancelled notifications for Mozok. Turn them on again.",
     "Сповіщення вмикають лише зі сторінки https.": "Notifications can only be turned on from the https page.",
     "Служба сповіщень браузера не прийняла сповіщення. Перевірте, чи має комп'ютер із Mozok інтернет, і спробуйте ще раз.": "The browser's notification service did not accept the notification. Check that the computer with Mozok has internet access and try again.",
-    "Home Assistant НЕ ВІДПОВІДАЄ (~3 хв). Вартовий (ядро Control Center) не достукався. Перевір HA-машину/мережу.": "Home Assistant is NOT ANSWERING (~3 min). Check its computer and the network.",
+    "Home Assistant НЕ ВІДПОВІДАЄ (~3 хв). Mozok не достукався. Перевір HA-машину/мережу.": "Home Assistant is NOT ANSWERING (~3 min). Check its computer and the network.",
     "Home Assistant знову відповідає.": "Home Assistant answers again.",
     "Home Assistant знову приймає вхід Mozok.": "Home Assistant accepts the Mozok sign-in again.",
     "Mozok збирає їх в одну подію й повідомить, коли все відновиться.": "Mozok collects them into one event and will tell you when everything is back.",
@@ -490,7 +456,6 @@ EN = {
     "Знімок стану «до» не зберігся: порівняти нема з чим. Перевірте стан Home Assistant.":
         "The “before” snapshot was not saved, so there is nothing to compare with. Check the state of Home Assistant.",
     "Home Assistant так і не пішов на перезапуск.": "Home Assistant never went down for the restart.",
-    "Задача планового перезапуску не стартувала.": "The planned restart task did not start.",
     "Home Assistant перезапустили не з Mozok": "Home Assistant was restarted outside Mozok",
     "Home Assistant повернувся після перерви": "Home Assistant is back after an outage",
     "Home Assistant знову перестав відповідати посеред перевірки: порівняння не завершено.": "Home Assistant stopped answering again in the middle of the check: the comparison was not finished.",
@@ -746,10 +711,11 @@ EN = {
     "Місяців": "Months",
     "копію зроблено": "backup complete",
     # AH-171: бекапи — цілі, перевірка сховища, архіви
-    "Архів на Home Assistant": "Archive on Home Assistant", "Restic на NAS": "Restic on the NAS",
+    "Архів на Home Assistant": "Archive on Home Assistant",
     "7 останніх архівів; без транскриптів сесій": "the last 7 archives; without session transcripts",
-    "повна копія без історії версій": "a full copy without version history",
     "історія версій: 7 днів, 4 тижні, 6 місяців": "version history: 7 days, 4 weeks, 6 months",
+    "Restic на NAS": "Restic on the NAS",
+    "повна копія без історії версій": "a full copy without version history",
     "Журнал зараз недоступний (сховище не відповідає).": "The log is unavailable right now (the storage is not responding).",
     "У журналі немає жодного успішного запуску.": "The log has no successful run.",
     "Перевірити сховище restic": "Check the restic repository",
@@ -1433,7 +1399,6 @@ _PATTERNS = [
     (re.compile(r"^(.+): перевірка не вдалась$"), "{0}: the check failed", (0,)),
     (re.compile(r"^(.+): не перевіряється$"), "{0}: not checked", (0,)),
     (re.compile(r"^(.+): ще не перевірено$"), "{0}: not checked yet", (0,)),
-    (re.compile(r"^Plex: ще не перевірено$"), "Plex: not checked yet", ()),
     (re.compile(r"^Порт доступу з мережі: (\d+)$"), "Network access port: {0}", ()),
     (re.compile(r"^Порт (\d+) зайнятий іншою програмою\.$"), "Port {0} is used by another program.", ()),
     (re.compile(r"^Під'єднано Home Assistant (\S+)$"), "Connected Home Assistant {0}", ()),
@@ -1534,6 +1499,14 @@ _PATTERNS = [
     (re.compile(r"^Home Assistant працює в машині «(.+)»$", re.S), "Home Assistant runs in the machine “{0}”", ()),
     (re.compile(r"^Створюю віртуальну машину в (.+)$", re.S), "Creating a virtual machine in {0}", ()),
     (re.compile(r"^(\S.{0,40}) не запущений$", re.S), "{0} is not running", ()),
+    (re.compile(r"^(\S.{0,40}) на паузі$"), "{0} is paused", ()),
+    (re.compile(r"^Завдання планового перезапуску не стартувало: (.*)$", re.S), "The planned restart job did not start: {0}", (0,)),
+    # AH-248: плагін, на якому тримається дім
+    (re.compile(r"^Плагін «(.+?)» не працює: (.*)$", re.S), "Plugin “{0}” is not working: {1}", (1,)),
+    (re.compile(r"^Двигун «(.+)» увімкнено в config\.yaml, але жоден плагін його не дав$"), "The “{0}” engine is on in config.yaml, but no plugin provided it", ()),
+    (re.compile(r"^рання фаза: це вже дав інший плагін \((.*)\)$"), "early phase: another plugin already provides this ({0})", ()),
+    (re.compile(r"^рання фаза: (.*)$", re.S), "early phase: {0}", ()),
+    (re.compile(r"^у early\.py немає функції early\(api\)$"), "early.py has no early(api) function", ()),
     (re.compile(r"^Доручення «(.+)» не запускається$", re.S), "Errand “{0}” does not start", ()),
     (re.compile(r"^(\S.{0,40}) запускається$", re.S), "{0} is starting", ()),
     (re.compile(r"^(\S.{0,40}) вимкнена$", re.S), "{0} is off", ()),

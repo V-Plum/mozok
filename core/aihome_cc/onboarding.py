@@ -23,6 +23,7 @@ from . import beat as beat_mod
 from . import ha_tools, paths
 from .agents import AgentError, _claude_exe
 from .assistant import AssistantError, FOLDER
+from .extensions import ext
 from .home import HomeError, link
 from .os_process import NO_WINDOW
 from .telegram import TelegramError
@@ -414,10 +415,9 @@ class Onboarding:
         return {"state": "done", "detail": d["bot"] or "Telegram під'єднано"} if d["configured"] else {"state": "todo", "detail": "Ще не під'єднано"}
 
     def _assistant(self) -> dict:
-        eng = self.facade.telemetry()
-        jv = eng.get("jarvis_supervisor")
-        if jv is not None:                       # дім зі своїм наглядачем (Jarvis)
-            return {"state": "done" if jv.get("jarvis_alive") else "error", "detail": "Jarvis працює" if jv.get("jarvis_alive") else "Jarvis не запущений", "missing": []}
+        if ext.helper is not None:               # дім зі своїм наглядачем помічника
+            up = (self.facade.telemetry().get(ext.helper.engine) or {}).get("alive")
+            return {"state": "done" if up else "error", "detail": f"{ext.helper.name} працює" if up else f"{ext.helper.name} не запущений", "missing": []}
         if self._no_agents():
             return {"state": "na", "detail": "Агентів вимкнено", "missing": []}
         a = self.facade.assistant

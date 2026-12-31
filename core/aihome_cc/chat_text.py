@@ -315,7 +315,8 @@ def _leaves(data, name: str = ""):
 
 def known_secrets(facade=None) -> list[str]:
     """Ключі, що лежать у самого ядра: їх приховуємо за точним збігом, як би їх не було записано в тексті."""
-    from . import paths, secrets as local
+    from . import paths
+    from .extensions import ext
     out = []
     for name in ("api_token", "agent_token"):
         try:
@@ -330,10 +331,11 @@ def known_secrets(facade=None) -> list[str]:
         pass
     from . import home
     tg, net = getattr(facade, "telegram", None), getattr(facade, "network", None)
-    get = [home.link.token, local.ha_token, lambda: local.telegram()[0], lambda: local.ha_user()[1]]
+    get = [home.link.token, ext.token, lambda: ext.telegram_creds()[0]]
+    get += [lambda name=name: ext.secret(name) for name in list(ext.secrets)]
     get += [tg._app_token] if tg is not None else []
-    jarvis, voice = getattr(facade, "assistant", None), getattr(facade, "voice", None)
-    get += [jarvis.token] if jarvis is not None else []
+    helper, voice = getattr(facade, "assistant", None), getattr(facade, "voice", None)
+    get += [helper.token] if helper is not None else []
     if voice is not None:
         from . import speech
         get += [lambda pid=pid: voice._key(pid) for pid in {**speech.STT, **speech.TTS}]

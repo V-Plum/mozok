@@ -283,7 +283,7 @@
       {/if}
       {#if !s.missing?.length}
         <label class="field"><span>{t("Ім'я помічника")}</span>
-          <input type="text" bind:value={name} maxlength="24" autocomplete="off" spellcheck="false" placeholder="Jarvis" /></label>
+          <input type="text" bind:value={name} maxlength="24" autocomplete="off" spellcheck="false" placeholder={t("Домовик")} /></label>
         {@render botForm("assistant")}
       {/if}
     {/if}

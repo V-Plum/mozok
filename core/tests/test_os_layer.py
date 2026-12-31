@@ -26,7 +26,7 @@ check("a hook command runs as the CLI would run it", subprocess.run(op.command_l
 if not NT:
     keep = os.environ.get("SHELL"); os.environ["SHELL"] = "/usr/sbin/nologin"
     check("a service user without a shell still gets a terminal", os.path.basename(op.login_shell()) in ("bash", "sh")); os.environ["SHELL"] = keep or "/bin/sh"
-src = "\n".join(f.read_text(encoding="utf-8") for f in (_env.CORE / "aihome_cc").rglob("*.py") if f.name not in ("os_process.py", "ha_ops.py"))
+src = "\n".join(f.read_text(encoding="utf-8") for f in (_env.CORE / "aihome_cc").rglob("*.py") if f.name != "os_process.py")
 check("no module sets the Windows flag by itself", "0x08000000" not in src and "CREATE_NO_WINDOW\", 0)" not in src)
 
 # ---- навантаження ----

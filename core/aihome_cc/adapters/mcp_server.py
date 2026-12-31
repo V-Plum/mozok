@@ -1,5 +1,5 @@
 """MCP-адаптер (in-daemon) — НЕ використовується: MCP виставляється ОКРЕМИМ
-standalone-сервером `control-center\\mcp_server.py` (stdio/http проксі до HTTP-API
+standalone-сервером `mcp_server.py` (stdio/http проксі до HTTP-API
 ядра), бо агент-рантайми спавнять MCP-сервер самі, а не під'єднуються в демон.
 
 Реалізовано+протестовано 2026-08-31: `mcp_server.py` (MCPServer 2.x) з інструментами
