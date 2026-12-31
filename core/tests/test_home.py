@@ -99,6 +99,12 @@ import logging
 eng = WatchdogEngine(fac, logging.getLogger("t"))
 t = eng.tick(); check("engine on the generic watch: first run waits for confirmation", t["ha_reachable"] and not [k for k in t["problems"] if k.startswith("integration")])
 t = eng.tick(); check("second run → problem and one alert", "integration:e2" in t["problems"] and [a.key for a in published if a.key.startswith("integration")] == ["integration:e2"])
+gone = []
+fac.incidents = types.SimpleNamespace(withdraw=lambda keys: gone.append(list(keys)))
+own = reg.owner("integration:e2"); reg.set_enabled(own, False)
+t = eng.tick(); check("a paused check: its problems leave the open incident too (AH-202), with no 'recovered' alert",
+                      gone == [["integration:e2"]] and "integration:e2" not in t["problems"] and not [a for a in published if a.kind == "resolved"])
+reg.set_enabled(own, True); del fac.incidents
 link.forget(); check("forget removes token and address", not KR.d and not link.configured())
 t = eng.tick(); check("no HA → no alarms, just 'not configured'", t["not_configured"] and t["ha_reachable"] is None and len([a for a in published if a.source == "ha"]) == 0)
 print(f"{ok} ok, {fail} fail")

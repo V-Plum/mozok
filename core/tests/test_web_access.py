@@ -171,6 +171,21 @@ ck = r.headers.get("set-cookie", "")
 check("pair ok + cookie flags", r.status_code == 200 and "HttpOnly" in ck and "samesite=strict" in ck.lower() and "token" not in r.text)
 check("me", c.get("/api/v1/web/me").json()["name"] == "Планшет")
 check("read ok", c.get("/api/v1/state").status_code == 200 and c.get("/api/v1/jobs").status_code == 200)
+# AH-202: інциденти читаються, як і решта огляду
+check("incidents: without the module the route says so", c.get("/api/v1/incidents").json() == {"items": [], "enabled": False})
+from aihome_cc import incidents as _inc
+from aihome_cc.events import Alert as _Alert
+class _NoTimer:
+    daemon = False
+    def __init__(self, sec, fn): pass
+    def start(self): pass
+    def cancel(self): pass
+f.incidents = _inc.Incidents(logging.getLogger("t"), lambda a: None, lambda *a: None, None, None, pathlib.Path(tempfile.mkdtemp()) / "i.json", timer=_NoTimer)
+[f.incidents.on_alert(_Alert(key=f"dev:{n}", message=f"Пристрій {n} не відповідає")) for n in range(3)]; f.incidents.flush()
+r = c.get("/api/v1/incidents?limit=5").json()
+check("incidents: the open one with its timeline", r["enabled"] is True and len(r["items"]) == 1 and r["items"][0]["open"] and len(r["items"][0]["events"]) == 3 and r["items"][0]["total"] == 3)
+check("incidents: a strange limit is not an error", c.get("/api/v1/incidents?limit=abc").status_code == 200 and c.get("/api/v1/incidents?limit=-4").status_code == 200)
+del f.incidents
 sid = [x for x in w.describe()["sessions"] if x["name"] == "Планшет"][0]["id"]
 check("a device paired with a full-level code has full control", w.describe()["sessions"][0]["can_act"] is True and w.describe()["sessions"][0]["level"] == "full")
 w.set_can_act(sid, False)                      # власник перевів пристрій у «лише перегляд»

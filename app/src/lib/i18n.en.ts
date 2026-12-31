@@ -1544,7 +1544,6 @@ export const EN: Record<string, string> = {
   "Причина — здогад Mozok із того, що впало першим, а не діагноз.": "The cause is Mozok's guess from what failed first, not a diagnosis.",
   "минуло": "gone",
   "збій": "failure",
-  "Ще подій поза хронологією: {n}": "More events outside the timeline: {n}",
   "Ще не відновилось": "Not recovered yet",
   "Лишилось після закриття": "Left after closing",
   "Розбір агента": "Agent's review",
@@ -1557,4 +1556,6 @@ export const EN: Record<string, string> = {
   "Сказане вище агент далі пам'ятає лише в короткому переказі.": "From here on the agent remembers what is above only as a short summary.",
   "Зайнято контексту: {n} %": "Context used: {n}%",
   "Коли контекст заповниться, розмова стиснеться: раніше сказане лишиться в переказі.": "When the context fills up the conversation is compacted: what was said earlier stays as a summary.",
+  "Хронологія повна; ще збоїв пішло звичайними сповіщеннями: {n}": "The timeline is full; more failures went out as ordinary notifications: {n}",
+  "Не вдалося оновити: показано, що було": "Could not refresh: showing what was there",
 };

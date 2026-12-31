@@ -4,12 +4,17 @@
 Цей модуль стоїть між шиною алертів і нотифікатором:
 
   • кілька НОВИХ проблем, що прийшли разом (BURST за HOLD секунд), відкривають інцидент — іде ОДНЕ сповіщення;
-  • «Home Assistant не відповідає» відкриває інцидент сам: решта збоїв зазвичай приходить слідом, коли він повернеться.
-    Саме це сповіщення йде, як і раніше, одразу й напряму — інцидент його не затримує;
-  • доки інцидент відкритий, нові проблеми (протягом JOIN від останньої) і всі «відновлено» його проблем лягають
-    у хронологію без окремих сповіщень;
-  • усе відновилось — одне підсумкове сповіщення; не відновилось за REMIND — одне «що лишилось»; через MAX_AGE
+  • «Home Assistant не відповідає» відкриває інцидент сам. Саме це сповіщення йде, як і раніше, одразу й напряму —
+    інцидент його не затримує. Доки HA лежить, вартовий інших перевірок не робить, тож решта збоїв приходить, коли
+    HA повернувся: інцидент чекає на них ще ROOT_GRACE і лише тоді закривається;
+  • доки інцидент відкритий, «відновлено» його проблем лягають у хронологію без окремих сповіщень, а нові проблеми
+    (протягом JOIN від останньої події) — ОДНИМ сповіщенням «інцидент росте» на кожну пачку (хід вартового):
+    жодна нова проблема не лишається без сповіщення, критична — критичним;
+  • проблем не лишилось — одне підсумкове сповіщення; не відновилось за REMIND — одне «що лишилось»; через MAX_AGE
     інцидент закривається з переліком того, що лишилось (далі ці проблеми живуть як звичайні).
+
+Запобіжники: збій у самому обліку не губить алертів — пачка йде в нотифікатор, як без цього модуля; хронологія
+повна (MAX_EVENTS) — нові проблеми йдуть звичайними сповіщеннями; сповіщення шлються вже без замка модуля.
 
 Одинока проблема інцидентом не стає й іде в нотифікатор, як ішла. Імовірна причина — висновок із того, які розділи
 впали першими; це підказка, а не діагноз, і так вона й підписана. Тексти проблем приходять із перевірок (у них
@@ -34,8 +39,11 @@ KEEP = 30             # скільки інцидентів пам'ятаємо
 MAX_EVENTS = 200      # найбільше подій у хронології одного інциденту
 SHOWN = 6             # скільки проблем називаємо в сповіщенні
 ROOT_KEYS = ("ha:down",)
+ROOT_GRACE = 20 * 60  # скільки інцидент «HA не відповідав» чекає на наслідки після повернення HA, с
+WITHDRAWN = "Перевірку призупинено: Mozok за цим більше не стежить"
 
 CAUSES = {
+    "ha_alone": "Home Assistant або комп'ютер, на якому він працює, не відповідав",
     "ha": "Home Assistant або комп'ютер, на якому він працює, не відповідав; решта збоїв, імовірно, наслідок",
     "power": "Збої почались із живлення: імовірно, зникла напруга",
     "network": "Збої почались із мережі: імовірно, роутер чи точка доступу",
@@ -63,23 +71,36 @@ class Incidents:
         self._lock = threading.RLock()
         self._buf: list[Alert] = []
         self._timer = None
+        self._gen = 0                         # номер таймера: спізнілий таймер попередньої пачки нічого не зливає
+        self._out: list[tuple[str, bool]] = []   # сповіщення, складені під замком; шлемо вже без нього
         self._items: list[dict] = []          # найновіший перший; відкритий — щонайбільше один
-        self._seq = 0
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
-            self._items = [i for i in raw.get("items", []) if isinstance(i, dict) and isinstance(i.get("events"), list) and i.get("id")][:KEEP]
-            self._seq = int(raw.get("seq", 0))
+            self._items = [i for i in raw.get("items", []) if self._valid(i)][:KEEP]
         except (OSError, ValueError, TypeError, AttributeError):
             pass
+        for i in [i for i in self._items if not i.get("ended")][1:]:      # відкритий — один; зайві з ушкодженого файла закриваємо
+            i["ended"], i["left"] = i.get("last") or i["started"], sorted(self._active(i))
+
+    @staticmethod
+    def _valid(i) -> bool:
+        """Запис із файла має рівно ту форму, на яку розраховує решта коду: чужий чи ушкоджений — геть."""
+        num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+        if not (isinstance(i, dict) and isinstance(i.get("id"), str) and i["id"] and num(i.get("started")) and isinstance(i.get("events"), list)):
+            return False
+        if not (i.get("ended") is None or num(i["ended"])) or not num(i.get("last", 0)) or not num(i.get("grace", 0)):
+            return False
+        return all(isinstance(e, dict) and e.get("kind") in (NEW, RESOLVED) and isinstance(e.get("key"), str) and isinstance(e.get("message"), str)
+                   and num(e.get("ts")) for e in i["events"])
 
     # ---- зберігання ----
     def _save(self):
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self._path.with_name(self._path.name + ".tmp")
-            tmp.write_text(json.dumps({"seq": self._seq, "items": self._items[:KEEP]}, ensure_ascii=False), encoding="utf-8")
+            tmp.write_text(json.dumps({"items": self._items[:KEEP]}, ensure_ascii=False), encoding="utf-8")
             tmp.replace(self._path)
-        except OSError as e:
+        except Exception as e:                    # noqa: BLE001 — незбережений облік не має зірвати сповіщення
             self.log.warning("інциденти: не вдалося зберегти: %r", e)
 
     def _open(self) -> dict | None:
@@ -100,15 +121,20 @@ class Incidents:
     def _keys(inc: dict) -> list[str]:
         return list(dict.fromkeys(e["key"] for e in inc["events"] if e["kind"] == NEW))
 
-    def _event(self, inc: dict, a: Alert):
-        if len(inc["events"]) >= MAX_EVENTS:      # хронологія не росте без межі; лічильник пропущеного — у записі
-            inc["dropped"] = inc.get("dropped", 0) + 1
-            if a.kind == RESOLVED:                # «минуло» губити не можна: інакше інцидент ніколи не закриється
-                inc["events"].append({"ts": a.ts, "kind": RESOLVED, "key": a.key[:200], "message": "", "severity": "info", "group": ""})
-            return
-        g = self._group_of(a.key)
-        inc["events"].append({"ts": a.ts, "kind": RESOLVED if a.kind == RESOLVED else NEW, "key": a.key[:200], "message": str(a.message)[:500],
-                              "severity": a.severity, "group": g[1] if g else ""})
+    def _group(self, key: str):
+        try:
+            g = self._group_of(key)
+            return (str(g[0]), str(g[1])) if g else None
+        except Exception as e:                    # noqa: BLE001 — розділ лише прикраса хронології
+            self.log.warning("інциденти: розділ для %s не визначено: %r", key, e)
+            return None
+
+    def _event(self, inc: dict, a: Alert, message: str | None = None):
+        """Подія в хронологію. Нова проблема сюди потрапляє, лише доки є місце (див. _take); «минуло» — завжди:
+        інакше інцидент не закрився б."""
+        g = self._group(a.key)
+        inc["events"].append({"ts": a.ts, "kind": RESOLVED if a.kind == RESOLVED else NEW, "key": a.key[:200],
+                              "message": str(a.message if message is None else message)[:500], "severity": a.severity, "group": g[1] if g else ""})
         inc["last"] = a.ts
 
     # ---- причина ----
@@ -116,11 +142,11 @@ class Incidents:
         first = [e for e in inc["events"] if e["kind"] == NEW]
         if not first:
             return CAUSES["none"]
-        if any(e["key"] in ROOT_KEYS for e in first):
-            return CAUSES["ha"]
         t0 = first[0]["ts"]
         early = [e for e in first if e["ts"] - t0 <= HOLD + 60] or first     # перший сплеск: він і показує, з чого почалось
-        ids = [(self._group_of(e["key"]) or ("", e.get("group") or ""))[0] for e in early]
+        if any(e["key"] in ROOT_KEYS for e in early):                        # HA впав ПЕРШИМ; пізніше падіння причини не міняє
+            return CAUSES["ha"] if any(e["key"] not in ROOT_KEYS for e in first) else CAUSES["ha_alone"]
+        ids = [(self._group(e["key"]) or ("", e.get("group") or ""))[0] for e in early]
         names = list(dict.fromkeys(e["group"] for e in early if e.get("group")))
         if "power" in ids:
             return CAUSES["power"]
@@ -137,42 +163,94 @@ class Incidents:
         if alert.source == "ha":                  # HA лежить: сповіщення йде одразу й напряму, як завжди
             self._forward(alert)
             with self._lock:
-                self._take([alert], direct=True)
+                try:
+                    self._take([alert], direct=True)
+                except Exception as e:            # noqa: BLE001 — саме сповіщення вже пішло
+                    self.log.warning("інциденти: облік зірвався: %r", e)
+                out, self._out = self._out, []
+            self._deliver(out, [])
             return
         with self._lock:
             self._buf.append(alert)
             if self._timer:
                 self._timer.cancel()
-            self._timer = self._timer_cls(HOLD, self.flush)
+            self._gen += 1
+            gen = self._gen
+            self._timer = self._timer_cls(HOLD, lambda: self.flush(gen))
             self._timer.daemon = True
             self._timer.start()
 
-    def flush(self):
+    def flush(self, gen: int | None = None):
+        """Розібрати зібрану пачку. gen — номер таймера: спізнілий таймер старої пачки нової не чіпає."""
         with self._lock:
+            if gen is not None and gen != self._gen:
+                return
             batch, self._buf, self._timer = self._buf, [], None
-            self._take(batch)
+            try:
+                passed = self._take(batch)
+            except Exception as e:                # noqa: BLE001 — облік зламався: алерти йдуть, як без цього модуля
+                self.log.warning("інциденти: облік зірвався, пачка йде звичайними сповіщеннями: %r", e)
+                passed = list(batch)
+            out, self._out = self._out, []
+        self._deliver(out, passed)
 
-    def _take(self, batch: list[Alert], direct: bool = False):
-        """Розкласти алерти: в інцидент чи далі в нотифікатор. direct — сповіщення вже пішло напряму."""
-        now, inc, passed, said = self._now(), self._open(), [], False
+    def _deliver(self, out: list, passed: list):
+        """Надсилання — без замка: повільний канал не має тримати огляд і наступні алерти."""
+        for text, critical in out:
+            try:
+                self._announce(text, critical)
+            except Exception as e:                # noqa: BLE001 — сповіщення не має зірвати решту
+                self.log.warning("інциденти: сповіщення не пішло: %r", e)
+        for a in passed:
+            try:
+                self._forward(a)
+            except Exception as e:                # noqa: BLE001
+                self.log.warning("інциденти: алерт %s не передано: %r", a.key, e)
+
+    def _take(self, batch: list[Alert], direct: bool = False) -> list[Alert]:
+        """Розкласти алерти: в інцидент чи далі в нотифікатор (їх повертає). direct — сповіщення вже пішло напряму."""
+        now, inc, passed = self._now(), self._open(), []
+        live = set(self._active(inc)) if inc is not None else set()
+        last = {a.key: a.kind for a in batch}
+        # Проблема, що з'явилась і минула в межах однієї пачки, інцидентові не належить: обидва алерти йдуть далі.
+        blip = {a.key for a in batch if a.kind != RESOLVED and last[a.key] == RESOLVED and a.key not in live}
         fresh: list[Alert] = []
+        joined: list[Alert] = []
         for a in batch:
-            if a.kind == RESOLVED:
+            if a.key in blip:
+                if not direct:
+                    passed.append(a)
+            elif a.kind == RESOLVED:
                 if inc is not None and a.key in self._active(inc):
                     self._event(inc, a)
+                    if a.key in ROOT_KEYS:        # HA повернувся: наслідки вартовий побачить лише тепер
+                        inc["grace"] = now + ROOT_GRACE
                 elif not direct:
                     passed.append(a)
             elif inc is not None and now - inc.get("last", inc["started"]) <= JOIN:
+                if a.key in self._active(inc):    # уже в інциденті: друге «нова» нічого не додає
+                    continue
+                if len(inc["events"]) >= MAX_EVENTS:      # хронологія повна: проблема йде звичайним сповіщенням
+                    inc["dropped"] = inc.get("dropped", 0) + 1
+                    if not direct:
+                        passed.append(a)
+                    continue
                 self._event(inc, a)
+                if not direct:
+                    joined.append(a)
             else:
                 fresh.append(a)
+        if joined:                                # жодна нова проблема не лишається без сповіщення
+            total = len(self._keys(inc))
+            self._say(f"⚠️ Інцидент росте: нових збоїв — {len(joined)}, разом {total}, відновилось {total - len(self._active(inc))}.\n"
+                      + self._list(a.message for a in joined), any(a.severity == "critical" for a in joined))
+            inc["announced"] = True
         if fresh:
             keys = list(dict.fromkeys(a.key for a in fresh))
             if direct or len(keys) >= BURST:
-                if inc is not None:               # попередній давно мовчить: закриваємо з тим, що лишилось
-                    self._close(inc, now, quiet=True)
-                self._seq += 1
-                inc = {"id": f"i{self._seq}", "started": fresh[0].ts, "last": fresh[0].ts, "events": [], "reminded": False, "ended": None,
+                if inc is not None:               # попередній давно мовчить: закриваємо з тим, що лишилось, і кажемо про це
+                    self._close(inc, now)
+                inc = {"id": self._new_id(fresh[0].ts), "started": fresh[0].ts, "last": fresh[0].ts, "events": [], "reminded": False, "ended": None,
                        "announced": not direct}
                 self._items.insert(0, inc)
                 for a in fresh:
@@ -180,42 +258,66 @@ class Incidents:
                 inc["cause"] = self._cause(inc)
                 if not direct:
                     self._say(self._opened_text(inc), any(a.severity == "critical" for a in fresh))
-                    said = True
                 self._note("incident.open", None, f"Інцидент: збоїв одразу — {len(keys)}. {inc['cause']}")
             elif not direct:
                 passed += fresh
         if inc is not None and not inc.get("ended"):
-            if inc["events"] and not said:
-                inc["cause"] = self._cause(inc)
-            if not self._active(inc):
+            inc["cause"] = self._cause(inc)
+            if not self._active(inc) and now >= inc.get("grace", 0):
                 self._close(inc, now)
         self._items = self._items[:KEEP]
         self._save()
-        for a in passed:
-            self._forward(a)
+        return passed
+
+    def _new_id(self, ts: float) -> str:
+        """Номер із часу початку: не повторюється після втрати файла, тож стара розмова «Розбір агента» не пристане до нового інциденту."""
+        base, n = f"i{int(ts)}", 1
+        iid = base
+        while any(i["id"] == iid for i in self._items):
+            n += 1
+            iid = f"{base}-{n}"
+        return iid
+
+    def withdraw(self, keys, why: str = WITHDRAWN):
+        """За цими проблемами більше не стежать (перевірку призупинено): в інциденті вони не «лишились»."""
+        with self._lock:
+            inc = self._open()
+            if inc is None:
+                return
+            now, hit = self._now(), [k for k in keys if k in self._active(inc)]
+            if not hit:
+                return
+            for k in hit:
+                self._event(inc, Alert(key=k, message=why, severity="info", kind=RESOLVED, ts=now), why)
+            if not self._active(inc) and now >= inc.get("grace", 0):
+                self._close(inc, now)
+            self._save()
+            out, self._out = self._out, []
+        self._deliver(out, [])
 
     # ---- час ----
     def tick(self):
-        """Раз на хвилину: нагадати про те, що не відновилось, і закрити застарілий інцидент."""
+        """Раз на хвилину: нагадати про те, що не відновилось, і закрити завершений чи застарілий інцидент."""
         with self._lock:
             inc, now = self._open(), self._now()
             if inc is None:
                 return
             age = now - inc["started"]
             left = self._active(inc)
-            if age >= MAX_AGE:
+            if age >= MAX_AGE or (not left and now >= inc.get("grace", 0)):
                 self._close(inc, now)
             elif age >= REMIND and not inc.get("reminded") and left:
                 inc["reminded"] = True
                 total = len(self._keys(inc))
-                if inc.get("announced") or total >= BURST:
+                if inc.get("announced"):          # інцидент з одного «HA не відповідає» має свої прямі сповіщення
                     self._say(f"⚠️ Інцидент триває {_minutes(age)}: відновилось {total - len(left)} з {total}. Лишилось:\n" + self._list(left.values()), False)
-                    inc["announced"] = True
             else:
                 return
             self._save()
+            out, self._out = self._out, []
+        self._deliver(out, [])
 
-    def _close(self, inc: dict, now: float, quiet: bool = False):
+    def _close(self, inc: dict, now: float):
         left, total = self._active(inc), len(self._keys(inc))
         inc["ended"], inc["left"] = now, sorted(left)
         inc["cause"] = self._cause(inc)
@@ -223,9 +325,9 @@ class Incidents:
         if left:
             text = f"Інцидент закрито через {span}: відновилось {total - len(left)} з {total}. Лишилось:\n" + self._list(left.values())
         else:
-            text = f"✅ Інцидент завершено за {span}: усе відновилось само, збоїв було {total}. {inc['cause']}."
+            text = f"✅ Інцидент завершено за {span}: проблем не лишилось, збоїв було {total}. {inc['cause']}."
         # Інцидент з одного «HA не відповідає» вже мав свої прямі сповіщення: підсумок був би повтором.
-        if not quiet and (inc.get("announced") or total >= BURST):
+        if inc.get("announced"):
             self._say(text, False)
         self._note("incident.close", not left, text.replace("✅ ", "").replace("\n", " "))
 
@@ -241,10 +343,7 @@ class Incidents:
                 + "\nMozok збирає їх в одну подію й повідомить, коли все відновиться.")
 
     def _say(self, text: str, critical: bool):
-        try:
-            self._announce(text, critical)
-        except Exception as e:                    # noqa: BLE001 — сповіщення не має зірвати облік
-            self.log.warning("інциденти: сповіщення не пішло: %r", e)
+        self._out.append((text, critical))        # піде з _deliver, коли замок відпущено
 
     def _note(self, action: str, ok, text: str):
         if self._journal is None:

@@ -26,7 +26,7 @@ _UK = {
     "after": "Після нього:", "ok": "гаразд", "warn": "увага", "crit": "КРИТИЧНО", "unknown": "невідомо", "paused": " — на паузі",
     "done": "вдало", "failed": "НЕВДАЛО",
     "inc": "Інцидент у Mozok: кілька збоїв, зведених в одну подію. Почався {start}, {end}.", "inc_open": "ще триває", "inc_end": "закрито {t}",
-    "inc_cause": "Здогад Mozok про причину (підказка, не діагноз):", "inc_events": "Хронологія (старіші зверху):", "inc_left": "Досі не відновилось:",
+    "inc_cause": "Здогад Mozok про причину (підказка, не діагноз):", "inc_events": "Хронологія (старіші зверху):", "inc_left": "Досі не відновилось:", "inc_more": "- … і ще {n}", "inc_skip": "- … пропущено подій із середини: {n}",
     "new": "збій", "resolved": "минуло", "inc_title": "інцидент {t}",
     "inc_ask": ("Власник натиснув у Mozok «Розбір агента» для інциденту. Напиши короткий розбір: що сталось і в якій послідовності, "
                 "яка найімовірніша першопричина й чому, що відновилось само, що лишилось і що варто зробити, щоб це не повторилось. "
@@ -43,7 +43,7 @@ _EN = {
     "after": "After it:", "ok": "fine", "warn": "attention", "crit": "CRITICAL", "unknown": "unknown", "paused": " — paused",
     "done": "ok", "failed": "FAILED",
     "inc": "An incident in Mozok: several failures folded into one event. Started {start}, {end}.", "inc_open": "still going", "inc_end": "closed {t}",
-    "inc_cause": "Mozok's guess at the cause (a hint, not a diagnosis):", "inc_events": "Timeline (oldest first):", "inc_left": "Still not recovered:",
+    "inc_cause": "Mozok's guess at the cause (a hint, not a diagnosis):", "inc_events": "Timeline (oldest first):", "inc_left": "Still not recovered:", "inc_more": "- … and {n} more", "inc_skip": "- … events left out of the middle: {n}",
     "new": "failure", "resolved": "gone", "inc_title": "incident {t}",
     "inc_ask": ("The owner pressed “Agent's review” for an incident in Mozok. Write a short review: what happened and in what order, "
                 "the most likely root cause and why, what recovered by itself, what is left and what is worth doing so it does not happen again. "
@@ -113,13 +113,28 @@ def build(facade, kind: str, ref, lang: str = "uk", now=time.time) -> tuple[str,
             raise AboutError("Такого інциденту вже немає.")
         title = T["inc_title"].format(t=_when(inc["started"]))
         lines += [T["inc"].format(start=_when(inc["started"]), end=T["inc_end"].format(t=_when(inc["ended"])) if inc.get("ended") else T["inc_open"]),
-                  T["inc_cause"], _line("- " + tr(inc.get("cause") or ""), 300), T["inc_events"]]
-        lines += [_line(f"- {_when(e.get('ts'))} · {T['resolved'] if e.get('kind') == 'resolved' else T['new']} · {tr(e.get('group') or '')} · {tr(e.get('message') or e.get('key') or '')}", 220)
-                  for e in inc["events"][:40]]
-        if inc.get("left"):
-            lines += [T["inc_left"]] + [_line("- " + tr(x.get("message") or x.get("key") or ""), 220) for x in inc["left"][:10]]
+                  T["inc_cause"], _line("- " + tr(inc.get("cause") or ""), 300)]
+        # Спершу те, без чого розбір хибний (що досі лежить), потім хронологія — скільки влізе, з чесною позначкою.
+        left = inc.get("left") or []
+        if left:
+            lines += [T["inc_left"]] + [_line("- " + tr(x.get("message") or x.get("key") or ""), 160) for x in left[:10]]
+            if len(left) > 10:
+                lines.append(T["inc_more"].format(n=len(left) - 10))
+        lines.append(T["inc_events"])
+        ev = [_line(f"- {_when(e.get('ts'))} · {T['resolved'] if e.get('kind') == 'resolved' else T['new']} · {tr(e.get('group') or '')} · {tr(e.get('message') or e.get('key') or '')}", 160)
+              for e in inc["events"]]
+        room = MAX_CHARS - sum(len(x) + 1 for x in lines) - 80
+        if sum(len(x) + 1 for x in ev) > room:               # не влізло: початок (з чого почалось) і кінець (чим скінчилось)
+            head, tail_ev, used = [], [], 0
+            for n in range(len(ev)):
+                a, b = ev[n], ev[len(ev) - 1 - n]
+                if n >= len(ev) - 1 - n or used + len(a) + len(b) + 2 > room:
+                    break
+                head.append(a); tail_ev.insert(0, b); used += len(a) + len(b) + 2
+            ev = head + [T["inc_skip"].format(n=len(ev) - len(head) - len(tail_ev))] + tail_ev
+        lines += ev
         tail = journal(NEAR)
-        if tail:
+        if tail and sum(len(x) + 1 for x in lines) < MAX_CHARS - 400:
             lines += [T["tail"]] + [row(e) for e in tail]
     else:
         try:

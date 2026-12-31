@@ -156,8 +156,15 @@ class WatchdogEngine(Engine):
         for c in reg.all():
             if not reg.enabled(c.id):
                 # Пауза: відомі проблеми знімаємо тихо, без «Відновлено».
-                for k in [k for k in self._prev_problems if k.startswith(c.prefixes)]:
+                gone = [k for k in self._prev_problems if k.startswith(c.prefixes)]
+                for k in gone:
                     del self._prev_problems[k]
+                store = getattr(self.facade, "incidents", None)
+                if gone and store is not None:    # AH-202: в інциденті вони не «лишились» — за ними просто не стежать
+                    try:
+                        store.withdraw(gone)
+                    except Exception as e:        # noqa: BLE001
+                        self.log.warning("вартовий: інцидент не оновлено: %r", e)
                 results[c.id] = {"status": "paused"}
                 continue
             t0 = time.time()
