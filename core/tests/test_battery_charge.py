@@ -18,11 +18,26 @@ fast = line(40, 60, 20, T - 20) + line(20, 100, 90)
 check("charged within a day", bc.last_charge(fast) == T - 20)
 slow = line(40, 60, 20, T - 26) + [(T - 26 + i, 24 + 12 * i) for i in range(6)] + line(20, 84, 64)
 check("a panel charges for days: the date is the last of them", bc.last_charge(slow) == T - 21 or print(bc.last_charge(slow) - T))
-check("a top-up from the middle counts too, smaller than a new battery", bc.last_charge(line(30, 80, 60, T - 10) + line(10, 80, 76)) == T - 10)
+check("a top-up from the middle counts too, smaller than a new battery", bc.last_charge(line(30, 80, 57, T - 10) + line(10, 80, 76)) == T - 10)
 check("a wave of warm days is not a charge", bc.last_charge([(T - 60 + i, 70 + (i % 12)) for i in range(60)]) is None)
 check("…nor a season that lifts the level slowly", bc.last_charge(line(120, 60, 90)) is None)
 check("…nor one wrong reading, high or low", bc.last_charge([(d, 100 if d == T - 20 else 5 if d == T - 40 else v) for d, v in line(60, 70, 40)]) is None)
 check("two charges: the later one", bc.last_charge(line(20, 90, 40, T - 40) + line(20, 100, 50, T - 20) + line(20, 100, 60)) == T - 20)
+for gap in (3, 12, 20, 40):
+    s = line(20, 100, 40, T - 90) + line(70 - 20 - gap, 90, 5, T - 20 - gap) + line(20, 100, 90)
+    check(f"{gap} days without statistics before the charge", bc.last_charge(s) == T - 20 or print(bc.last_charge(s)))
+def hourly(start, hours, tail=10):      # година за годиною, як насправді: добове середнє дня зарядки — мішане
+    out, v = [], 60.0
+    for d in range(-30, tail):
+        day = []
+        for hour in range(24):
+            on = 0 <= d * 24 + hour - start < hours; v = min(100.0, v + 80 / hours) if on else v - 0.05; day.append(v)
+        out.append((T + d, sum(day) / 24))
+    return out
+check("the date is the day it was plugged in, whatever the hour", all(bc.last_charge(hourly(s, n)) == T for s in (1, 8, 12, 18) for n in (2, 5)) or print([bc.last_charge(hourly(s, n)) - T for s in (1, 8, 12, 18) for n in (2, 5)]))
+check("…seen the next day too", f(hourly(12, 3, tail=1), T + 1, 99.0)["replaced"] == T or print(f(hourly(12, 3, tail=1), T + 1, 99.0)))
+check("warm days after a charge do not move its date", bc.last_charge(line(30, 80, 30, T - 60) + line(60, 85, 97)) == T - 60)
+check("a coarse sensor that flickers by one step", bc.last_charge([(T - 60 + i, 100 if i % 20 < 3 else 80) for i in range(60)]) is None)
 check("nothing known", bc.last_charge([]) is None and f([], T) == {"days": None, "replaced": None, "charged": False, "dead": False})
 r = f(line(30, 90, 30, T - 30) + line(30, 100, 70), T, 70.0)
 check("the forecast counts from the charge", r["replaced"] == T - 30 and abs(r["days"] - 58) <= 5 or print(r))
@@ -33,8 +48,9 @@ check("charged every ten days is still a device to charge", not f(often, T, 28.0
 check("a sensor stuck at zero does not measure", f(line(60, 0, 0), T)["dead"])
 
 # ---- сказано словами ----
-check("words that say it is charged", all(map(bc.says, ("Заряджається від USB", "заряджати", "USB", "Rechargeable", "акумулятор", "зарядка", "built-in"))))
-check("…and a battery type is a battery type", not any(map(bc.says, ("", "2×AAA", "CR2032", "2×AA акумулятори", "АА акумулятори", "18650 USB", "CR123A rechargeable", "Li-ion"))))
+check("words that say it is charged", all(map(bc.says, ("Заряджається від USB", "заряджати", "USB", "Rechargeable", "акумулятор", "зарядка", "built-in", "USB-C", "від USB 5V"))) or print([x for x in ("USB-C", "від USB 5V") if not bc.says(x)]))
+check("…and a battery type is a battery type", not any(map(bc.says, ("", "2×AAA", "CR2032", "2×AA акумулятори", "АА акумулятори", "18650 USB", "CR123A rechargeable", "Li-ion", "2xAA акумулятори", "2хАА акумулятори", "2AA rechargeable", "AAAx2 акумулятори", "9V акумулятор",
+      "2×D акумулятори", "LIR2032 акумулятор", "CR-P2 rechargeable", "18650акумулятор", "не заряджається", "не заряджати", "non-rechargeable"))))
 
 # ---- двигун ----
 now = [T * 86400 + 3600.0]
