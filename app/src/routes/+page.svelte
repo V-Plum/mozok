@@ -8,7 +8,7 @@
   import { ACCENTS, applyPrefs, prefs } from "$lib/prefs.svelte";
   import Quit from "$lib/ui/Quit.svelte";
   import { activity, setHold } from "$lib/core.svelte";
-  import { checkUpdate, initUpdates, installUpdate, upd } from "$lib/update.svelte";
+  import { checkUpdate, initUpdates, installUpdate, retrySkipped, rollbackNow, upd } from "$lib/update.svelte";
   import { questionsOf } from "$lib/types";
   import type { ActionDef, Features, Health, JournalEntry, TelegramInfo } from "$lib/types";
   import Button from "$lib/ui/Button.svelte";
@@ -137,7 +137,7 @@
   );
   const subline = $derived(
     !core.online && core.problem === "port" ? t("Ядро не може зайняти {url}: там відповідає інша програма або адреса недоступна. Закрийте ту програму — Mozok запустить ядро сам. Доти вартовий, завдання й сповіщення не працюють.", { url: core.info.url })
-      : !core.online && core.problem === "crash" ? t("Ядро кілька разів поспіль завершилось одразу після запуску; пробую далі, з паузами.") + (core.crash ? " " + t("Останнє повідомлення ядра: {text}", { text: core.crash }) : "") + " " + t("Якщо це почалось після оновлення, встановіть попередню версію зі сторінки випусків.")
+      : !core.online && core.problem === "crash" ? t("Ядро кілька разів поспіль завершилось одразу після запуску; пробую далі, з паузами.") + (core.crash ? " " + t("Останнє повідомлення ядра: {text}", { text: core.crash }) : "") + " " + (core.rollback ? t("Це почалось після оновлення: можна повернути версію {v}, з якої оновлювались.", { v: core.rollback }) : t("Якщо це почалось після оновлення, встановіть попередню версію зі сторінки випусків."))
       : !core.online && core.problem === "hung" ? t("Процес ядра працював, але три хвилини не відповідав. Mozok завершив його й запускає знову.")
       : !core.online && core.problem === "launch" ? t("Не знайдено Python або файли ядра: встановлення неповне, або їх прибрав антивірус. Встановіть Mozok ще раз; пробую знову щопівхвилини.")
       : !core.seen ? ""
@@ -278,6 +278,12 @@
     const timer = setTimeout(() => (voiceTick = Date.now()), voice.error ? 9100 : 6100);
     return () => clearTimeout(timer);
   });
+  let rollAsk = $state(false);
+  async function rollBack() {
+    const err = await rollbackNow();
+    if (err) toast(false, t("Не вдалося повернути попередню версію: {why}", { why: err === "no_release" ? t("її випуску не знайдено") : err }));
+    rollAsk = false;
+  }
   function toast(ok: boolean, text: string) {
     const id = Date.now() + Math.random();
     toasts.push({ id, ok, text });
@@ -535,6 +541,15 @@
               <p class="muted">{subline}</p>
             </div>
             <div class="grow"></div>
+            {#if !core.online && core.rollback}
+              {#if rollAsk}
+                <span class="muted rollask">{t("Mozok завантажить версію {v} з її випуску, перевірить підпис, встановить і перезапуститься. Дані, які нова версія вже змінила, лишаться як є.", { v: core.rollback })}</span>
+                <Button onclick={() => (rollAsk = false)} disabled={upd.rolling}>{t("Скасувати")}</Button>
+                <Button kind="accent" busy={upd.rolling} onclick={rollBack}>{t("Так, повернути")}</Button>
+              {:else}
+                <Button kind="accent" onclick={() => (rollAsk = true)}>{t("Повернути версію {v}", { v: core.rollback })}</Button>
+              {/if}
+            {/if}
             {#if noHome && core.online}<Button kind="accent" onclick={() => (page = core.features?.setup ? "setup" : "settings")}>{t("Під'єднати")}</Button>{/if}
             {#if core.actions["watchdog.run_now"] && core.online}
               <Button busy={core.running["watchdog.run_now"]} onclick={() => request("watchdog.run_now")}>
@@ -823,12 +838,15 @@
                   {:else if upd.status === "none"}· {t("це найновіша версія")}
                   {:else if upd.status === "available"}· {t("є версія {v}", { v: upd.next })}
                   {:else if upd.status === "installing"}· {t("завантажую {p}%", { p: Math.round(upd.progress * 100) })}
+                  {:else if upd.status === "skipped"}· {t("версію {v} пропущено: після неї ядро на цьому комп'ютері не запускалось", { v: upd.next })}
                   {:else if upd.status === "error"}· {t("не вдалося перевірити оновлення")}
                   {/if}
                 </span></span>
               </span>
               {#if upd.status === "available"}
                 <Button kind="accent" onclick={installUpdate}>{t("Оновити й перезапустити")}</Button>
+              {:else if upd.status === "skipped"}
+                <Button onclick={retrySkipped}>{t("Спробувати її ще раз")}</Button>
               {:else if upd.status !== "installing"}
                 <Button busy={upd.status === "checking"} onclick={checkUpdate}>{t("Перевірити оновлення")}</Button>
               {/if}
@@ -988,6 +1006,7 @@
   .hero.crit { --c: var(--crit); }
   .headline { font-size: var(--f-xl); font-weight: 500; letter-spacing: -0.02em; line-height: 1.15; }
   .hero p { margin-top: var(--s1); }
+  .rollask { max-width: 26rem; font-size: var(--f-s); }
   .ver { display: flex; align-items: center; gap: var(--s3); }
 
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: var(--s4); align-items: start; }

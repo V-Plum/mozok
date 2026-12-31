@@ -4,6 +4,7 @@
 mod memory;
 mod mode;
 mod owner;
+mod rollback;
 mod supervisor;
 mod voice;
 mod wake;
@@ -32,18 +33,22 @@ struct CoreInfo {
     problem: String,
     /// Запис ядра про останнє падіння — лише коли воно не запускається.
     crash: String,
+    /// Версія, до якої можна повернутись: ядро не запускається саме після оновлення (AH-280). Інакше порожньо.
+    rollback: String,
 }
 
 /// Адреса ядра й токен API. Токен ядро кладе у файл профілю; сторінка сама його прочитати не може.
 /// Питання до порту ядра блокує до кількох секунд, тож іде не в головному потоці.
 #[tauri::command]
 async fn core_info(app: AppHandle) -> Result<CoreInfo, String> {
-    tauri::async_runtime::spawn_blocking(move || core_info_now(&app.state::<supervisor::Supervisor>()))
+    tauri::async_runtime::spawn_blocking(move || {
+        core_info_now(&app.state::<supervisor::Supervisor>(), &app.package_info().version.to_string())
+    })
         .await
         .map_err(|e| e.to_string())
 }
 
-fn core_info_now(sup: &supervisor::Supervisor) -> CoreInfo {
+fn core_info_now(sup: &supervisor::Supervisor, version: &str) -> CoreInfo {
     let url = std::env::var("CC_CORE_URL").unwrap_or_else(|_| DEFAULT_CORE_URL.into());
     let token_file =
         std::env::var("CC_CORE_TOKEN_FILE").unwrap_or_else(|_| sup.token_file().to_string_lossy().into_owned());
@@ -58,7 +63,12 @@ fn core_info_now(sup: &supervisor::Supervisor) -> CoreInfo {
         String::new()
     };
     let crash = if problem == "crash" { sup.crash_note() } else { String::new() };
-    CoreInfo { url, token, token_file, problem: problem.into(), crash }
+    let rollback = if problem == "crash" || problem == "launch" {
+        rollback::offer(&rollback::read(&sup.data_dir()), version, problem, sup.bundled()).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    CoreInfo { url, token, token_file, problem: problem.into(), crash, rollback }
 }
 
 /// Підпис власника для одного запиту вікна до ядра (AH-253). Сам ключ сторінці не видається:
@@ -282,6 +292,10 @@ pub fn run() {
         .manage(Launch(Mutex::new(parse_intent(&args))))
         .invoke_handler(tauri::generate_handler![
             core_info,
+            rollback::update_begin,
+            rollback::update_skipped,
+            rollback::update_unskip,
+            rollback::rollback,
             owner_sign,
             launch_intent,
             set_shell,

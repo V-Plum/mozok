@@ -2,7 +2,7 @@
 import type { Update } from "@tauri-apps/plugin-updater";
 import { prefs } from "./prefs.svelte";
 
-type Status = "idle" | "checking" | "none" | "available" | "installing" | "error";
+type Status = "idle" | "checking" | "none" | "available" | "skipped" | "installing" | "error";
 
 export const upd = $state({
   version: "", // встановлена
@@ -11,6 +11,7 @@ export const upd = $state({
   notes: "",
   progress: 0, // 0..1 під час завантаження
   checkedAt: 0,
+  rolling: false, // саме повертаємо попередню версію (AH-280)
 });
 
 let found: Update | null = null;
@@ -26,6 +27,13 @@ export async function checkUpdate(): Promise<void> {
     if (found) {
       upd.next = found.version;
       upd.notes = found.body ?? "";
+      // Версію, після якої ядро на цьому комп'ютері не запускалось, не пропонуємо й не ставимо самі (AH-280).
+      const { invoke } = await import("@tauri-apps/api/core");
+      const skipped = await invoke<string>("update_skipped").catch(() => "");
+      if (skipped && skipped === found.version) {
+        upd.status = "skipped";
+        return;
+      }
       upd.status = "available";
       if (prefs.autoUpdate) await installUpdate();
     } else {
@@ -42,6 +50,9 @@ export async function installUpdate(): Promise<void> {
   upd.progress = 0;
   try {
     let total = 0, got = 0;
+    // Оболонка запам'ятовує, з якої версії на яку йдемо: якщо ядро нової не запуститься, є куди повернутись.
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("update_begin", { to: found.version }).catch(() => {});
     await found.downloadAndInstall((e) => {
       if (e.event === "Started") total = e.data.contentLength ?? 0;
       else if (e.event === "Progress") { got += e.data.chunkLength; upd.progress = total ? got / total : 0; }
@@ -50,6 +61,29 @@ export async function installUpdate(): Promise<void> {
     await relaunch();
   } catch {
     upd.status = "error";
+  }
+}
+
+/** Спробувати пропущену версію ще раз: рішення користувача. */
+export async function retrySkipped(): Promise<void> {
+  if (upd.status !== "skipped" || !found) return;
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("update_unskip").catch(() => {});
+  upd.status = "available";
+}
+
+/** Повернути попередню версію (ядро нової не запускається). Після встановлення застосунок перезапускається сам. */
+export async function rollbackNow(): Promise<string> {
+  if (upd.rolling) return "";
+  upd.rolling = true;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("rollback");
+    return "";
+  } catch (e) {
+    return String(e);
+  } finally {
+    upd.rolling = false;
   }
 }
 

@@ -110,6 +110,11 @@ class AppCore:
         for action, ok, text in self.facade.web.notes:                         # що печатка сказала про файли доступу з мережі
             self.facade.journal.add("ядро", action, ok, text)
         self.facade.web.notes = []
+        try:                                                                   # оболонка повернула попередню версію (AH-280): слід у журналі
+            from . import shell_update
+            shell_update.note(self.facade.journal, self.log)
+        except Exception as e:                                                 # noqa: BLE001 — нотатка не має зірвати старт
+            self.log.warning("повернення версії: нотатку не записано: %r", e)
         from .agent_gateway import Rules
         self.facade.gateway = AgentGateway(self.facade, self.log, rules=Rules(seal=self.seal))      # AH-287: і сталих дозволів
         self.facade.links = Links()

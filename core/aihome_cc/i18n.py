@@ -983,6 +983,8 @@ _PATTERNS = [
      "Unavailable entities: {0} (was {1}): {2} did not come back in {3} min — they came back later", ()),
     (re.compile(r"^Недоступних сутностей: (\S+) \(було (\d+)\): (\d+) не повернулись за (\d+) хв — і пізніше теж$"),
      "Unavailable entities: {0} (was {1}): {2} did not come back in {3} min — nor later", ()),
+    (re.compile(r"^Повернуто версію ([\d.]+): після оновлення до ([\d.]+) ядро не запускалось\. Версію [\d.]+ Mozok більше не пропонує, доки ви самі не попросите\.$"),
+     "Went back to version {0}: after the update to {1} the core did not start. Mozok will not offer version {1} again until you ask for it.", ()),
     (re.compile(r"^Не з Mozok: Home Assistant не відповідав (\d+) хв$"), "Not from Mozok: Home Assistant did not answer for {0} min", ()),
     (re.compile(r"^Чекаю на сутності, що ще не повернулись: (\d+) \(зазвичай їм треба до (\d+) хв\)$"),
      "Waiting for entities that are not back yet: {0} (they usually need up to {1} min)", ()),

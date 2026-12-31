@@ -1604,4 +1604,12 @@ export const EN: Record<string, string> = {
   "Переглянуто, лишити вимкненим": "Seen, keep it off",
   "Переглянуто, почати перелік заново": "Seen, start the list afresh",
   "Переглянуто, сховати позначку": "Seen, hide the note",
+  "Це почалось після оновлення: можна повернути версію {v}, з якої оновлювались.": "This began after an update: you can go back to version {v}, the one you updated from.",
+  "Mozok завантажить версію {v} з її випуску, перевірить підпис, встановить і перезапуститься. Дані, які нова версія вже змінила, лишаться як є.": "Mozok will download version {v} from its release, check the signature, install it and restart. Data the newer version has already changed stays as it is.",
+  "Так, повернути": "Yes, go back",
+  "Повернути версію {v}": "Go back to version {v}",
+  "Не вдалося повернути попередню версію: {why}": "Could not go back to the previous version: {why}",
+  "її випуску не знайдено": "its release was not found",
+  "версію {v} пропущено: після неї ядро на цьому комп'ютері не запускалось": "version {v} is skipped: the core did not start on this computer after it",
+  "Спробувати її ще раз": "Try it again",
 };

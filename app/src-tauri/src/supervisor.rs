@@ -256,6 +256,8 @@ pub struct CorePlace {
     pub dir: PathBuf,
     pub python: PathBuf,
     pub data: PathBuf,
+    /// Ядро й Python з інсталятора (а не власна тека ядра): лише тоді версія застосунку — це й версія ядра (AH-280).
+    pub bundled: bool,
 }
 
 impl CorePlace {
@@ -269,6 +271,7 @@ impl CorePlace {
                 python: python.unwrap_or_else(|| "pythonw.exe".into()),
                 data: env("MOZOK_DATA").map(PathBuf::from).unwrap_or_else(|| dir.clone()),
                 dir,
+                bundled: false,
             };
         }
         // Tauri дає шлях із «\\?\\»; cmd і частина програм такої робочої теки не приймають.
@@ -282,6 +285,7 @@ impl CorePlace {
             python: python.unwrap_or_else(|| root.join("python").join("pythonw.exe")),
             dir: root.join("core"),
             data,
+            bundled: true,
         }
     }
 }
@@ -311,6 +315,14 @@ impl Supervisor {
     }
 
     /// Чи є ядро, запущене саме оболонкою (а не стороннє на тому ж порту).
+    pub fn data_dir(&self) -> PathBuf {
+        self.core.data.clone()
+    }
+
+    pub fn bundled(&self) -> bool {
+        self.core.bundled
+    }
+
     pub fn has_child(&self) -> bool {
         self.child.lock().unwrap().is_some()
     }
@@ -497,6 +509,7 @@ pub fn start(app: AppHandle) {
         let mut last_tick = Instant::now();
         let mut ticks = 0u32;
         let mut watch = Watch::default(); // тиша ядра, яке вже відповідало
+        let mut confirmed = false;
         loop {
             std::thread::sleep(TICK);
             if sup.stopping.load(Ordering::Relaxed) || sup.epoch.load(Ordering::Relaxed) != epoch {
@@ -525,6 +538,11 @@ pub fn start(app: AppHandle) {
                                 if settled {
                                     sup.crashes.store(0, Ordering::Relaxed);
                                     sup.set_problem("");
+                                    if !confirmed {
+                                        // оновлення вдалось: ядро цієї версії відпрацювало час на запуск і відповіло (AH-280)
+                                        confirmed = true;
+                                        crate::rollback::confirm(&sup.core.data, &app.package_info().version.to_string());
+                                    }
                                 } else if sup.problem() != "crash" {
                                     sup.set_problem("");
                                 }
