@@ -449,6 +449,16 @@ EN = {
     'Збої почались із мережі: імовірно, роутер чи точка доступу': 'The failures began with the network: probably the router or an access point',
     'Спільну причину Mozok не визначив': 'Mozok found no common cause',
     'Такого інциденту вже немає.': 'That incident is no longer there.',
+    'Такого повідомлення в розмові вже немає.': 'That message is no longer in the conversation.',
+    'Агент саме працює: дочекайтесь кінця ходу або зупиніть його, тоді скасовуйте правки.': 'The agent is working right now: wait for the turn to end or stop it, then undo the edits.',
+    'Скасовувати нічого: файли вже такі, як були перед цим повідомленням.': 'Nothing to undo: the files are already as they were before this message.',
+    'Від цього повідомлення гілку почати не можна.': 'A branch cannot start from this message.',
+    'файл завеликий, копії перед правкою немає': 'the file is too large, there is no copy from before the edit',
+    'сховище копій цієї розмови повне, копії перед правкою немає': "this conversation's copy store is full, there is no copy from before the edit",
+    'файл не вдалося прочитати перед правкою, копії немає': 'the file could not be read before the edit, there is no copy',
+    'копію перед правкою втрачено': 'the copy from before the edit is lost',
+    'файл із ключами Mozok звідси не змінюється': "a file with Mozok's own keys is not changed from here",
+    'файл не вдалося замінити (зайнятий або немає прав)': 'the file could not be replaced (in use, or no rights)',
     "Спершу ввімкніть плагін.":
         "Switch the plugin on first.",
     "Список захищеного від агентів не читається: агентам закрито всі вимикачі, кнопки, скрипти й автоматизації, доки файл не прочитається або власник не почне список заново":
@@ -717,6 +727,7 @@ EN = {
 
 # Шаблони з числами й часом; групи, позначені T, перекладаються рекурсивно.
 _PATTERNS = [
+    (re.compile(r"^Жодного файла повернути не вдалося: (.+)\.$", re.S), 'No file could be restored: {0}.', ()),
     (re.compile("^У Windows зареєстровано: (.+)\\. Захист у реальному часі вимкнено\\. Якщо\\ антивірус\\ блокує\\ Mozok\\ чи\\ Claude\\ Code,\\ додайте\\ теку\\ програми\\ у\\ винятки\\ самі:\\ Mozok\\ цього\\ не\\ робить,\\ бо\\ виняток\\ послаблює\\ захист\\ комп'ютера\\.$"), "Registered in Windows: {0}. Real-time protection is off. If the antivirus blocks Mozok or Claude Code, add the program folder to the exclusions yourself: Mozok does not do it, because an exclusion weakens the computer's protection.", ()),
     (re.compile('^Усі збої в одному розділі: «(.+)»$'), 'All failures are in one section: “{0}”', (0,)),
     (re.compile('^Збої одразу в кількох розділах \\(«([^»]+)», «([^»]+)»\\): схоже на спільну причину — живлення або мережу$'), 'Failures in several sections at once (“{0}”, “{1}”): looks like a common cause — power or the network', (0, 1)),

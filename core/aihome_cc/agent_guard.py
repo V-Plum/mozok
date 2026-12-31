@@ -14,17 +14,26 @@ Claude не мають узагалі. Справжня межа — схвал�
 правила «allow» користувача), тому перевірка теки живе тут, а не лише у відповіді на запит дозволу. Команда оболонки,
 яка пише файл сама (python, перенаправлення), лишається поза цією перевіркою — це та сама планка, не межа.
 
-Запуск: python agent_guard.py <тека стану> [--errand <тека в base64>]   (JSON хука на stdin; відмова — код 2 і пояснення в stderr).
+Розмови (AH-225) додають `--undo <тека>`: перед правкою файла інструментом Write / Edit / MultiEdit / NotebookEdit хук
+кладе туди копію файла й рядок в index.jsonl — із них Mozok повертає файли, коли власник скасовує правки ходу
+(turn_undo.py). Копія робиться лише для виклику, якому хук не відмовив, і ніколи не заважає самій правці.
+
+Запуск: python agent_guard.py <тека стану> [--errand <тека в base64>] [--undo <тека в base64>]
+(JSON хука на stdin; відмова — код 2 і пояснення в stderr).
 """
 from __future__ import annotations
 import base64
 import fnmatch
+import hashlib
 import json
 import os
 import pathlib
 import posixpath
 import re
+import shutil
+import stat
 import sys
+import time
 
 # Файли теки стану: ключі, сеанси, а також схвалення й сталі дозволи (запис у них дорівнює схваленню).
 STATE_FILES = ("api_token", "agent_token", "agent_links", "web_sessions", "ptyhost", "approvals", "approval_rules", "open_read_until", "ha_protected", "plugins")
@@ -45,6 +54,12 @@ ERRAND_DOOR = ("Mozok: доручення звертається до Mozok ли
                "сервер MCP, місток і адреси ядра з командного рядка йому недоступні.")
 # Двері до ядра повз інструменти доручення: звідти виклик прийшов би як від звичайного агента, з усіма сталими дозволами.
 _DOORS = re.compile(r"mcp_server|mcp_bridge|(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?/(?:api/(?:agent|v1)|mcp)\b|:(?:8787|8788|8791)\b|\bmozok(?:\.exe)?\S?\s+mcp\b|mozok_chat", re.I)
+
+UNDO_DIR = ("agent_chat_files", ".undo")    # копії файлів перед правками (AH-225): у теці стану, агентам закрита
+UNDO_INDEX = "index.jsonl"
+UNDO_MAX_FILE = 2 * 2 ** 20                 # більший файл не копіюємо: хук має вкластись у свій час
+UNDO_MAX_TOTAL = 50 * 2 ** 20               # стеля копій на одну розмову
+UNDO_MAX_ROWS = 4000                        # стільки останніх рядків індексу читаємо
 
 _TOKEN = re.compile(r"[^\s\"'`;|&()<>=,]+")
 _CD = frozenset({"cd", "pushd", "chdir", "set-location", "sl", "push-location"})
@@ -70,8 +85,9 @@ def _resolve(text: str, cwd: str = "") -> str:
 
 def _samples(state: str) -> list[str]:
     files = [f"{state}/{n}{ext}" for n in STATE_FILES for ext in ("", ".json", ".tmp")]
+    undo = f"{state}/" + "/".join(UNDO_DIR)
     return files + [f"{state}/agent_chats", f"{state}/agent_chats/x.mcp.json", f"{state}/agent_chats/guard.settings.json",
-                    f"{state}/agents/x.settings.json"] + [f"{state}/{n}" for n in ANY_FILES]
+                    f"{state}/agents/x.settings.json", undo, f"{undo}/x", f"{undo}/x/{UNDO_INDEX}", f"{undo}/x/0.bak"] + [f"{state}/{n}" for n in ANY_FILES]
 
 
 def _hit(path: str, state: str, writer: bool = False) -> bool:
@@ -92,6 +108,8 @@ def _hit(path: str, state: str, writer: bool = False) -> bool:
     if not rel:                                            # уся тека стану: пошук чи перелік віддав би й ключі
         return True
     if rel[0].split(".", 1)[0] in STATE_FILES and len(rel) == 1:
+        return True
+    if tuple(rel[:2]) == UNDO_DIR:                         # копії перед правками: підроблений рядок індексу став би чужою правкою руками власника
         return True
     if rel[0] == "agent_chats":                            # ключі містків лежать просто в теці; вкладення старих розмов — глибше
         return len(rel) <= 2
@@ -171,6 +189,58 @@ def errand_refusal(tool: str, tool_input, root: str) -> str | None:
     return None
 
 
+def keep_before(directory: str, tool: str, tool_input, cwd: str = "", now=time.time) -> None:
+    """AH-225: копія файла перед правкою — щоб власник міг скасувати правки ходу. Будь-яка невдача тут мовчазна:
+    правці це не заважає, просто в індексі буде «копії немає» або не буде рядка."""
+    data = tool_input if isinstance(tool_input, dict) else {}
+    path = data.get("file_path") or data.get("notebook_path")
+    if tool not in WRITERS or not directory or not isinstance(path, str) or not path.strip():
+        return
+    try:
+        full = os.path.abspath(os.path.join(cwd or os.getcwd(), path.strip()))
+        d = pathlib.Path(directory)
+        d.mkdir(parents=True, exist_ok=True)
+        row = {"t": round(now(), 3), "path": full, "tool": tool, "was": "unknown"}
+        try:
+            st = os.stat(full)
+        except FileNotFoundError:
+            row["was"] = "absent"
+        except OSError:
+            pass
+        else:
+            if stat.S_ISREG(st.st_mode):
+                row["size"] = st.st_size
+                if st.st_size > UNDO_MAX_FILE:
+                    row["was"] = "big"
+                else:
+                    blob = pathlib.Path(full).read_bytes()
+                    sha = hashlib.sha1(blob).hexdigest()
+                    name = sha[:32] + ".bak"               # той самий вміст — та сама копія: повторні правки місця не їдять
+                    if not (d / name).is_file():
+                        used = sum(p.stat().st_size for p in d.glob("*.bak"))
+                        if used + len(blob) > UNDO_MAX_TOTAL:
+                            name = ""
+                        else:
+                            tmp = d / f"{name}.{os.getpid()}.tmp"
+                            tmp.write_bytes(blob)
+                            tmp.replace(d / name)
+                    row.update(was="file", copy=name) if name else row.update(was="full")
+        with (d / UNDO_INDEX).open("a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    except Exception:                                      # noqa: BLE001 — копія не має зірвати роботу агента
+        return
+
+
+def _b64_arg(argv: list, flag: str) -> str | None:
+    """Значення прапорця (тека в base64: шлях не має залежати від оболонки, якою CLI запускає хук). None — прапорця немає; "" — не розібрати."""
+    if flag not in argv[1:]:
+        return None
+    try:
+        return base64.urlsafe_b64decode(argv[argv.index(flag, 1) + 1].encode("ascii")).decode("utf-8")
+    except (IndexError, ValueError):
+        return ""
+
+
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     try:
@@ -181,12 +251,8 @@ def main(argv=None) -> int:
     if not isinstance(event, dict) or tool.startswith(OWN_TOOLS):
         return 0
     cwd = event.get("cwd") if isinstance(event.get("cwd"), str) else ""
-    if "--errand" in argv[1:]:
-        # Тека приходить у base64: шлях із пробілами, «$», «%» чи \\сервер не має залежати від оболонки, якою CLI запускає хук.
-        try:
-            root = base64.urlsafe_b64decode(argv[argv.index("--errand", 1) + 1].encode("ascii")).decode("utf-8")
-        except (IndexError, ValueError):
-            root = ""                    # теку не розібрати — правок немає взагалі
+    root = _b64_arg(argv, "--errand")
+    if root is not None:                 # теку не розібрати ("") — правок немає взагалі
         why = errand_refusal(tool, event.get("tool_input"), root)
         if why:
             sys.stderr.buffer.write(why.encode("utf-8"))
@@ -194,6 +260,9 @@ def main(argv=None) -> int:
     if blocked(event.get("tool_input"), argv[0] if argv else "", cwd, tool):
         sys.stderr.buffer.write(REASON.encode("utf-8"))
         return 2
+    undo = _b64_arg(argv, "--undo")
+    if undo:                             # виклик дозволено: копія файла перед правкою (AH-225)
+        keep_before(undo, tool, event.get("tool_input"), cwd)
     return 0
 
 

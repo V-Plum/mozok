@@ -9,7 +9,7 @@
   import { prefs } from "$lib/prefs.svelte";
   import { questionsOf } from "$lib/types";
   import { budgetText, budgetWhy } from "$lib/budget";
-  import type { ActionDef, AgentLimit, AgentQuestion, ChatEvent, ChatMeta, ChatsInfo, ChatView, MentionItem } from "$lib/types";
+  import type { ActionDef, AgentLimit, AgentQuestion, ChatEvent, ChatMeta, ChatsInfo, ChatView, MentionItem, UndoPlan } from "$lib/types";
   import Button from "$lib/ui/Button.svelte";
   import Dialog from "$lib/ui/Dialog.svelte";
   import Diff from "$lib/ui/Diff.svelte";
@@ -93,7 +93,7 @@
 
   // ---- показ: події → блоки стрічки ----
   type Block =
-    | { kind: "text" | "error" | "note" | "thought" | "snapshot" | "compact"; ev: ChatEvent }
+    | { kind: "text" | "error" | "note" | "thought" | "snapshot" | "compact" | "undo" | "branch"; ev: ChatEvent }
     | { kind: "user"; ev: ChatEvent; state?: "queued" | "lost" }
     | { kind: "tool"; ev: ChatEvent; result?: ChatEvent; ask?: ChatEvent; answer?: ChatEvent; auto?: ChatEvent; children: ChatEvent[] }
     | { kind: "result"; ev: ChatEvent };
@@ -524,6 +524,44 @@
       toast(false, why(e, t("Ядро не відповіло.")));
     }
   }
+  // Скасування правок і гілка (AH-225). Спершу ядро каже, що саме буде зроблено й чого скасувати не можна; потім — підтвердження.
+  async function undoFrom(seq: number) {
+    if (!active) return;
+    let plan: UndoPlan | undefined;
+    try {
+      const r = await chatPost(active, { undo: { seq }, after: events.length ? events[events.length - 1].seq : 0 }) as ChatView & ChatsInfo & { undo?: UndoPlan };
+      apply(r); plan = r.undo;
+    } catch (e) { toast(false, why(e, t("Ядро не відповіло."))); return; }
+    if (!plan) return;
+    const back = plan.files.filter((f) => f.do === "restore"), gone = plan.files.filter((f) => f.do === "delete"), stay = plan.files.filter((f) => f.do === "none");
+    const beyond = [plan.shell ? t("команд оболонки — {n}", { n: plan.shell }) : "", plan.tools.length ? t("дії через інструменти ({list})", { list: plan.tools.join(", ") }) : "",
+      plan.agents ? t("робота підагентів поза правками файлів") : ""].filter(Boolean).join("; ");
+    if (!back.length && !gone.length) {
+      toast(false, (stay.length ? t("Жодного файла повернути не можна: копій перед правками немає.") : t("Правок файлів від цього повідомлення Mozok не бачив."))
+        + (beyond ? " " + t("Не скасовується: {what}.", { what: beyond }) : ""));
+      return;
+    }
+    const list = (rows: UndoPlan["files"], note = false) => rows.slice(0, 12).map((f) => "• " + f.path + (note && f.reason ? " — " + f.reason : "")).join("\n") + (rows.length > 12 ? "\n" + t("… і ще {n}", { n: rows.length - 12 }) : "");
+    const parts = [
+      back.length ? t("Повернути попередній вміст ({n}):", { n: back.length }) + "\n" + list(back) : "",
+      gone.length ? t("Прибрати файли, яких до цього не було ({n}):", { n: gone.length }) + "\n" + list(gone) : "",
+      stay.length ? t("Лишаться як є ({n}):", { n: stay.length }) + "\n" + list(stay, true) : "",
+      t("Не скасовується: {what}.", { what: beyond || t("усе, що агент зробив не правкою файла (файли, записані командами, дії в домі)") }),
+      t("Теперішні версії файлів Mozok спершу збереже у своїй теці. Агент дізнається про скасування з вашим наступним повідомленням."),
+    ].filter(Boolean);
+    ask = {
+      def: { id: "chats.undo", title: t("Скасувати правки файлів"), risk: "confirm", target: t("від повідомлення о {t}", { t: hhmm(plan.t) }), running: false, summary: parts.join("\n\n") },
+      run: async () => { ask = null; if (await post({ undo: { seq, apply: true } })) toast(true, t("Правки файлів скасовано.")); },
+    };
+  }
+  async function branchFrom(seq: number) {
+    if (!active) return;
+    try {
+      const r = await chatPost(active, { branch: seq }) as ChatsInfo;
+      info = r;
+      if (r.opened) { adding = false; active = r.opened; tick().then(() => input?.focus()); }
+    } catch (e) { toast(false, why(e, t("Ядро не відповіло."))); }
+  }
   function close(c: ChatMeta) {
     ask = {
       def: { id: "chats.close", title: t("Закрити розмову"), risk: "confirm", target: c.title, running: false,
@@ -878,7 +916,13 @@
                     {/each}
                   </div>
                 {/if}
-                {#if b.ev.text}<div class={["bubble", "selectable", { pend: b.state === "queued" && busy }]}>{b.ev.text}</div>{/if}<span class="meta muted num">{#if b.state === "queued" && busy}<span title={t("Агент побачить повідомлення, щойно закінчить поточний крок.")}>{t("у черзі")} · </span>{:else if b.state === "lost"}<span class="lost" title={t("Хід перервано раніше, ніж агент дійшов до цього повідомлення. Надішліть його ще раз.")}>{t("агент не побачив")} · </span>{/if}{b.ev.by && b.ev.by !== "ui" ? b.ev.by.replace(/^web:/, "") + " · " : ""}{hhmm(b.ev.t)}</span></div>
+                {#if b.ev.text}<div class={["bubble", "selectable", { pend: b.state === "queued" && busy }]}>{b.ev.text}</div>{/if}<span class="meta muted num">{#if b.state === "queued" && busy}<span title={t("Агент побачить повідомлення, щойно закінчить поточний крок.")}>{t("у черзі")} · </span>{:else if b.state === "lost"}<span class="lost" title={t("Хід перервано раніше, ніж агент дійшов до цього повідомлення. Надішліть його ще раз.")}>{t("агент не побачив")} · </span>{/if}{b.ev.by && b.ev.by !== "ui" ? b.ev.by.replace(/^web:/, "") + " · " : ""}{hhmm(b.ev.t)}</span>
+                {#if !lock}
+                  <span class="acts">
+                    <button disabled={busy} title={busy ? t("Дочекайтесь кінця ходу або зупиніть його") : t("Повернути файли до стану перед цим повідомленням. Команди оболонки й дії в домі не скасовуються.")} onclick={() => undoFrom(b.ev.seq)}>{t("Скасувати правки відтоді")}</button>
+                    <button title={t("Нова розмова, що починається з переказу цієї до цього повідомлення")} onclick={() => branchFrom(b.ev.seq)}>{t("Гілка звідси")}</button>
+                  </span>
+                {/if}</div>
             {:else if b.kind === "text"}
               <!-- eslint-disable-next-line svelte/no-at-html-tags -->
               <div class="msg agent selectable">{@html md(b.ev.text ?? "")}</div>
@@ -895,6 +939,24 @@
               {#if !b.ev.ok && b.ev.text}<div class="msg err selectable">{b.ev.text}</div>{/if}
             {:else if b.kind === "error"}
               <div class="msg err selectable">{b.ev.text}</div>
+            {:else if b.kind === "undo"}
+              <div class="compact" role="note">
+                <b>{t("Правки файлів скасовано")}</b>
+                <span class="muted">{t("Повернуто: {a}, прибрано створених: {b}, лишилось як є: {c}", { a: b.ev.restored?.length ?? 0, b: b.ev.deleted?.length ?? 0, c: b.ev.skipped?.length ?? 0 })}</span>
+                <details class="undone"><summary class="muted">{t("Які файли")}</summary>
+                  <ul class="selectable">
+                    {#each b.ev.restored ?? [] as p (p)}<li>{t("повернуто")}: {p}</li>{/each}
+                    {#each b.ev.deleted ?? [] as p (p)}<li>{t("прибрано")}: {p}</li>{/each}
+                    {#each b.ev.skipped ?? [] as s (s.path)}<li>{t("лишилось")}: {s.path} — {s.reason}</li>{/each}
+                  </ul>
+                  {#if b.ev.kept}<p class="muted selectable">{t("Версії до скасування")}: {b.ev.kept}</p>{/if}
+                </details>
+              </div>
+            {:else if b.kind === "branch"}
+              <div class="compact" role="note">
+                <b>{t("Гілка розмови «{title}»", { title: b.ev.title ?? "" })}</b>
+                <span class="muted">{t("З першим повідомленням агент отримає переказ тієї розмови до місця відгалуження, а не повну її пам'ять.")}</span>
+              </div>
             {:else if b.kind === "compact"}
               <div class="compact" role="note">
                 <b>{b.ev.manual ? t("Розмову стиснуто на ваше прохання") : t("Розмову стиснуто: контекст заповнився")}</b>
@@ -1119,6 +1181,14 @@
   .ro { margin: var(--s3) auto; }
   .msg { max-width: 860px; line-height: 1.55; animation: rise 260ms var(--ease) both; }
   .msg.user { align-self: flex-end; display: grid; justify-items: end; gap: 2px; }
+  .acts { display: flex; gap: var(--s3); opacity: 0; transition: opacity var(--t-fast) var(--ease); }
+  .msg.user:hover .acts, .msg.user:focus-within .acts { opacity: 1; }
+  .acts button { border: 0; background: none; padding: 0; font-size: 11px; color: var(--muted); text-decoration: underline; text-underline-offset: 2px; }
+  .acts button:hover:not(:disabled) { color: inherit; }
+  .acts button:disabled { opacity: 0.5; text-decoration: none; }
+  @media (hover: none) { .acts { opacity: 1; } }
+  .undone { justify-self: stretch; text-align: left; }
+  .undone ul { margin: var(--s1) 0 0; padding-left: var(--s4); overflow-wrap: anywhere; }
   .bubble { background: var(--accent-soft); border-radius: 18px 18px 4px 18px; padding: var(--s2) var(--s4); white-space: pre-wrap; overflow-wrap: anywhere; }
   .meta { font-size: 11px; }
   .msg.agent { font-size: var(--f-m); overflow-wrap: anywhere; }

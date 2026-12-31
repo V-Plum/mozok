@@ -643,8 +643,9 @@ export interface ChatMeta {
 }
 export interface ChatEvent {
   seq: number; t: number;
-  kind: "user" | "text" | "tool" | "tool_result" | "ask" | "answer" | "auto" | "result" | "error" | "note" | "thought" | "taken" | "dropped" | "snapshot" | "compact";
+  kind: "user" | "text" | "tool" | "tool_result" | "ask" | "answer" | "auto" | "result" | "error" | "note" | "thought" | "taken" | "dropped" | "snapshot" | "compact" | "undo" | "branch";
   manual?: boolean;
+  restored?: string[]; deleted?: string[]; skipped?: { path: string; reason: string }[]; kept?: string | null; title?: string; // AH-225
   queued?: boolean; context?: string; stopped?: boolean; of?: number | number[]; tokens?: number;
   always?: boolean;
   question?: boolean; answers?: Record<string, string>; // AH-222: питання агента з варіантами
@@ -679,6 +680,11 @@ export interface MentionItem { kind: "entity" | "automation" | "file"; id: strin
 export interface ChatBudget { minutes?: number; steps?: number; limit?: number }
 /** Яку межу бюджету перевищено. */
 export interface BudgetStop { kind: "minutes" | "steps" | "limit"; n: number; used?: number }
+/** Що зробить скасування правок файлів від повідомлення (AH-225). */
+export interface UndoPlan {
+  seq: number; t: number; shell: number; tools: string[]; agents: number;
+  files: { path: string; do: "restore" | "delete" | "none"; reason?: string; gone?: boolean }[];
+}
 export interface ChatsInfo {
   budget_max?: Required<ChatBudget>;
   chats: ChatMeta[]; models: string[]; efforts: string[]; modes: string[]; max: number;

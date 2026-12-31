@@ -85,12 +85,14 @@ def _py() -> str:
     return str(exe if exe.exists() else sys.executable)
 
 
-def guard_hook(errand_root: str | None = None) -> dict:
+def guard_hook(errand_root: str | None = None, undo_dir: str | None = None) -> dict:
     """Хук PreToolUse: агент не читає й не пише файли з ключами Mozok (agent_guard.py). Діє в усіх режимах дозволів.
     errand_root — тека доручення (AH-244): хук ще й не дає правити файли поза нею."""
     command = f'"{_py()}" "{pathlib.Path(agent_guard.__file__).resolve()}" "{paths.STATE}"'
     if errand_root:                     # base64: шлях не має залежати від того, якою оболонкою CLI запускає хук
         command += " --errand " + base64.urlsafe_b64encode(str(errand_root).encode("utf-8")).decode("ascii")
+    if undo_dir:                        # AH-225: куди класти копії файлів перед правками
+        command += " --undo " + base64.urlsafe_b64encode(str(undo_dir).encode("utf-8")).decode("ascii")
     return {"matcher": "*", "hooks": [{"type": "command", "timeout": 5, "command": command}]}
 
 
@@ -107,14 +109,19 @@ def guard_selftest() -> str | None:
     return None if p.returncode == 2 else f"код {p.returncode}: {p.stderr.decode('utf-8', 'replace')[:200]}"
 
 
-def guard_settings(directory: pathlib.Path | None = None, errand_root: str | None = None) -> str:
+def guard_settings(directory: pathlib.Path | None = None, errand_root: str | None = None, undo_dir: str | None = None, chat: str = "") -> str:
     """Файл `--settings` лише із запобіжником — для розмов, яким рядок стану не потрібен.
-    Доручення має свій файл (за текою): його хук знає, де дорученню можна правити."""
+    Доручення має свій файл (за текою): його хук знає, де дорученню можна правити. Розмова з копіями перед правками
+    (AH-225) — свій файл на розмову, окремий для звичайного ходу й для доручення: CLI може перечитати налаштування
+    на льоту, тож запущене доручення не має побачити файл без своїх обмежень."""
     directory = directory or _STATUS_DIR
     directory.mkdir(parents=True, exist_ok=True)
-    name = "guard.errand." + hashlib.sha256(os.path.normcase(str(errand_root)).encode("utf-8")).hexdigest()[:12] if errand_root else "guard"
+    if chat:
+        name = f"guard.{chat}" + (".errand" if errand_root else "")
+    else:
+        name = "guard.errand." + hashlib.sha256(os.path.normcase(str(errand_root)).encode("utf-8")).hexdigest()[:12] if errand_root else "guard"
     path = directory / f"{name}.settings.json"
-    text = json.dumps({"hooks": {"PreToolUse": [guard_hook(errand_root)]}}, ensure_ascii=False)
+    text = json.dumps({"hooks": {"PreToolUse": [guard_hook(errand_root, undo_dir)]}}, ensure_ascii=False)
     with _GUARD_LOCK:                   # кілька розмов стартують разом: CLI не має побачити файл наполовину записаним
         try:
             same = path.read_text(encoding="utf-8") == text

@@ -99,6 +99,7 @@ check("tool result capped, turn result closes the turn", settle(lambda: c.events
       and c.events[-2]["more"] == 1000 and len(c.events[-2]["text"]) == 4000 and c.events[-1]["out_tokens"] == 42)
 check("limits and context window kept", reg.rate_limit == {"status": "allowed", "resetsAt": 123} and c.info["context_window"] == 200000 and c.meta["last"])
 # ---- стиснення розмови (AH-227) ----
+check("the fill at the end of a turn is kept with the conversation", c.meta.get("context_tokens") == c.info.get("context_tokens") and c.meta.get("context_tokens", 0) > 0)
 check("the context size survives a core restart: it is kept with the conversation", c.meta["context_window"] == 200000 and ch.Chat(reg, dict(c.meta)).info.get("context_window") == 200000
       and all("context_window" not in ch.Chat(reg, {**c.meta, "context_window": bad}).info for bad in ("big", True, -200000, 0, 10 ** 12, 1.5)))
 check("...and so does the last fill, so the ring is there right after a restart", ch.Chat(reg, {**c.meta, "context_tokens": 50000}).info.get("context_tokens") == 50000

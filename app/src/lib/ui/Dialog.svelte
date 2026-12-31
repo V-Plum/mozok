@@ -27,7 +27,7 @@
        transition:scale={{ duration: 180, start: 0.96 }}>
     <h2 id="dlg-title">{action.title}?</h2>
     {#if action.target}<p class="target">{action.target}</p>{/if}
-    <p class="muted">{action.summary}</p>
+    <p class="muted sum">{action.summary}</p>
     {#if dangerous}
       <label>
         <span class="muted">{t("Щоб підтвердити, введіть «{target}»", { target: action.target })}</span>
@@ -53,6 +53,7 @@
   }
   h2 { font-size: var(--f-l); font-weight: 600; letter-spacing: -0.01em; }
   .target { font-weight: 600; }
+  .sum { white-space: pre-line; overflow-wrap: anywhere; max-height: 50vh; overflow-y: auto; }
   label { display: grid; gap: var(--s2); margin-top: var(--s1); }
   input {
     padding: var(--s2) var(--s3); border-radius: var(--r-s); border: 0; background: var(--hover);

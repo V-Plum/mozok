@@ -1126,6 +1126,19 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
                                        + (f"дозволяти {rule} без запиту {mins} хв" if mins else f"завжди дозволяти {rule}"))
             elif "seen" in body:
                 await run_in_threadpool(chat.mark_seen, int(_num(body.get("seen"), 0)))
+            elif isinstance(body.get("undo"), dict):            # AH-225: скасувати правки файлів від повідомлення
+                seq = int(_num(body["undo"].get("seq"), 0))
+                if body["undo"].get("apply") is True:
+                    done = await run_in_threadpool(chat.undo, seq, who)
+                    facade.journal.add(who, "chats.undo", True, f"Розмова «{chat.meta['title']}»: скасовано правки файлів — повернуто {len(done['restored'])}, "
+                                       f"прибрано створених {len(done['deleted'])}, лишилось як є {len(done['skipped'])}")
+                    return _Json(dict(chat.view(int(_num(body.get("after"), 0))), undone=i18n.localize(done, lang_of(r))))
+                plan = await run_in_threadpool(chat.undo_plan, seq)
+                return _Json(dict(chat.view(int(_num(body.get("after"), 0))), undo=i18n.localize(plan, lang_of(r))))
+            elif "branch" in body:                              # AH-225: нова розмова з переказом цієї до обраного повідомлення
+                new = await run_in_threadpool(reg.branch, cid, int(_num(body.get("branch"), 0)))
+                facade.journal.add(who, "chats.branch", True, f"Розмова «{chat.meta['title']}»: відгалужено нову розмову")
+                return _Json(dict(reg.describe(), opened=new.meta["id"]))
             elif body.get("forget"):
                 if chat.forget(str(body["forget"])):
                     facade.journal.add(who, "chats.rule", True, f"Розмова «{chat.meta['title']}»: знято правило для {body['forget']}")
