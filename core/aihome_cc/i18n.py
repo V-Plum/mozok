@@ -10,6 +10,8 @@
 from __future__ import annotations
 import re
 
+from . import i18n_plan
+
 LANGS = ("uk", "en")
 
 EN = {
@@ -1113,6 +1115,8 @@ EN = {
     "Ця сесія саме працює: текст потрапить у її хід.": "This session is working right now: the text will land in its turn.",
 }
 
+EN.update(i18n_plan.TEXTS)
+
 # Шаблони з числами й часом; групи, позначені T, перекладаються рекурсивно.
 _THING = {"автоматизація": "automation", "скрипт": "script", "сцена": "scene"}
 _ON = {"увімкнено": "on", "вимкнено": "off"}
@@ -1744,6 +1748,9 @@ def tr(s, lang: str = "uk"):
         return s
     if s in EN:
         return EN[s]
+    plan = i18n_plan.translate(s)
+    if plan is not None:
+        return plan
     if " · " in s:
         return " · ".join(tr(p, lang) for p in s.split(" · "))
     for rx, fmt, recursive in _PATTERNS:
