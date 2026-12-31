@@ -201,6 +201,9 @@ def routes(facade: ServiceFacade, g) -> list:
                 new = await run_in_threadpool(reg.branch, cid, int(_num(body.get("branch"), 0)))
                 facade.journal.add(who, "chats.branch", True, f"Розмова «{chat.meta['title']}»: відгалужено нову розмову")
                 return _Json(dict(await run_in_threadpool(reg.describe), opened=new.meta["id"]))
+            elif "confirm" in body:                             # AH-326: роль не підтверджено печаткою — це робить людина
+                if await run_in_threadpool(reg.confirm_role, cid, str(body["confirm"] or "")):
+                    facade.journal.add(who, "chats.role", True, f"Розмова «{chat.meta['title']}»: роль підтверджено")
             elif body.get("forget"):
                 if chat.forget(str(body["forget"]), who):
                     facade.journal.add(who, "chats.rule", True, f"Розмова «{chat.meta['title']}»: знято правило для {chat_rules.short(str(body['forget']))}")

@@ -78,9 +78,13 @@ class ChatSend:
                           "thumb": path.suffix.lower() in IMAGE_EXT})
         return blocks, shown, paths
 
-    def _known_role(self) -> None:
+    def _known_role(self, sure: bool = False) -> None:
+        if not sure:
+            self.reg.verify_rules()
+            if self.meta.get("unsure"):
+                raise ChatError("Роль цієї розмови не підтверджено, тож агент не запускається. Відкрийте розмову й підтвердьте її.")
         if not agent_roles.known(agent_roles.role_of(self.meta)):
-            raise ChatError("Роль цієї розмови невідома або не підтверджена, тож вона не запускається. Створіть нову розмову.")
+            raise ChatError("Роль цієї розмови невідома цій версії Mozok, тож вона не запускається. Створіть нову розмову.")
 
     def send(self, text: str, by: str, files: list | None = None, context: str = ""):
         """context — довідка від ядра (AH-212): агент отримує її перед текстом, а в стрічці вона окремим полем події, не в словах людини."""

@@ -689,7 +689,7 @@ export interface CollectorSettingsResult { settings: CollectorSettings; collecto
 export interface ChatMeta {
   id: string; title: string; cwd: string; model: string; effort: string; mode: string; role?: string; provider?: "claude" | "codex";
   created: number; last: number | null; alive: boolean; busy: boolean; waiting: number; unread?: boolean;
-  allow?: string[]; allow_until?: Record<string, number>; budget?: ChatBudget; budget_blind?: boolean; files_bytes?: number; // AH-176: правила «завжди дозволяти», обсяг вкладень
+  allow?: string[]; allow_until?: Record<string, number>; budget?: ChatBudget; budget_blind?: boolean; unsure?: boolean; files_bytes?: number; // AH-176: правила «завжди дозволяти», обсяг вкладень
 }
 export interface ChatFound {
   chat: string; title: string; in_title: boolean; more: number;

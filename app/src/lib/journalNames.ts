@@ -56,6 +56,7 @@ const NAMES: Record<string, () => string> = {
   "net.radio_set": () => t("Радіо точки доступу"),
   "net.port_cycle": () => t("Живлення порту"),
   "net.device_restart": () => t("Перезапуск мережевого пристрою"),
+  "chats.role": () => t("Роль розмови підтверджено"),
   "chats.plan": () => t("План агента"),
   "network.ignore": () => t("Мережа: «не проблема»"),
   "errand.save": () => t("Доручення збережено"),

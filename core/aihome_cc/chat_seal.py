@@ -5,7 +5,8 @@ agent_chats.json — звичайний файл: дописаний туди р
 дозвіл не діє, і агент питає знову.
 
 Роль розмови (AH-235) не міняється від створення, тому в кожної розмови свій підпис номера й ролі, у самому файлі: стерта чи
-дописана роль видна саме в тій розмові, і вона більше не запускається. Спільного відбитка тут не досить: він не каже, чий рядок
+дописана роль видна саме в тій розмові, і вона не запускається, доки людина у вікні не підтвердить, що це за розмова
+(`unsure`): підпис зникає й без зловмисника — сховище мовчало, файл повернули з копії чи поправила давніша версія. Спільного відбитка тут не досить: він не каже, чий рядок
 змінено.
 
 Запис розмов через печатку не зупиняється ніколи: він іде посеред ходу агента. Сховище змовкло або файл не записався —
@@ -22,7 +23,7 @@ NAME, ROLES = "chat_allow", "chat_role"
 SAFE_MODES = ("manual", "plan")      # у цих режимах агент питає про кожну зміну; без режиму CLI взяв би його з налаштувань користувача
 CHANGED = ("Сталі дозволи розмов не підтверджено печаткою Mozok: жоден із них не діє, агенти знову питають про кожну дію. "
            "Потрібні дайте заново, коли агент спитає")
-ROLE_CHANGED = "Роль розмови не підтверджено печаткою Mozok, тож розмова більше не запускається: "
+ROLE_CHANGED = "Роль розмови не підтверджено печаткою Mozok, тож агент у ній не запускається, доки ви її не підтвердите: "
 SEALED = "Сталі дозволи розмов запечатано: зміни не через Mozok тепер буде видно"
 
 
@@ -51,6 +52,7 @@ class ChatSeal:
         self.dropped = False                              # щось прибрано або вперше запечатується: файл треба переписати
         self._sealed: bytes | None = None                 # останній вміст, відомий сховищу
         self._unchecked: bytes | None = None              # сховище на старті мовчало: цей вміст ще звіримо
+        self._next: bytes | None = None                   # те, що саме записується
         self._first = False                               # файл із версії без печатки ще не переписано
         self._doubt: set = set()                          # … і ролі саме цих розмов
 
@@ -91,7 +93,7 @@ class ChatSeal:
                 r.pop("sig", None)
             if not old:
                 self._stamp(was)
-            self._first = self.dropped = bool(old)        # відбиток і підписи ролей лягають разом, одним записом файла
+            self._first = self.dropped = bool(old)        # відбиток ляже після файла з підписами: зірветься — приймемо ще раз
             if was != payload([]):
                 self._say("chat.allow.seal", True, SEALED)
             return
@@ -108,20 +110,23 @@ class ChatSeal:
                 r.pop("sig", None)
             return
         for r, sig in zip(rows, want):
-            if not (isinstance(r.get("sig"), str) and hmac.compare_digest(r["sig"].encode("utf-8", "replace"), sig.encode("ascii"))):
+            if r.get("unsure") or not (isinstance(r.get("sig"), str) and hmac.compare_digest(r["sig"].encode("utf-8", "replace"), sig.encode("ascii"))):
                 r.pop("sig", None)
-                r["role"] = "?"
                 self.stop.add(r.get("id"))
                 self.dropped = True
+                if r.get("unsure"):                       # про неї вже сказано
+                    continue
+                r["unsure"] = True
                 self._say("chat.role.unsigned", False, ROLE_CHANGED + f"«{str(r.get('title') or '')[:60]}»")
 
     def sign(self, metas) -> None:
-        """Підписати ролі розмов, які підпису ще не мають; сховище мовчить — іншим разом."""
+        """Підписати ролі розмов; сховище мовчить — іншим разом. Разом із новою підписуємо всі: у сховищі міг з'явитись новий ключ."""
         if self.seal is None:
             return
-        bare = [m for m in metas if "sig" not in m and m.get("id") not in self._doubt]
-        got = self.seal.sign(ROLES, [_role(m) for m in bare]) if bare else None
-        for m, sig in zip(bare, got or []):
+        sure = [m for m in metas if not m.get("unsure") and m.get("id") not in self._doubt]
+        if all("sig" in m for m in sure) and (self._unchecked is not None or payload(metas) == self._sealed):
+            return
+        for m, sig in zip(sure, self.seal.sign(ROLES, [_role(m) for m in sure]) or []):
             m["sig"] = sig
 
     def saving(self, rows) -> bytes | None:
@@ -133,23 +138,20 @@ class ChatSeal:
             for row in late:
                 self._say(*row)
         was, now = self._sealed, payload(rows)
-        if now != was:
+        self._next = now
+        if now != was and not self._first:
             self._stamp(now)
         return was
 
     def back(self, was: bytes | None) -> None:
         """Файл не записався: у сховищі знову має бути відбиток того, що лежить на диску."""
-        if self._first:                                   # файл лишився без підписів: для сховища він ще не запечатаний
-            self._sealed = None
-            try:
-                self.seal.put_macs({NAME: None})
-            except OSError as e:
-                self.log.warning("розмови: відбиток не прибрано (%s)", e)
-        elif was is not None and was != self._sealed:
+        if was is not None and was != self._sealed:
             self._stamp(was)
 
     def kept(self) -> None:
         """Файл записано."""
+        if self._first and self._next is not None:
+            self._stamp(self._next)
         self.dropped = self._first = False
 
     def _stamp(self, now: bytes) -> None:

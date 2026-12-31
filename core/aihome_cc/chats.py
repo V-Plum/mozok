@@ -185,7 +185,7 @@ class Chat(ChatProcess, ChatStream, ChatSend, ChatAsk):
             return {**{k: self.meta.get(k) for k in ("id", "title", "cwd", "model", "effort", "mode", "created", "last")}, "provider": self.PROVIDER,
                     "alive": self.alive(), "busy": self.busy, "allow": list(self.meta.get("allow") or []),
                     "allow_until": self._temp(), "budget": dict(self.meta.get("budget") or {}), "role": agent_roles.role_of(self.meta),
-                    **({"budget_blind": True} if blind else {}),
+                    **({"budget_blind": True} if blind else {}), **({"unsure": True} if self.meta.get("unsure") else {}),
                     "unread": self._unread() is not None,
                     "files_bytes": self.files_bytes() if self.files_dir.exists() else 0,
                     "waiting": sum(1 for p in self.pending.values() if not p["done"])}
@@ -367,7 +367,7 @@ class ChatRegistry:
             try:
                 tmp.write_text(text, encoding="utf-8")
                 tmp.replace(self.file)
-            except OSError:
+            except BaseException:
                 self.perms.back(was)
                 raise
             self.perms.kept()
@@ -375,10 +375,26 @@ class ChatRegistry:
     def verify_rules(self) -> None:
         """Дозволи, яких на старті не було з чим звірити, — звірити раніше, ніж вони спрацюють."""
         self.perms.verify([c.meta for c in list(self.chats.values())])
-        while self.perms.stop:                           # процес, запущений із непідтвердженим режимом, із ним би й працював далі
-            chat = self.chats.get(self.perms.stop.pop())
+        with self.perms.lock:
+            hit, self.perms.stop = self.perms.stop, set()
+        for cid in hit:                                  # процес, запущений із непідтвердженим режимом, із ним би й працював далі
+            chat = self.chats.get(cid)
             if chat is not None and chat.alive():        # окремим потоком: тут можуть тримати замок реєстру
                 threading.Thread(target=chat.stop, args=("Дозволи розмови не підтверджено, агента зупинено.",), daemon=True).start()
+
+    def confirm_role(self, cid: str, role: str) -> bool:
+        """Людина у вікні каже, що показана роль (або її відсутність) правильна: розмова знову запускається."""
+        c = self.get(cid)
+        with self.perms.lock:
+            if not c.meta.get("unsure"):
+                return False
+            if role != agent_roles.role_of(c.meta):      # підтверджують саме те, що бачили
+                raise ChatError("Роль розмови тим часом змінилась. Оновіть сторінку.")
+            c._known_role(sure=True)
+            c.meta.pop("unsure")
+        self.save()
+        c.touch()
+        return True
 
     def perm_config(self, chat: Chat) -> pathlib.Path | str:
         """Файл `--mcp-config` для містка дозволів; ключ у ньому одноразовий, на час життя процесу."""

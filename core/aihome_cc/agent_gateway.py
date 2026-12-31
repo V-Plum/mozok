@@ -131,7 +131,8 @@ class Approvals:
             self._sweep()
             for r in self._items:           # той самий запит повторно — той самий запис, без дублів
                 if r["state"] == "pending" and (r["actor"], r["tool"], r["args"]) == (actor, tool, args) and (not own or (r.get("chat") or "") == chat) and (r.get("rule") is None) == (rule is None):      # запит майстра не позичає чужої кнопки «завжди»
-                    r["chat"] = r.get("chat") or chat; return dict(r), False
+                    if chat and not r.get("chat"): r["chat"] = chat; self._save()
+                    return dict(r), False
             if sum(r["state"] == "pending" for r in self._items) >= MAX_PENDING:
                 raise GatewayError("Забагато запитів чекає на схвалення. Дочекайтеся рішення власника.")
             now = self._now()

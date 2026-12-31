@@ -17,6 +17,7 @@
   import Composer from "$lib/chat/Composer.svelte";
   import Export from "$lib/chat/Export.svelte";
   import Limits from "$lib/chat/Limits.svelte";
+  import Unsure from "$lib/chat/Unsure.svelte";
   import ChatList from "$lib/chat/ChatList.svelte";
   import Markdown from "$lib/chat/Markdown.svelte";
   import Message from "$lib/chat/Message.svelte";
@@ -637,7 +638,9 @@
             {/if}
           </div>
         {/if}
-        {#if canAct}
+        {#if canAct && current?.unsure}
+          <Unsure role={roleOf(current.role)?.title ?? current.role} {post} />
+        {:else if canAct}
           <Composer {active} {busy} {sending} stopping={view?.phase?.what === "stopping"} commands={view?.info.commands} bind:draft bind:atts bind:input {toast} {post} onsend={send} />
         {:else}
           <p class="muted ro">{t("Цей пристрій під'єднано лише для перегляду.")}</p>

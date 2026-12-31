@@ -52,8 +52,8 @@ class ChatProcess:
     def start(self):
         if self.alive():
             return
-        self._known_role()
-        self.reg.verify_rules()              # режим і дозволи з файла — лише підтверджені (AH-326)
+        self._known_role()                   # разом зі звіркою: режим і дозволи з файла — лише підтверджені (AH-326)
+        began = self.meta.get("mode"), self.meta.get("role")
         self.key = secrets.token_urlsafe(24)
         # Процес, запущений як доручення, лишається ним до свого кінця: власник, що написав у розмову посеред ходу,
         # знімає позначку з розмови, але вже запущений хід не має від цього отримати ширші права.
@@ -70,6 +70,9 @@ class ChatProcess:
             self.proc = self.reg.spawn(argv, cwd)
         except OSError as e:
             raise ChatError(f"Не вдалося запустити {self.CLI}: {e}") from e
+        if self.meta.get("unsure") or began != (self.meta.get("mode"), self.meta.get("role")):      # печатка відкинула їх, поки процес запускався
+            self.stop()
+            raise ChatError("Дозволи розмови щойно змінились. Надішліть повідомлення ще раз.")
         self.last_io = self.reg.now()
         self.replays = False
         with self.lock:

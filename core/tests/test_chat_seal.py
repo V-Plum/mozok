@@ -216,5 +216,45 @@ r = start(); check("the first sealing did not reach the disk: tried again, nothi
 
 # Запис зіпсовано в самому сховищі
 ring.d = {k: "{}" for k in ring.d}; r = start(); check("a damaged vault record: no rule is in force, conversations still run", r.get(i).meta["allow"] == [] and runs(r.get(i)) and runs(start().get(i)))
+
+# Підпис зникає й без зловмисника: розмова чекає на людину, а не замовкає назавжди
+def stripped(role=None):
+    global r
+    r = start(); n = r.create(cwd=str(tmp), role=role, title="Без підпису").meta["id"]
+    x = rows(); next(y for y in x if y["id"] == n).pop("sig"); put(x); r = start()
+    return n
+n = stripped("watcher"); c = r.get(n)
+check("unsigned: the role is kept as it was, the window is told", c.meta["role"] == "watcher" and c.public()["unsure"] is True and not runs(c) and "unsure" not in r.get(i).public())
+try: r.confirm_role(n, ""); check("only what was shown can be confirmed", False)      # noqa: E701
+except ChatError: check("only what was shown can be confirmed", not runs(c))      # noqa: E701
+check("a planted flag or a removed one does not help", (x := rows(), next(y for y in x if y["id"] == n).pop("unsure"), put(x)) and not runs(start().get(n)))
+r = start(); check("confirmed by a person: it runs, also after a restart", r.confirm_role(n, "watcher") and runs(r.get(n)) and runs(start().get(n)) and start().perms.notes == [] and not r.confirm_role(n, "watcher"))
+n = stripped(); check("an ordinary conversation is confirmed the same way", not runs(r.get(n)) and r.confirm_role(n, "") and runs(start().get(n)))
+r = start(); ring.down = True; n = r.create(cwd=str(tmp)).meta["id"]; ring.down = False; r.save()
+check("created while the store was silent: signed by the next save", runs(start().get(n)))
+r = start(); ring.d = {}; grant(r.get(n), "Bash", LS, always=True)
+check("a new key in the store: every conversation is signed again", all(runs(start().get(y["id"])) for y in rows() if not y.get("unsure")) and start().get(n).meta["allow"] == ["Bash: ls"])
+
+# Перше запечатування: обірвалось між файлом і сховищем
+x = [{k: v for k, v in y.items() if k not in ("sig", "unsure")} for y in rows()]; put(x); ring = Ring(); stamp = sl.Seal.stamp
+def dead(self, *a): raise KeyboardInterrupt      # noqa: E704
+sl.Seal.stamp = dead
+try: start()      # noqa: E701
+except KeyboardInterrupt: pass      # noqa: E701
+finally: sl.Seal.stamp = stamp
+check("stopped between the file and the store: nothing is lost", (r := start()).get(n).meta["allow"] == ["Bash: ls"] and runs(r.get(n)) and runs(start().get(n)))
+
+# Запис обірвано не помилкою диска: відбиток однаково повертається
+r = start(); pathlib.Path.replace = lambda self, *a: (_ for _ in ()).throw(KeyboardInterrupt())
+try: r.get(n).meta["allow"].append("Edit"); r.save()      # noqa: E702
+except KeyboardInterrupt: pass      # noqa: E701
+finally: pathlib.Path.replace = rep
+check("a save cut short leaves the seal of what is on the disk", start().get(n).meta["allow"] == ["Bash: ls"] and start().perms.notes == [])
+
+# Режим відкинуто саме тоді, коли процес запускався
+r = start(); c = r.get(n); c.set_options(mode="acceptEdits") if hasattr(c, "set_options") else r.set_options(n, mode="acceptEdits"); halted = []
+r.spawn = lambda *a, **k: c.meta.update(mode="manual"); c.stop = lambda why="": halted.append(why)
+try: c.start(); check("the mode was refused while the process was starting", False)      # noqa: E701
+except ChatError: check("the mode was refused while the process was starting", bool(halted))      # noqa: E701
 print(f"{ok} ok, {fail} fail")
 sys.exit(bool(fail))
