@@ -39,9 +39,9 @@
     {:else if info.note}<p class="bad" role="alert">{info.note}</p>{/if}
     {#if info.changed}
       <div class="field"><span></span><Button kind="accent" busy={busy === "accept"} disabled={!!busy} onclick={() => act("accept", { accept: true })}>{t("Прийняти стандартний")}</Button></div>
-    {:else if !info.sections.length}
-      <p class="muted">{t("Mozok стандартний, нічого не змінено. Щоб адаптувати його, попросіть агента: наприклад, «стеж, щоб у серверній було не вище 30°».")}</p>
-    {:else}
+    {:else if !info.sections.length && !info.off}
+      <p class="muted">{core.features?.agents === false ? t("Mozok стандартний, нічого не змінено.") : t("Mozok стандартний, нічого не змінено. Щоб адаптувати його, попросіть агента: наприклад, «стеж, щоб у серверній було не вище 30°».")}</p>
+    {:else if !info.off}
       {#if !info.forced}
         <div class="field"><span>{t("Адаптація діє")}</span>
           <Seg value={!info.standard} label={t("Адаптація діє")} disabled={!!busy} onchange={(v: boolean) => act("standard", { standard: !v })}

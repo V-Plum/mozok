@@ -241,7 +241,7 @@ export interface ActionDef {
 /** Схвалення з Telegram (AH-170); порожній об'єкт — агентів вимкнено. */
 /** AH-197: чим цей Mozok відрізняється від стандартного. */
 export interface AdaptInfo {
-  standard: boolean; forced: boolean; changed: boolean; note: string;
+  standard: boolean; forced: boolean; changed: boolean; off?: boolean; note: string;
   sections: { id: string; title: string; diff: { title: string }[]; by?: string; at?: number; why?: string }[];
   snaps: { id: string; at: number; by: string; title: string }[];
 }

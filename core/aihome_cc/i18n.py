@@ -36,7 +36,9 @@ EN = {
     "Агент просить дозволу": "An agent asks for permission",
     "Якщо дозволити": "If you allow it",
     "Власні перевірки": "Own checks", "Власні перевірки: усе гаразд": "Own checks: all is well", "сутності більше немає": "the entity is gone",
-    "Умови, додані саме для цього дому, поверх стандартних перевірок. Перевіряються з кожним обходом вартового.": "Conditions added for this home on top of the standard checks. They run with every pass of the watchdog.",
+    "Умови, додані саме для цього дому, поверх стандартних перевірок. Перевіряються з кожним обходом вартового, типово раз на 15 хвилин.": "Conditions added for this home on top of the standard checks. They run with every pass of the watchdog, by default every 15 minutes.",
+    "Перевіряється з кожним обходом вартового, типово раз на 15 хвилин.": "Checked with every pass of the watchdog, by default every 15 minutes.",
+    "Сховище облікових даних Windows не відповідає, тож адаптацію не перевірити: поки вона не діє. Mozok спробує ще раз сам.": "Windows Credential Manager does not answer, so the adaptation cannot be verified and has no effect for now. Mozok will try again by itself.",
     "Показники на «Огляді»": "Figures on the Overview", "Порядок карток": "Order of the cards",
     "споживання": "consumption", "мережа": "grid", "сонце": "solar", "батарея дому, рівень": "home battery, level", "батарея дому, потужність": "home battery, power",
     "авто, рівень": "car, level", "авто, заряджання": "car, charging", "авто, назва": "car, name", "погода": "weather",
@@ -1074,21 +1076,21 @@ def _listed(x: str) -> str:
 
 
 _ADAPT_WHEN = {"вище за": "above", "нижче за": "below", "дорівнює": "is", "недоступно": "is unavailable"}
-_ADAPT_RULE = re.compile(r"^([+-] )?(?:«(.*)»: )?([a-z_]+\.[a-z0-9_]+) (вище за|нижче за|дорівнює|недоступно)(?: (.*?))?(?: понад (\d+) хв)?$")
+_ADAPT_RULE = re.compile(r"^([+-] )?(?:«(.*)»: )?([a-z_]+\.[a-z0-9_]+) (вище за|нижче за|дорівнює|недоступно)(?: («[^«»]*»|\S+))?(?: понад (\d+) хв)?$")
 
 
 def _adapt_line(x: str) -> str:
     """Рядок «було → стане» адаптації (AH-197). Назви перевірок і слова агента — чужий текст, він лишається як є."""
     m = _ADAPT_RULE.match(x)
     if m:
-        return (m[1] or "") + (f"“{m[2]}”: " if m[2] else "") + f"{m[3]} {_ADAPT_WHEN[m[4]]}" + (f" {m[5]}" if m[5] else "") + (f" for more than {m[6]} min" if m[6] else "")
+        return (m[1] or "") + (f"“{m[2]}”: " if m[2] else "") + f"{m[3]} {_ADAPT_WHEN[m[4]]}" + (" " + m[5].replace("«", "“").replace("»", "”") if m[5] else "") + (f" for more than {m[6]} min" if m[6] else "")
     m = re.match(r"^\[(.+)\]$", x)
     if m:
         return f"[{tr(m[1], 'en')}]"
     m = re.match(r"^([^:]+): (.*) → (.*)$", x)
     if m and m[1] in EN:
         many = lambda v: ", ".join(EN.get(p, p) for p in v.split(", "))      # noqa: E731
-        return f"{EN[m[1]]}: " + (" → ".join("none" if v == "немає" else v for v in (m[2], m[3])) if m[1] == "авто, назва" else f"{many(m[2])} → {many(m[3])}")
+        return f"{EN[m[1]]}: " + (re.sub(r"^немає(?= → )|(?<= → )немає$", "none", f"{m[2]} → {m[3]}").replace("«", "“").replace("»", "”") if m[1] == "авто, назва" else f"{many(m[2])} → {many(m[3])}")
     return EN.get(x, x)
 
 
@@ -1106,6 +1108,8 @@ _PATTERNS = [
     (re.compile(r"^Адаптація: змінено «(Показники на «Огляді»|Порядок карток|Власні перевірки)»$"), "Adaptation: “{0}” changed", (0,)),
     (re.compile(r"^Адаптація: повернуто стан до зміни (.+)$"), "Adaptation: back to the state before the change of {0}", ()),
     (re.compile(r"^Власна перевірка «(.*)»: сутності (\S+) більше немає$"), "Own check “{0}”: the entity {1} is gone", ()),
+    (re.compile(r"^Власна перевірка «([^«»]*)»: немає відповіді$"), "Own check “{0}”: no answer", ()),
+    (re.compile(r"^Власна перевірка «([^«»]*)»: (.*)$"), "Own check “{0}”: {1}", ()),
     (re.compile(r"^(.*): немає відповіді$"), "{0}: no answer", ()),
     (re.compile(r"^Схвалення агентів у Telegram під'єднано: (@?\w+), «(.*)»$", re.S), "Agent approvals in Telegram connected: {0}, “{1}”", ()),
     (re.compile(r"^Схвалення агентів у Telegram: якщо не вирішено у вікні за (\d+) хв$"), "Agent approvals in Telegram: if undecided in the window for {0} min", ()),

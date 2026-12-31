@@ -1998,4 +1998,6 @@ export const EN: Record<string, string> = {
   "До цієї зміни": "Before this change",
   "Навіщо: {why}": "Why: {why}",
   "Mozok запущено у стандартному режимі: адаптація не діє до звичайного запуску.": "Mozok was started in standard mode: the adaptation has no effect until a normal start.",
+  "Mozok стандартний, нічого не змінено.": "Mozok is standard, nothing has been changed.",
+  "Сховано карток: {n}. Показати їх можна в «Налаштувати картки».": "Hidden cards: {n}. Show them in “Arrange cards”.",
 };

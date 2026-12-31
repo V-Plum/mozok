@@ -101,12 +101,14 @@
   const ownCards = $derived(prefs.groupOrder.length > 0 || prefs.groupHidden.length > 0);
   const cardOrder = $derived(ownCards ? prefs.groupOrder : (st?.adapt?.order ?? []));
   const cardHidden = $derived(ownCards ? prefs.groupHidden : (st?.adapt?.hidden ?? []));
+  // Сховане людиною повертається з проблемою; сховане агентом — щойно картка перестає бути зеленою.
+  const tucked = (g: { id: string; state: string }) => cardHidden.includes(g.id) && (ownCards ? !isAlert(g) : g.state === "ok");
   const ordered = $derived.by(() => {
     const rank = (id: string) => { const i = cardOrder.indexOf(id); return i < 0 ? 1e6 : i; };
     return (st?.groups ?? []).map((g, i) => ({ g, i })).sort((a, b) => rank(a.g.id) - rank(b.g.id) || a.i - b.i).map((x) => x.g);
   });
   // Схована картка повертається сама, щойно в ній проблема: сховати можна вигляд, а не тривогу.
-  const shown = $derived(ordered.filter((g) => arrange || (isAlert(g) || !cardHidden.includes(g.id)) && (!onlyProblems || g.state !== "ok")));
+  const shown = $derived(ordered.filter((g) => arrange || !tucked(g) && (!onlyProblems || g.state !== "ok")));
   function moveGroup(id: string, by: number) {
     const ids = ordered.map((g) => g.id);
     const i = ids.indexOf(id), j = i + by;
@@ -705,6 +707,9 @@
             {/if}
             <button class={["chip", { on: arrange }]} onclick={() => (arrange = !arrange)}>{arrange ? t("Готово") : t("Налаштувати картки")}</button>
           </div>
+          {#if !arrange && !ownCards && !onlyProblems && ordered.some(tucked)}
+            <p class="muted">{t("Сховано карток: {n}. Показати їх можна в «Налаштувати картки».", { n: ordered.filter(tucked).length })}</p>
+          {/if}
           {#if !arrange && onlyProblems && st && !st.groups.some((g) => g.state !== "ok")}
             <p class="muted empty">{t("Проблем немає.")}</p>
           {/if}

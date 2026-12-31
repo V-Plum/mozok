@@ -2312,7 +2312,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         WebSocketRoute("/api/v1/agents/{session_id}/io", agent_io),
         Route("/api/v1/approvals", v1(approvals_get), methods=["GET"]),
         Route("/api/v1/approvals/rules", v1(approval_rule_post, "agents"), methods=["POST"]),      # сталий дозвіл агентам — це вже про агентів
-        Route("/api/v1/adapt", v1(adapt_get), methods=["GET"]),
+        Route("/api/v1/adapt", v1(adapt_get, "local"), methods=["GET"]),
         Route("/api/v1/adapt", v1(adapt_set, "local"), methods=["POST"]),
         Route("/api/v1/approvals/telegram", v1(approval_tg_get, "local"), methods=["GET"]),
         Route("/api/v1/approvals/telegram", v1(approval_tg_set, "local"), methods=["POST"]),

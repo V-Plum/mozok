@@ -45,6 +45,7 @@ class Check:
     run: Callable                   # run(wd, memory: dict, authoritative: bool) -> [(key, msg)] | None
     summary: str = ""               # пояснення для людини й агента
     rows: Callable | None = None    # живі рядки огляду [{id, state, title, detail}] замість одного «усе гаразд»
+    retired: Callable | None = None    # retired(key) → за цією проблемою більше не стежать: зняти тихо
 
     def public(self) -> dict:
         return {"id": self.id, "title": self.title, "group": self.group, "summary": self.summary}

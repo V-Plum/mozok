@@ -116,6 +116,17 @@ class WatchdogEngine(Engine):
         self.facade.bus.publish(Alert(key=key, message=message, severity=severity,
                                       kind=kind, source=source))
 
+    def _drop(self, keys: list[str]) -> None:
+        """Зняти відомі проблеми тихо: за ними більше не стежать, тож «Відновлено» було б неправдою."""
+        for k in keys:
+            del self._prev_problems[k]
+        store = getattr(self.facade, "incidents", None)
+        if keys and store is not None:            # AH-202: в інциденті вони не «лишились»
+            try:
+                store.withdraw(keys)
+            except Exception as e:                # noqa: BLE001
+                self.log.warning("вартовий: інцидент не оновлено: %r", e)
+
     def tick(self) -> dict:
         wd = self._load()
         if wd is generic_watch and not generic_watch.link.configured():
@@ -176,23 +187,17 @@ class WatchdogEngine(Engine):
         # Перевірки — з реєстру (checks.py): кожна окремо, збій однієї не валить решту.
         reg = self.facade.checks
         mem = {"frigate_high": self._prev_frigate_high, "solarman_unavail": self._prev_solar_unavail,
-               "cam": self._cam_state}
+               "cam": self._cam_state, "known": self._prev_problems}
         problems: dict[str, str] = {}
         results: dict[str, dict] = {}
         for c in reg.all():
             if not reg.enabled(c.id):
                 # Пауза: відомі проблеми знімаємо тихо, без «Відновлено».
-                gone = [k for k in self._prev_problems if k.startswith(c.prefixes)]
-                for k in gone:
-                    del self._prev_problems[k]
-                store = getattr(self.facade, "incidents", None)
-                if gone and store is not None:    # AH-202: в інциденті вони не «лишились» — за ними просто не стежать
-                    try:
-                        store.withdraw(gone)
-                    except Exception as e:        # noqa: BLE001
-                        self.log.warning("вартовий: інцидент не оновлено: %r", e)
+                self._drop([k for k in self._prev_problems if k.startswith(c.prefixes)])
                 results[c.id] = {"status": "paused"}
                 continue
+            if c.retired is not None:             # AH-197: власну перевірку прибрали чи змінили — її проблема не «відновилась»
+                self._drop([k for k in self._prev_problems if k.startswith(c.prefixes) and c.retired(k)])
             t0 = time.time()
             try:
                 out = c.run(wd, mem, authoritative)
@@ -222,7 +227,7 @@ class WatchdogEngine(Engine):
         if off_grid or wd.in_maintenance("ha_until"):
             hold = getattr(wd, "HOLD_PREFIXES", ("integration:", "camera:", "frigate:"))
             if wd.in_maintenance("ha_until"):     # перезапуск HA чи її машини гасить і брокера, і Zigbee2MQTT
-                hold = (*hold, "mqtt:", "zigbee:", "radio:", "thread:", "protect:stale")      # сутності ще не всі повернулись
+                hold = (*hold, "mqtt:", "zigbee:", "radio:", "thread:", "protect:stale", "own:")      # сутності ще не всі повернулись
             for k in list(problems):
                 if k not in self._prev_problems and k.startswith(hold):
                     self.log.info("вартовий: %s — очікувано, без нотиф.: %s",
