@@ -101,6 +101,12 @@ def folder(path: str) -> bool:
     return os.path.isdir(path)
 
 
+def voice() -> bool:
+    """Порожня тека розмов голосу (voice_ask.py)."""
+    (paths.STATE / "voice_ask").mkdir(parents=True, exist_ok=True)
+    return True
+
+
 def inside(path: str, root: str) -> bool:
     return agent_guard.inside(path, root)
 
@@ -143,7 +149,7 @@ def terminal_drop(tab: str) -> bool:
     return True
 
 
-DO = {f.__name__: f for f in (private, token, guard, guard_works, attach, drop, kit, folder, inside, refusal, programs, terminal, terminal_states, terminal_drop)}
+DO = {f.__name__: f for f in (private, token, guard, guard_works, attach, drop, kit, folder, voice, inside, refusal, programs, terminal, terminal_states, terminal_drop)}
 
 
 def answer(line: str) -> dict:

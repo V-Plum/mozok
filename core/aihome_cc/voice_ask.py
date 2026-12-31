@@ -27,11 +27,16 @@ CROWDED = "Уже кілька запитів від голосу чекають
 
 def conversation(facade, session: str, name: str, folder: pathlib.Path = FOLDER):
     """Розмова пристрою session; name — його назва у вікні. Знайденій віримо, лише якщо роль і тека в неї справді ці."""
-    folder.mkdir(parents=True, exist_ok=True)
+    place = getattr(facade.chats, "place", None)
+    if place is None:
+        folder.mkdir(parents=True, exist_ok=True)
+        cwd = str(folder)
+    else:                                         # агенти мають власного користувача (AH-321): теки ядра їм не видно
+        cwd = place.voice_folder()
     for chat in list(facade.chats.chats.values()):
-        if chat.meta.get("guest") == session and agent_roles.role_of(chat.meta) == ROLE and chat.meta.get("cwd") == str(folder):
+        if chat.meta.get("guest") == session and agent_roles.role_of(chat.meta) == ROLE and chat.meta.get("cwd") == cwd:
             return chat
-    chat = facade.chats.create(f"Голос: {name}", cwd=str(folder), role=ROLE, budget=dict(BUDGET))
+    chat = facade.chats.create(f"Голос: {name}", cwd=cwd, role=ROLE, budget=dict(BUDGET))
     chat.meta["guest"] = session
     facade.chats.save()
     return chat

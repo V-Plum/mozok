@@ -56,6 +56,15 @@ def run(place, state: pathlib.Path, secrets: list[str], agent_uid: int) -> list:
     check("the guard works inside its session", seen["guard"] == [2, 0], seen["guard"])
     check("the attachment came as a copy", "вміст вкладення" in seen["files"].values() and any(p in json.dumps(seen["said"], ensure_ascii=False) for p in seen["files"] if "agent_chat_files" in p), list(seen["files"]))
     check("the self-check of the guard runs on their side", place.ask("guard_works") is None)
+    # ---- голос (AH-325): порожня тека на боці агентів, і розмову в ній справді можна вести ----
+    from types import SimpleNamespace
+    from aihome_cc import voice_ask
+    v = voice_ask.conversation(SimpleNamespace(chats=reg), "s1", "Кухня", state / "voice_ask")
+    v.send("що вдома", "voice:Кухня")
+    settle(lambda: not v.busy)
+    heard = next((e["text"] for e in v.events if e["kind"] == "text"), "{}")
+    check("a question by voice is answered in a folder of its own", json.loads(heard).get("cwd") == place.state + "/voice_ask" and not (state / "voice_ask").exists(), heard or list(v.events)[-3:])
+    check("and the next one goes to the same conversation", voice_ask.conversation(SimpleNamespace(chats=reg), "s1", "Кухня", state / "voice_ask") is v)
     # ---- ядро не чіпає шляхів, які назвав агент ----
     opened, real = [], open
     trap = str(state / "trap")

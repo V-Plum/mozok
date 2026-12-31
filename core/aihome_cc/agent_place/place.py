@@ -225,6 +225,11 @@ class Place:
     def folder(self, path: str) -> bool:
         return self.yes("folder", path=path)
 
+    def voice_folder(self) -> str:
+        """Порожня робоча тека розмов голосу (voice_ask.py) на боці агентів."""
+        self.ask("voice")
+        return f"{self.state}/voice_ask"
+
     def inside(self, path: str, root: str) -> bool:
         return self.yes("inside", path=path, root=root)
 
