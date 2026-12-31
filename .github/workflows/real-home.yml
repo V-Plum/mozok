@@ -12,6 +12,7 @@ on:
       - .github/workflows/real-home.yml
       - core/tools/real_home_run.py
       - core/aihome_cc/beat.py
+      - core/aihome_cc/onboarding.py
       - core/aihome_cc/home.py
       - core/aihome_cc/ha_tools.py
       - core/aihome_cc/ha_changes.py
