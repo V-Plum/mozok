@@ -30,7 +30,7 @@
   let wasRunning = "";
 
   const canAct = $derived(!isWeb || core.web.can_act);
-  const canAgents = $derived((!isWeb || core.web.level === "full") && core.features?.agents !== false); // розбір приміток — це хід агента (AH-257)
+  const canAgents = $derived((!isWeb || core.web.level === "full") && core.features?.agents !== false && !core.features?.demo); // розбір приміток — це хід агента (AH-257)
   const current = $derived(ops?.current ?? null);
   const shown = $derived(ops?.current ?? ops?.runs[0] ?? null);
   const older = $derived((ops?.runs ?? []).slice(1));
@@ -499,6 +499,9 @@
   @media (max-width: 760px) {
     .upd { flex-wrap: wrap; justify-content: flex-end; }
     .upd > .it { flex: 1 1 calc(100% - 40px); }
+    .restarts .row { flex-wrap: wrap; justify-content: flex-end; }
+    .restarts .row > .it { flex: 1 1 100%; }
+    .restarts li .pair { grid-template-columns: minmax(0, 1fr); }
   }
   .run { padding-bottom: var(--s4); }
   .banner { box-shadow: inset 0 0 0 1px var(--accent); }

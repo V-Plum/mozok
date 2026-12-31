@@ -204,6 +204,8 @@
   }
   @media (max-width: 520px) {
     .gauge { grid-column: 1 / -1; }
+    header { flex-wrap: wrap; gap: var(--s1) var(--s3); }
+    header h3 { white-space: nowrap; }
   }
   :global(:root[data-motion="off"]) .live { animation: none; }
 </style>

@@ -464,7 +464,7 @@ export interface OpsTargets {
   supervisor: boolean; pc: boolean;
 }
 // Профіль дому й плагіни (AH-159)
-export interface Features { home?: boolean; supervisor: boolean; collector: boolean; jarvis: boolean; model: boolean; backups: boolean; jobs: boolean; setup?: boolean; network?: boolean; helper?: string | null; agents?: boolean }
+export interface Features { home?: boolean; supervisor: boolean; collector: boolean; jarvis: boolean; model: boolean; backups: boolean; jobs: boolean; setup?: boolean; network?: boolean; helper?: string | null; agents?: boolean; demo?: boolean }
 // Мережа (AH-181): поля, яких роутер не знає, — null
 export interface NetRadio { band: string; channel: number | null; width: number | null; power: number | null; power_mode: string | null; min_signal: number | null; busy: number | null; clients: number | null }
 export interface NetDevice {

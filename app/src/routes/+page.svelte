@@ -17,6 +17,8 @@
   import Mark from "$lib/ui/Mark.svelte";
   import Icon from "$lib/ui/Icon.svelte";
   import Seg from "$lib/ui/Seg.svelte";
+  import Sheet from "$lib/ui/Sheet.svelte";
+  import { phone } from "$lib/phone.svelte";
   import Agents from "$lib/pages/Agents.svelte";
   import AgentLinks from "$lib/pages/AgentLinks.svelte";
   import AgentRules from "$lib/pages/AgentRules.svelte";
@@ -109,6 +111,7 @@
   let dataTab = $state<"model" | "collector" | "store">("model");
   let agentView = $state<"chats" | "errands" | "terminals">((["terminals", "errands"] as const).find((v) => v === localStorage.getItem("cc.agents")) ?? "chats");
   $effect(() => localStorage.setItem("cc.agents", agentView));
+  $effect(() => { if (core.features?.demo && agentView === "terminals") agentView = "chats"; });   // у демо термінали порожні
   const jOk = $derived(entries.filter((e) => e.ok).length);
   const jWho = $derived.by(() => {
     const n = (f: (a: string) => boolean) => entries.filter((e) => f(e.actor)).length;
@@ -172,6 +175,23 @@
     return { ...b, title };
   }
   const marks = $derived(Object.fromEntries(pages.map((p) => [p.id, badge(p.id)])) as Record<string, ReturnType<typeof badge>>);
+  // Телефон (AH-213): унизу — чотири головні розділи з підписами, решта — під «Ще».
+  const MAIN: PageId[] = ["overview", "setup", "inbox", "agents", "updates", "backups", "jobs", "settings"];
+  const mainPages = $derived(!phone.current || pages.length <= 5 ? pages : MAIN.map((id) => pages.find((p) => p.id === id)).filter((p) => !!p).slice(0, 4));
+  const restPages = $derived(pages.filter((p) => !mainPages.includes(p)));
+  let more = $state(false);
+  $effect(() => { if (!phone.current) more = false; });
+  const LEVELS = ["info", "warn", "crit"] as const;
+  const restMark = $derived.by(() => {
+    const all = restPages.map((p) => marks[p.id]).filter((m) => !!m);
+    if (!all.length) return null;
+    const n = all.reduce((sum, m) => sum + m.n, 0);
+    return { n, level: LEVELS[Math.max(...all.map((m) => LEVELS.indexOf(m.level)))], title: t("варто побачити: {n}", { n }) };
+  });
+  // Запити, що чекають рішення: на телефоні — рядок під шапкою, а не картки поверх пів екрана. Запит відкритої розмови видно в ній самій.
+  const waiting = $derived(inbox.filter((i) => i.kind === "approval" || (i.kind === "ask" && i.chat !== ui.chat)));
+  // На «Розмовах» про запити інших розмов каже число біля назви: рядок лише забирав би місце.
+  const waitBar = $derived(phone.current && waiting.length > 0 && page !== "inbox" && !(page === "agents" && agentView === "chats" && waiting.every((i) => i.kind === "ask")));
   function openChat(id: string) {
     if (!id) return;
     localStorage.setItem("cc.chat", id);
@@ -228,6 +248,8 @@
     !st?.mute.active ? t("Сповіщення увімкнено")
       : st.mute.until ? t("Без сповіщень до {t}", { t: clock(st.mute.until) }) : t("Без сповіщень"),
   );
+  // На телефоні коротко: головне — чи тихо й доки.
+  const muteShort = $derived(!st?.mute.active ? t("Увімкнено") : st.mute.until ? t("Тиша до {t}", { t: clock(st.mute.until) }) : t("Тиша"));
 
   function clock(ts: number): string {
     return new Date(ts * 1000).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
@@ -482,13 +504,20 @@
         <span class={["chev", { back: !slim }]}><Icon name="chevron" size={16} /></span>
       </button>
     </div>
-    {#each pages as p (p.id)}
-      <button class={["nav", { active: page === p.id }]} onclick={() => (page = p.id)} title={p.title()} aria-label={marks[p.id] ? `${p.title()}: ${marks[p.id]!.title}` : undefined}>
+    {#each mainPages as p (p.id)}
+      <button class={["nav", { active: page === p.id }]} aria-current={page === p.id ? "page" : undefined} onclick={() => (page = p.id)} title={p.title()} aria-label={marks[p.id] ? `${p.title()}: ${marks[p.id]!.title}` : undefined}>
         <Icon name={p.id} />
         <span>{p.title()}</span>
         {#if marks[p.id]}<i class={["count", "num", marks[p.id]!.level]} title={marks[p.id]!.title} aria-hidden="true">{marks[p.id]!.n > 99 ? "99+" : marks[p.id]!.n}</i>{/if}
       </button>
     {/each}
+    {#if restPages.length}
+      <button class={["nav", { active: restPages.some((p) => p.id === page) }]} aria-current={restPages.some((p) => p.id === page) ? "true" : undefined} onclick={() => (more = true)} aria-haspopup="dialog" aria-expanded={more} aria-label={restMark ? `${t("Ще")}: ${restMark.title}` : undefined}>
+        <Icon name="more" />
+        <span>{t("Ще")}</span>
+        {#if restMark}<i class={["count", "num", restMark.level]} title={restMark.title} aria-hidden="true">{restMark.n > 99 ? "99+" : restMark.n}</i>{/if}
+      </button>
+    {/if}
     <div class="grow"></div>
   </nav>
 
@@ -496,23 +525,23 @@
     <header class="bar">
       <h1>{current.title()}</h1>
       {#if page === "agents"}
-        <Seg bind:value={agentView} label={t("Агенти")} options={[["chats", t("Розмови")], ["errands", t("Доручення")], ["terminals", core.features?.helper ? t("Термінали й {name}", { name: core.features.helper }) : t("Термінали")]]} />
+        <Seg bind:value={agentView} label={t("Агенти")} options={[["chats", t("Розмови")], ["errands", t("Доручення")], ...(core.features?.demo ? [] : [["terminals", core.features?.helper ? t("Термінали й {name}", { name: core.features.helper }) : t("Термінали")] as [typeof agentView, string]])]} />
       {:else if page === "data"}
         <Seg bind:value={dataTab} label={t("Дані")} options={[["model", t("Модель будинку")], ["collector", t("Колектор")], ["store", t("База")]]} />
       {/if}
       <div class="grow"></div>
       {#if upd.status === "available" || upd.status === "installing"}
-        <button class="pill new" onclick={() => (page = "settings")} transition:fade={{ duration: 140 }}>
+        <button class="pill new" title={t("Є версія {v}", { v: upd.next })} onclick={() => (page = "settings")} transition:fade={{ duration: 140 }}>
           <Icon name="updates" size={16} />
-          <span class="num">{upd.status === "installing" ? t("Оновлююсь…") : t("Є версія {v}", { v: upd.next })}</span>
+          <span class="num">{upd.status === "installing" ? t("Оновлююсь…") : phone.current ? upd.next : t("Є версія {v}", { v: upd.next })}</span>
         </button>
       {/if}
       {#if st}
         <div class="mute">
-          <button class={["pill", { on: st.mute.active }]} aria-expanded={muteMenu}
+          <button class={["pill", { on: st.mute.active }]} aria-expanded={muteMenu} aria-label={muteText} title={muteText}
                   onclick={() => (muteMenu = !muteMenu)}>
             <Icon name={st.mute.active ? "belloff" : "bell"} size={16} />
-            <span class="num">{muteText}</span>
+            <span class="num">{phone.current ? muteShort : muteText}</span>
           </button>
           {#if muteMenu}
             <div class="menu glass-3" transition:fly={{ y: -4, duration: 140 }}>
@@ -528,6 +557,13 @@
         </div>
       {/if}
     </header>
+    {#if waitBar}
+      <button class="waits" onclick={() => { const one = waiting.length === 1 && waiting[0].kind === "ask" ? waiting[0].chat : ""; if (one) openChat(one); else page = "inbox"; }}>
+        <Dot state="warn" size="s" />
+        <span>{waiting.length === 1 && waiting[0].name ? `${waiting[0].name}: ${waiting[0].question ? t("агент питає") : waiting[0].plan ? t("агент подав план") : t("агент просить дозволу")}` : t("Чекає на ваше рішення: {n}", { n: waiting.length })}</span>
+        <b>{t("Переглянути")}</b>
+      </button>
+    {/if}
 
     {#key page}
       <section class={{ fill: page === "setup" || (page === "agents" && agentView === "chats") }}>
@@ -898,7 +934,20 @@
   <Dialog action={pending} onconfirm={() => execute(pending!)} oncancel={() => (pending = null)} />
 {/if}
 
-<Approvals {toast} hidden={page === "inbox"} onchat={openChat} />
+{#if more}
+  <Sheet title={t("Розділи")} onclose={() => (more = false)}>
+    <div class="tilesheet">
+      {#each restPages as p (p.id)}
+        <button class={{ on: page === p.id }} aria-current={page === p.id ? "page" : undefined} aria-label={marks[p.id] ? `${p.title()}: ${marks[p.id]!.title}` : undefined} onclick={() => { page = p.id; more = false; }}>
+          <Icon name={p.id} size={22} /><span>{p.title()}</span>
+          {#if marks[p.id]}<i class={["count", "num", marks[p.id]!.level]} aria-hidden="true">{marks[p.id]!.n > 99 ? "99+" : marks[p.id]!.n}</i>{/if}
+        </button>
+      {/each}
+    </div>
+  </Sheet>
+{/if}
+
+<Approvals {toast} hidden={page === "inbox" || phone.current} onchat={openChat} />
 
 <div class="toasts" aria-live="polite">
   {#if voiceShown}
@@ -1060,7 +1109,7 @@
   .log { padding: var(--s2) var(--s4); }
   .empty { padding: var(--s5); }
 
-  .form { padding: var(--s4); display: grid; gap: var(--s3); }
+  .form { padding: var(--s4); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s3); }
   .field { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); min-height: 32px; }
   h4 { margin: var(--s2) 0 0; font-size: var(--f-s); font-weight: 600; }
   .row { display: flex; align-items: center; gap: var(--s2); }
@@ -1090,6 +1139,13 @@
   .x { border: 0; background: none; color: var(--muted); font-size: 16px; padding: 0 var(--s1); }
   .voice .block { display: block; font-size: var(--f-xs); }
 
+  .waits { display: flex; align-items: center; gap: var(--s2); margin: var(--s2) var(--s3) 0; padding: var(--s2) var(--s4); min-height: 44px; border: 0; border-radius: var(--r-m); text-align: left;
+           background: color-mix(in oklch, var(--warn) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--warn) 55%, transparent); }
+  .waits span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tilesheet { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); }
+  .tilesheet button { display: flex; align-items: center; gap: var(--s3); min-height: 56px; padding: 0 var(--s4); border: 0; border-radius: var(--r-m); background: var(--hover); font-size: var(--f-m); text-align: left; }
+  .tilesheet button.on { background: var(--accent); color: var(--on-accent); }
+
   /* Вузький екран (телефон, вузьке вікно): навігація — нижня панель зі значків, усе в одну колонку */
   @media (max-width: 760px) {
     .shell, .shell.slim { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
@@ -1098,22 +1154,36 @@
       order: 2; flex-direction: row; justify-content: space-between; gap: 0; overflow: visible;
       margin: 0 var(--s2) calc(var(--s2) + env(safe-area-inset-bottom)); padding: var(--s1);
     }
-    .brand, nav .grow, .nav span { display: none; }
-    .nav { flex: 1; justify-content: center; min-height: 44px; padding: 0; position: relative; }
-    /* десять значків на ширину телефона: числу тісно, тож бейдж — кольорова крапка */
-    .count, .slim .count { position: absolute; top: 7px; right: auto; left: calc(50% + 7px); width: 9px; height: 9px; min-width: 0; padding: 0; margin: 0; font-size: 0; }
-    .count.info { background: var(--accent); } /* крапка без числа: напівпрозорого тла не видно */
-    .nav.active .count.info { background: var(--on-accent); }
-    .bar { padding: var(--s4) var(--s4) var(--s1); flex-wrap: wrap; }
+    .brand, nav .grow { display: none; }
+    /* не більше п'яти кнопок (AH-213): значок, підпис під ним і число на бейджі */
+    .nav, .slim .nav { flex: 1 1 0; min-width: 0; flex-direction: column; justify-content: center; gap: 2px; min-height: 52px; padding: 0 2px; border-radius: var(--r-m); position: relative; }
+    .nav span, .slim .nav > span { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; line-height: 1.2; }
+    .nav .count, .slim .nav .count { position: absolute; top: 3px; right: auto; left: calc(50% + 6px); margin: 0; padding: 0 5px; font-size: 10px; line-height: 15px; }
+    .nav .count.info { background: var(--accent); color: var(--on-accent); }
+    .nav.active .count.info { background: var(--on-accent); color: var(--accent); }
+    /* Шапка (AH-274): назва й сповіщення — перший рядок, вкладки — завжди другий, на всю ширину */
+    .bar { padding: calc(var(--s3) + env(safe-area-inset-top)) var(--s3) var(--s1) var(--s4); flex-wrap: wrap; gap: var(--s2); }
+    .bar > .grow { display: none; }
+    .mute { flex: 1 1 0; min-width: 0; display: flex; justify-content: flex-end; }   /* тісно — вкорочується підпис, а не ламається рядок */
+    .mute .pill { min-width: 0; }
+    .mute .pill span { overflow: hidden; text-overflow: ellipsis; }
+    h1 { font-size: 22px; }
+    .bar :global(.seg) { order: 3; flex: 1 0 100%; margin: 0; }
+    .bar .pill { padding: 0 var(--s3); min-height: 40px; white-space: nowrap; }
     section { padding: var(--s3) var(--s3) var(--s5); scrollbar-gutter: auto; }
+    section { grid-template-columns: minmax(0, 1fr); }
     .hero { flex-wrap: wrap; padding: var(--s5) var(--s4); gap: var(--s3); }
     .grid { grid-template-columns: minmax(0, 1fr); }
     .field { flex-wrap: wrap; }
     .card-head { flex-wrap: wrap; }
-    li { flex-wrap: wrap; }
-    .mini { opacity: 1; }
-    input[type="text"], input[type="password"] { width: 100%; }
+    li { flex-wrap: wrap; justify-content: flex-end; }
+    li .it { flex: 1 1 0; }
+    li:has(:global(.btn)) .it { flex: 1 1 calc(100% - 90px); }   /* поруч із кнопкою тексту тісно: вона йде під нього */
+    .mini { opacity: 1; width: 40px; height: 40px; }
+    .chip, .arr-btn { min-height: 40px; }
+    .hero :global(.btn) { flex: 1 1 100%; }
+    input[type="text"], input[type="password"] { width: 100%; min-height: 40px; }
     .menu { width: min(260px, calc(100vw - 2 * var(--s3))); }
-    .toasts { left: var(--s3); right: var(--s3); bottom: calc(72px + env(safe-area-inset-bottom)); max-width: none; }
+    .toasts { left: var(--s3); right: var(--s3); bottom: calc(80px + env(safe-area-inset-bottom)); max-width: none; z-index: 28; }
   }
 </style>

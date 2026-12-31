@@ -95,7 +95,9 @@
     --glow: 0.3;
   }
 }
+:root[data-theme="light"] { color-scheme: light; }   /* вибір людини важить більше за систему: інакше полотно браузера лишалось темним */
 :root[data-theme="dark"] {
+  color-scheme: dark;
   --viz-1: #338ced;
   --viz-2: #e76624;
   --viz-3: #00a888;
@@ -270,6 +272,9 @@ p {
 .summary { display: grid; gap: var(--s4); grid-template-columns: minmax(0, 1fr); }
 .summary.two { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--s6); }
 @media (max-width: 720px) { .summary.two { grid-template-columns: minmax(0, 1fr); } }
+
+/* Телефон: поля з шрифтом, дрібнішим за 16 px, Safari наближає сам і лишає сторінку збільшеною */
+@media (max-width: 760px) and (pointer: coarse) { input, textarea, select { font-size: 16px !important; } }
 
 /* Списки вибору: власна стрілка з відступом від краю поля (системна стоїть упритул) */
 select {

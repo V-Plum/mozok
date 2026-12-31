@@ -171,5 +171,9 @@
   .row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s2); margin-top: var(--s3); }
   @media (max-width: 720px) {
     .stack { top: calc(var(--s3) + env(safe-area-inset-top)); left: var(--s3); right: var(--s3); width: auto; }
+    .inline .row > :global(*) { flex: 1 1 auto; }
+    .inline .row > :global(.ghost) { order: 1; flex-basis: 100%; }   /* рішення — поруч, перехід у розмову — під ними */
+    .inline .row :global(.btn) { min-height: 44px; }
+    .inline .row > span :global(.btn) { width: 100%; }
   }
 </style>

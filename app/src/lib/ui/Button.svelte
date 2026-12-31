@@ -36,5 +36,6 @@
     position: absolute; width: 14px; height: 14px; border-radius: 50%;
     border: 2px solid currentColor; border-right-color: transparent; animation: spin 700ms linear infinite;
   }
+  @media (max-width: 760px) { .btn { min-height: 40px; } }
   @keyframes spin { to { transform: rotate(360deg); } }
 </style>

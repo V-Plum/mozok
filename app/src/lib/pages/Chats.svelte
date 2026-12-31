@@ -7,12 +7,14 @@
   import { chatFile, chatNew, chatPost, chats as loadChats, chatView, core, isWeb, mentions, ui, why } from "$lib/core.svelte";
   import { locale, t } from "$lib/i18n.svelte";
   import { prefs } from "$lib/prefs.svelte";
+  import { phone, touch } from "$lib/phone.svelte";
   import { questionsOf } from "$lib/types";
   import { budgetText, budgetWhy } from "$lib/budget";
   import type { ActionDef, AgentLimit, AgentQuestion, ChatEvent, ChatMeta, ChatsInfo, ChatView, MentionItem, UndoPlan } from "$lib/types";
   import Button from "$lib/ui/Button.svelte";
   import Dialog from "$lib/ui/Dialog.svelte";
   import Diff from "$lib/ui/Diff.svelte";
+  import Sheet from "$lib/ui/Sheet.svelte";
   import Ring from "$lib/ui/charts/Ring.svelte";
 
   // lock — показувати лише цю розмову (майстер налаштування): без списку й параметрів
@@ -66,6 +68,9 @@
     dragging = false;
     if (e.dataTransfer?.files.length) addFiles([...e.dataTransfer.files]);
   }
+  // Телефон (AH-274): перелік розмов і все другорядне з шапки — в аркушах знизу, екран — самій розмові.
+  let sheet = $state<"" | "list" | "options">("");
+  $effect(() => { if (!phone.current) sheet = ""; });
   let stick = true; // стрічка тримається низу, поки власник сам не прокрутив угору
   let loop = 0;
 
@@ -243,6 +248,8 @@
     renaming = false;
     if (v && current && v !== current.title) post({ options: { title: v } });
   }
+  // Поле назви бере фокус саме: з аркуша `autofocus` не спрацьовує, бо фокус ще в ньому, а без фокуса не було б і виходу з поля.
+  function grab(node: HTMLInputElement) { tick().then(() => { node.focus(); node.select(); }); }
   let rulesOpen = $state(false);
   // Бюджет ходу (AH-239): панель під шапкою; поля — рядки, щоб порожнє означало «без межі».
   let budgetOpen = $state(false);
@@ -610,7 +617,7 @@
       if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && mention.moved)) { e.preventDefault(); mentionPick(mention.items[mention.sel]); return; }
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); mentionClose(); return; }
     }
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !(touch.current && !e.ctrlKey && !e.metaKey)) {   // на дотику Enter — новий рядок
       e.preventDefault();
       send();
     }
@@ -620,6 +627,7 @@
     input.style.height = "auto";
     input.style.height = Math.min(input.scrollHeight, 220) + "px";
   }
+  $effect(() => { void [draft, busy, atts.length]; tick().then(grow); });   // поруч з'являються кнопки — поле вужчає, рядків більшає
   function scrolled() {
     if (feed) stick = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60;
   }
@@ -628,6 +636,12 @@
     const q = draft.slice(1).toLowerCase();
     return (view?.info.commands ?? []).filter((c) => c.toLowerCase().includes(q)).slice(0, 8);
   });
+  // Що видно з телефона, поки аркуші закриті: чекають інші розмови; межа близько або дані про неї несвіжі.
+  const others = $derived.by(() => {
+    const rest = (info?.chats ?? []).filter((c) => c.id !== active);
+    return { wait: rest.reduce((n, c) => n + c.waiting, 0), news: rest.some((c) => c.unread) };
+  });
+  const alarm = $derived(!!current?.budget_blind || !!info?.limits?.items.some((l) => !l.expired && l.used >= 85));
   const ctx = $derived(view?.info.context_tokens && view.info.context_window ? (view.info.context_tokens / view.info.context_window) * 100 : null);
 
   $effect(() => {
@@ -639,6 +653,46 @@
     return () => { clearInterval(iv); clearInterval(sec); loop++; dropThumbs(); if (canMark) { CSS.highlights.delete("chat-find"); CSS.highlights.delete("chat-find-now"); } };
   });
 </script>
+
+{#snippet limits()}
+  {#if info?.limits}
+    <div class="limits" title={t("Ліміти підписки Claude, як їх востаннє повідомила сесія в терміналі")}>
+      {#each info.limits.items as l (l.id)}
+        <div class={["limit", { hot: !l.expired && l.used >= 85, old: l.expired }]} title={limitTip(l)}>
+          <span>{limitName(l.id)}</span>
+          <span class="meter"><i style:width={(l.expired ? 0 : Math.min(100, l.used)) + "%"}></i></span>
+          <span class="num">{l.expired ? "—" : Math.round(l.used) + "%"}</span>
+        </div>
+      {/each}
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet context()}
+  {#if ctx != null}
+    <div class="ctx" role="img" aria-label={t("Зайнято контексту: {n} %", { n: Math.round(ctx) })}
+         title={t("Зайнято контексту: {a} з {b} токенів", { a: num(view?.info.context_tokens ?? 0), b: num(view?.info.context_window ?? 0) }) + (ctx > 80 ? ". " + t("Коли контекст заповниться, розмова стиснеться: раніше сказане лишиться в переказі.") : "")}>
+      <Ring value={ctx} size={34} thick={4} color={ctx > 80 ? "var(--warn)" : "var(--accent)"}><b class="num">{Math.round(ctx)}</b></Ring>
+    </div>
+  {/if}
+{/snippet}
+
+{#snippet newChat()}
+  <button class="chat new" disabled={!info || info.chats.length >= info.max} title={t("Нова розмова")} onclick={() => { adding = true; sheet = ""; form.cwd = info?.default_cwd ?? ""; }}><span class="plus">＋</span><span class="name">{t("Нова розмова")}</span></button>
+{/snippet}
+
+{#snippet chatRow(c: ChatMeta)}
+  <button class={["chat", { on: c.id === active }]} title={c.title} onclick={() => { adding = false; sheet = ""; active = c.id; }}>
+    <span class={["dot", { busy: c.busy, wait: c.waiting > 0, unread: c.unread && c.id !== active }]}></span>
+    <span class="name">{c.title}</span>
+    {#if c.waiting}<span class="badge num" title={t("чекає вашого дозволу")}>{c.waiting}</span>{/if}
+  </button>
+{/snippet}
+
+{#snippet titleBox()}
+  <input class="title" {@attach grab} bind:value={newTitle} maxlength="60" spellcheck="false" aria-label={t("Назва розмови")}
+         onblur={rename} onkeydown={(e) => { if (e.key === "Enter") rename(); else if (e.key === "Escape") renaming = false; }} />
+{/snippet}
 
 {#snippet toolCard(b: Extract<Block, { kind: "tool" }>)}
   <div class={["tool", { waiting: isWaiting(b), bad: b.result && !b.result.ok, sub: isAgent(b) }]}>
@@ -762,19 +816,15 @@
   <article class="card glass-2 rise"><p class="muted">{t("Claude Code на цьому комп'ютері не знайдено: встановіть його й увійдіть у свій обліковий запис — розмови працюють через нього.")}</p></article>
 {:else}
   <div class={["shell", { slim, lone: !!lock }]}>
-    {#if !lock}<aside class="glass-2 rise">
+    {#if !lock && !phone.current}<aside class="glass-2 rise">
       <button class="chat fold" onclick={() => (slim = !slim)} title={slim ? t("Показати список розмов") : t("Згорнути список розмов")} aria-expanded={!slim}>
         <span class={["arrow", { back: !slim }]}>›</span><span class="name muted">{t("Розмови")}</span>
       </button>
       {#each info.chats as c (c.id)}
-        <button class={["chat", { on: c.id === active }]} title={c.title} onclick={() => { adding = false; active = c.id; }}>
-          <span class={["dot", { busy: c.busy, wait: c.waiting > 0, unread: c.unread && c.id !== active }]}></span>
-          <span class="name">{c.title}</span>
-          {#if c.waiting}<span class="badge num" title={t("чекає вашого дозволу")}>{c.waiting}</span>{/if}
-        </button>
+        {@render chatRow(c)}
       {/each}
       {#if canAct}
-        <button class="chat new" disabled={info.chats.length >= info.max} title={t("Нова розмова")} onclick={() => { adding = true; form.cwd = info?.default_cwd ?? ""; }}><span class="plus">＋</span><span class="name">{t("Нова розмова")}</span></button>
+        {@render newChat()}
       {/if}
     </aside>{/if}
 
@@ -805,12 +855,23 @@
           {#if canAct}<Button kind="accent" onclick={() => { adding = true; form.cwd = info?.default_cwd ?? ""; }}>{t("Нова розмова")}</Button>{/if}
         </div>
       {:else}
+        {#if phone.current && !lock}
+        <header class="slimhead">
+          {#if renaming}<div class="it">{@render titleBox()}</div>
+          {:else}
+            <button class="pick" onclick={() => (sheet = "list")} aria-haspopup="dialog" aria-label={t("Розмови") + ": " + current.title + (others.wait ? ". " + t("Інші розмови чекають вашого дозволу: {n}", { n: others.wait }) : others.news ? ". " + t("Є нове в інших розмовах") : "")}>
+              <h3>{current.title}</h3><span class="arrow down">›</span>
+              {#if others.wait}<span class="badge num">{others.wait}</span>{:else if others.news}<span class="dot unread"></span>{/if}
+            </button>
+          {/if}
+          {#if ctx != null}<button class="ring" onclick={() => (sheet = "options")} aria-haspopup="dialog" aria-label={t("Зайнято контексту: {n} %", { n: Math.round(ctx) })}>{@render context()}</button>{/if}
+          <button class="icon big" onclick={() => (sheet = "options")} aria-haspopup="dialog" aria-label={t("Параметри розмови") + (alarm ? ". " + t("Ліміт підписки близько або дані про нього несвіжі") : "")} title={t("Параметри розмови")}>⋯{#if alarm}<i class="alarm"></i>{/if}</button>
+        </header>
+        {:else}
         <header>
           <div class="it">
             {#if renaming}
-              <!-- svelte-ignore a11y_autofocus -->
-              <input class="title" bind:value={newTitle} maxlength="60" spellcheck="false" autofocus aria-label={t("Назва розмови")}
-                     onblur={rename} onkeydown={(e) => { if (e.key === "Enter") rename(); else if (e.key === "Escape") renaming = false; }} />
+              {@render titleBox()}
             {:else if canAct}
               <button class="h3" title={t("Перейменувати розмову")} onclick={() => { newTitle = current.title; renaming = true; }}><h3>{current.title}</h3><i>✎</i></button>
             {:else}
@@ -819,12 +880,7 @@
             <span class="muted selectable">{current.cwd}{view?.info.model ? " · " + view.info.model : ""}</span>
           </div>
           <button class={["icon", { on: finding }]} title={t("Пошук у розмові (Ctrl+F)")} aria-label={t("Пошук у розмові (Ctrl+F)")} onclick={() => find(!finding)}>⌕</button>
-          {#if ctx != null}
-            <div class="ctx" role="img" aria-label={t("Зайнято контексту: {n} %", { n: Math.round(ctx) })}
-                 title={t("Зайнято контексту: {a} з {b} токенів", { a: num(view?.info.context_tokens ?? 0), b: num(view?.info.context_window ?? 0) }) + (ctx > 80 ? ". " + t("Коли контекст заповниться, розмова стиснеться: раніше сказане лишиться в переказі.") : "")}>
-              <Ring value={ctx} size={34} thick={4} color={ctx > 80 ? "var(--warn)" : "var(--accent)"}><b class="num">{Math.round(ctx)}</b></Ring>
-            </div>
-          {/if}
+          {@render context()}
           {#if canAct && !lock}
             <button class={["icon", { on: budgetOpen || !!budgetText(current.budget) }]} title={budgetText(current.budget) ? t("Бюджет ходу: {b}", { b: budgetText(current.budget) }) : t("Бюджет ходу: межі часу, кроків і ліміту підписки")}
                     aria-label={t("Бюджет ходу")} aria-expanded={budgetOpen} onclick={openBudget}>◔</button>
@@ -840,6 +896,7 @@
             <Button kind="ghost" onclick={() => close(current)}>{t("Закрити")}</Button>
           {/if}
         </header>
+        {/if}
         {#if finding}
           <div class="find" transition:slide={{ duration: prefs.motion ? 140 : 0 }}>
             <input bind:this={findBox} bind:value={q} placeholder={t("Шукати в розмові")} spellcheck="false"
@@ -858,9 +915,11 @@
             <label title={t("П'ятигодинний ліміт підписки Claude, як його востаннє повідомила сесія в терміналі")}>{t("ліміт підписки понад")} <input type="number" min="0" max="100" step="1" bind:value={bud.limit} placeholder="—" /> %</label>
             <Button kind="accent" disabled={budBad} onclick={() => saveBudget()}>{t("Зберегти")}</Button>
             {#if budgetText(current.budget)}<Button kind="ghost" onclick={() => saveBudget(true)}>{t("Зняти бюджет")}</Button>{/if}
+            {#if phone.current && !lock}<button class="icon shut" onclick={() => (budgetOpen = false)} aria-label={t("Закрити")}>×</button>{/if}
           </div>
         {/if}
         {#if info.limits || current.allow?.length || temps.length || running || current.files_bytes || budgetText(current.budget)}
+          {#if !phone.current || lock}
           <div class="strip">
             {#if running}<span class="chip live"><i></i>{t("субагентів працює: {n}", { n: running })}</span>{/if}
             {#if current.allow?.length || temps.length}
@@ -870,21 +929,13 @@
             {#if budgetText(current.budget)}<button class={["chip", { on: budgetOpen }]} onclick={openBudget} disabled={!canAct} title={t("Бюджет ходу: перевищив межу — хід зупиняється")}>{t("бюджет: {b}", { b: budgetText(current.budget) })}</button>{/if}
             {#if current.budget_blind}<span class="chip warnchip" title={t("Mozok зараз не має свіжих даних про ліміт підписки: їх дає сесія в терміналі, поки працює. Межа ліміту може спрацювати запізно або не спрацювати. Межі часу й кроків діють завжди.")}>{t("дані про ліміт несвіжі")}</span>{/if}
             {#if current.files_bytes}<span class="chip" title={t("Вкладення цієї розмови на диску; стеля — {n}", { n: sizeOf(info.max_chat_bytes ?? 0) })}>{t("вкладення: {n}", { n: sizeOf(current.files_bytes) })}</span>{/if}
-            {#if info.limits}
-              <div class="limits" title={t("Ліміти підписки Claude, як їх востаннє повідомила сесія в терміналі")}>
-                {#each info.limits.items as l (l.id)}
-                  <div class={["limit", { hot: !l.expired && l.used >= 85, old: l.expired }]} title={limitTip(l)}>
-                    <span>{limitName(l.id)}</span>
-                    <span class="meter"><i style:width={(l.expired ? 0 : Math.min(100, l.used)) + "%"}></i></span>
-                    <span class="num">{l.expired ? "—" : Math.round(l.used) + "%"}</span>
-                  </div>
-                {/each}
-              </div>
-            {/if}
+            {@render limits()}
           </div>
+          {/if}
           {#if rulesOpen && (current.allow?.length || temps.length)}
             <div class="rules" transition:slide={{ duration: prefs.motion ? 140 : 0 }}>
               <span class="muted">{t("Без запиту в цій розмові:")}</span>
+              {#if phone.current && !lock}<button class="icon shut" onclick={() => (rulesOpen = false)} aria-label={t("Закрити")}>×</button>{/if}
               {#each temps as [tool, until] (tool)}
                 <span class="chip" title={t("Тимчасовий дозвіл: після цього часу агент знову питатиме")}>{toolName(tool)} · {t("до {t}", { t: hhmm(until) })}{#if canAct}<button onclick={() => post({ forget: tool })} aria-label={t("Зняти правило для {tool}", { tool: toolName(tool) })} title={t("Зняти правило: агент знову питатиме дозволу")}>×</button>{/if}</span>
               {/each}
@@ -898,7 +949,7 @@
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <div class="feed" bind:this={feed} onscroll={scrolled} onclick={clicked}>
           {#if !events.length && view}
-            <p class="muted start">{t("Напишіть агентові, що зробити. Enter — надіслати, Shift+Enter — новий рядок, «/» — команди й навички.")}</p>
+            <p class="muted start">{touch.current ? t("Напишіть агентові, що зробити. «/» — команди й навички, «@» — сутність або файл.") : t("Напишіть агентові, що зробити. Enter — надіслати, Shift+Enter — новий рядок, «/» — команди й навички.")}</p>
           {/if}
           {#each blocks as b (b.ev.seq)}
             {#if b.kind === "user"}
@@ -982,7 +1033,8 @@
             {#if view?.phase?.what === "thinking" && view.phase.tokens}<span class="muted num">{t("≈{n} токенів роздумів", { n: num(view.phase.tokens) })}</span>{/if}
             {#if view?.pending.length}<button class="jump" onclick={() => feed?.querySelector(".tool.waiting")?.scrollIntoView({ block: "center", behavior: prefs.motion ? "smooth" : "instant" })}>{t("Показати запит")}</button>{/if}
             <span class="grow"></span>
-            {#if view?.turn_since}<span class="muted num">{t("хід триває {n}", { n: span(secs(view.turn_since)) })}</span>{/if}
+            {#if running && phone.current && !lock}<span class="muted num">{t("субагентів працює: {n}", { n: running })}</span>{/if}
+            {#if view?.turn_since}<span class="muted num whole">{t("хід триває {n}", { n: span(secs(view.turn_since)) })}</span>{/if}
           </div>
         {/if}
 
@@ -1032,15 +1084,20 @@
                 {#each hints as h (h)}<button onclick={() => { draft = "/" + h + " "; input?.focus(); }}>/{h}</button>{/each}
               </div>
             {/if}
-            <textarea bind:this={input} bind:value={draft} rows="1" spellcheck="false" placeholder={busy ? t("Допишіть агентові — побачить після поточного кроку") : t("Повідомлення агентові — @ знайде сутність чи файл")}
+            <textarea bind:this={input} bind:value={draft} rows="1" spellcheck="false" placeholder={phone.current ? (busy ? t("Дописати…") : t("Повідомлення…")) : busy ? t("Допишіть агентові — побачить після поточного кроку") : t("Повідомлення агентові — @ знайде сутність чи файл")}
                       onkeydown={key} oninput={() => { grow(); mentionScan(); }} onfocus={() => clearTimeout(mentionBlur)} onblur={() => { clearTimeout(mentionBlur); mentionBlur = setTimeout(mentionClose, 150); }}
                       onpaste={pasted} aria-autocomplete="list"></textarea>
             {#if !busy || draft.trim() || atts.length}
-              <Button kind="accent" busy={sending} disabled={!draft.trim() && !atts.length} onclick={send}>{busy ? t("У чергу") : t("Надіслати")}</Button>
+              {#if phone.current}
+                <button class="go" disabled={sending || (!draft.trim() && !atts.length)} aria-busy={sending} title={busy ? t("У чергу") : t("Надіслати")} aria-label={busy ? t("У чергу") : t("Надіслати")} onclick={send}>↑</button>
+              {:else}
+                <Button kind="accent" busy={sending} disabled={!draft.trim() && !atts.length} onclick={send}>{busy ? t("У чергу") : t("Надіслати")}</Button>
+              {/if}
             {/if}
             {#if busy}
               <span title={view?.phase?.what === "stopping" ? t("Агент уже зупиняється. Натисніть ще раз, щоб обірвати негайно.") : t("Перервати хід. Розмова лишається готовою до наступного повідомлення.")}>
-                <Button kind="danger" onclick={() => post({ interrupt: true })}>{view?.phase?.what === "stopping" ? t("Обірвати") : t("Зупинити")}</Button>
+                {#if phone.current}<button class="go stop" onclick={() => post({ interrupt: true })} aria-label={view?.phase?.what === "stopping" ? t("Обірвати") : t("Зупинити")}>{view?.phase?.what === "stopping" ? "×" : "■"}</button>
+                {:else}<Button kind="danger" onclick={() => post({ interrupt: true })}>{view?.phase?.what === "stopping" ? t("Обірвати") : t("Зупинити")}</Button>{/if}
               </span>
             {/if}
           </div>
@@ -1056,6 +1113,51 @@
 {#if zoom}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="zoom" onclick={() => (zoom = null)}><img src={zoom} alt="" /></div>
+{/if}
+
+{#if sheet === "list" && info}
+  <Sheet title={t("Розмови")} onclose={() => (sheet = "")}>
+    <div class="list">
+      {#each info.chats as c (c.id)}{@render chatRow(c)}{/each}
+      {#if canAct}{@render newChat()}{/if}
+    </div>
+  </Sheet>
+{:else if sheet === "options" && current && info}
+  <Sheet title={current.title} onclose={() => (sheet = "")}>
+    <div class="list">
+      <button class="chat" onclick={() => { sheet = ""; find(true); }}><span class="plus">⌕</span><span class="name">{t("Шукати в розмові")}</span></button>
+      {#if canAct}
+        <button class="chat" onclick={() => { sheet = ""; newTitle = current.title; renaming = true; }}><span class="plus">✎</span><span class="name">{t("Перейменувати розмову")}</span></button>
+        <button class="chat" onclick={() => { sheet = ""; if (!budgetOpen) openBudget(); }}><span class="plus">◔</span><span class="name">{t("Бюджет ходу")}</span><small class="num">{budgetText(current.budget) || t("без межі")}</small></button>
+      {/if}
+      {#if current.allow?.length || temps.length}
+        <button class="chat" onclick={() => { sheet = ""; rulesOpen = true; }}><span class="plus">✓</span><span class="name">{t("Дозволено без запиту")}</span><small class="num">{(current.allow?.length ?? 0) + temps.length}</small></button>
+      {/if}
+    </div>
+    {#if canAct}
+      <div class="opts">
+        <label><span>{t("Модель")}</span><select value={current.model} disabled={busy} onchange={(e) => post({ options: { model: e.currentTarget.value } })}>
+          <option value="">{t("типова")}</option>{#each info.models as m (m)}<option value={m}>{MODEL[m] ?? m}</option>{/each}</select></label>
+        <label><span>{t("Зусилля")}</span><select value={current.effort} disabled={busy} onchange={(e) => post({ options: { effort: e.currentTarget.value } })}>
+          <option value="">{t("типове")}</option>{#each info.efforts as e (e)}<option value={e}>{effortName(e)}</option>{/each}</select></label>
+        <label><span>{t("Режим дозволів")}</span><select value={current.mode || "manual"} disabled={busy} onchange={(e) => post({ options: { mode: e.currentTarget.value } })}>
+          {#each info.modes as m (m)}<option value={m}>{modeName(m)}</option>{/each}</select></label>
+        {#if busy}<p class="muted">{t("Модель, зусилля й режим можна змінити після завершення ходу.")}</p>{/if}
+      </div>
+    {/if}
+    <div class="facts muted">
+      {#if ctx != null}<span class={{ hotline: ctx > 80 }}>{t("Зайнято контексту: {n} %", { n: Math.round(ctx) })}. {ctx > 80 ? t("Коли контекст заповниться, розмова стиснеться: раніше сказане лишиться в переказі.") : ""}</span>{/if}
+      {#if info.limits}
+        <span>{t("Ліміти підписки Claude")}</span>{@render limits()}
+        {#each info.limits.items as l (l.id)}{#if l.resets_at}<span>{limitName(l.id)}: {limitTip(l)}</span>{/if}{/each}
+      {/if}
+      {#if current.budget_blind}<span class="hotline">{t("дані про ліміт несвіжі")}. {t("Mozok зараз не має свіжих даних про ліміт підписки: їх дає сесія в терміналі, поки працює. Межа ліміту може спрацювати запізно або не спрацювати. Межі часу й кроків діють завжди.")}</span>{/if}
+      {#if current.files_bytes}<span>{t("Вкладення розмови: {n}", { n: sizeOf(current.files_bytes) })}</span>{/if}
+      <span class="selectable">{t("Робоча тека")}: {current.cwd}</span>
+      {#if view?.info.model}<span>{view.info.model}</span>{/if}
+    </div>
+    {#if canAct}<div class="list"><button class="chat bye" onclick={() => { sheet = ""; close(current); }}><span class="plus">×</span><span class="name">{t("Закрити розмову")}</span></button></div>{/if}
+  </Sheet>
 {/if}
 
 {#if ask}
@@ -1216,8 +1318,8 @@
   .waiting .mark { color: var(--warn); }
   .spin { display: inline-block; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); animation: spin 0.8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  .tbody, .askbox { padding: 0 var(--s3) var(--s3); display: grid; gap: var(--s2); }
-  .askbox .row { display: flex; gap: var(--s2); }
+  .tbody, .askbox { padding: 0 var(--s3) var(--s3); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s2); }
+  .askbox .row { display: flex; flex-wrap: wrap; gap: var(--s2); }
   .dbox { padding: 0 var(--s3) var(--s2); }
   .q { display: grid; gap: var(--s2); }
   .q + .q { padding-top: var(--s2); border-top: 1px solid var(--line); }
@@ -1270,16 +1372,45 @@
   .hello { margin: auto; text-align: center; justify-items: center; }
   .newform label { display: grid; gap: 4px; font-size: var(--f-xs); }
   .newform .row { display: flex; gap: var(--s2); }
+  /* Телефон: одна колонка, компактна шапка, аркуші замість списку й параметрів */
+  .pick { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--s2); min-height: 44px; padding: 0; border: 0; background: none; text-align: left; }
+  .pick h3 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .arrow.down { transform: rotate(90deg); color: var(--muted); flex: none; }
+  .icon.big { position: relative; width: 44px; height: 44px; font-size: 22px; }
+  .alarm { position: absolute; top: 8px; right: 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
+  .list { display: grid; gap: 2px; }
+  .list .chat { min-height: 48px; padding: 0 var(--s3); font-size: var(--f-m); color: var(--text); gap: var(--s3); }
+  .list .chat.new { color: var(--accent); }
+  .list .chat small { color: var(--muted); font-size: var(--f-xs); max-width: 45%; text-align: right; }
+  .list .bye { color: var(--crit); }
+  .opts { display: grid; gap: var(--s2); padding: var(--s3); }
+  .opts label { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); font-size: var(--f-m); }
+  .opts select { width: 55%; min-height: 40px; }
+  .opts p { margin: 0; font-size: var(--f-xs); }
+  .facts { display: grid; gap: var(--s2); padding: var(--s3); border-block: 1px solid var(--line); margin-bottom: var(--s2); font-size: var(--f-xs); overflow-wrap: anywhere; }
+  .facts .limits { margin: 0; }
+  .go { flex: none; width: 44px; height: 44px; border: 0; border-radius: 50%; background: var(--accent); color: var(--on-accent); font-size: 20px; font-weight: 700; line-height: 1; }
+  .go:disabled { opacity: 0.45; }
+  .go.stop { background: var(--crit); color: #fff; font-size: 14px; }
+  .rules:has(.shut) { position: relative; padding-right: 52px; }
+  .shut { position: absolute; top: 4px; right: 8px; width: 40px; height: 40px; font-size: 20px; }
+  .ring { border: 0; background: none; padding: 5px; border-radius: 50%; }
+  .hotline { color: var(--warn); }
   @media (max-width: 760px) {
-    aside { flex-direction: row; overflow-x: auto; }
-    .chat.fold { display: none; }
-    .shell.slim { grid-template-columns: minmax(0, 1fr); }
-    .slim .chat .name { display: inline; }
-    .chat { white-space: nowrap; }
-    .shell { display: flex; flex-direction: column; }
-    aside { flex: none; }
-    section { flex: 1; min-height: 0; }
-    .opt { display: none; }
-    .limits { margin-left: 0; }
+    .shell, .shell.slim { grid-template-columns: minmax(0, 1fr); }
+    header { padding: var(--s1) var(--s2) var(--s1) var(--s4); gap: var(--s2); }
+    .title { max-width: none; width: 100%; margin: 0; }
+    .feed { padding: var(--s3); }
+    .now .whole { display: none; }
+    .composer { padding: var(--s2); }
+    .clip { width: 44px; height: 44px; }
+    textarea { min-width: 0; min-height: 44px; }
+    .find { padding: var(--s1) var(--s3); }
+    .find .icon { width: 40px; height: 40px; }
+    .newform { overflow-y: auto; }
+    .acts button { min-height: 32px; }
+    .qopts { display: grid; }
+    .qopt { max-width: none; min-height: 44px; }
+    .plan { max-height: none; }
   }
 </style>

@@ -103,5 +103,5 @@
   li + li { box-shadow: inset 0 1px 0 var(--line); }
   .it { flex: 1; display: grid; gap: 2px; min-width: 0; }
   .body { font-size: var(--f-xs); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-  @media (max-width: 760px) { li { flex-wrap: wrap; } }
+  @media (max-width: 760px) { li { flex-wrap: wrap; justify-content: flex-end; } .it { flex: 1 1 calc(100% - 40px); } }
 </style>
