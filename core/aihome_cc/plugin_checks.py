@@ -12,7 +12,9 @@ import urllib.request
 from .plugin_words import remember, say
 
 MEMORY = "plugin_over."         # ключ пам'яті вартового: відколи число за межею
-GAP = 3600.0                       # с без показів, після яких відлік починається заново
+GAP = 3 * 3600.0                   # с без показів (або без самої сутності), після яких відлік забуто; найрідший вартовий ходить щогодини
+PAUSE = 24 * 3600.0                # с без самої перевірки, після яких забуто все: про такий давній стан сказати нічого
+FIELDS = {"since", "seen", "limits", "text", "en", "told"}
 
 
 def _num(v):
@@ -47,15 +49,24 @@ def _slots(s: dict) -> dict:
     return {"name": a.get("friendly_name") or s["entity_id"], "state": s["state"], "unit": f" {unit}" if unit else "", "entity": s["entity_id"]}
 
 
+def _recall(rec, now: float) -> dict:
+    """Що пам'ятаємо з минулого проходу; пошкоджене чи записане іншою версією — ніби не було."""
+    if not isinstance(rec, dict) or not isinstance(rec.get("at"), (int, float)) or now - rec["at"] > PAUSE or not isinstance(rec.get("over"), dict):
+        return {}
+    return {k: dict(v) for k, v in rec["over"].items() if isinstance(v, dict) and FIELDS <= v.keys()}
+
+
 def entity_problems(cid: str, c: dict, states: list[dict], now: float, memory: dict | None = None) -> list[tuple[str, str]]:
     """Сутності, що порушують умову. Кілька умов — досить однієї.
 
     Число за межею: last_changed оновлюється з кожним новим показом, тож відлік `minutes` ведемо самі, у memory — від
     першого показу за межею. Датчик замовк або зник, коли про проблему вже сказано, — вона триває: одужання не було.
-    Перерва в показах понад GAP чи інша межа починають відлік заново, якщо про проблему ще не казали."""
+    Сутності немає в переліку довше за GAP — її прибрали. Перерва в показах понад GAP чи інша межа починають відлік
+    заново, якщо про проблему ще не казали."""
     out, wait, limits = [], float(c.get("minutes") or 0) * 60, [c.get("below"), c.get("above")]
-    was = (memory or {}).get(MEMORY + cid)
-    was, keep = {k: v for k, v in was.items() if isinstance(v, dict)} if isinstance(was, dict) else {}, {}
+    was, keep = _recall((memory or {}).get(MEMORY + cid), now), {}
+    for k in was.values():
+        remember(k["text"], k["en"])        # після перезапуску: «знову гаразд» теж має бути мовою людини
     numeric = limits != [None, None]
     seen = [s for s in states if _match(c, s)]
     for s in seen:
@@ -70,20 +81,21 @@ def entity_problems(cid: str, c: dict, states: list[dict], now: float, memory: d
             text, english = say(c, _slots(s), "{name}: {state}{unit}")
             keep[eid] = {"since": old["since"] if go_on else _began(s, now), "seen": now, "limits": limits, "text": text, "en": english}
             keep[eid]["told"] = now - keep[eid]["since"] >= wait
-        elif named:
-            if now - _began(s, now) >= wait:
-                out.append((f"{cid}:{eid}", say(c, _slots(s), "{name}: {state}{unit}")[0]))
-        elif numeric and n is None and old:                     # unavailable, unknown
+            continue
+        if numeric and n is None and old:                       # unavailable, unknown
+            old.pop("gone", None)
             keep[eid] = old
+        if named and not (eid in keep and keep[eid]["told"]) and now - _began(s, now) >= wait:
+            out.append((f"{cid}:{eid}", say(c, _slots(s), "{name}: {state}{unit}")[0]))
     for eid, old in was.items():                                # у переліку немає: Home Assistant ще завантажується або сутність прибрали
-        if now - old["seen"] <= GAP:
+        if now - old.setdefault("gone", now) <= GAP:            # рахуємо від першого проходу без неї: до того ядро могло не працювати
             keep[eid] = old
     for eid, k in keep.items():
         if k["told"]:
             remember(k["text"], k["en"])
             out.append((f"{cid}:{eid}", k["text"]))
     if numeric and memory is not None:
-        memory[MEMORY + cid] = keep
+        memory[MEMORY + cid] = {"at": now, "over": keep}
     if c.get("must_exist") and not seen:
         out.append((f"{cid}:missing", f"Сутностей для перевірки «{c['title']}» немає в Home Assistant"))
     return out

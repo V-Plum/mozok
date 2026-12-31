@@ -1761,22 +1761,24 @@ def _span(s: str) -> str:
 SAID: dict[str, str] = {}           # готові тексти перевірок плагінів та їхній переклад (plugin_words.py): лише точний збіг
 
 
-def tr(s, lang: str = "uk"):
+def tr(s, lang: str = "uk", plugins: bool = True):
+    """plugins=False — без слів плагінів: так перекладають те, що людина схвалює."""
     if lang == "uk" or not isinstance(s, str) or not s:
         return s
     if s in EN:
         return EN[s]
-    if s in SAID:
-        return SAID[s]
+    said = SAID.get(s) if plugins else None
+    if said is not None:
+        return said
     plan = i18n_plan.translate(s)
     if plan is not None:
         return plan
     if " · " in s and "\n" not in s:            # кілька рядків — це вміст, який схвалюють: по словах його не перекладати
-        return " · ".join(tr(p, lang) for p in s.split(" · "))
+        return " · ".join(tr(p, lang, plugins) for p in s.split(" · "))
     for rx, fmt, recursive in _PATTERNS:
         m = rx.match(s)
         if m:
-            g = [tr(x, lang) if i in recursive else x for i, x in enumerate(m.groups())]
+            g = [tr(x, lang, plugins) if i in recursive else x for i, x in enumerate(m.groups())]
             return fmt(*g) if callable(fmt) else fmt.format(*g)
     return s
 
@@ -1793,10 +1795,11 @@ def localize(obj, lang: str = "uk"):
     if lang == "uk":
         return obj
     if isinstance(obj, dict):
+        ours = not {"tool", "risk"} <= obj.keys()       # запит агента на дозвіл
         return {k: (v if k in _RAW else [tr_log(x, lang) if isinstance(x, str) else localize(x, lang) for x in v] if k == "lines" and isinstance(v, list)
                     else [_ROLE_IN.sub(lambda m: f"{m[1]} (role: {tr(m[2], lang)}){m[3]}", x) if isinstance(x, str) else localize(x, lang) for x in v] if k == "errands" and isinstance(v, list)
                     else (_log_text(v) or tr(v, lang)) if k == "detail" and "last_ok" in obj and isinstance(v, str)      # стан копії: підсумок із її журналу
-                    else tr(v, lang) if k in _FIELDS and isinstance(v, str)
+                    else tr(v, lang, ours) if k in _FIELDS and isinstance(v, str)
                     # стрічка розмови: зауваження пише Mozok, а в підсумках ходу й дій — слова агента, тож лише точний збіг
                     else tr(v, lang) if k == "text" and isinstance(v, str) and obj.get("kind") in ("note", "error")
                     else EN.get(v, v) if k in ("text", "message") and isinstance(v, str) and obj.get("kind") in ("result", "tool_result", "answer")
