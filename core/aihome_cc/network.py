@@ -224,11 +224,13 @@ class Network(Engine):
         prev = s or {"data": None, "fails": 0, "ok_at": None}
         try:
             data = self._router(rec).snapshot()
-            s = {"at": now, "ok_at": now, "data": data, "error": "", "auth": False, "busy": False, "busy_at": None, "fails": 0}
-            self._note(rec, prev["data"], data, now)
+            seen = data.get("at") or now           # провайдер міг віддати запам'ятований знімок: той самий погляд двічі не рахуємо
+            s = {"at": now, "ok_at": seen, "data": data, "error": "", "auth": False, "busy": False, "busy_at": None, "fails": 0}
+            if not data.get("at") or data["at"] != (prev["data"] or {}).get("at"):
+                self._note(rec, prev["data"], data, seen)
         except RouterError as e:
             busy = isinstance(e, RouterBusy)       # на сторінці роутера людина: скільки б це не тривало, це не збій
-            s = {**prev, "at": now, "error": str(e), "auth": isinstance(e, (RouterAuth, RouterCert)), "busy": busy, "fails": prev["fails"] + (not busy),
+            s = {**prev, "at": now, "error": str(e), "auth": isinstance(e, (RouterAuth, RouterCert)), "busy": busy, "fails": prev["fails"] + (not busy and not e.held),
                  "busy_at": (prev.get("busy_at") or now) if busy else None}
         except Exception as e:                    # noqa: BLE001 — чужий провайдер або нова версія прошивки
             self.log.warning("мережа: знімок «%s» не вдався: %r", rec["id"], e)
@@ -255,7 +257,7 @@ class Network(Engine):
                     del log[:-50]
                     dirty = True
         if "events" not in self._router(rec).caps and old:
-            was, here = {c["id"]: c for c in old["clients"]}, {c["id"]: c for c in new["clients"]}
+            was, here, blind = {c["id"]: c for c in old["clients"]}, {c["id"]: c for c in new["clients"]}, set(new.get("blind") or [])
             names = {d["id"]: d["name"] for d in new["devices"]}
 
             def add(kind, c, at=now, **kw):
@@ -263,14 +265,14 @@ class Network(Engine):
                                   "device_name": names.get(c.get("device")), "to": None, "to_name": None, "signal": c.get("signal"),
                                   "band": c.get("band"), "lasted": c.get("uptime"), "text": "", **kw})
             for m, c in was.items():
-                if m not in here and m not in self._gone:
+                if m not in here and m not in self._gone and c.get("device") not in blind:
                     self._gone[m] = {"at": now, "c": c, "told": False}
             for m, g in list(self._gone.items()):
                 if m in here:
                     if g["told"]:
                         add("connected", here[m])
                     del self._gone[m]
-                elif not g["told"] and now > g["at"]:      # немає у двох знімках поспіль
+                elif not g["told"] and now > g["at"] and g["c"].get("device") not in blind:      # немає у двох знімках поспіль
                     add("disconnected", g["c"], g["at"])
                     g["told"] = True
             for m, c in here.items():
@@ -416,7 +418,7 @@ class Network(Engine):
                 found += [t for t in self._trouble if t["router"] == rec["id"]]
                 continue
             data = s["data"]
-            self._watch(add, data, now, rid, name)
+            self._watch(add, data, s["ok_at"], rid, name)
             if look:
                 try:
                     found += self._find_trouble(rec, data)
@@ -443,7 +445,7 @@ class Network(Engine):
         for w in wan:
             if w["up"]:
                 self._down.pop("wan:" + w["id"], None)
-            elif now - self._down.setdefault("wan:" + w["id"], now) >= TICK:
+            elif now - self._down.setdefault("wan:" + w["id"], now) >= TICK - 15:      # два погляди; такт може прийти трохи раніше
                 add(f"{rid}:wan:{w['id']}", "warn", f"Канал інтернету «{w['name']}» не працює",
                     f"дім на каналі «{up[0]['name']}»" if up else "інших каналів немає")
         if up:

@@ -24,9 +24,9 @@ from .base import Http, Router, RouterAuth, RouterBusy, RouterCert, RouterError,
 
 FOREVER = float("inf")            # відхилений пароль удруге не йде, доки роутер не під'єднають заново
 WAIT_LOCK, WAIT_BUSY, WAIT_TAKEN = 3600, 180, 900
-WAITS = (180, 900, 3600, 6 * 3600)   # незрозумілі збої поспіль: щоразу довша пауза, бо кожен вхід несе пароль
+WAITS = (180, 900, 3600, 6 * 3600)   # незрозумілі відмови на вході поспіль: щоразу довша пауза, бо кожен вхід несе пароль
 EMPTY = 3                         # стільки знімків поспіль порожній перелік після повного вважається збоєм
-SKIP = 24 * 3600                  # на скільки забути про сторінку, якої ця прошивка не має
+SKIP, SKIP_CUT = 24 * 3600, 6 * 3600      # на скільки забути про сторінку, якої ця прошивка не має; яка рве сеанс
 BANDS = (("2g", "2.4"), ("5g", "5"), ("5g_2", "5"), ("6g", "6"))
 OVER = ("timeout", "user conflict", -40401, "-40401", -5002, "-5002")
 ODDLY = "Роутер не впустив Mozok і не пояснив чому."
@@ -93,7 +93,8 @@ class _Luci(Router):
         self._hold: tuple[float, RouterError | None] = (0.0, None)
         self._skip: dict[str, float] = {}
         self._bad: dict[str, int] = {}                    # збої необов'язкових сторінок поспіль; 0 — сторінка працювала
-        self._odds = self._blank = self._stale = 0
+        self._odds = self._blank = 0
+        self._good = self._again = self._quick = False    # пароль уже приймали; сеанс урвала сторінка; інтернет щойно зник
         self._sent = False
         self._shot: tuple[float, dict | None] = (0.0, None)
         self._left: tuple | None = None                   # сеанс, з якого не вдалося вийти
@@ -103,9 +104,9 @@ class _Luci(Router):
         self._stok, self._seq, self._sign, self._aes = "", 0, None, None
         self.http.cookies.clear()
 
-    def _odd(self, why: str, top: float = WAITS[-1]) -> None:
+    def _odd(self, why: str, kind: type[RouterError] = RouterError) -> None:
         self._odds += 1
-        self._refuse(why, min(top, WAITS[min(self._odds, len(WAITS)) - 1]), RouterError)
+        self._refuse(why, WAITS[min(self._odds, len(WAITS) - self._good) - 1], kind)
 
     def _refuse(self, why: str, wait: float = FOREVER, kind: type[RouterError] = RouterAuth) -> None:
         self._drop()
@@ -169,32 +170,35 @@ class _Luci(Router):
         """Увійти, прочитати, вийти. Пароль іде раз: будь-яка невдача після нього — пауза, а не ще одна спроба."""
         until, held = self._hold
         if held and self._now() < until:
-            raise type(held)(str(held))
+            again = type(held)(str(held))
+            again.held = True
+            raise again
         self._hold = (0.0, None)
         self._leave()
         for attempt in (0, 1):
             self._drop()
-            self._sent = inside = False
+            self._sent = inside = self._again = False
             try:
                 self._login()
-                inside = True
+                inside, self._good, self._odds = True, True, 0
                 out = work()
             except _Expired:
                 if not inside:
                     self._odd(ODDLY)
-                if not self.RELOGIN:
+                if not self.RELOGIN and (attempt or not self._again):
                     self._refuse(TAKEN, WAIT_TAKEN, RouterBusy)
                 if attempt:
-                    self._odd("Роутер одразу закриває сеанс Mozok.", WAITS[1])
+                    self._refuse("Роутер одразу закриває сеанс Mozok.", WAITS[0], RouterError)
             except RouterError as e:
                 if inside:
                     self._leave(True)
                 if self._sent and self._hold[1] is None and type(e) is not RouterCert:
-                    self._odd(str(e), WAITS[1] if inside else WAITS[-1])
+                    if not inside:
+                        self._odd(str(e))
+                    self._refuse(str(e), WAITS[0], RouterError)       # пароль прийнято, зірвалось читання
                 raise
             else:
                 self._leave(True)
-                self._odds = 0
                 return out
 
     def _leave(self, now: bool = False) -> None:
@@ -224,8 +228,9 @@ class _Luci(Router):
             got = self._call(path, body)
         except (_NoPage, _Expired) as e:
             seen, self._bad[path] = path in self._bad, self._bad.get(path, 0) + 1
-            if self._bad[path] >= 3 or not seen and isinstance(e, _NoPage):
-                self._skip[path] = self._now() + SKIP
+            if self._bad[path] >= 3 or not seen:
+                self._skip[path] = self._now() + (SKIP if isinstance(e, _NoPage) else SKIP_CUT)
+                self._again = True                   # без цієї сторінки варто ввійти ще раз
                 del self._bad[path]
                 if isinstance(e, _NoPage):
                     return None
@@ -242,22 +247,26 @@ class _Luci(Router):
         self._blank = 0
         return clients
 
+    def _keep(self, at: float, shot: dict) -> None:
+        down, was = (any(not w["up"] for w in (x or {}).get("wan", [])) for x in (shot, self._shot[1]))
+        self._quick = down and not was               # одного погляду для тривоги мало: другий — одразу, далі як завжди
+        self._shot = (at, {**shot, "at": at})
+
     def probe(self) -> dict:
         with self.lock:
             def both():
-                who, shot = self._who(), self._look()
-                self._shot = (self._now(), shot)
+                at, who = self._now(), self._who()
+                self._keep(at, self._look())
                 return who
             return self._session(both)
 
     def snapshot(self) -> dict:
         with self.lock:
             at, shot = self._shot
-            wait = self.EVERY if shot and all(w["up"] for w in shot["wan"]) else _Luci.EVERY      # інтернет зник: одного погляду для тривоги мало
-            if shot is None or not 0 <= self._now() - at < wait:
-                shot = self._session(self._look)
-                self._shot = (self._now(), shot)
-            return copy.deepcopy(shot)
+            now = self._now()
+            if shot is None or not 0 <= now - at < (_Luci.EVERY if self._quick else self.EVERY):
+                self._keep(now, self._session(self._look))
+            return copy.deepcopy(self._shot[1])
 
 
 class Archer(_Luci):
@@ -359,9 +368,9 @@ class Archer(_Luci):
             return []
         net = self._maybe("status?form=internet", {"operation": "read"})
         told = str(net.get("internet_status") or "").lower() if isinstance(net, dict) else ""
-        if told in ("connected", "online"):
+        if told in ("connected", "online", "true", "1", "on"):
             up = True
-        elif told in ("disconnected", "unplugged", "offline"):
+        elif told in ("disconnected", "unplugged", "offline", "connecting", "false", "0", "off"):
             up = False
         elif ip or six:
             up = True
@@ -397,7 +406,7 @@ class Deco(_Luci):
         """Deco чекає JSON усередині AES і підпис із ключем у кожному запиті."""
         code, _, raw = self.http.send("POST", f"/cgi-bin/luci/;stok={self._stok}/{path}", self._sealed(json.dumps(body, separators=(",", ":")), True, None), JSON, form=True)
         if code == 403 and not self._stok:           # без _Expired: це відповідь на вхід
-            self._refuse(TAKEN, WAIT_BUSY, RouterBusy)
+            self._odd(TAKEN, RouterBusy)
         if code == 404:
             raise _NoPage()
         return self._open(raw, code)
@@ -467,7 +476,7 @@ class Deco(_Luci):
                 continue
             try:
                 got = self._clients(x["mac"])
-            except RouterError:                      # одна точка збилася — її клієнти не «зникли»: беремо попередніх
+            except RouterError:                      # одна точка збилася: її клієнти не «зникли», про них не знаємо
                 lost.append(m)
                 continue
             for c in got:
@@ -475,22 +484,14 @@ class Deco(_Luci):
         if lost and len(lost) == sum(d["state"] == "online" for d in devices):
             for c in self._clients("default"):       # деякі прошивки віддають перелік лише так, без точки
                 self._add(clients, c, None)
-        elif lost:
-            self._stale += 1
-            if not self._shot[1] or self._stale > EMPTY:
-                raise RouterError("Роутер не віддав перелік клієнтів.")
-            for c in self._shot[1]["clients"]:
-                if c["device"] in lost:
-                    clients.setdefault(c["id"], c)
-        else:
-            self._stale = 0
+            lost = [d["id"] for d in devices]
         self._full(list(clients.values()))
         for d in devices:
-            d["clients"] = sum(c["device"] == d["id"] for c in clients.values())
+            d["clients"] = None if d["id"] in lost else sum(c["device"] == d["id"] for c in clients.values())
         inet = decos[0].get("inet_status")
         inet = {"online": True, "connected": True, "up": True, "true": True, "1": True, "offline": False, "disconnected": False, "down": False, "false": False, "0": False}.get(str(inet).lower())
         wan = [{"id": "wan", "name": "WAN", "up": inet, "ip": None, "latency": None, "availability": None, "speed": None}] if inet is not None else []
-        return {"devices": devices, "clients": list(clients.values()), "wan": wan, "known": []}
+        return {"devices": devices, "clients": list(clients.values()), "wan": wan, "known": [], "blind": lost}
 
 
 def _list(v) -> list[dict]:
