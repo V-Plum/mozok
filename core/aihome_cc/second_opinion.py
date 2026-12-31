@@ -110,19 +110,26 @@ class SecondOpinion:
         return {"mode": self.mode(), "available": self.available()}
 
     # ---- запуск ----
-    def consider(self, rec: dict, chat: str = "") -> None:
-        """Новий запит на схвалення. Не чекає й ніколи не заважає самому запитові."""
+    def remember(self, rec: dict, chat: str = "") -> None:
+        """Слова розмови на мить запиту — ще до його наслідків: картка вже чинна, і власник може натиснути кнопку одразу,
+        а розмова піде далі, бо агент на рішення не чекає."""
         try:
-            if rec["tool"].startswith(SKIP):
-                return
-            words = self._talk(chat)             # саме тепер: агент не чекає на рішення, і розмова піде далі
+            words = self._talk(chat)
             with self._lock:
                 self._words[rec["id"]] = words
                 while len(self._words) > KEEP_WORDS:
                     self._words.pop(next(iter(self._words)))
             if words[0].get("agent"):            # слова агента власник бачить і без другої думки
                 self._note(rec["id"], {"state": "none"})
-            if self.mode() != "auto" or not self.available():
+        except Exception as e:           # noqa: BLE001
+            self.log.warning("слова розмови для %s не збережено: %r", rec.get("id"), e)
+
+    def consider(self, rec: dict) -> None:
+        """Новий запит, наслідки вже пораховано. Не чекає й ніколи не заважає самому запитові."""
+        try:
+            if self.mode() != "auto" or rec["tool"].startswith(SKIP) or not self.available():
+                return
+            if (rec.get("opinion") or {}).get("state", "none") != "none":       # власник уже спитав кнопкою
                 return
             with self._lock:
                 self._auto = [t for t in self._auto if 0 <= self._now() - t < 3600]
@@ -204,7 +211,8 @@ class SecondOpinion:
         if last is not None:
             # разом із відповідями на питання агента в цьому ході: «так, перезапусти» буває саме там
             told = [str(rows[last].get("text") or "")] + [f"{q} — {a}" for e in rows[last:] if e.get("kind") == "answer" and isinstance(e.get("answers"), dict) for q, a in e["answers"].items()]
-            said["owner"] = "\n".join(_cut(visible(x), MAX_SAID // len(told)) for x in told[-4:])
+            told = told[:1] + told[1:][-3:]      # саме прохання лишається завжди
+            said["owner"] = "\n".join(_cut(visible(x), MAX_SAID // len(told)) for x in told)
         # лише слова цього ходу: пояснення з попереднього стосується іншої дії
         said["agent"] = next((_cut(visible(e.get("text")), MAX_SAID) for e in reversed(rows[(last or 0):]) if e.get("kind") == "text" and not e.get("parent")), "")
         return {k: v for k, v in said.items() if v}, "opus" if "sonnet" in str((getattr(c, "info", None) or {}).get("model") or c.meta.get("model") or "") else "sonnet"

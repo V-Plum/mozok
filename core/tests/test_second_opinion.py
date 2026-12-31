@@ -78,6 +78,7 @@ check("by button: the agent's own words are there at once", opinion(r2)["state"]
 op.ask(r2); check("…and stay those of the request, though the chat went on", done(r2) and opinion(r2)["why"].startswith("Перезапущу") and runs[-1][1]["owner_said_to_agent"] == "Чому не світить лампа?" and "Сонячно" not in str(runs[-1][1]))
 op._words.clear(); op.ask(r2); check("after a restart the stored words are used", settle(lambda: not op._busy) and runs[-1][1]["agent_said"].startswith("Перезапущу") and opinion(r2)["why"].startswith("Перезапущу")); chat.events[:] = was
 chat.events.insert(3, {"kind": "answer", "answers": {"Перезапустити?": "Так"}}); check("the owner's answer to the agent's question counts as their words", "Перезапустити? — Так" in op._talk("c1")[0]["owner"] and "Чому не світить" in op._talk("c1")[0]["owner"]); chat.events[:] = was
+chat.events.insert(3, {"kind": "answer", "answers": {f"q{i}": "так" for i in range(6)}}); check("many answers do not push out what the owner asked for", op._talk("c1")[0]["owner"].startswith("Чому не світить") and "q5 — так" in op._talk("c1")[0]["owner"]); chat.events[:] = was
 chat.meta["model"] = ""; chat.info = {"model": "claude-sonnet-5-6"}; check("the model really in use decides, not only the chosen one", op._talk("c1")[1] == "opus"); chat.info = {"model": "claude-opus-5-6"}; check("…the other way too", op._talk("c1")[1] == "sonnet")
 gate.clear(); op.ask(r); check("the button shows it is working, once", opinion(r)["state"] == "running" and "вже дивиться" in (no(op.ask, r) or "").replace("уже", "вже"))
 gate.set(); check("and brings the opinion", done(r) and opinion(r)["state"] == "done")
@@ -111,6 +112,10 @@ for i in range(so.PER_HOUR + 5):
 check("automatic runs are capped", len(runs) - k == so.PER_HOUR)
 r = request(); op.ask(r); check("the button works past the cap", done(r) and opinion(r)["state"] == "done")
 now[0] += 4000; k = len(runs); op.consider({"id": "x", "tool": "board_add"}); check("board entries are not worth it", len(runs) == k)
+op.remember({"id": "x", "tool": "board_add"}, "c1"); check("…but the words are kept for the button", op._words["x"][0]["agent"].startswith("Перезапущу"))
+slow, G._effects = G._effects, lambda *_a: (op.ask(G.approvals.pending()[-1]["id"]), settle(lambda: not op._busy), [])[-1]
+chat.meta["model"] = "sonnet"; chat.info = {}; r = request(origin={"chat": "c1"}); time.sleep(0.05); G._effects = slow
+check("the button pressed while the effects are counted: asked once, with the words, and the opinion stays", len(runs) == k + 1 and opinion(r)["state"] == "done" and opinion(r)["why"].startswith("Перезапущу") and opinion(r)["model"] == "opus")
 big = so.SecondOpinion._data({"title": "t", "target": "x", "summary": "s" * 20000, "tool": "z", "args": {"a": "b" * 20000}, "actor": "m"}, {})
 check("a long action is cut and says so", len(big) < so.MAX_DATA + 1500 and "cut" in json.loads(big)["note"])
 f.gateway.approvals.note = lambda *_a, **_k: (_ for _ in ()).throw(OSError("disk")); r = None
