@@ -15,6 +15,7 @@ Jarvis і вкладки. Тут: хто такі провайдери (Claude C
 Жодних API-ключів і власного OAuth тут немає.
 """
 from __future__ import annotations
+import base64
 import glob
 import hashlib
 import json
@@ -88,9 +89,8 @@ def guard_hook(errand_root: str | None = None) -> dict:
     """Хук PreToolUse: агент не читає й не пише файли з ключами Mozok (agent_guard.py). Діє в усіх режимах дозволів.
     errand_root — тека доручення (AH-244): хук ще й не дає правити файли поза нею."""
     command = f'"{_py()}" "{pathlib.Path(agent_guard.__file__).resolve()}" "{paths.STATE}"'
-    if errand_root:                     # зворотна риска перед лапкою зʼїла б лапку; лапок у шляху Windows не буває
-        root = str(errand_root).replace('"', "").rstrip("\\/")
-        command += ' --errand "{}"'.format(root + "/" if root.endswith(":") or not root else root)
+    if errand_root:                     # base64: шлях не має залежати від того, якою оболонкою CLI запускає хук
+        command += " --errand " + base64.urlsafe_b64encode(str(errand_root).encode("utf-8")).decode("ascii")
     return {"matcher": "*", "hooks": [{"type": "command", "timeout": 5, "command": command}]}
 
 

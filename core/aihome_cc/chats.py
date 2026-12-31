@@ -217,7 +217,7 @@ class Chat:
                 "--include-partial-messages", "--replay-user-messages", "--mcp-config", str(self.reg.perm_config(self)),
                 "--permission-prompt-tool", "mcp__mozok_ask__ask",
                 # запобіжник: ключі Mozok агентові недоступні; у дорученні — ще й правки лише у своїй теці
-                "--settings", self.reg.guard_settings(m.get("cwd") or DEFAULT_CWD) if m.get("errand") else self.reg.guard_settings()]
+                "--settings", self.reg.guard_settings(m.get("cwd") or DEFAULT_CWD) if self.errand_run or m.get("errand") else self.reg.guard_settings()]
         # назва — аргумент командного рядка: без знаків, що мають силу в оболонці (CLI може виявитись .cmd)
         argv += ["--resume", m["id"]] if m.get("started") else ["--session-id", m["id"], "--name", m["title"].translate(_ARG_DROP).strip() or "Mozok"]
         for flag, key in (("--model", "model"), ("--effort", "effort"), ("--permission-mode", "mode")):
@@ -225,7 +225,7 @@ class Chat:
                 argv += [flag, m[key]]
         if self.reg.kit is not None:
             argv += self.reg.kit.claude_args()       # сервер MCP уже у файлі містка
-        if m.get("errand"):
+        if self.errand_run or m.get("errand"):
             # Доручення працює без власника: лише сервери з нашого файла (місток дозволів і Mozok, що знає цю розмову).
             # Інакше той самий Mozok, зареєстрований у Claude Code окремо, обійшов би перелік дозволів для доручень.
             argv += ["--strict-mcp-config"]
@@ -260,6 +260,7 @@ class Chat:
         with self.lock:
             proc, self.proc = self.proc, None
             self.halting = None
+            self.key, self.errand_run = "", False     # ключ і статус доручення живуть рівно стільки, скільки процес
             was_busy, self.busy, self.partial, self.phase = self.busy, False, "", {}
         if proc is not None and proc.poll() is None:
             try:
@@ -502,6 +503,9 @@ class Chat:
                     if not m.get("parent_tool_use_id") and self.busy:
                         self._phase("waiting")
                     text = result_text(c.get("content"))
+                    if c.get("is_error") and self.errand_run and agent_guard.ERRAND_MARK in text[:400]:
+                        # відмовив хук доручення (до запиту дозволу справа не дійшла): власник має це побачити
+                        self.emit("note", text="Дорученню відмовлено: воно хотіло правити файл поза своєю текою або звернутись до Mozok повз свої інструменти.")
                     self.emit("tool_result", tool_id=c.get("tool_use_id"), ok=not c.get("is_error"),
                               text=text[:TEXT_CAP], more=max(0, len(text) - TEXT_CAP),
                               **({"parent": m["parent_tool_use_id"]} if m.get("parent_tool_use_id") else {}))
@@ -665,7 +669,7 @@ class Chat:
 
     def is_errand(self) -> bool:
         """Чи діють для розмови обмеження доручення: позначка розмови або процес, який запущено як доручення."""
-        return bool(self.meta.get("errand")) or (self.errand_run and self.alive())
+        return bool(self.meta.get("errand")) or self.errand_run
 
     def ask(self, tool: str, data, tool_id: str | None) -> dict:
         """Запит дозволу від CLI: показати картку й чекати відповіді власника (викликається з потоку запиту містка)."""
@@ -978,7 +982,7 @@ class ChatRegistry:
         """Файл `--mcp-config` для містка дозволів; ключ у ньому одноразовий, на час життя процесу."""
         p = self.dir / f"{chat.meta['id']}.mcp.json"
         extra = self.kit.servers("Claude Code") if self.kit is not None else {}
-        if chat.meta.get("errand"):                # Mozok для доручення — завжди наш місток, і він називає ядру цю розмову
+        if chat.errand_run or chat.meta.get("errand"):   # Mozok для доручення — завжди наш місток, і він називає ядру цю розмову
             from . import skills
             b = skills.bridge(self.core_url, "Доручення")
             b["env"].update(MOZOK_CHAT=chat.meta["id"], MOZOK_CHAT_KEY=chat.key)

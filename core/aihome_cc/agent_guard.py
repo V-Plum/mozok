@@ -14,9 +14,10 @@ Claude не мають узагалі. Справжня межа — схвал�
 правила «allow» користувача), тому перевірка теки живе тут, а не лише у відповіді на запит дозволу. Команда оболонки,
 яка пише файл сама (python, перенаправлення), лишається поза цією перевіркою — це та сама планка, не межа.
 
-Запуск: python agent_guard.py <тека стану> [--errand <тека>]   (JSON хука на stdin; відмова — код 2 і пояснення в stderr).
+Запуск: python agent_guard.py <тека стану> [--errand <тека в base64>]   (JSON хука на stdin; відмова — код 2 і пояснення в stderr).
 """
 from __future__ import annotations
+import base64
 import fnmatch
 import json
 import os
@@ -38,11 +39,12 @@ COMMAND_KEYS = frozenset({"command"})
 WRITERS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 OWN_TOOLS = ("mcp__mozok__", "mcp__mozok_ask__")      # власні інструменти Mozok ключів не віддають
 
+ERRAND_MARK = "Mozok: доручення "            # з цього починається кожна відмова дорученню: за ним ядро лишає запис у стрічці
 ERRAND_FILES = "Mozok: доручення править файли лише у своїй теці ({root}). Цю правку не виконано; якщо вона потрібна, напишіть про це у відповіді."
 ERRAND_DOOR = ("Mozok: доручення звертається до Mozok лише через свої інструменти mozok_*: "
                "сервер MCP, місток і адреси ядра з командного рядка йому недоступні.")
 # Двері до ядра повз інструменти доручення: звідти виклик прийшов би як від звичайного агента, з усіма сталими дозволами.
-_DOORS = re.compile(r"mcp_server|mcp_bridge|mcp_http|agent_gateway|/api/agent|/api/v1|:878[78]\b|\bmozok(?:\.exe)?\S?\s+mcp\b|mozok_chat", re.I)
+_DOORS = re.compile(r"mcp_server|mcp_bridge|(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?/(?:api/(?:agent|v1)|mcp)\b|:(?:8787|8788|8791)\b|\bmozok(?:\.exe)?\S?\s+mcp\b|mozok_chat", re.I)
 
 _TOKEN = re.compile(r"[^\s\"'`;|&()<>=,]+")
 _CD = frozenset({"cd", "pushd", "chdir", "set-location", "sl", "push-location"})
@@ -161,7 +163,7 @@ def errand_refusal(tool: str, tool_input, root: str) -> str | None:
     data = tool_input if isinstance(tool_input, dict) else {}
     if tool in WRITERS:
         path = data.get("file_path") or data.get("notebook_path")
-        if not isinstance(path, str) or not path.strip() or not inside(path, root):
+        if not root or not isinstance(path, str) or not path.strip() or not inside(path, root):
             return ERRAND_FILES.format(root=root)
     command = data.get("command")
     if isinstance(command, str) and _DOORS.search(command):
@@ -179,8 +181,13 @@ def main(argv=None) -> int:
     if not isinstance(event, dict) or tool.startswith(OWN_TOOLS):
         return 0
     cwd = event.get("cwd") if isinstance(event.get("cwd"), str) else ""
-    if "--errand" in argv[1:] and argv.index("--errand", 1) + 1 < len(argv):
-        why = errand_refusal(tool, event.get("tool_input"), argv[argv.index("--errand", 1) + 1])
+    if "--errand" in argv[1:]:
+        # Тека приходить у base64: шлях із пробілами, «$», «%» чи \\сервер не має залежати від оболонки, якою CLI запускає хук.
+        try:
+            root = base64.urlsafe_b64decode(argv[argv.index("--errand", 1) + 1].encode("ascii")).decode("utf-8")
+        except (IndexError, ValueError):
+            root = ""                    # теку не розібрати — правок немає взагалі
+        why = errand_refusal(tool, event.get("tool_input"), root)
         if why:
             sys.stderr.buffer.write(why.encode("utf-8"))
             return 2

@@ -122,15 +122,23 @@ except (ImportError, OSError, AttributeError):
 check("errand: reading is not limited to the folder", E("Read", file_path=str(tmp / "other" / "a.txt")) is None and E("Grep", path=str(tmp)) is None)
 check("errand: Mozok is reached only through its own tools", all(E("Bash", command=c) for c in (
     "python core/mcp_server.py", "python -m aihome_cc.mcp_bridge", "curl http://127.0.0.1:8787/api/agent/call", "curl localhost:8788/mcp",
-    "mozok.exe  mcp", "$env:MOZOK_CHAT=''; x")) and bool(E("PowerShell", command="irm http://127.0.0.1:8787/api/v1/state")))
-check("errand: ordinary commands pass", all(E("Bash", command=c) is None for c in ("git status", "python tools/report.py --port 18787", "ls C:/Home")))
+    "mozok.exe  mcp", "$env:MOZOK_CHAT=''; x", "curl http://localhost/api/agent/call", "curl http://127.0.0.1:8791/info")) and bool(E("PowerShell", command="irm http://127.0.0.1:8787/api/v1/state")))
+check("errand: ordinary commands pass", all(E("Bash", command=c) is None for c in ("git status", "python tools/report.py --port 18787", "ls C:/Home",
+      "python core/tests/run_all.py test_mcp_http", "curl https://cam.example/api/v1/events", "python -m pytest tests/test_agent_gateway.py")))
+check("errand: a folder that cannot be made out means no edits at all", bool(g.errand_refusal("Edit", {"file_path": str(work / "a.txt")}, "")))
+odd = tmp / "odd $HOME %TEMP% `x`"; odd.mkdir()
+ohook = agents.guard_hook(str(odd))["hooks"][0]["command"]
+check("errand: the folder travels encoded, so no shell can change it", str(odd) not in ohook and "$HOME" not in ohook and "\\\\nas" not in agents.guard_hook("\\\\nas\\share\\p")["hooks"][0]["command"]
+      and subprocess.run(ohook, input=json.dumps({"tool_name": "Edit", "tool_input": {"file_path": str(odd / "a.txt")}}).encode(), capture_output=True).returncode == 0
+      and subprocess.run(ohook, input=json.dumps({"tool_name": "Edit", "tool_input": {"file_path": str(work / "a.txt")}}).encode(), capture_output=True).returncode == 2
+      and subprocess.run(ohook.rsplit(" ", 1)[0] + " !!!", input=json.dumps({"tool_name": "Edit", "tool_input": {"file_path": str(odd / "a.txt")}}).encode(), capture_output=True).returncode == 2)
 ehook = agents.guard_hook(str(work) + "\\")["hooks"][0]["command"]
 def erun(event):
     p = subprocess.run(ehook, input=json.dumps(event).encode(), capture_output=True)
     return p.returncode, p.stderr.decode("utf-8")
 out_e = erun({"tool_name": "Edit", "cwd": str(work), "tool_input": {"file_path": str(tmp / "other" / "a.txt")}})
 check("errand, as a hook: a folder with a space and a trailing slash still arrives whole; the refusal names the folder",
-      out_e[0] == 2 and str(work) in out_e[1] and erun({"tool_name": "Edit", "cwd": str(work), "tool_input": {"file_path": str(work / "a.txt")}})[0] == 0)
+      out_e[0] == 2 and str(work) in out_e[1] and out_e[1].startswith(g.ERRAND_MARK) and g.ERRAND_DOOR.startswith(g.ERRAND_MARK) and erun({"tool_name": "Edit", "cwd": str(work), "tool_input": {"file_path": str(work / "a.txt")}})[0] == 0)
 check("errand, as a hook: the key guard still works", erun({"tool_name": "Read", "tool_input": {"file_path": REAL + "/" + TOKEN}})[0] == 2)
 check("an ordinary conversation's hook knows nothing of folders", run({"tool_name": "Edit", "tool_input": {"file_path": str(tmp / "other" / "a.txt")}})[0] == 0)
 pe, pe2 = pathlib.Path(agents.guard_settings(tmp, str(work))), pathlib.Path(agents.guard_settings(tmp, str(tmp / "other")))

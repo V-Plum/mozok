@@ -772,7 +772,7 @@ check("an errand's conversation loads only Mozok's own servers and its Mozok kno
       and conf["mozok"]["env"]["MOZOK_AGENT"] == "Доручення")
 gsE, gsP = pathlib.Path(av[av.index("--settings") + 1]), pathlib.Path(plain.argv()[plain.argv().index("--settings") + 1])
 check("an errand starts with its own guard file that knows its folder; an ordinary conversation with the common one",
-      av.count("--settings") == 1 and "--errand" in gsE.read_text(encoding="utf-8") and str(edir / "work").replace("\\", "\\\\") in gsE.read_text(encoding="utf-8")
+      av.count("--settings") == 1 and "--errand " + __import__("base64").urlsafe_b64encode(str(edir / "work").encode()).decode() in gsE.read_text(encoding="utf-8")
       and gsE != gsP and "--errand" not in gsP.read_text(encoding="utf-8"))
 ce.meta["started"] = True; avR = ce.argv(); ce.meta.pop("started")
 check("a resumed errand keeps every limit", "--resume" in avR and "--strict-mcp-config" in avR and "--errand" in pathlib.Path(avR[avR.index("--settings") + 1]).read_text(encoding="utf-8"))
@@ -786,7 +786,17 @@ check("an errand that got a foreign MCP server is stopped, with the reason in th
       and any(e.get("kind") == "error" and "plugin_x" in e.get("text", "") for e in ce.events))
 plain.handle({"type": "system", "subtype": "init", "mcp_servers": [{"name": "plugin_x", "status": "connected"}]})
 check("an ordinary conversation may have any servers", len(stopped) == 1)
-del ce.stop; ce.errand_run = False
+ce.handle({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "h1", "is_error": True, "content": "PreToolUse:Edit hook error: " + ch.agent_guard.ERRAND_FILES.format(root="X")}]}})
+check("a refusal by the errand's hook leaves a note for the owner", any(e.get("kind") == "note" and "Дорученню відмовлено" in e.get("text", "") for e in ce.events))
+n_notes = sum(1 for e in plain.events if e.get("kind") == "note")
+plain.handle({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "h2", "is_error": True, "content": ch.agent_guard.ERRAND_FILES}]}})
+check("the same words in an ordinary conversation are just text", sum(1 for e in plain.events if e.get("kind") == "note") == n_notes)
+del ce.stop
+ce.meta.pop("errand")                          # розмову відв'язали між рішенням «це доручення» і збиранням команди
+avD = ce.argv(); confD = json.loads(pathlib.Path(avD[avD.index("--mcp-config") + 1]).read_text(encoding="utf-8"))["mcpServers"]
+check("a process marked as an errand is launched as one even if the conversation was detached meanwhile", "--strict-mcp-config" in avD
+      and "--errand" in pathlib.Path(avD[avD.index("--settings") + 1]).read_text(encoding="utf-8") and confD["mozok"]["env"]["MOZOK_CHAT"] == ce.meta["id"])
+ce.meta["errand"] = "e1"; ce.errand_run = False
 pv = plain.argv(); pconf = json.loads(pathlib.Path(pv[pv.index("--mcp-config") + 1]).read_text(encoding="utf-8"))["mcpServers"]
 check("an ordinary conversation is launched as before", "--strict-mcp-config" not in pv and set(pconf) == {"mozok_ask"})
 out = ce.ask("Write", {"file_path": str(edir / "other" / "a.txt"), "content": "x"}, "t1")
@@ -833,8 +843,9 @@ try:
     r7 = ce.ask("MultiEdit", {"file_path": str(edir / "other" / "a.txt"), "edits": []}, "t7")
     check("a process started as an errand keeps the errand's limits after the conversation is detached", seen == [("jobs_list", "mcp:Доручення", True)] and r7["allow"] is False)
     check("a refused edit leaves a note in the feed", any(e.get("kind") == "note" and "поза своєю текою" in e.get("text", "") for e in ce.events))
-    ce.alive = lambda: False
-    check("once that process is gone the conversation is an ordinary one", not ce.is_errand())
+    ce.stop()
+    check("once that process is gone the conversation is an ordinary one, and its key no longer opens anything", not ce.is_errand() and ce.key == ""
+          and appE.post("/api/agent/mcp", json=call, headers={**H0, "X-Mozok-Chat": ce.meta["id"], "X-Mozok-Chat-Key": "k" * 24}).status_code == 401)
     ce.meta["errand"] = "e1"
 except ImportError:
     print("starlette is not installed: route checks skipped")
