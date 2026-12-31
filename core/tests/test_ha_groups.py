@@ -79,6 +79,7 @@ check("…and one of another integration is not", r["state"] == "warn" and r["re
 ha = Ha(); ha.back = {e: None for e in inv}; ha.state = "setup_retry"; ops, r, fac = restart(ha, follow=True)
 x = r["report"]["groups"][0]; check("the report says how long it usually takes", len(x["entities"]) == 10 and abs(x["typical"] - 400) < 60 or print(x))
 check("the wait is over: the integration that did not load is offered for a reload", r["report"].get("stuck") == ["inv"] and r["state"] == "warn" and "follow_until" not in r)
+ops.targets(); ops._targets_probe = ops._targets; ops._finish(ops.runs[-1], "warn", "x"); check("the list of integrations is read afresh after a run", ops._targets_probe is not None and ops._targets is None)
 seen = m.mcp_read(fac, "ops_status", {})["runs"][0]["report"]; check("an agent gets the numbers, not the same list twice", seen["groups"][0]["n"] == 10 and "entities" not in seen["groups"][0] and len(seen["newly_unavailable"]) == 10 and "entities" in r["report"]["groups"][0])
 ha = Ha(); ha.back = {**{e: None for e in inv[:3]}, **{e: 2000 for e in inv[3:]}}; ops, r, _ = restart(ha, follow=True)
 check("while it is watched the group shrinks with the report; a loaded one is not offered", [len(x["entities"]) for x in r["report"]["groups"]] == [3] and r["report"]["stuck"] == [] or print(r["report"]))

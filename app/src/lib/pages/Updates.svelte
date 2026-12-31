@@ -36,8 +36,15 @@
   const shown = $derived(ops?.current ?? ops?.runs[0] ?? null);
   // Звіт із незавантаженими інтеграціями лишається на видноті, доки вони не піднімуться, хоч би скільки прогонів було після нього (AH-293).
   const failing = $derived(new Set((targets?.entries ?? []).filter((e) => e.state === "setup_retry" || e.state === "setup_error").map((e) => e.id)));
-  const unsolved = $derived((ops?.runs ?? []).find((r) => r.id !== shown?.id && r.report?.stuck?.some((id) => failing.has(id))) ?? null);
-  const older = $derived((ops?.runs ?? []).slice(1).filter((r) => r.id !== unsolved?.id));
+  const unsolved = $derived.by(() => {
+    const seen = new Set(shown?.report?.stuck ?? []);      // що вже видно в новішому звіті, вдруге не показуємо
+    return (ops?.runs ?? []).filter((r) => {
+      const more = r.id === shown?.id ? [] : (r.report?.stuck ?? []).filter((id) => failing.has(id) && !seen.has(id));
+      more.forEach((id) => seen.add(id));
+      return more.length > 0;
+    });
+  });
+  const older = $derived((ops?.runs ?? []).slice(1).filter((r) => !unsolved.includes(r)));
   const entries = $derived.by(() => {
     const q = filter.trim().toLowerCase();
     const all = targets?.entries ?? [];
@@ -345,9 +352,9 @@
     <article class={["card glass-2 rise run", { banner: shown.state === "running" }]} style:--i={1}>
       <h3>{shown.state === "running" ? t("Іде контрольований прогін") : t("Останній прогін")}</h3>
       {@render runCard(shown, true)}
-      {#if unsolved}
+      {#if unsolved.length}
         <h3>{t("Ще не піднялось після прогону")}</h3>
-        {@render runCard(unsolved, true)}
+        {#each unsolved as r (r.id)}{@render runCard(r, true)}{/each}
       {/if}
       {#if older.length}
         <div class="row more">
