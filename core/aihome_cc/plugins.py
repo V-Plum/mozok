@@ -38,6 +38,7 @@ from .home import HomeError, link
 API = 1
 SEAL = "plugins"
 RETRY = (0, 2, 5)                              # паузи перед спробами ранньої фази, с
+EARLY_SEC = 45                                 # довше за це на повторні спроби старт ядра не чекає
 CORE_ENGINES = ("watchdog", "collector")       # двигуни ядра, які вмикає config.yaml; решту дають плагіни
 _ID = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
 # Фізично небезпечне: описом без коду не вмикається взагалі, хоч би який ризик записано.
@@ -47,6 +48,10 @@ OPAQUE = ("script", "scene", "automation", "group", "python_script", "shell_comm
 
 class PluginError(Exception):
     """Причина, чому плагін не працює; показується людині."""
+
+
+class PluginBusy(PluginError):
+    """Файл плагіна є, але саме зараз не читається."""
 
 
 def fingerprint(folder: pathlib.Path) -> str:
@@ -377,8 +382,10 @@ class Plugins:
     def _manifest(self, folder: pathlib.Path) -> dict:
         try:
             m = yaml.safe_load((folder / "plugin.yaml").read_text(encoding="utf-8"))
-        except OSError:
+        except FileNotFoundError:
             raise PluginError("немає plugin.yaml") from None
+        except OSError:
+            raise PluginBusy("plugin.yaml зараз не читається: файл зайнятий") from None
         except yaml.YAMLError as e:
             raise PluginError("plugin.yaml не читається: " + str(e).splitlines()[0]) from None
         if not isinstance(m, dict) or not m.get("name"):
@@ -418,26 +425,30 @@ class Plugins:
     def load_early(self) -> None:
         """Рання фаза (AH-248): до модулів ядра, лише для плагінів із early.py. Помилка — плагін далі не завантажується."""
         ext.clear()
+        limit = time.time() + EARLY_SEC
         for folder in self._scan():
             pid = folder.name
             if (pid not in self._on and not self._trusted(pid)) or not (folder / plugin_early.FILE).is_file():
                 continue
             rec = self._rec(pid)
-            try:
-                self._manifest(folder)
-                self._admit(folder)
-                rec["early"] = True          # далі збій — уже не довіра, а сама рання фаза: див. recovered()
-                for pause in RETRY:          # на старті комп'ютера файл буває ще зайнятий
-                    time.sleep(pause)
+            for pause in RETRY:              # на старті комп'ютера файл буває ще зайнятий
+                if pause and time.time() + pause > limit:
+                    break
+                time.sleep(pause)
+                again = True                 # збій минущий: пробуємо ще, а далі — recovered()
+                try:
+                    self._manifest(folder)
+                    self._admit(folder)
                     rec["error"] = plugin_early.run(pid, folder, self._module, self.facade.config, self.log)
-                    if not rec["error"] or plugin_early.hung(pid):
-                        break
-            except PluginError as e:
-                rec["error"] = str(e)
-            except Exception as e:           # noqa: BLE001 — старт ядра від чужого коду не залежить
-                rec["error"] = f"{type(e).__name__}: {e}"[:300]
+                    again = not str(rec["error"]).startswith(plugin_early.TAKEN)
+                except PluginError as e:     # не минуще: файли змінились або опис зламано — вирішує людина
+                    rec["error"], again = str(e), isinstance(e, PluginBusy)
+                except Exception as e:       # noqa: BLE001 — старт ядра від чужого коду не залежить
+                    rec["error"] = f"{type(e).__name__}: {e}"[:300]
+                if not rec["error"] or not again or plugin_early.hung(pid):
+                    break
+            rec["early"] = "failed" if rec["error"] and again else None
             if rec["error"]:
-                rec["early"] = "failed" if rec.get("early") else None
                 self.log.error("плагін «%s»: %s", pid, rec["error"])
 
     def recovered(self) -> bool:
@@ -445,15 +456,15 @@ class Plugins:
         bad = [pid for pid in self.failed() if self.loaded[pid].get("early") == "failed"]
         for pid in bad:
             if plugin_early.hung(pid):
-                return False
+                continue
             try:
                 self._manifest(self.root / pid)
                 self._admit(self.root / pid)
-                if plugin_early.run(pid, self.root / pid, self._module, self.facade.config, self.log, probe=True):
-                    return False
-            except Exception:                # noqa: BLE001 — вимкнено, змінено чи стерто: вирішує людина
-                return False
-        return bool(bad)
+                if not plugin_early.run(pid, self.root / pid, self._module, self.facade.config, self.log, probe=True):
+                    return True
+            except Exception as e:           # noqa: BLE001 — вимкнено, змінено чи стерто: вирішує людина
+                self.log.info("плагін «%s»: перезапускати ядро ще зарано (%s)", pid, type(e).__name__)
+        return False
 
     def load_all(self) -> None:
         notes, self._notes = self._notes, []
@@ -604,6 +615,8 @@ class Plugins:
         out = [row(f"plugin:{pid}", f"Плагін «{pid}» не працює", self.loaded[pid]["error"], "crit" if self._base(pid) else "warn") for pid in self.failed()]
         out += [row(k, text, "Плагін вимкнено, він застарів або не завантажився. Непотрібний двигун вимкніть у config.yaml.", "crit")
                 for k, text in self.broken().items() if k.startswith("plugin:engine:")]
+        if self._blind and not self.unsigned:      # людина вже підтвердила перелік, та плагіни завантажує лише перезапуск
+            out.append(row("plugin:unsigned", "Плагіни ще не завантажено", "Перезапустіть Mozok, щоб увімкнені плагіни запрацювали.", "crit"))
         if self.unsigned:
             out.append(row("plugin:unsigned", "Перелік увімкнених плагінів не читається" if self.unreadable else "Перелік увімкнених плагінів змінено не через Mozok",
                            "Жоден плагін не завантажено. Увімкніть потрібні заново в налаштуваннях."))

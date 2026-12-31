@@ -80,8 +80,13 @@ def _ha_state(entity: str):
 
 
 def has_channel() -> bool:
-    """Чи є куди надіслати сповіщення."""
-    return (telegram is not None and telegram.creds()[2] != "none") or link.configured()
+    """Чи є куди надіслати сповіщення просто зараз (без Telegram — лише Home Assistant, і він має відповідати)."""
+    if telegram is not None and telegram.creds()[2] != "none":
+        return True
+    try:
+        return link.configured() and bool(link.request("GET", "/api/", timeout=5))
+    except Exception:                    # noqa: BLE001
+        return False
 
 
 def telegram_direct(text: str) -> None:

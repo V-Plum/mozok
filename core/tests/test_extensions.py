@@ -135,12 +135,17 @@ check("no login because the plugin failed: critical, and what was known is kept"
 check("there was nowhere to send it: not remembered as told, so a restart says it again", saved()["plugins"] == {} and tick(e) == [] and tick(engine(f)) == [("plugin:house", NEW, "critical")])
 generic_watch.telegram = types.SimpleNamespace(creds=lambda: ("t", "1", "app")); check("a channel appears: said again, once, and remembered", tick(e) == [("plugin:house", NEW, "critical")] and tick(e) == [] and "plugin:house" in saved()["plugins"])
 
+L.configured = staticmethod(lambda: True); L.request = staticmethod(lambda *a, **k: 1 / 0); generic_watch.telegram = None
+check("Home Assistant is set up but silent: not a channel", not generic_watch.has_channel()); L.request = staticmethod(lambda *a, **k: {"message": "ok"}); check("…answers: a channel", generic_watch.has_channel())
+L.configured = staticmethod(lambda: False); generic_watch.telegram = types.SimpleNamespace(creds=lambda: ("t", "1", "app"))
+
 # ---- рання фаза знову вдається: ядро перезапускається саме ----
 calls, busy = [], [1]
 f.lifecycle = types.SimpleNamespace(activity=lambda: {"busy": busy}, shutdown=lambda deliberate: calls.append(deliberate))
 (d / "early.py").write_text("def early(api):\n    raise OSError('зайнято')\n", encoding="utf-8"); time.sleep(1); os.environ["MOZOK_SHELL_PID"] = "1"; busy.clear(); tick(e); check("still failing: no restart", calls == [])
 (d / "early.py").write_text(EARLY, encoding="utf-8"); busy.append(1); tick(e); check("works again, but somebody is working: wait", calls == [] and ext.watch is None)
 busy.clear(); del os.environ["MOZOK_SHELL_PID"]; tick(e); check("nobody to start the core again: no restart", calls == []); os.environ["MOZOK_SHELL_PID"] = "1"
+e._save_state, keep = lambda: False, e._save_state; tick(e); check("the mark cannot be written: no restart, or it would loop", calls == []); e._save_state = keep
 tick(e); check("idle: the core restarts itself; the probe turns nothing on", calls == [False] and ext.watch is None and ext.token() is None)
 tick(e); tick(engine(f)); e9 = engine(f); e9.facade = f; tick(e9); check("…not in a loop", calls == [False]); del os.environ["MOZOK_SHELL_PID"]
 f, p = early(EARLY); check("fixed: the early phase runs", p.loaded["house"]["error"] is None); f.journal = Rows(); p.load_all()
@@ -153,7 +158,15 @@ f, p = early(EARLY); f.journal = Rows()
 p.set_trusted("house", False, "ui"); (d / "early.py").write_text(EARLY + "\n# інше\n", encoding="utf-8"); f, p = boot()
 check("changed files: the early phase waits for a person too", "змінились" in dead(p)); p.set_enabled("house", True, "ui")
 two = put("second", "def early(api):\n    api.telegram(lambda: ('2:x', 1))\n"); p.set_enabled("second", True, "ui"); f, p = boot()
-check("two plugins cannot give the same thing", ext.telegram_creds()[0] == "1:bot" and "інший плагін" in p.loaded["second"]["error"]); p.set_enabled("second", False, "ui")
+check("two plugins cannot give the same thing", ext.telegram_creds()[0] == "1:bot" and "інший плагін" in p.loaded["second"]["error"]); check("…and trying again would not help: no retry, no restart", p.loaded["second"]["early"] is None and not p.recovered()); p.loaded["second"]["early"] = "failed"; check("…even if asked", not p.recovered()); p.set_enabled("second", False, "ui")
+real, n = pl.Plugins._admit, []
+def held(self, folder):
+    n.append(1)
+    if len(n) < 2: raise PermissionError("зайнято")
+    return real(self, folder)
+pl.Plugins._admit = held; f, p = boot(); check("a plugin file busy at start is tried again", p.loaded["house"]["error"] is None and len(n) == 2)
+n = []; pl.Plugins._admit = lambda self, folder: (_ for _ in ()).throw(PermissionError("зайнято")); f, p = boot(); pl.Plugins._admit = real; check("…and picked up later", p.loaded["house"]["early"] == "failed" and p.recovered())
+(d / "wd.py").write_text("WD = 1 / 0\n", encoding="utf-8"); p.set_enabled("house", True, "ui"); f, p = boot(); (d / "wd.py").write_text(WD, encoding="utf-8"); p.set_enabled("house", True, "ui"); check("the probe reads the plugin's own files anew", p.loaded["house"]["error"] and p.recovered())
 
 # ---- двигун увімкнено, а дати його нікому: плагін застарів ----
 cfg.set("engines.own_helper", {"enabled": True}); f, p = boot(); p.load_all()
@@ -163,7 +176,7 @@ p.loaded["house"]["error"] = "x"; check("another reason for the same trouble is 
 check("back to the first one: only what is really over is told", tick(e) == [("plugin:engine:own_helper", NEW, "warning"), ("plugin:house", RESOLVED, "info")]); check("an engine nobody provides is a problem, not silence", list(p.broken()) == ["plugin:engine:own_helper"] and p.problems()[0]["state"] == "crit")
 check("it is in English too", all("а" > ch or ch > "я" for ch in i18n.tr(p.problems()[0]["title"], "en")))
 SF.write_text("{", encoding="utf-8"); f, p = boot(journal=False); check("the list of plugins cannot be read: critical, ahead of the rest", list(p.broken()) == ["plugin:unsigned"] and p._notes)
-p.unsigned = False; check("…until the restart, though a person has already confirmed the list", list(p.broken()) == ["plugin:unsigned"] and not p.healed("plugin:unsigned"))
+p.unsigned = False; check("…until the restart, though a person has already confirmed the list", list(p.broken()) == ["plugin:unsigned"] and not p.healed("plugin:unsigned") and [r["state"] for r in p.problems()] == ["crit"])
 f.journal = Rows(); p.load_all(); check("journal rows of the early phase are not lost", any(r[1] == "plugin.unsigned" for r in f.journal) and not p._notes)
 
 # ---- вікно тиші й вартовий — незалежні ----

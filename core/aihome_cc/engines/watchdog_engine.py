@@ -62,7 +62,7 @@ class WatchdogEngine(Engine):
             self._revived = float(st.get("revived") or 0)
             self._mem = {k: v for k, v in st.items() if k not in _OWN_KEYS}
 
-    def _save_state(self):
+    def _save_state(self) -> bool:
         for k in list(self._mem):              # плагін поклав у пам'ять те, чого не записати: решта стану від цього не гине
             try:
                 json.dumps(self._mem[k])
@@ -76,8 +76,10 @@ class WatchdogEngine(Engine):
                 "ha_down": self._ha_down, "ha_refused": self._refused, "problems": self._prev_problems,
                 "pending": sorted(self._pending), "plugins": {} if self._unheard else self._broken, "revived": self._revived,
             }, ensure_ascii=False), encoding="utf-8")
+            return True
         except Exception as e:
             self.log.warning("вартовий: state save помилка: %r", e)
+            return False
 
     def _emit(self, key, message, severity, kind, source="watchdog"):
         self.facade.bus.publish(Alert(key=key, message=message, severity=severity,
@@ -100,7 +102,8 @@ class WatchdogEngine(Engine):
         now = plugins.broken() if plugins is not None else {}
         # Власний вартовий сам вирішує, що йде в канал мешканців: «critical» туди потрапило б, а це справа власника.
         sev = "critical" if wd is generic_watch else "warning"
-        deaf = wd is generic_watch and not generic_watch.has_channel()      # входи давав сам плагін: тоді чують лише під'єднані телефони
+        fresh = self._unheard or any(k not in self._broken for k in now)
+        deaf = bool(now) and fresh and wd is generic_watch and not generic_watch.has_channel()      # входи давав сам плагін: тоді чують лише під'єднані телефони
         again = self._unheard and not deaf
         for k, msg in now.items():
             if k not in self._broken or again:
@@ -108,8 +111,8 @@ class WatchdogEngine(Engine):
         for k, msg in self._broken.items():
             if k not in now and plugins is not None and plugins.healed(k):      # змінилась лише причина — мовчки
                 self._emit(k, msg, "info", RESOLVED)
-        if now != self._broken or self._unheard != (deaf and bool(now)):
-            self._broken, self._unheard = now, deaf and bool(now)
+        if now != self._broken or self._unheard != deaf:
+            self._broken, self._unheard = now, deaf
             self._save_state()
         if now:
             self._revive(plugins)
@@ -122,8 +125,10 @@ class WatchdogEngine(Engine):
             return
         if time.time() - self._revived < REVIVE_GAP or life.activity()["busy"] or not plugins.recovered():
             return
-        self._revived = time.time()
-        self._save_state()
+        was, self._revived = self._revived, time.time()
+        if life.activity()["busy"] or not self._save_state():      # поки пробували, хтось почав працювати; або мітка не записалась — вийшло б коло
+            self._revived = was
+            return
         self.log.warning("вартовий: плагін дому знову завантажується — перезапускаю ядро")
         journal = getattr(self.facade, "journal", None)
         if journal is not None:

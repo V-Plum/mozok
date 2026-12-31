@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 import pathlib
+import sys
 import threading
 from typing import Callable
 
@@ -52,19 +53,25 @@ class EarlyApi:
         self._given["secrets"][name] = fn
 
 
-def apply(api: EarlyApi) -> str | None:
-    """Увімкнути дане плагіном. Повертає причину відмови, якщо те саме вже дав інший."""
+TAKEN = "рання фаза: це вже дав інший плагін ("
+
+
+def conflict(api: EarlyApi) -> str | None:
+    """Причина відмови, якщо те саме вже дав інший плагін."""
+    given = api._given
+    taken = [k for k in given if k != "secrets" and getattr(ext, k)] + [k for k in given["secrets"] if k in ext.secrets]
+    return TAKEN + ", ".join(taken) + ")" if taken else None
+
+
+def apply(api: EarlyApi) -> None:
+    """Увімкнути дане плагіном."""
     given = dict(api._given)
     secrets = given.pop("secrets")
-    taken = [k for k in given if getattr(ext, k)] + [k for k in secrets if k in ext.secrets]
-    if taken:
-        return "рання фаза: це вже дав інший плагін (" + ", ".join(taken) + ")"
     for k, v in given.items():
         setattr(ext, k, v)
     if "watch" in given:
         ext.watch_by = api.id
     ext.secrets.update(secrets)
-    return None
 
 
 def hung(pid: str) -> bool:
@@ -77,6 +84,8 @@ def run(pid: str, folder: pathlib.Path, module: Callable, config, log, probe: bo
 
     probe — лише перевірити, чи тепер вона вдається: дане плагіном не вмикається."""
     api, out = EarlyApi(pid, folder, config, log), {}
+    for name in [n for n in sys.modules if n.startswith(f"mozok_early_{pid}.")]:      # кожна спроба читає файли плагіна наново
+        del sys.modules[name]
 
     def work():
         try:
@@ -87,7 +96,8 @@ def run(pid: str, folder: pathlib.Path, module: Callable, config, log, probe: bo
             fn(api)
             out["done"] = True
         except BaseException as e:               # noqa: BLE001 — чужий код, зокрема sys.exit()
-            log.error("плагін «%s»: рання фаза не вдалась", pid, exc_info=True)
+            if not probe:                        # проба йде щопроходу: повний слід у журналі потрібен один раз
+                log.error("плагін «%s»: рання фаза не вдалась", pid, exc_info=True)
             out["error"] = f"рання фаза: {type(e).__name__}: {e}"[:300]
 
     t = threading.Thread(target=work, name=f"plugin-early-{pid}", daemon=True)
@@ -98,4 +108,7 @@ def run(pid: str, folder: pathlib.Path, module: Callable, config, log, probe: bo
         return out["error"]
     if not out.get("done"):
         return "рання фаза не завершилась вчасно"
-    return None if probe else apply(api)
+    why = conflict(api)
+    if not why and not probe:
+        apply(api)
+    return why

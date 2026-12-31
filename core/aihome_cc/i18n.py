@@ -271,6 +271,9 @@ EN = {
     "Плагіни не завантажено: перелік увімкнених змінено не через Mozok або він не читається. Увімкніть потрібні заново в налаштуваннях":
         "Plugins were not loaded: the list of enabled ones was changed outside Mozok or cannot be read. Turn the needed ones on again in the settings",
     "Плагін дому знову завантажується: ядро перезапускається": "The house plugin loads again: the core is restarting",
+    "Плагіни ще не завантажено": "Plugins are not loaded yet",
+    "Перезапустіть Mozok, щоб увімкнені плагіни запрацювали.": "Restart Mozok so that the enabled plugins start working.",
+    "plugin.yaml зараз не читається: файл зайнятий": "plugin.yaml cannot be read right now: the file is busy",
     "рання фаза не завершилась вчасно": "the early phase did not finish in time",
     "наглядача помічника вже дав інший плагін": "another plugin already provides the assistant supervisor",
     "Мережа": "Network", "Цей комп'ютер": "This computer", "Бекапи": "Backups",

@@ -10,7 +10,8 @@ def check(name, cond):
     if cond: ok += 1
     else: fail += 1; print("FAIL", name)
 
-PORT = 8799
+import socket
+with socket.socket() as _s: _s.bind(("127.0.0.1", 0)); PORT = _s.getsockname()[1]      # вільний: набір можуть ганяти одразу кілька сесій
 tmp = pathlib.Path(tempfile.mkdtemp())
 log = logging.getLogger("t"); log.addHandler(logging.NullHandler())
 host = subprocess.Popen([sys.executable, "-m", "aihome_cc.ptyhost", str(PORT)], cwd=str(_env.CORE),
