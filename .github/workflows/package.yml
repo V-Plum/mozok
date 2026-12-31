@@ -1,6 +1,7 @@
 name: Package
 # Builds the installer the way a release does, signs it with a certificate made on the spot, installs it and
-# checks the signatures. Publishes nothing and uses no secrets.
+# checks the signatures, then goes through the wizard in the real window (core/tools/clean_run.py). Publishes
+# nothing and uses no secrets.
 on:
   workflow_dispatch:
   push:
@@ -10,6 +11,7 @@ on:
       - .github/workflows/release.yml
       - scripts/signing.ps1
       - stage.py
+      - core/tools/clean_run.py
       - core/requirements.lock
       - app/bun.lock
       - app/src-tauri/tauri.conf.json
@@ -42,6 +44,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
+      - name: Core dependencies for the made-up home
+        run: python -m pip install --no-deps --only-binary=":all:" -r core/requirements.lock
       - name: Interface, embedded Python and core for the installer
         run: |
           cd app; bun run build; if ($LASTEXITCODE) { exit 1 }
@@ -62,3 +66,12 @@ jobs:
       - name: Install it and check every signature
         shell: pwsh
         run: scripts/signing.ps1 -Install app/src-tauri/target/release/bundle/nsis/*-setup.exe
+      - name: From the first start to a working overview, on a clean machine
+        run: python -X utf8 core/tools/clean_run.py --out clean-run
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: clean-run
+          path: clean-run
+          if-no-files-found: ignore
+          retention-days: 14
