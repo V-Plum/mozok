@@ -509,9 +509,9 @@ export interface SecurityInfo {
   findings: { id: string; state: "warn" | "note" | "ok"; title: string; detail: string; device?: string }[];
   gaps: { title: string }[]; at: number | null; new: number; settle_days: number;
 }
-export interface BatteryRow { id: string; name: string; area: string; level: number | null; state: "now" | "soon" | "later" | "ok"; days: number | null; replaced: number | null; type: string }
+export interface BatteryRow { id: string; name: string; area: string; level: number | null; state: "now" | "soon" | "later" | "ok"; days: number | null; replaced: number | null; type: string; charge?: boolean }
 export interface DeviceHealthInfo {
-  batteries: BatteryRow[]; silent: { id: string; name: string; area: string; since: number; battery: boolean; level: number | null; flat: boolean }[];
+  batteries: BatteryRow[]; silent: { id: string; name: string; area: string; since: number; battery: boolean; level: number | null; flat: boolean; charge?: boolean }[];
   links: { id: string; name: string; area: string; lqi: number; before: number | null; worse: boolean }[];
   buy: { type: string; n: number; names: string[] }[]; muted: { id: string; name: string; at: number | null }[]; gaps: { title: string }[]; at: number | null;
 }
