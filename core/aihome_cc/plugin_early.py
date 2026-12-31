@@ -15,6 +15,7 @@ from .extensions import Quiet, ext
 
 FILE = "early.py"
 WAIT_SEC = 20.0
+_threads: dict[str, threading.Thread] = {}       # завислу ранню фазу вдруге поруч не запускаємо
 
 
 class EarlyApi:
@@ -60,12 +61,21 @@ def apply(api: EarlyApi) -> str | None:
         return "рання фаза: це вже дав інший плагін (" + ", ".join(taken) + ")"
     for k, v in given.items():
         setattr(ext, k, v)
+    if "watch" in given:
+        ext.watch_by = api.id
     ext.secrets.update(secrets)
     return None
 
 
-def run(pid: str, folder: pathlib.Path, module: Callable, config, log, wait: float | None = None) -> str | None:
-    """Виконати early.py. module(файл, ім'я) імпортує його. None — усе гаразд, інакше причина для людини."""
+def hung(pid: str) -> bool:
+    t = _threads.get(pid)
+    return t is not None and t.is_alive()
+
+
+def run(pid: str, folder: pathlib.Path, module: Callable, config, log, probe: bool = False) -> str | None:
+    """Виконати early.py. module(файл, ім'я) імпортує його. None — усе гаразд, інакше причина для людини.
+
+    probe — лише перевірити, чи тепер вона вдається: дане плагіном не вмикається."""
     api, out = EarlyApi(pid, folder, config, log), {}
 
     def work():
@@ -81,10 +91,11 @@ def run(pid: str, folder: pathlib.Path, module: Callable, config, log, wait: flo
             out["error"] = f"рання фаза: {type(e).__name__}: {e}"[:300]
 
     t = threading.Thread(target=work, name=f"plugin-early-{pid}", daemon=True)
+    _threads[pid] = t
     t.start()
-    t.join(WAIT_SEC if wait is None else wait)
+    t.join(WAIT_SEC)
     if out.get("error"):
         return out["error"]
     if not out.get("done"):
         return "рання фаза не завершилась вчасно"
-    return apply(api)
+    return None if probe else apply(api)

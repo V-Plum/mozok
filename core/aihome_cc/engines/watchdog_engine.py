@@ -15,15 +15,17 @@
 """
 from __future__ import annotations
 import json
+import os
 import time
 
-from .. import generic_watch, paths
+from .. import generic_watch, paths, quiet
 from ..extensions import ext
 from .base import Engine
 from ..events import Alert, NEW, RESOLVED
 
+REVIVE_GAP = 6 * 3600        # не частіше: плагін, що падає лише на старті, не має перезапускати ядро по колу
 _CC_STATE = paths.STATE / "watchdog_state.json"
-_OWN_KEYS = ("ha_down", "ha_refused", "problems", "pending", "plugins")      # решта ключів файла — пам'ять перевірок
+_OWN_KEYS = ("ha_down", "ha_refused", "problems", "pending", "plugins", "revived")      # решта ключів файла — пам'ять перевірок
 
 
 class WatchdogEngine(Engine):
@@ -33,6 +35,8 @@ class WatchdogEngine(Engine):
         super().__init__(facade, log, interval_sec, interval_key=interval_key)
         self._prev_problems: dict[str, str] = {}
         self._broken: dict[str, str] = {}      # збої плагінів, про які вже сказано
+        self._unheard = False                  # сказано, але надіслати не було куди
+        self._revived = 0.0
         self._ha_down = False
         self._refused = False
         # Нові проблеми інтеграцій, що чекають другого запуску поспіль (дебаунс, 11.10.2026).
@@ -55,6 +59,7 @@ class WatchdogEngine(Engine):
             self._refused = bool(st.get("ha_refused", False))
             self._pending = set(st.get("pending", []) or [])
             self._broken = st.get("plugins", {}) or {}
+            self._revived = float(st.get("revived") or 0)
             self._mem = {k: v for k, v in st.items() if k not in _OWN_KEYS}
 
     def _save_state(self):
@@ -69,7 +74,7 @@ class WatchdogEngine(Engine):
             _CC_STATE.write_text(json.dumps({
                 **self._mem,
                 "ha_down": self._ha_down, "ha_refused": self._refused, "problems": self._prev_problems,
-                "pending": sorted(self._pending), "plugins": self._broken,
+                "pending": sorted(self._pending), "plugins": {} if self._unheard else self._broken, "revived": self._revived,
             }, ensure_ascii=False), encoding="utf-8")
         except Exception as e:
             self.log.warning("вартовий: state save помилка: %r", e)
@@ -95,16 +100,40 @@ class WatchdogEngine(Engine):
         now = plugins.broken() if plugins is not None else {}
         # Власний вартовий сам вирішує, що йде в канал мешканців: «critical» туди потрапило б, а це справа власника.
         sev = "critical" if wd is generic_watch else "warning"
+        deaf = wd is generic_watch and not generic_watch.has_channel()      # входи давав сам плагін: тоді чують лише під'єднані телефони
+        again = self._unheard and not deaf
         for k, msg in now.items():
-            if k not in self._broken:
+            if k not in self._broken or again:
                 self._emit(k, msg, sev, NEW)
         for k, msg in self._broken.items():
-            if k not in now:
+            if k not in now and plugins is not None and plugins.healed(k):      # змінилась лише причина — мовчки
                 self._emit(k, msg, "info", RESOLVED)
-        if now != self._broken:
-            self._broken = now
+        if now != self._broken or self._unheard != (deaf and bool(now)):
+            self._broken, self._unheard = now, deaf and bool(now)
             self._save_state()
+        if now:
+            self._revive(plugins)
         return bool(now)
+
+    def _revive(self, plugins) -> None:
+        """Рання фаза тепер вдається (файл виправлено чи звільнився) — перезапустити ядро, коли це нікого не обірве."""
+        life = getattr(self.facade, "lifecycle", None)
+        if life is None or not os.environ.get("MOZOK_SHELL_PID"):      # без оболонки ядро нікому підняти знову
+            return
+        if time.time() - self._revived < REVIVE_GAP or life.activity()["busy"] or not plugins.recovered():
+            return
+        self._revived = time.time()
+        self._save_state()
+        self.log.warning("вартовий: плагін дому знову завантажується — перезапускаю ядро")
+        journal = getattr(self.facade, "journal", None)
+        if journal is not None:
+            journal.add("ядро", "plugin.revive", True, "Плагін дому знову завантажується: ядро перезапускається")
+        life.shutdown(deliberate=False)
+
+    @staticmethod
+    def _hushed(wd) -> bool:
+        """Вікно тиші HA — власне (extensions.quiet) або те, про яке знає вартовий: дім міг дати лише щось одне."""
+        return quiet.left("ha") > 0 or wd.in_maintenance("ha_until")
 
     def tick(self) -> dict:
         wd = ext.watchdog(fresh=True)
@@ -144,7 +173,7 @@ class WatchdogEngine(Engine):
             self._refused = False
         if not reachable:
             if not self._ha_down:
-                if wd.in_maintenance("ha_until"):
+                if self._hushed(wd):
                     self.log.info("вартовий: HA не відповідає, але вікно тиші — мовчу")
                 else:
                     self._emit("ha:down",
@@ -204,13 +233,14 @@ class WatchdogEngine(Engine):
         # Такі НОВІ проблеми не сповіщаємо й не запам'ятовуємо — повернеться мережа, а вони
         # лишаться → пройдуть звичайний дебаунс і стануть проблемою. Уже відомі не чіпаємо.
         excuse = ext.excuse(wd)
-        if excuse or wd.in_maintenance("ha_until"):
+        hushed = self._hushed(wd)
+        if excuse or hushed:
             hold = getattr(wd, "HOLD_PREFIXES", ("integration:",))
-            if wd.in_maintenance("ha_until"):     # перезапуск HA чи її машини гасить і брокера, і Zigbee2MQTT
+            if hushed:     # перезапуск HA чи її машини гасить і брокера, і Zigbee2MQTT
                 hold = (*hold, "mqtt:", "zigbee:", "radio:", "thread:", "protect:stale")      # сутності ще не всі повернулись
             for k in list(problems):
                 # власна перевірка мовчить лише про те, що спричиняє сам перезапуск; протікання чи спека — ні
-                away = k.startswith("own:") and wd.in_maintenance("ha_until") and problems[k].endswith((": немає відповіді", " більше немає"))
+                away = k.startswith("own:") and hushed and problems[k].endswith((": немає відповіді", " більше немає"))
                 if k not in self._prev_problems and (k.startswith(hold) or away):
                     self.log.info("вартовий: %s — очікувано, без нотиф.: %s",
                                   excuse or "вікно тиші", problems.pop(k))

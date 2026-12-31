@@ -217,7 +217,7 @@ class AppCore:
             self.facade.tg_approve = TgApprove(self.facade, self.log, seal=self.seal)
             self.engines.append(self.facade.tg_approve)
         self.facade.plugins.load_all()                                           # останніми — їм потрібен увесь фасад
-        if ext.watch is not None and self.facade.plugins.failed():
+        if ext.watch_by in self.facade.plugins.failed():
             generic_watch.register(self.facade.checks, free=True)                    # перевірок плагіна немає — хоча б загальні
         self.engines += self.facade.plugins.engines
         if ext.helper is None:                                                   # власного наглядача помічника дім не має

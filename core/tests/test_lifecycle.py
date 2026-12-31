@@ -325,7 +325,7 @@ check("restarting: retained, then a clean disconnect (no LWT)", fc.pub[-1] == ("
 src = pathlib.Path(mq.__file__).read_text(encoding="utf-8")
 check("LWT of the life connection is 'lost'; the old availability LWT is untouched", 'will_set(self.t_life, "lost"' in src and 'will_set(self.t_avail, "offline"' in src)
 disc = []
-ad.client = types.SimpleNamespace(publish=lambda topic, payload, retain=False: disc.append((topic, json.loads(payload))))
+ad.client = types.SimpleNamespace(publish=lambda topic, payload, retain=False: disc.append((topic, json.loads(payload or "null"))))
 ad.disc = "homeassistant"
 ad._publish_discovery()
 d = dict(disc).get("homeassistant/sensor/aihome_cc/mozok_state/config")

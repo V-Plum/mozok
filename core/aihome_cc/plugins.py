@@ -37,6 +37,7 @@ from .home import HomeError, link
 
 API = 1
 SEAL = "plugins"
+RETRY = (0, 2, 5)                              # паузи перед спробами ранньої фази, с
 CORE_ENGINES = ("watchdog", "collector")       # двигуни ядра, які вмикає config.yaml; решту дають плагіни
 _ID = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
 # Фізично небезпечне: описом без коду не вмикається взагалі, хоч би який ризик записано.
@@ -261,6 +262,7 @@ class Plugins:
         self._trust: set[str] = set()
         self._notes: list[tuple] = []              # рядки журналу, поки його ще немає (рання фаза)
         self._read()
+        self._blind = self.unsigned                # цей запуск ядра плагінів не завантажив
 
     @staticmethod
     def _payload(on: dict, trust) -> bytes:
@@ -424,13 +426,34 @@ class Plugins:
             try:
                 self._manifest(folder)
                 self._admit(folder)
-                rec["error"] = plugin_early.run(pid, folder, self._module, self.facade.config, self.log)
+                rec["early"] = True          # далі збій — уже не довіра, а сама рання фаза: див. recovered()
+                for pause in RETRY:          # на старті комп'ютера файл буває ще зайнятий
+                    time.sleep(pause)
+                    rec["error"] = plugin_early.run(pid, folder, self._module, self.facade.config, self.log)
+                    if not rec["error"] or plugin_early.hung(pid):
+                        break
             except PluginError as e:
                 rec["error"] = str(e)
             except Exception as e:           # noqa: BLE001 — старт ядра від чужого коду не залежить
                 rec["error"] = f"{type(e).__name__}: {e}"[:300]
             if rec["error"]:
+                rec["early"] = "failed" if rec.get("early") else None
                 self.log.error("плагін «%s»: %s", pid, rec["error"])
+
+    def recovered(self) -> bool:
+        """Чи пройшла б тепер рання фаза, що не вдалась на старті: тоді досить перезапустити ядро."""
+        bad = [pid for pid in self.failed() if self.loaded[pid].get("early") == "failed"]
+        for pid in bad:
+            if plugin_early.hung(pid):
+                return False
+            try:
+                self._manifest(self.root / pid)
+                self._admit(self.root / pid)
+                if plugin_early.run(pid, self.root / pid, self._module, self.facade.config, self.log, probe=True):
+                    return False
+            except Exception:                # noqa: BLE001 — вимкнено, змінено чи стерто: вирішує людина
+                return False
+        return bool(bad)
 
     def load_all(self) -> None:
         notes, self._notes = self._notes, []
@@ -560,11 +583,20 @@ class Plugins:
     def broken(self) -> dict[str, str]:
         """Збої, про які має сказати вартовий: {ключ: текст}. Решта видна лише на огляді."""
         out = {f"plugin:{pid}": f"Плагін «{pid}» не працює: {self.loaded[pid]['error']}" for pid in self.failed() if self._base(pid)}
-        if self.unsigned and any(self._base(p.name) for p in self._scan()):
+        if self._blind and any(self._base(p.name) for p in self._scan()):      # і після «почати заново»: завантажить їх лише перезапуск
             out["plugin:unsigned"] = "Плагіни не завантажено: перелік увімкнених змінено не через Mozok або він не читається. Увімкніть потрібні заново в налаштуваннях"
         if not out:
             out = {f"plugin:engine:{n}": f"Двигун «{n}» увімкнено в config.yaml, але жоден плагін його не дав" for n in self.missing_engines()}
         return out
+
+    def healed(self, key: str) -> bool:
+        """Чи справді минув збій із broken(): інша причина або вимкнений плагін — ще не «відновлено»."""
+        kind = key.removeprefix("plugin:")
+        if kind == "unsigned":
+            return not self._blind
+        if kind.startswith("engine:"):
+            return kind.removeprefix("engine:") in getattr(self.facade, "_engine_objs", {})
+        return kind in self.loaded and not self.loaded[kind]["error"]
 
     def problems(self) -> list[dict]:
         def row(key, title, detail, state="warn"):

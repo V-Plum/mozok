@@ -79,6 +79,7 @@ const NAMES: Record<string, () => string> = {
   "profile.import": () => t("Перенесення профілю"),
   "home.connect": () => t("Під'єднання Home Assistant"),
   "plugin.set": () => t("Плагін увімкнено чи вимкнено"),
+  "plugin.revive": () => t("Плагін дому відновлено"),
   "setup.alerts": () => t("Майстер: сповіщення"),
   "setup.assistant": () => t("Майстер: помічник"),
   "setup.vm_create": () => t("Майстер: віртуальна машина"),

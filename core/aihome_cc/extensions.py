@@ -43,6 +43,7 @@ class Extensions:
 
     def clear(self) -> None:
         self.watch: Callable | None = None               # watch() → модуль; сама вирішує, чи перечитати файл
+        self.watch_by = ""                               # id плагіна, що дав вартового
         self.quiet: Quiet | None = None
         self.ha_url: str = ""
         self.ha_token: Callable | None = None

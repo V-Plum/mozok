@@ -260,6 +260,11 @@ class MqttAdapter:
                 "name": f"{ext.helper.name} Heartbeat Age", "state_topic": self.t_state("jarvis/heartbeat_age"),
                 "availability": avail, "unit_of_measurement": "хв", "icon": "mdi:heart-pulse",
             })
+        elif self._plugins_broken():         # наглядач є, але зараз не завантажився: сутність лишається, помічника не видно
+            self.client.publish(self.t_state("jarvis/alive"), "offline")
+        else:                                # старі версії оголошували ці сутності всім: прибираємо (порожній збережений запис)
+            for kind, obj_id in (("binary_sensor", "jarvis_alive"), ("sensor", "jarvis_heartbeat_age")):
+                self.client.publish(f"{self.disc}/{kind}/aihome_cc/{obj_id}/config", "", retain=True)
 
         # ── КЕРУВАННЯ (command_topic → фасад; стани публікуємо retain) ──
         def cset(key):  # command-топік для set_config
@@ -296,6 +301,10 @@ class MqttAdapter:
             "command_topic": f"{self.base}/cmd/action/maintenance_ha",
             "availability": avail, "icon": "mdi:wrench-clock",
         })
+
+    def _plugins_broken(self) -> bool:
+        plugins = getattr(self.facade, "plugins", None)
+        return bool(plugins is not None and plugins.broken())
 
     # ---- викликається з ГОЛОВНОГО циклу (anti-zombie) ----
     def publish_heartbeat(self):

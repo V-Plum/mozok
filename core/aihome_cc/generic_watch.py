@@ -79,6 +79,11 @@ def _ha_state(entity: str):
         return None
 
 
+def has_channel() -> bool:
+    """Чи є куди надіслати сповіщення."""
+    return (telegram is not None and telegram.creds()[2] != "none") or link.configured()
+
+
 def telegram_direct(text: str) -> None:
     if telegram is not None and telegram.creds()[2] != "none":
         telegram.send(text)

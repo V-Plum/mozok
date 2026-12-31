@@ -1,5 +1,5 @@
 """AH-248: рання фаза плагіна, точки розширення ядра й те, що буває, коли плагін дому не завантажився."""
-import json, logging, time, types
+import json, logging, os, time, types
 import _env
 from aihome_cc import checks as checks_mod, extensions, generic_watch, i18n, notifier, paths, plugin_early, plugins as pl, quiet, secrets, state, telegram
 from aihome_cc.config import Config
@@ -32,14 +32,14 @@ import types
 from .wd import WD
 def early(api):
     api.watchdog(lambda: WD)
-    api.quiet(lambda which, m: WD.asked.append((which, m)), lambda which: 42 if which == "ha" else 0)
+    api.quiet(lambda which, m: WD.asked.append((which, m)), lambda which: WD.left if which == "ha" else 0)
     api.home_assistant("http://ha.test:8123", lambda: "house-token")
     api.telegram(lambda: ("1:bot", -100))
     api.secret("mqtt_house", lambda: "pw")
 '''
 WD = '''
 import types
-WD = types.SimpleNamespace(asked=[], sent=[], CFG={}, check_ha_reachable=lambda: True, in_maintenance=lambda k: False, write_heartbeat=lambda: None, HOLD_PREFIXES=("cam:",))
+WD = types.SimpleNamespace(left=0, asked=[], sent=[], CFG={}, check_ha_reachable=lambda: True, in_maintenance=lambda k: False, write_heartbeat=lambda: None, HOLD_PREFIXES=("cam:",))
 WD.ha_notify = lambda text, critical=False: WD.sent.append((text, critical)); WD.telegram_direct = lambda text: WD.sent.append((text, "direct"))
 '''
 CODE = '''
@@ -54,6 +54,7 @@ def setup(api):
     api.helper("Домовик", "own_helper", lambda: [7], api.data_dir / "pause")
 '''
 d = put("house", EARLY, CODE); (d / "wd.py").write_text(WD, encoding="utf-8")
+pl.RETRY = (0, 0)
 SF = paths.STATE / "plugins.json"
 def boot(journal=True):
     f = facade(journal); p = f.plugins = pl.Plugins(f, log); p.load_early(); return f, p
@@ -67,12 +68,12 @@ generic_watch.set_quiet("ha", 0); check("…and over", quiet.left("ha") == 0)
 
 # ---- дім дає своє ----
 p.set_enabled("house", True, "ui"); f, p = boot()
-wd = ext.watchdog()
+wd = ext.watchdog(); wd.left = 42
 check("early phase: own watchdog, quiet window and logins, before any module", p.loaded["house"]["error"] is None and wd.CFG == {} and quiet.left("ha") == 42 and ext.token() == "house-token")
 check("the chat id is text, the secret goes by its name", ext.telegram_creds() == ("1:bot", "-100") and secrets.get("mqtt_house") == "pw" and secrets.get("nope") is None)
 tg = telegram.TelegramSettings(_env.DATA / "tg.json", service="t-ext-none")
 check("Telegram falls back to the house, and says so", tg.creds() == ("1:bot", "-100", "legacy"))
-quiet.start("self", 30); check("the quiet window is the house's own", wd.asked == [("self", 30)])
+wd.left = 0; quiet.start("self", 30); check("the quiet window is the house's own", wd.asked == [("self", 30)])
 class C:
     def get(self, k, d=None): return True if k == "engines.watchdog.notify" else d
 n = notifier.Notifier(log, C()); n.announce("привіт", True); check("messages go through the house's watchdog", wd.sent == [("привіт", True)]); wd.sent.clear()
@@ -131,9 +132,23 @@ real_link, generic_watch.link = generic_watch.link, L
 gone = []; f.incidents = types.SimpleNamespace(withdraw=lambda k: gone.extend(k))
 e = engine(f, {"problems": {"cam:1": "x"}, "streak": {"a": 2}}); got = tick(e)
 check("no login because the plugin failed: critical, and what was known is kept", got == [("plugin:house", NEW, "critical")] and e._prev_problems == {"cam:1": "x"} and saved()["streak"] == {"a": 2} and gone == [])
+check("there was nowhere to send it: not remembered as told, so a restart says it again", saved()["plugins"] == {} and tick(e) == [] and tick(engine(f)) == [("plugin:house", NEW, "critical")])
+generic_watch.telegram = types.SimpleNamespace(creds=lambda: ("t", "1", "app")); check("a channel appears: said again, once, and remembered", tick(e) == [("plugin:house", NEW, "critical")] and tick(e) == [] and "plugin:house" in saved()["plugins"])
+
+# ---- рання фаза знову вдається: ядро перезапускається саме ----
+calls, busy = [], [1]
+f.lifecycle = types.SimpleNamespace(activity=lambda: {"busy": busy}, shutdown=lambda deliberate: calls.append(deliberate))
+(d / "early.py").write_text("def early(api):\n    raise OSError('зайнято')\n", encoding="utf-8"); time.sleep(1); os.environ["MOZOK_SHELL_PID"] = "1"; busy.clear(); tick(e); check("still failing: no restart", calls == [])
+(d / "early.py").write_text(EARLY, encoding="utf-8"); busy.append(1); tick(e); check("works again, but somebody is working: wait", calls == [] and ext.watch is None)
+busy.clear(); del os.environ["MOZOK_SHELL_PID"]; tick(e); check("nobody to start the core again: no restart", calls == []); os.environ["MOZOK_SHELL_PID"] = "1"
+tick(e); check("idle: the core restarts itself; the probe turns nothing on", calls == [False] and ext.watch is None and ext.token() is None)
+tick(e); tick(engine(f)); e9 = engine(f); e9.facade = f; tick(e9); check("…not in a loop", calls == [False]); del os.environ["MOZOK_SHELL_PID"]
 f, p = early(EARLY); check("fixed: the early phase runs", p.loaded["house"]["error"] is None); f.journal = Rows(); p.load_all()
 cfg.set("plugins.settings.house", {"bad": ["cam:1"]}); e = engine(f); check("…and it is told", tick(e) == [("plugin:house", RESOLVED, "info")])
-generic_watch.link = real_link
+generic_watch.link, generic_watch.telegram = real_link, None
+flaky = "import pathlib\ndef early(api):\n    m = pathlib.Path(__file__).with_name('__pycache__') / 'n'\n    m.parent.mkdir(exist_ok=True)\n    n = int(m.read_text()) if m.exists() else 0\n    m.write_text(str(n + 1))\n    if n == 0: raise OSError('зайнято')\n"
+f, p = early(flaky); check("a file busy at start: the second try is enough", p.loaded["house"]["error"] is None and ext.watch is None)
+f, p = early(EARLY); f.journal = Rows()
 
 p.set_trusted("house", False, "ui"); (d / "early.py").write_text(EARLY + "\n# інше\n", encoding="utf-8"); f, p = boot()
 check("changed files: the early phase waits for a person too", "змінились" in dead(p)); p.set_enabled("house", True, "ui")
@@ -143,16 +158,33 @@ check("two plugins cannot give the same thing", ext.telegram_creds()[0] == "1:bo
 # ---- двигун увімкнено, а дати його нікому: плагін застарів ----
 cfg.set("engines.own_helper", {"enabled": True}); f, p = boot(); p.load_all()
 f._engine_objs = {x.name: x for x in p.engines}; check("every engine of config.yaml has an owner", p.broken() == {} and p.problems() == [])
-f._engine_objs = {}; check("an engine nobody provides is a problem, not silence", list(p.broken()) == ["plugin:engine:own_helper"] and p.problems()[0]["state"] == "crit")
+f._engine_objs = {}; e = engine(f, {"plugins": {}, "problems": {}}); check("told by the watchdog, for a house channel as a warning", tick(e) == [("plugin:engine:own_helper", NEW, "warning"), ("cam:1", NEW, "warning")])
+p.loaded["house"]["error"] = "x"; check("another reason for the same trouble is not «recovered»", tick(e) == [("plugin:house", NEW, "warning")]); p.loaded["house"]["error"] = None
+check("back to the first one: only what is really over is told", tick(e) == [("plugin:engine:own_helper", NEW, "warning"), ("plugin:house", RESOLVED, "info")]); check("an engine nobody provides is a problem, not silence", list(p.broken()) == ["plugin:engine:own_helper"] and p.problems()[0]["state"] == "crit")
 check("it is in English too", all("а" > ch or ch > "я" for ch in i18n.tr(p.problems()[0]["title"], "en")))
 SF.write_text("{", encoding="utf-8"); f, p = boot(journal=False); check("the list of plugins cannot be read: critical, ahead of the rest", list(p.broken()) == ["plugin:unsigned"] and p._notes)
+p.unsigned = False; check("…until the restart, though a person has already confirmed the list", list(p.broken()) == ["plugin:unsigned"] and not p.healed("plugin:unsigned"))
 f.journal = Rows(); p.load_all(); check("journal rows of the early phase are not lost", any(r[1] == "plugin.unsigned" for r in f.journal) and not p._notes)
+
+# ---- вікно тиші й вартовий — незалежні ----
+ext.clear(); own = types.SimpleNamespace(in_maintenance=lambda k: False); ext.quiet = extensions.Quiet(lambda w, m: None, lambda w: 300)
+check("only the quiet window is the house's own: the engine respects it", we.WatchdogEngine._hushed(own)); ext.clear()
+check("only the watchdog is: its window counts too", we.WatchdogEngine._hushed(types.SimpleNamespace(in_maintenance=lambda k: True)) and not we.WatchdogEngine._hushed(own))
+
+# ---- MQTT: помічник є, зламаний, його немає ----
+from aihome_cc.adapters.mqtt_adapter import MqttAdapter
+def discovery(helper, broken):
+    out = []; ext.helper = helper; ad = MqttAdapter(types.SimpleNamespace(plugins=types.SimpleNamespace(broken=lambda: broken)), log, {}); ad.disc = "ha"
+    ad.client = types.SimpleNamespace(publish=lambda t, v, retain=False: out.append((t, v))); ad._publish_discovery(); return {t: v for t, v in out if "jarvis" in t}
+a, b, c = discovery(extensions.Helper("Домовик", "own_helper", list, d), {}), discovery(None, {"x": "y"}), discovery(None, {})
+check("the helper's entity carries the house's name", len(a) == 2 and any("Домовик Alive" in v for v in a.values()))
+check("the plugin failed: the entity stays and says offline", list(b.values()) == ["offline"]); check("no helper: what older versions announced is removed", len(c) == 2 and set(c.values()) == {""}); ext.clear()
 
 # ---- у робочому коді немає чужого дому ----
 import ast, re
 bad, words = [], re.compile(r"solarman|jarvis|\\AIHome|plum_house|off-grid", re.I)
 STABLE = {"jarvis", "agent_jarvis.json", "agents:jarvis", "agents.jarvis", "jarvis_alive", "jarvis_heartbeat_age", "jarvis/alive", "jarvis/heartbeat_age", "agents.jarvis_in_host"}     # сталі ідентифікатори: людина їх не бачить
-for p_ in sorted((_env.CORE / "aihome_cc").rglob("*.py")):
+for p_ in [*sorted((_env.CORE / "aihome_cc").rglob("*.py")), _env.CORE / "mcp_server.py"]:
     tree = ast.parse(p_.read_text(encoding="utf-8")); docs = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant)}
     bad += [f"{p_.name}:{n.lineno}: {n.value[:60]}" for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs and words.search(n.value) and n.value not in STABLE]
 check("no text or path of one particular house in the core", not bad or print(bad))

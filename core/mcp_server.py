@@ -75,7 +75,7 @@ def get_status() -> dict:
 
 
 @mcp.tool(description="Телеметрія двигунів ядра: watchdog (проблеми, HA-reachable), "
-                     "collector (rate/events), jarvis (alive/heartbeat-age).")
+                     "collector (rate/events), наглядач помічника (alive/heartbeat-age), двигуни плагінів.")
 def get_telemetry() -> dict:
     return _get("/telemetry")
 
@@ -87,7 +87,8 @@ def house_health() -> dict:
     if "error" in s:
         return s
     wd = t.get("watchdog", {}) or {}
-    jv = t.get("jarvis_supervisor", {}) or {}
+    who = s.get("helper") or {}                       # помічник під власним наглядачем дому
+    helper = t.get(who.get("engine"), {}) or {}
     col = t.get("collector", {}) or {}
     return {
         "core_uptime_sec": s.get("uptime_sec"),
@@ -95,8 +96,8 @@ def house_health() -> dict:
         "ha_reachable": wd.get("ha_reachable"),
         "watchdog_problem_count": wd.get("problem_count"),
         "watchdog_problems": wd.get("problems"),
-        "jarvis_alive": jv.get("jarvis_alive"),
-        "jarvis_heartbeat_age_min": jv.get("heartbeat_age_min"),
+        **({"assistant": {"name": who.get("name"), "alive": helper.get("alive"),
+                          "heartbeat_age_min": helper.get("heartbeat_age_min")}} if who else {}),
         "collector_events_per_sec": col.get("in_per_sec"),
     }
 

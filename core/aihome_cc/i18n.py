@@ -270,6 +270,7 @@ EN = {
         "The plugin is off, outdated or failed to load. If you do not need the engine, turn it off in config.yaml.",
     "Плагіни не завантажено: перелік увімкнених змінено не через Mozok або він не читається. Увімкніть потрібні заново в налаштуваннях":
         "Plugins were not loaded: the list of enabled ones was changed outside Mozok or cannot be read. Turn the needed ones on again in the settings",
+    "Плагін дому знову завантажується: ядро перезапускається": "The house plugin loads again: the core is restarting",
     "рання фаза не завершилась вчасно": "the early phase did not finish in time",
     "наглядача помічника вже дав інший плагін": "another plugin already provides the assistant supervisor",
     "Мережа": "Network", "Цей комп'ютер": "This computer", "Бекапи": "Backups",

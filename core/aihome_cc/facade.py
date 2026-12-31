@@ -15,6 +15,7 @@ import threading
 import time
 
 from . import paths
+from .extensions import ext
 from .config import Config
 from .events import AlertBus
 
@@ -120,6 +121,7 @@ class ServiceFacade:
                 for n, e in self._engines.items()
             }
             return {
+                **({"helper": {"name": ext.helper.name, "engine": ext.helper.engine}} if ext.helper else {}),
                 "app": "aihome_cc",
                 "uptime_sec": round(time.time() - self._started, 1),
                 "alive_age_sec": round(time.time() - self._last_alive, 1),
@@ -193,7 +195,7 @@ class ServiceFacade:
             min_lift=min_lift, top=top)
 
     def trigger_maintenance(self, which: str = "self", minutes: int = 30) -> tuple[bool, str]:
-        """Виставити «вікно тиші» . which: 'self'|'ha'."""
+        """Виставити «вікно тиші». which: 'self'|'ha'."""
         if which not in ("self", "ha"):
             return False, "which має бути 'self' або 'ha'"
         minutes = max(1, min(int(minutes or 30), 720))
