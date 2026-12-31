@@ -287,6 +287,12 @@ class Network(Engine):
             _no(self._snap[recs[0]["id"]]["error"] or "Роутер не відповідає.")
         return out
 
+    def cached(self) -> list[tuple[dict, dict | None]]:
+        """[(запис роутера, останній знімок або None)] — лише з пам'яті, без запиту до роутера: вартовий безпеки (AH-204)
+        не має ні додавати роутерові роботи, ні впливати на лік невдалих спроб."""
+        with self._lock:
+            return [(r, self._snap.get(r["id"])) for r in self._records()]
+
     def _events(self, rec: dict, hours: float, client: str | None = None, kinds: tuple | None = None) -> list[dict]:
         r = self._router(rec)
         if "events" in r.caps:

@@ -675,6 +675,12 @@ EN = {
     "чому пристрій відпадає від Wi-Fi і що можна змінити": "why a device drops off Wi-Fi and what can be changed",
     "Роутер і точки доступу": "Router and access points",
     "Мережа працює": "The network is up",
+    "Адресу цього комп'ютера в мережі визначити не вдалося: чи веде якась переадресація саме на Mozok, не перевірено.": "This computer's address in the network could not be found out: whether any forward leads to Mozok was not checked.",
+    'Відкриті порти не перевірено: збій перевірки.': 'Open ports were not checked: the check failed.',
+    "Home Assistant не під'єднано: вхід, токени й сертифікат не перевірено.": 'Home Assistant is not connected: sign-in, tokens and the certificate were not checked.',
+    "Сертифікат Home Assistant цей комп'ютер не визнає (власний або виданий на іншу адресу): термін його дії не перевірено.": 'This computer does not trust the Home Assistant certificate (self-signed or issued for another address): its expiry was not checked.',
+    'Перелік довгих токенів Home Assistant отримати не вдалося: токени не перевірено.': 'The list of long-lived Home Assistant tokens could not be read: tokens were not checked.',
+    'Безпека дому: ще не перевірено': 'Home security: not checked yet',
     "Цей комп'ютер має адресу, видиму з інтернету, а доступ до Mozok із мережі ввімкнено": 'This computer has an address seen from the internet, and access to Mozok from the network is on',
     'якщо це навмисно — переконайтесь, що в кожного користувача ввімкнено двофакторний вхід': 'if this is deliberate, make sure every user has two-factor sign-in turned on',
     'Сертифікат Home Assistant перевірити не вдалося: немає відповіді.': 'The Home Assistant certificate could not be checked: no answer.',
@@ -812,6 +818,13 @@ EN = {
 
 # Шаблони з числами й часом; групи, позначені T, перекладаються рекурсивно.
 _PATTERNS = [
+    (re.compile('^Нових пристроїв більше, ніж Mozok показує \\((\\d+)\\): решту видно в роутері\\.$', re.S), 'There are more new devices than Mozok shows ({0}): the rest can be seen in the router.', ()),
+    (re.compile('^Роутер «(.+)» не показав жодного клієнта: відліку знайомих пристроїв іще немає\\.$', re.S), 'The router “{0}” showed no clients: there is no baseline of known devices yet.', ()),
+    (re.compile('^Роутер «(.+)» ще не відповів: нові пристрої й відкриті порти на ньому не перевірено\\.$', re.S), 'The router “{0}” has not answered yet: new devices and open ports on it were not checked.', ()),
+    (re.compile('^Роутер «(.+)» зараз не відповідає: дані про мережу можуть бути застарілими\\.$', re.S), 'The router “{0}” is not answering now: the data about the network may be out of date.', ()),
+    (re.compile('^Нових пристроїв у мережі: (\\d+)$', re.S), 'New devices in the network: {0}', ()),
+    (re.compile('^Безпека дому: перевірено не все \\((\\d+)\\)$', re.S), 'Home security: not everything was checked ({0})', ()),
+    (re.compile('^приміток: (\\d+)$', re.S), 'notes: {0}', ()),
     (re.compile('^адреса (\\S+): вікно Mozok може бути досяжним ззовні\\. Mozok розрахований лише на домашню мережу$', re.S), 'address {0}: the Mozok window may be reachable from outside. Mozok is meant for the home network only', ()),
     (re.compile('^Роутер «(.+)» не показує переадресацію портів: чи відкрито щось в інтернет, Mozok не знає\\.$', re.S), 'The router “{0}” does not show port forwarding: Mozok does not know whether anything is open to the internet.', ()),
     (re.compile('^Порт Mozok відкрито в інтернет: переадресація «(.+)» на роутері «(.+)»$', re.S), 'A Mozok port is open to the internet: forward “{0}” on the router “{1}”', ()),
