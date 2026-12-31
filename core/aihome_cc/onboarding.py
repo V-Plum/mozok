@@ -237,7 +237,7 @@ class Onboarding:
             except Exception:               # noqa: BLE001 — мережа, відмова, зіпсована відповідь: для людини це одне й те саме
                 return False
         url = link.describe().get("url") or ""
-        alive, known = self._slowly("ha_alive", 15, ping)
+        alive, known = self._slowly("ha_alive:" + url, 15, ping)      # нова адреса — нова перевірка, а не відповідь про стару
         if not known:
             return {"state": "info", "detail": "Перевіряю зв'язок…"}
         if alive:
@@ -284,9 +284,11 @@ class Onboarding:
         if not v or (not v["products"] and v["realtime"] is None):
             return {"state": "info", "detail": "Не вдалося дізнатись, який антивірус зареєстровано у Windows. " + advice}
         own = all("defender" in n.lower() for n in v["products"])      # винятки стороннього антивіруса — у його власному вікні
-        fix = {"fix": {"label": "Відкрити «Безпека Windows»", "action": "open_protection", "params": {}}} if own and v["realtime"] is not False and self._open else {}
+        fix = {"fix": {"label": "Відкрити «Безпека Windows»", "action": "open_protection", "params": {}}} if own and (v["products"] or v["realtime"]) and self._open else {}
         if v["products"]:
             head = "У Windows зареєстровано: " + ", ".join(f"«{n}»" for n in v["products"]) + "."
+            if own and v["realtime"] is False:
+                head += " Захист у реальному часі вимкнено."
         else:
             head = "Захист Windows у реальному часі ввімкнено." if v["realtime"] else "Windows не показує жодного ввімкненого антивіруса."
         return {"state": "info", "detail": head + " " + advice, **fix}

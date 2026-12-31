@@ -77,11 +77,11 @@
     host = (await agents().catch(() => null))?.host.url ?? "";
   }
   // ---- перевірка перед початком (AH-216) ----
-  let checksOpen = $state<boolean | null>(null);   // вирішується раз, коли стан прийшов: далі картку відкриває й закриває лише людина
+  let checksOpen = $state<boolean | null>(null);   // null — людина ще не чіпала: сама картка лише відкривається, на першу проблему
   const pre = $derived(data?.preflight ?? null);
   const checksShown = $derived(checksOpen ?? false);
   $effect(() => {
-    if (checksOpen === null && pre) checksOpen = pre.problems > 0;
+    if (checksOpen === null && pre && pre.problems > 0) checksOpen = true;   // повільні перевірки відповідають не одразу
   });
   async function fix(it: PreflightItem) {
     const f = it.fix;

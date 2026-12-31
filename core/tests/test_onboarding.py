@@ -262,7 +262,11 @@ check("preflight: Home Assistant does not answer", h["state"] == "bad" and h["fi
 ha.down = False; reset(); h = note(pf("home")); check("preflight: Home Assistant answers", h["state"] == "ok" and i18n.tr(h["detail"], "en") == "Answers: http://ha.test:8123")
 pings = lambda: sum(1 for x in ha.posts if x[1] == "/api/")
 n0 = pings(); [s.describe() for _ in range(5)]; do("skip", step="alerts"); do("unskip", step="alerts"); s.describe()
-check("preflight: the wizard's polls and clicks do not ping Home Assistant again within its interval", pings() == n0)
+check("preflight: the wizard's polls and clicks do not ping Home Assistant again within its interval", pings() == n0 and n0 > 0)
+ha.down = True; old_url = ha.describe; reset(); pf("home"); ha.down = False
+ha.describe = lambda: {**old_url(), "url": "http://new.test:8123"}
+check("preflight: a changed address is checked afresh, not answered from the old one", pf("home")["state"] == "ok" and "new.test" in pf("home")["detail"])
+ha.describe = old_url; reset()
 held = []
 s._bg = held.append; reset(); h = note(pf("home")); v = note(pf("antivirus")); s.describe(); s.describe()
 check("preflight: slow checks never hold the wizard — 'checking' until the answer is there, one run per check however often it is asked",
@@ -293,6 +297,8 @@ check("preflight: Defender alone — named once, never a problem, Windows Securi
 v2 = av(json.dumps({"products": ["Windows Defender", "Shield\u0007\ufffd Pro" + "x" * 90], "realtime": False}))
 check("preflight: a third-party product — its name cleaned and cut, no claim that it runs, no Windows Security button (its exclusions live elsewhere)",
       "«Shield Pro" in v2["detail"] and "\\u0007" not in json.dumps(v2) and "\\ufffd" not in json.dumps(v2) and len(v2["detail"]) < 400 and "fix" not in v2 and "зареєстровано" in v2["detail"])
+v7 = av(json.dumps({"products": ["Windows Defender"], "realtime": False}))
+check("preflight: Defender registered but its real-time protection off is said, with the way to Windows Security", "реальному часі вимкнено" in v7["detail"] and v7["fix"]["action"] == "open_protection" and v7["state"] == "info")
 v3 = av(json.dumps({"products": "Other AV", "realtime": None})); check("preflight: one product comes as a string", "«Other AV»" in v3["detail"] and "fix" not in v3)
 v4 = av(json.dumps({"products": [], "realtime": True})); check("preflight: no list, protection on", "ввімкнено" in v4["detail"] and v4["fix"]["action"] == "open_protection")
 v5 = av(json.dumps({"products": [], "realtime": False})); check("preflight: nothing turned on is said plainly, not 'Defender runs'", "не показує" in v5["detail"] and "fix" not in v5)
