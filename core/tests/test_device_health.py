@@ -191,7 +191,8 @@ rep(e); e.tick(); check("a level that always reads 0 does not hide the «low» f
 for k in ("sensor.l1_t", "sensor.s1_t", "sensor.s1_battery"): ha.st[k]["state"] = "unavailable"
 now[0] += 900; e.tick(); now[0] += 25 * 3600; e.tick(); a21 = by("silent"); now[0] += 48 * 3600; e.tick()
 check("the bridge is stopped and everything is unavailable: no device is blamed, however long it lasts", not a21 and not by("silent") or print(a21, by("silent")))
-e = new(fld); now[0] += 60; rep(e); e.tick(); check("…also when the core restarts before the reports come back", not by("silent") or print(by("silent")))
+keep21 = (fld / "s.json").read_bytes(); now[0] += 60; rep(e); e.tick(); check("the reports are back, the devices are still unavailable: the outage is not their silence", not by("silent") or print(by("silent")))
+(fld / "s.json").write_bytes(keep21); e = new(fld); now[0] += 60; rep(e); e.tick(); check("…also when the core restarts before the reports come back", not by("silent") or print(by("silent")))
 check("agents cannot write the file", agent_guard.blocked({"file_path": str(dh.paths.STATE / "device_health.json")}, str(dh.paths.STATE)))
 ha = h.link = HA(); ha.add("x", "Х", 5); now[0] += 3601; fac.device_health = e; e.tick(); got = h.mcp_read(fac, "ha_devices", {}); check("an agent reads the same", got["batteries"] and got["at"])
 import re

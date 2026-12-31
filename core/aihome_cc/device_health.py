@@ -185,11 +185,11 @@ class DeviceHealth(Engine):
                 for row in self._heard.values():
                     row[0] = min(at, row[0] + gap)
                 self._gap += gap
-                if self._devices:                        # одразу після старту реєстру ще немає: зсунемо, щойно він буде
-                    self._shift()
             # Міст перезапустився або сам обнуляє лічильники після звіту: старе число ні про що не каже, будь-яке ненульове — новий голос.
             fresh = reset or up < self._up or total < self._total or bool(self._up and gap > up > 0)
             self._report_at, self._up, self._total = at, up, total
+            if self._gap and self._devices:              # одразу після старту реєстру ще немає: зсунемо, щойно він буде
+                self._shift()
             for ieee in self._heard.keys() - devices.keys():      # після перезапуску міст пропускає тих, кого ще не чув: це нуль, а не старе число
                 self._heard[ieee][1] = 0
             for ieee, n in devices.items():
