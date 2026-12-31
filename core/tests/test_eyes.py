@@ -87,6 +87,8 @@ A, B, W = _FromChat(G, "chat-a"), _FromChat(G, "chat-b"), _FromChat(G, "chat-w",
 check("the same after a restart of the core; the other is told why", len(pics(rpc("approval_status", _g=A, id=late))) == 1 and not pics(r) and any(c.get("text") == eyes.NOT_YOURS for c in r["content"]))
 x, y = (data(rpc("camera_look", _g=g, entity="camera.yard"))["approval_id"] for g in (A, B)); allow(x); allow(y)
 check("two conversations that ask for the same are two requests, each with its own picture", x != y and pics(rpc("approval_status", _g=A, id=x)) and pics(rpc("approval_status", _g=B, id=y)) and not pics(rpc("approval_status", _g=B, id=x)))
+with_chat = lambda c: (ORIGIN.set({"chat": c}), G.approvals.request("x", "restart", {"target": "z"}, "t", "z", "s", "r")[0]["id"])[1]      # noqa: E731
+check("any other action asked for by two conversations stays one request", with_chat("chat-a") == with_chat("chat-b")); ORIGIN.set(None); G.approvals._items.pop()
 del G.approvals._items[-1]["chat"]; check("a request of an older version: nobody", eyes._asker.__doc__ and (lambda m: (eyes._asker(fac, "mcp:t"), ORIGIN.reset(m))[0])(ORIGIN.set({"approval": y})) == ("nobody",))
 denied = data(rpc("camera_look", entity="camera.yard"))["approval_id"]; n = len(SEEN); G.decide(denied, False, "власник")
 check("denied: no picture and no call to the camera", not pics(rpc("approval_status", id=denied)) and len(SEEN) == n)

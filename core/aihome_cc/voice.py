@@ -29,6 +29,8 @@ _STATE = paths.STATE / "agents"      # тут хук сесії лишає ос�
 CHAT_TITLE = "Голос"
 QUEUED = "Агент ще зайнятий. Ваше звернення в черзі: відповідь буде в розмові «Голос»."
 ASKING = "Агент чекає на ваш дозвіл у вікні Mozok, у розмові «Голос». Ваше звернення — наступне в черзі."
+SILENT = ("shell", "monitor")        # фонові завдання Claude Code, що дозволу не питають
+GONE = -1
 STOPPED = "Агента зупинено раніше, ніж він відповів."
 DEFAULT = {"enabled": False, "target": "helper", "language": "uk-UA", "reply_chars": 500, "timeout": 120,
            "words": [], "stt": {"provider": "ha", "engine": ""}, "tts": {"provider": "ha", "engine": "", "voice": ""}}
@@ -329,10 +331,13 @@ class Voice:
             att = st.get("attention")
             if isinstance(att, dict) and att.get("type") in ASKS:
                 raise VoiceError(f"{name} чекає на вашу відповідь у своїй сесії. Голосом її не дати.")
-            if not st.get("working") and not st.get("subagents"):      # фоновий субагент питає дозволу в тому самому терміналі
+            # Фоновий субагент, сценарій чи напарник питає дозволу в тому самому терміналі й поза ходом. Команда — ні; невідоме — може.
+            back = bool(st.get("subagents")) or any(not isinstance(x, dict) or x.get("type") not in SILENT for x in st.get("tasks") or [])
+            if not st.get("working") and not back:
                 break
             if time.monotonic() >= end:
-                raise VoiceError(f"{name} ще зайнятий. Повторіть звернення пізніше.")
+                raise VoiceError(f"{name} ще зайнятий. Повторіть звернення пізніше." if st.get("working") else
+                                 f"{name} має фонову роботу, яка може спитати дозволу в його терміналі, тож голосом поки не звернутись. Якщо її вже немає, напишіть щось у його сесії.")
             if t.state != "queued":
                 self._set(t, state="queued")
             self._sleep(0.3)
@@ -402,6 +407,9 @@ class Voice:
             lost = idle is not None and time.monotonic() - idle > 1.5
             if queued:
                 got = self._taken(chat, start, v["events"])
+                if got == GONE:                   # причину (збій CLI, ліміт) розмова пише слідом
+                    self._sleep(0.5)
+                    raise VoiceError(self._why(chat.wait(start, -1, 0)["events"]))
                 if got is None:
                     if lost:
                         raise VoiceError(self._why(v["events"]))
@@ -441,12 +449,12 @@ class Voice:
 
     @staticmethod
     def _taken(chat, mine: int, events: list[dict]) -> int | None:
-        """Коли агент узяв повідомлення mine з черги: номер події, після якої починається відповідь; None — ще ні."""
-        for i, e in enumerate(events):
+        """Коли агент узяв повідомлення mine з черги: номер події, після якої починається відповідь; None — ще ні, GONE — вже не візьме."""
+        for e in events:
             if e["kind"] == "taken" and e.get("of") == mine:
                 return e["seq"]
             if e["kind"] == "dropped" and mine in (e.get("of") or []):
-                raise VoiceError(Voice._why(events[:i]))
+                return GONE
             if e["kind"] == "result" and not chat.replays:      # старий CLI не каже, що взяв: чуже скінчилось — далі наше
                 return e["seq"]
         return None

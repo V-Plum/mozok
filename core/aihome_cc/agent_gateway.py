@@ -128,7 +128,9 @@ class Approvals:
     def request(self, actor: str, tool: str, args: dict, title: str, target: str, summary: str,
                 risk: str, rule: dict | None = None) -> tuple[dict, bool]:
         """Повертає (запис, чи він новий)."""
-        chat = (ORIGIN.get() or {}).get("chat") or ""      # у самому записі: власник може вирішити ще до кінця виклику, а ядро — перезапуститись
+        # Зображення дістане лише та розмова, що просила: вона — у самому записі, бо власник може вирішити ще до кінця виклику,
+        # а ядро — перезапуститись. Решта дій однакові для всіх: дві розмови просять той самий перезапуск — запит один.
+        chat = ((ORIGIN.get() or {}).get("chat") or "") if tool in eyes_mod.MCP_TOOLS else ""
         with self._lock:
             self._sweep()
             for r in self._items:           # той самий запит повторно — той самий запис, без дублів

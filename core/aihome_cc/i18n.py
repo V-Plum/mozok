@@ -1317,6 +1317,8 @@ _PATTERNS = [
     (re.compile(r"^«(.+)» не має що запропонувати для цієї мови\.$"), "“{0}” has nothing to offer for this language.", (0,)),
     (re.compile(r"^(.+) зараз не запущений\.$"), "{0} is not running now.", ()),
     (re.compile(r"^(.+) завершив хід без відповіді\.$"), "{0} finished the turn without a reply.", ()),
+    (re.compile(r"^(.+) має фонову роботу, яка може спитати дозволу в його терміналі, тож голосом поки не звернутись\. Якщо її вже немає, напишіть щось у його сесії\.$"),
+     "{0} has background work that may ask for permission in its terminal, so voice has to wait. If that work is gone, type something in its session.", ()),
     (re.compile(r"^(.+) не зміг завершити хід\. Подробиці — в його сесії\.$"), "{0} could not finish the turn. The details are in its session.", ()),
     (re.compile(r"^(.+) ще зайнятий\. Повторіть звернення пізніше\.$"), "{0} is still busy. Try again later.", ()),
     (re.compile(r"^(.+) чекає на вашу відповідь у своїй сесії\. Голосом її не дати\.$"), "{0} is waiting for your answer in the session. It cannot be given by voice.", ()),
