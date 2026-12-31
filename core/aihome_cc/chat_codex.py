@@ -60,6 +60,7 @@ class _Edits(dict):
     """Дані правки для картки дозволу разом із готовим дифом усіх її файлів."""
     diff: dict | None = None
     paths: tuple = ()
+    blind = False             # файл правлять, а що саме — Codex не показав
 
 
 def shell_of(command) -> tuple[str, str]:
@@ -688,6 +689,7 @@ class CodexChat(Chat):
                 data["folder"] = str(root)
             data.paths = tuple(f for e in rows for f in (e["path"], e["to"]) if f)
             data.diff = self._joined(rows)
+            data.blind = any(e["kind"] == "update" and not e["to"] and not str(e["diff"] or "").strip() for e in rows)      # AH-305: звідси такого не дозволити
             dark = any(str(e["diff"] or "").strip() and difftext.from_patch(e["path"], e["kind"], e["diff"]) is None for e in rows if e["kind"] != "delete")
             if dark or data.diff and (data.diff.get("cut") or data.diff.get("more")):      # диф показує не все: сам текст правки — поруч
                 data["patch"] = "\n".join((f"*** {e['path']}\n" if len(rows) > 1 else "") + str(e["diff"]) for e in rows if e["kind"] != "delete")
@@ -750,7 +752,7 @@ class CodexChat(Chat):
         if len(live) == 1:
             name, data = live[0]["name"], live[0]["input"] if isinstance(live[0]["input"], dict) else {}
         else:                                   # не видно, котрий виклик: назва (і правило «завжди») — увесь сервер, як і написано на картці
-            name, data = f"mcp__{server}", {"message": str(p.get("message") or "")[:1000]}
+            name, data = f"mcp__{server}", {"message": str(p.get("message") or "")}
         return {"action": "accept", "content": None, "_meta": None} if self._verdict(name, data, None, p) == "accept" else no
 
     def _questions(self, p: dict, tid) -> dict:

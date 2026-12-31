@@ -132,13 +132,13 @@ class ChatAsk:
         out = {}
         for k, q in enumerate(questions_of(p["raw"])):
             text = q["question"]
-            val = given.get(text, given.get(str(k)))    # вікно відповідає за номером: довгий текст питання у стрічці обрізано
+            val = given.get(str(k), given.get(text))    # спершу номер: питання може й саме зватися «1»
             if isinstance(val, list):
                 val = ", ".join(str(v).strip() for v in val if str(v).strip())
             val = str(val or "").strip()[:MAX_ANSWER]
             if not val:
                 raise ChatError("Дайте відповідь на кожне питання або пропустіть їх усі.")
-            out[text] = val
+            out[text] = f"{out[text]}; {val}" if text in out else val      # два однакові питання: агентові — обидві відповіді
         return out
 
     def _temp(self) -> dict:

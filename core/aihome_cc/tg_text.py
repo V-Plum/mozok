@@ -18,3 +18,10 @@ def line(s) -> str:
 
 def units(s: str) -> int:
     return len(s.encode("utf-16-le", "replace")) // 2
+
+
+def cut(s: str, n: int) -> str:
+    """Не довше за n знаків Telegram; обрізане — з «…»."""
+    if units(s) <= n:
+        return s
+    return s.encode("utf-16-le", "replace")[:(n - 1) * 2].decode("utf-16-le", "ignore") + "…"

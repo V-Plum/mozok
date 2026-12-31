@@ -194,7 +194,7 @@ class TgApprove(Engine):
                 except Exception:             # noqa: BLE001 — текст помилки сховища токена не показуємо
                     raise TelegramError("Не вдалося зберегти токен у сховищі облікових даних Windows.") from None
                 try:
-                    self._save({"enabled": True, "chat": c["chat"]["id"], "name": c["chat"]["title"][:60], "bot": c["bot"], "delay": self._conf.get("delay", 60), "chats": self._conf.get("chats", True), "lang": lang})
+                    self._save({"enabled": True, "chat": c["chat"]["id"], "name": c["chat"]["title"][:60], "bot": c["bot"], "delay": self._conf.get("delay", 60), "chats": self._conf.get("chats", not self._conf.get("chat")), "lang": lang})
                 except TelegramError:
                     self._put_back(old)
                     raise
@@ -343,6 +343,8 @@ class TgApprove(Engine):
         except TelegramError as e:
             if getattr(e, "code", 0) != 400:  # 400 — повідомлення вже видалено чи не змінилось: гасити нема чого
                 raise
+            if text is not None and not re.search(r"not modified|not found|can't be edited", str(e), re.I):      # новий текст не взято: хоч кнопки погасити
+                self._edit(token, o, None)
 
     def _strip(self, token: str | None, note: str) -> None:
         """Погасити все відкрите. Перша ж невдача спиняє: решту погасить наступний прохід, а вікно не чекає хвилинами."""
@@ -356,6 +358,7 @@ class TgApprove(Engine):
                 self._open.clear()
                 break
             self._open.pop(rid, None)
+        self.chats.clear()
         self._save_open()
 
     def _where(self, rec: dict) -> str:
@@ -507,7 +510,8 @@ class TgApprove(Engine):
         rid, o = next(((r, o) for r, o in self._open.items() if secrets.compare_digest(o["key"].encode(), key.encode())), (None, None))
         if o is None or o["message"] != m.get("message_id") or verdict not in o["codes"] or o.get("pressed") or verdict != "n" and not o["allow"]:
             return DEAD, None
-        if (self._record(rid) or {}).get("state") != "pending":      # щойно вирішено у вікні
+        rec = self._record(rid)
+        if (rec or {}).get("state") != "pending":      # щойно вирішено у вікні
             return DEAD, None
         shown = _shown(m)
         if shown != o["shown"]:
@@ -519,7 +523,7 @@ class TgApprove(Engine):
                 if verdict != "n":
                     return "Це повідомлення хтось змінив. Вирішіть запит у вікні Mozok.", None
         if rid.startswith(ASK):
-            say, act = self.chats.press(self._record(rid), verdict)
+            say, act = self.chats.press(rec, verdict)
             o["pressed"] = act is not None    # варіанти ще вибирають: кнопки живі
             return say, act and (rid, act)
         o["pressed"] = True

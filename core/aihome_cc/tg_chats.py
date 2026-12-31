@@ -7,10 +7,12 @@ Telegram не йде. Дозвіл завжди разовий.
 """
 from __future__ import annotations
 import json
+import re
 
 from . import chat_text
-from .chat_base import questions_of
-from .tg_text import line, units, visible
+from .chat_base import FILE_TOOLS, SHELL_TOOLS, questions_of
+from .tg_text import cut, line, units, visible
+from .tg_secrets import TooBig, holds_secret, leaves, secret_file
 
 MAX_TEXT = 3500                  # межа Telegram — 4096 знаків UTF-16; решта — запас на підсумок
 MAX_BUTTONS = 24
@@ -19,23 +21,8 @@ FIELDS = {"command": "команда", "description": "пояснення аге
           "new_string": "стане", "cwd": "тека", "folder": "писати в усю теку", "patch": "зміни", "url": "адреса", "move_to": "перейменувати на"}
 LONG = "Запит задовгий, щоб показати його тут повністю. Прочитайте й дозвольте його у вікні Mozok."
 SECRET = "Схоже, у запиті є пароль чи ключ: сюди його не надіслано. Прочитайте й вирішіть запит у вікні Mozok."
+BLIND = "Агент не показав, що саме зміниться у файлі. Перегляньте запит у вікні Mozok."
 WRITE = "Відповісти своїми словами можна у вікні Mozok."
-
-
-def _flat(value, key: str = ""):
-    """Усі поля виклику по одному: (назва, значення). Вкладене — з повним шляхом, порожнє теж видно."""
-    if isinstance(value, dict) and value:
-        for k, v in value.items():
-            yield from _flat(v, f"{key}.{k}" if key else str(k))
-    elif isinstance(value, (list, tuple)) and value:
-        for i, v in enumerate(value, 1):
-            yield from _flat(v, f"{key}[{i}]")
-    else:
-        yield key, value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
-
-
-def _lines(text: str) -> list[str]:
-    return text.replace("\r\n", "\n").replace("\t", "⇥ ").split("\n")
 
 
 class ChatAsks:
@@ -44,6 +31,16 @@ class ChatAsks:
         self._seen: dict[str, tuple] = {}        # запит → (розмова, запис): підсумок потрібен і тоді, коли розмова його вже закрила
         self._text: dict[str, tuple] = {}        # запит → готовий текст: дані виклику не міняються
         self._picks: dict[str, dict[int, list[int]]] = {}      # запит → вибрані варіанти, доки відповідь не надіслано
+
+    def clear(self) -> None:
+        """Запити сюди більше не йдуть: команд і вмісту файлів у пам'яті не тримаємо."""
+        self._seen, self._text, self._picks = {}, {}, {}
+
+    def _lines(self, text: str) -> list[str]:
+        """Рядки значення. Довга порожнеча — позначкою: небезпечний хвіст після неї на телефоні легко не помітити."""
+        text = re.sub(r"[^\S\r\n]{40,}", lambda m: f" ⟨{len(m.group(0))} × {self._tr('пробіл')}⟩ ", text.replace("\r\n", "\n"))
+        text = re.sub(r"\n(?:[^\S\n]*\n){5,}", lambda m: f"\n⟨{m.group(0).count(chr(10)) - 1} × {self._tr('порожній рядок')}⟩\n", text)
+        return text.replace("\t", "⇥ ").split("\n")
 
     # ---- запити ----
     def pending(self, open_: dict) -> list[dict]:
@@ -71,7 +68,7 @@ class ChatAsks:
         """Текст запиту й чи можна відповісти на нього звідси."""
         rid, p = rec["id"], rec["ask"]
         if rid not in self._text:
-            self._text[rid] = self._fit(self._head(rec), self._question(p) if p.get("question") else self._call(rec))
+            self._text[rid] = self._fit(rec)
         text, ok = self._text[rid]
         picks = self._picks.get(rid)
         if ok and picks:
@@ -79,61 +76,79 @@ class ChatAsks:
             text += "\n\n" + self._tr("Вибрано") + ": " + (chosen or "—")
         return text, ok
 
-    def _head(self, rec: dict) -> str:
+    def _head(self, rec: dict, known) -> str:
         p, chat = rec["ask"], rec["chat"]
         what = "Агент питає" if p.get("question") else "Агент подав план" if p.get("plan") else "Агент просить дозволу"
-        return f"{self._tr(what)}: {self._tr('доручення' if chat.is_errand() else 'розмова')} «{chat_text.mask(line(chat.meta.get('title')))}»"
+        return f"{self._tr(what)}: {self._tr('доручення' if chat.is_errand() else 'розмова')} «{cut(chat_text.mask(line(chat.meta.get('title')), known), 150)}»"
 
     def _call(self, rec: dict) -> str:
         p, data = rec["ask"], rec["ask"].get("data")
         if p.get("plan") and isinstance(data, dict) and isinstance(data.get("plan"), str):
             rest = {k: v for k, v in data.items() if k != "plan"}
-            return "\n".join("│ " + x for x in _lines(data["plan"].strip())) + ("\n\n" + self._fields(rest) if rest else "")
-        out = f"{line(p.get('tool'))}\n" + self._fields(data)
+            return "\n".join("│ " + x for x in self._lines(data["plan"].strip())) + ("\n\n" + self._fields(rest) if rest else "")
+        tool, codex = str(p.get("tool") or ""), getattr(rec["chat"], "PROVIDER", "") == "codex"
+        # У командного рядка й Codex «description» і «reason» — слова агента, у решти інструментів — такі самі дані, як усі.
+        out = f"{line(tool)}\n" + self._fields(data, tool in SHELL_TOOLS or codex and not tool.startswith("mcp__"))
         diff = getattr(data, "diff", None)       # Codex: правка — дифом; коли він неповний, поруч є сам текст правки
         if diff and "patch" not in data:
-            out += f"\n│ {self._tr('зміни')}:" + "".join("\n│ │ " + x for row in diff["lines"] for x in _lines(row))
+            out += f"\n│ {self._tr('зміни')}:" + "".join("\n│ │ " + x for row in diff["lines"] for x in self._lines(row))
         if (p.get("shown") or {}).get("replaces"):
             out += "\n\n" + self._tr("Такий файл уже є: його вміст буде замінено.")
-        if not (isinstance(data, dict) and data.get("cwd")):
+        if not (codex and isinstance(data, dict) and data.get("cwd")):      # у Codex «cwd» — справжня тека команди; деінде це може бути лише слово агента
             out += f"\n\n{self._tr('Тека розмови')}: {line(rec['chat'].meta.get('cwd'))}"
         return out
 
-    def _fields(self, data) -> str:
+    def _fields(self, data, words: bool = False) -> str:
         rows = []
-        for key, value in _flat(data):
+        for key, value in leaves(data):
             stem, _, last = key.rpartition(".")
-            name = (stem + ": " if stem else "") + self._tr(FIELDS[last]) if last in FIELDS else key
-            body = _lines(value) if value else [self._tr("(порожньо)")]
+            name = (stem + ": " if stem else "") + self._tr(FIELDS[last]) if last in FIELDS and (words or last not in ("description", "reason")) else key
+            body = self._lines(value) if value else [self._tr("(порожньо)")]
             rows += [f"│ {line(name)}: {body[0]}"] if len(body) == 1 else [f"│ {line(name)}:", *("│ │ " + x for x in body)]
         return "\n".join(rows)
 
     def _question(self, p: dict) -> str:
         qs, out = questions_of(p["raw"]), []
         for n, q in enumerate(qs, 1):
-            rows = [f"{str(n) + '. ' if len(qs) > 1 else ''}{line(q['question'])}" + (f" ({self._tr('можна кілька')})" if q.get("multiSelect") else "")]
+            rows = [f"│ {str(n) + '. ' if len(qs) > 1 else ''}{line(q.get('header')) + ': ' if q.get('header') else ''}{line(q['question'])}" + (f" ({self._tr('можна кілька')})" if q.get("multiSelect") else "")]
             for i, o in enumerate(self._options(q), 1):
                 rows.append(f"│ {i}) {o['label']}" + (f" — {line(o['description'])}" if o.get("description") else ""))
+                rows += ["│ │ " + x for x in self._lines(o["preview"])] if o["preview"] else []
             out.append("\n".join(rows))
         return "\n\n".join(out) + "\n\n" + self._tr(WRITE)
 
     @staticmethod
     def _options(q: dict) -> list[dict]:
         """Варіанти так, як їх рахує й вікно; назва — одним рядком."""
-        return [{"label": line(o.get("label")) if isinstance(o, dict) else line(o), "description": o.get("description") if isinstance(o, dict) else ""} for o in q["options"]]
+        return [{"label": line(o.get("label")) if isinstance(o, dict) else line(o), "description": o.get("description") if isinstance(o, dict) else "", "preview": str(o.get("preview") or "") if isinstance(o, dict) else ""} for o in q["options"]]
 
-    def _fit(self, head: str, body: str) -> tuple[str, bool]:
-        head = head if len(head) <= 200 else head[:200] + "…»"
-        text = visible(head + "\n\n" + body).strip()
+    def _fit(self, rec: dict) -> tuple[str, bool]:
+        p, data = rec["ask"], rec["ask"].get("data")
+        what = p["raw"] if p.get("question") else data
         try:
-            safe = chat_text.mask(body, chat_text.known_secrets(self.facade)) == body
+            known = chat_text.known_secrets(self.facade)
+            head = self._head(rec, known)
         except Exception:                         # noqa: BLE001 — не перевірили: вважаємо, що секрет є
-            safe = False
-        if not safe:
-            return visible(head).strip() + "\n\n" + self._tr(SECRET), False
+            return visible(self._tr("Агент чекає на відповідь")) + "\n\n" + self._tr(SECRET), False
+        bare = visible(head).strip() + "\n\n"
+        if p.get("tool") in FILE_TOOLS and secret_file(data):
+            return bare + self._tr(SECRET), False
+        try:
+            leaves(what)                          # розмір — до того, як щось будувати
+            diff = getattr(data, "diff", None) or {}
+            body = self._question(p) if p.get("question") else self._call(rec)
+            if holds_secret(what, known, body, "\n".join(diff.get("lines") or [])):
+                return bare + self._tr(SECRET), False
+        except TooBig:
+            return bare + self._tr(LONG), False
+        except Exception:                         # noqa: BLE001
+            return bare + self._tr(SECRET), False
+        if getattr(data, "blind", False):
+            return bare + self._tr(BLIND), False
+        text = visible(head + "\n\n" + body).strip()
         if units(text) <= MAX_TEXT:
             return text, True
-        return text[:MAX_TEXT // 2 - 200].rstrip() + "…\n\n" + self._tr(LONG), False
+        return cut(text, MAX_TEXT // 2).rstrip() + "\n\n" + self._tr(LONG), False
 
     # ---- кнопки ----
     def rows(self, rec: dict, key: str, allow: bool) -> list[list[dict]]:
@@ -145,8 +160,8 @@ class ChatAsks:
             return [[no, b(self._tr("Затвердити" if p.get("plan") else "Дозволити"), "y")]]
         qs = questions_of(p["raw"])
         opts = [self._options(q) for q in qs]
-        if not all(opts) or sum(map(len, opts)) > MAX_BUTTONS or any(not o["label"] for os in opts for o in os):
-            return [[no]]                         # є питання без варіантів: на всі разом звідси не відповісти
+        if not all(opts) or sum(map(len, opts)) > MAX_BUTTONS or any(not o["label"] for os in opts for o in os) or len({q["question"] for q in qs}) < len(qs):
+            return [[no]]                         # є питання без варіантів або два однакові: на всі разом звідси не відповісти
         many = len(qs) > 1
         out = [[b(visible(f"{f'{q + 1}.' if many else ''}{i + 1}) {o['label']}")[:48], f"o{q}.{i}")] for q, os in enumerate(opts) for i, o in enumerate(os)]
         picks = self._picks.get(rec["id"]) or {}
@@ -187,9 +202,9 @@ class ChatAsks:
         p, yes = rec["ask"], rec["state"] == "done"
         if p.get("question"):
             if yes and p.get("by") != "telegram":      # свої слова з вікна (там може бути й пароль) до Telegram не йдуть
-                return "✅ " + self._tr("Відповідь дано у вікні Mozok")
+                return "✅ " + self._tr("Відповідь дано")
             said = visible(line("; ".join((p.get("answers") or {}).values())))
-            return f"✅ {self._tr('Відповідь')}: {said[:400]}{'…' if len(said) > 400 else ''}" if yes else "❌ " + self._tr("Питання пропущено")
+            return f"✅ {self._tr('Відповідь')}: {cut(said, 400)}" if yes else "❌ " + self._tr("Питання пропущено")
         if p.get("plan"):
             return "✅ " + self._tr("План затверджено") if yes else "↩️ " + self._tr("План повернено на доопрацювання")
         return self._tr("✅ Дозволено" if yes else "❌ Відхилено")
