@@ -73,6 +73,10 @@ from aihome_cc import voice_ask as va
 G.approvals._items.clear(); vc = types.SimpleNamespace(meta={"title": "Голос: HA"}); FG = _FromChat(G, "v", False, "voice"); who = "mcp:" + va.actor(vc)
 G._plan = lambda tool, args: (args, "confirm", "Т", "Ц", "с"); [FG.call("job_run", {"id": f"v{i}"}, who) for i in range(va.PENDING)]
 check("the owner sees that a voice asks", "не перевірено" in G.approvals.pending()[0]["actor"])
+from aihome_cc import i18n as _i, web_push as _w
+seen = _i.localize({"actor": who, "title": "x"}, "en")["actor"]; check("…in English too, on the card and in a notification", seen == "mcp:Voice “HA” (speaker not verified)" and _w.wording({"kind": "approval", "actor": who, "title": "x"}, "en")[0].startswith("Voice “HA” (speaker not verified)") or print(seen))
+check("…while a client's own name stays as it is", _i.localize({"actor": "mcp:Голос"}, "en")["actor"] == "mcp:Голос")
+check("a renamed conversation does not split the line of the agents' log", ": " not in va.actor(types.SimpleNamespace(meta={"title": "Кухня: стіна"})))
 check("voice does not fill the queue of requests: others still can ask", no(FG.call, "job_run", {"id": "more"}, who, part="Нового не створено") and FG.call("jobs_list", {}, who)["status"] == "ok" and G.call("job_run", {"id": "o"}, "x", role="maker")["status"] == "approval_required")
 G.approvals._items.clear()
 

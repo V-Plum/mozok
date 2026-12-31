@@ -1679,7 +1679,13 @@ _PATTERNS = [
     (re.compile(r"^Тексти автоматизацій недоступні, тож видно лише, що саме змінилось\. (.+)$", re.S), "The automation texts are not available, so only what changed can be seen. {0}", (0,)),
     (re.compile(r"^Замініть батарейку: «(.+)»$", re.S), "Replace the battery: “{0}”", ()),
     (re.compile(r"^Пристрій давно мовчить: «(.+)»$", re.S), "The device has been silent for a while: “{0}”", ()),
+    (re.compile(r"^(mcp:)?Голос «(.*)» \(мовця не перевірено\)$", re.S), lambda p, n: f"{p or ''}Voice “{n}” (speaker not verified)", ()),
+    (re.compile(r"^Зарядіть: «(.+)»$", re.S), "Charge: “{0}”", ()),
     (re.compile(r"^замінити цього місяця: (\d+)$", re.S), "to replace this month: {0}", ()),
+    (re.compile(r"^зарядити цього місяця: (\d+)$", re.S), "to charge this month: {0}", ()),
+    (re.compile(r"^замінити цього місяця: (\d+) · зарядити цього місяця: (\d+)$", re.S), "to replace this month: {0} · to charge this month: {1}", ()),
+    (re.compile(r"^Пристрої: «(.+)» заряджають$", re.S), "Devices: “{0}” is charged, not given new batteries", ()),
+    (re.compile(r"^Пристрої: у «(.+)» міняють батарейки$", re.S), "Devices: “{0}” takes replaceable batteries", ()),
     (re.compile(r"^Пристрої: батарейки «(.+)» — не вказано$", re.S), "Devices: batteries of “{0}” — not set", ()),
     (re.compile(r"^Пристрої: батарейки «(.+)» — (.+)$", re.S), "Devices: batteries of “{0}” — {1}", ()),
     (re.compile(r"^Пристрої: про «(.+)» більше не нагадувати$", re.S), "Devices: no more reminders about “{0}”", ()),
@@ -1834,6 +1840,11 @@ _FIELDS = ("title", "detail", "label", "summary", "target", "result", "error", "
 _ROLE_IN = re.compile(r"^(.+?) \(роль: ([^()]+)\)((?: → .*)?)$", re.S)      # рядок доручення у вмісті профілю: решта — слова людини
 
 
+def tr_actor(who: str, lang: str = "uk") -> str:
+    """Хто просить дозволу: ім'я клієнта — чуже й лишається, як є; наш лише вислів про голос (voice_ask.actor)."""
+    return tr(who, lang, False) if who.endswith(" (мовця не перевірено)") else who
+
+
 def localize(obj, lang: str = "uk"):
     """Перекладає текстові поля у відповіді API (на місці не міняє — повертає копію)."""
     if lang == "uk":
@@ -1843,6 +1854,7 @@ def localize(obj, lang: str = "uk"):
         return {k: (v if k in _RAW else [tr_log(x, lang) if isinstance(x, str) else localize(x, lang) for x in v] if k == "lines" and isinstance(v, list)
                     else [_ROLE_IN.sub(lambda m: f"{m[1]} (role: {tr(m[2], lang)}){m[3]}", x) if isinstance(x, str) else localize(x, lang) for x in v] if k == "errands" and isinstance(v, list)
                     else (_log_text(v) or tr(v, lang)) if k == "detail" and "last_ok" in obj and isinstance(v, str)      # стан копії: підсумок із її журналу
+                    else tr_actor(v, lang) if k == "actor" and isinstance(v, str)
                     else tr(v, lang, ours) if k in _FIELDS and isinstance(v, str)
                     # стрічка розмови: зауваження пише Mozok, а в підсумках ходу й дій — слова агента, тож лише точний збіг
                     else tr(v, lang) if k == "text" and isinstance(v, str) and obj.get("kind") in ("note", "error")

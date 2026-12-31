@@ -276,7 +276,7 @@ class TgApprove(Engine):
     def render(self, rec: dict) -> tuple[str, bool]:
         """Текст запиту й чи можна дозволити його звідси: рівно те саме, що на картці у вікні."""
         tr = self._tr
-        who = _line(rec["actor"]).removeprefix("mcp:")
+        who = _line(i18n.tr_actor(rec["actor"], self._conf.get("lang") or "uk")).removeprefix("mcp:")
         text = tr("Агент просить дозволу") + f": {who}\n\n{_line(tr(rec['title']))}: {_line(tr(rec['target']))}"
         if rec.get("summary"):                # тут бувають слова агента: кожен рядок із рискою, порожні підряд — один
             text += "\n\n" + "\n".join("│ " + x for x in re.sub(r"\n\s*\n+", "\n\n", "\n".join(str(tr(rec["summary"])).splitlines()).strip()).split("\n"))
