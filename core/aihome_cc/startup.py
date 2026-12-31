@@ -28,6 +28,8 @@ def who_holds(host: str, port: int, timeout: float = 2.0) -> str:
     try:
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):       # Windows: без цього bind вдався б і поверх чужого слухача
             probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:                                            # Linux: з'єднання, які ядро щойно закрило, ще хвилину тримали б порт
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         probe.bind((host, int(port)))
         return "free"
     except OSError:

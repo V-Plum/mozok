@@ -32,6 +32,7 @@ CHECK_FILE = paths.STATE / "restic_check.json"     # останній `restic ch
 CHECK_TIMEOUT = 2 * 3600
 CHECK_ACTION = "backups.restic_check"
 WARN_H, CRIT_H = 26, 50                 # добовий розклад: >26 год — пропущено запуск; >50 — як у вартового
+_NOT_NAME = re.compile(r'[<>:"|?*\x00-\x1f]' if os.name == "nt" else r"\x00")      # назви, яких ця система не приймає
 _TS = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\s+(.*)$")
 
 def load_targets(rows) -> list[dict]:
@@ -502,8 +503,8 @@ class Backups:
     # ---- відновлення в окрему теку ----
     @staticmethod
     def _rel(path: str) -> str:
-        path = (path or "").strip().replace("\\", "/").strip("/")
-        if path and (len(path) > 300 or any(p in ("", ".", "..") or re.search(r'[<>:"|?*\x00-\x1f]', p) for p in path.split("/"))):
+        path = (path or "").strip().replace(os.sep, "/").strip("/")
+        if path and (len(path) > 300 or any(p in ("", ".", "..") or _NOT_NAME.search(p) for p in path.split("/"))):
             raise BackupError("Шлях має бути відносним до теки, що копіюється: наприклад «docs» або «repo/scripts».")
         return path
 
@@ -588,14 +589,15 @@ class Backups:
                                    timeout=6 * 3600, stdin=subprocess.DEVNULL)
                 if r.returncode:
                     raise BackupError("Архів не передався через SSH: " + ((r.stderr or "").strip().splitlines() or ["невідома помилка"])[-1][:200])
-            files = size = 0
+            files = size = skipped = 0
             with tarfile.open(tmp or pathlib.Path(a["dir"]) / name, "r|gz") as tar:
                 for m in tar:
                     low = m.name.lower()
                     if want and low != want and not low.startswith(want + "/"):
                         continue
                     parts = m.name.split("/")
-                    if any(p in ("", ".", "..") or re.search(r'[<>:"|?*\\\x00-\x1f]', p) for p in parts):
+                    if any(p in ("", ".", "..") or _NOT_NAME.search(p) or os.sep in p for p in parts):
+                        skipped += m.isreg()
                         continue
                     dst = target.joinpath(*parts)
                     if m.isdir():
@@ -605,12 +607,16 @@ class Backups:
                         with open(run.long(dst), "wb") as f:
                             shutil.copyfileobj(tar.extractfile(m), f, 1 << 20)
                         os.utime(run.long(dst), (m.mtime, m.mtime))
+                        if os.name != "nt" and m.mode & 0o777:
+                            os.chmod(dst, m.mode & 0o777)
                         files, size = files + 1, size + m.size
         except tarfile.TarError as e:
             raise BackupError(f"Архів пошкоджений: {e}") from None
         finally:
             if tmp is not None:
                 tmp.unlink(missing_ok=True)
+        if skipped:                        # таких назв ця система не приймає: мовчки втрачати файл не можна
+            return f"Відновлено файлів: {files}, {size / 2**30:.2f} ГБ. Пропущено через назву: {skipped}"
         return f"Відновлено файлів: {files}, {size / 2**30:.2f} ГБ" if files else ""
 
     def _from_mirror(self, t: dict, _sid: str, path: str | None, target: pathlib.Path) -> str:

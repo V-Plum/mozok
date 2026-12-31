@@ -1592,6 +1592,8 @@ _PATTERNS = [
     (re.compile(r"^Копіюється кілька тек: почніть шлях із назви однієї з них — (.+)\.$", re.S), 'Several folders are backed up: start the path with the name of one of them — {0}.', ()),
     (re.compile(r"^Архів пошкоджений: (.+)$", re.S), 'The archive is damaged: {0}', ()),
     (re.compile(r"^Архів не передався через SSH: (.+)$", re.S), 'The archive was not received over SSH: {0}', ()),
+    (re.compile(r"^сховище не під'єднано: (.+)$", re.S), 'the storage is not mounted: {0}', ()),
+    (re.compile(r"^Відновлено файлів: (\d+), (.+) ГБ\. Пропущено через назву: (\d+)$", re.S), 'Files restored: {0}, {1} GB. Skipped because of their names: {2}', ()),
     (re.compile(r"^Відновлено файлів: (\d+), (.+) ГБ$", re.S), 'Files restored: {0}, {1} GB', ()),
     (re.compile('^«(.+)»: зараз (.+), стане (увімкнено|вимкнено)\\.$', re.S), lambda n, a, b: f"“{n}”: now {_ON.get(a, a)}, will be {_ON[b]}.", ()),
     (re.compile('^«(.+)»: уже (увімкнено|вимкнено), нічого не зміниться\\.$', re.S), '“{0}”: already {1}, nothing changes.', (1,)),
