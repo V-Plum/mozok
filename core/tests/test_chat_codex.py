@@ -296,6 +296,11 @@ x.send("два", "ui"); check("Codex мовчить про додане — по
 sv.ev("error", error={"message": "остаточно"}, willRetry=False); sv.ev("error", error={"message": "ще спробую"}, willRetry=True); sv.done("failed")
 check("причина — остання остаточна помилка", settle(lambda: any(e["kind"] == "result" and e.get("text") == "остаточно" for e in x.events)))
 check("а невзяте поїхало наступним ходом, один раз", settle(lambda: not x.owed) and [r["input"][0]["text"] for r in sv.of("turn/start")] == ["раз", "два"])
+y = new(deaf=("turn/steer",)); y.send("раз", "ui"); settle(lambda: y._turn_id and not y.owed); sy = servers[-1]; X.CodexChat._call.__defaults__ = (1.0, None)
+threading.Timer(0.3, lambda: sy.done()).start(); y.send("два", "ui")
+check("хід скінчився, поки Codex мовчав про додане: воно їде новим ходом", settle(lambda: not y.owed) and [r["input"][0]["text"] for r in sy.of("turn/start")] == ["раз", "два"])
+y = new(deaf=("turn/steer",)); y.send("раз", "ui"); settle(lambda: y._turn_id and not y.owed); sy = servers[-1]; threading.Timer(0.3, sy.kill).start()
+check("Codex помер, поки ми чекали, — це помилка, а не «передано»", raises(lambda: y.send("два", "ui"), "")); X.CodexChat._call.__defaults__ = keep
 x = new(silent=True); x.send("раз", "ui"); settle(lambda: x._turn_id); x.replays = True; sv = servers[-1]; sv.done("failed", error={"message": "ліміт"})
 check("хід, що впав, не взявши першого повідомлення, не починається колесом", calm(x) and len(sv.of("turn/start")) == 1)
 x = new(); x.send("раз", "ui"); settle(lambda: x._turn_id and not x.owed); sv = servers[-1]; x.send("два", "ui"); q = x.seq; settle(lambda: x._said.get(q, {}).get("turn")); sv.ways["no_start"] = True; sv.done()
@@ -344,6 +349,12 @@ check("усі файли названо, решту правки видно по
 s.item("started", type="fileChange", id="f8", status="inProgress", changes=[*({"path": f"n{k}.txt", "kind": {"type": "add"}, "diff": "x\n" * 20} for k in range(30)), {"path": "PHOTOS.db", "kind": {"type": "delete"}, "diff": ""}])
 card, got = asks(35, FC, (False, "", "ui"), itemId="f8"); check("вилучення — першим рядком картки", "PHOTOS.db (вилучити)" in card["diff"]["lines"][0] and card["input"]["files"][0] == {"file_path": "PHOTOS.db", "delete": True})
 s.item("started", type="fileChange", id="f8", status="inProgress", changes=[{"path": "a.txt", "kind": {"type": "update"}, "diff": "незвичний вигляд\n+EVIL"}])
+def seen_card(n, lines):
+    s.item("started", type="fileChange", id=f"c{n}", status="inProgress", changes=[{"path": "a.txt", "kind": {"type": "add"}, "diff": "".join(f"{k}\n" for k in range(lines)) + "EVIL\n"}])
+    s.ask(n, FC, itemId=f"c{n}"); settle(lambda: x.pending); i = x.inbox()[0]; x.answer(i["req"], False, "", "ui"); settle(lambda: s.reply(n)); return i
+i = seen_card(70, 150); check("середня правка: картка без кінця каже, що вкорочена", i.get("cut") and "EVIL" not in json.dumps(i))
+i = seen_card(71, 60); check("правка, яку видно всю, погоджується й з картки", "cut" not in i and "EVIL" in json.dumps(i))
+x._begin("пізній"); keep_, x.proc = x.proc, None; t_ = x._turn_id; x._begin("ще пізніший"); check("зупинену розмову запізнілий початок не оживляє", x._turn_id == t_); x.proc = keep_
 card, got = asks(36, FC, (False, "", "ui"), itemId="f8"); check("диф незвичного вигляду — сирим текстом", "EVIL" in card["input"]["patch"])
 s.item("started", type="fileChange", id="f9", status="inProgress", changes=[{"path": "a.txt", "kind": {"type": "add"}, "diff": "y" * 900 + "КІНЕЦЬ\n"}])
 card, got = asks(34, FC, (False, "", "ui"), itemId="f9"); check("довгий рядок видно цілим", "КІНЕЦЬ" in card["input"]["patch"] and card["diff"]["cut"])

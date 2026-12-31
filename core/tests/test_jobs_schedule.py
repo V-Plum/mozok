@@ -82,7 +82,13 @@ try:
         except j.JobError: return True
         return False
     check("a busy state: nothing is due, no service, no manual run, no pause", blind.due(later) == [] and blind.service_defs() == {} and refuses(lambda: blind.start("d")) and refuses(lambda: blind.set_paused("d", False)))
-    blind.flush()
+    blind.flush(); called = []; blind._schtasks = lambda *a: called.append(a); blind._defs["dual"] = {"id": "dual", "title": "D", "kind": "wintask", "task": "T", "category": "schedule", "risk": "safe", "native": {"command": ["x"], "daily": "04:00"}}
+    check("whose job it is, is unknown too: Windows is not touched", refuses(lambda: blind.run_now("dual")) and refuses(lambda: blind.set_paused("dual", False)) and not called)
+    del blind._defs["dual"]; row = {r["id"]: r for r in blind.list()}["d"]
+    check("and the list says so", row["state"] == "unknown" and "зайнятий" in row["result"] and "busy" in j_i18n.tr(row["result"], "en"))
+    try: blind._save(); wrote = True
+    except OSError: wrote = False
+    check("nothing is written over it", not wrote)
 finally: pathlib.Path.read_text, j.time.sleep = real_read, sleep
 check("the pause on disk is untouched", s7.read_text(encoding="utf-8") == '{"d": {"paused": true}}')
 check("free again: the pause holds", blind.due(later) == [] and blind._st["d"]["paused"] and blind._st["w"]["paused"])

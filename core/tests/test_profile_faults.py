@@ -282,6 +282,11 @@ for writes in (False, True):
     if writes: check("кінець позначено на диску — перенесене лишається", said.startswith("Налаштування перенесено") and not waits and then is None and f.config.get("ha.url") and not P.STAGED.exists())
     else: check("не позначено ніде — так і кажемо", said == P.AGAIN and waits and "вже щось налаштували" in then.replace("уже", "вже"))
 
+# скасували, а щось тут уже своє: так і кажемо; jobs.yaml зайнятий — не «завдань немає»
+st, f, seal, prof = fresh(); f, seal, prof = half(st, f, seal); f.config.set("network.routers", [{"id": "own", "type": "x", "url": "https://own.test"}]); prof.cancel("ui"); said_ = P.cancelled(); f, seal, prof = machine(st)
+check("скасовано, своє лишилось", said_ and P.apply(f.config, seal, log) == P.CANCELLED_MINE and not P.cancelled() and f.config.get("network.routers")[0]["id"] == "own")
+st, f, seal, prof = fresh(); paths.JOBS.write_text("jobs: []\n", encoding="utf-8"); busy(paths.JOBS); said = P.apply(f.config, seal, log); free(); check("зайнятий jobs.yaml — чекаємо", said == P.WAITS and P.pending())
+
 # своє, що зараз не читається, — не «порожньо»
 ef = paths.STATE / "errands.json"
 st, f, seal, prof = fresh(); ef.write_text('[{"id": "моє"}]', encoding="utf-8"); busy(ef); said = P.apply(f.config, seal, log); free()

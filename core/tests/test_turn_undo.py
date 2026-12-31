@@ -361,7 +361,8 @@ for name, steps, back in (("the person's fix after a refusal survives the undo",
                           ("two edits go back to the very first version", ("before", "B", "after", "before", "C", "after"), "A"),
                           ("a copy a parallel call took after the edit is not the first version", ("before", "B", "before", "after"), "A"),
                           ("two parallel edits, both marks at the end", ("before", "AB", "before", "ABC", "after", "after"), "A"),
-                          ("the person's work between two edits is not wiped", ("before", "B", "after", "B+me", "before", "B+me+C", "after"), None)):
+                          ("the person's work between two edits is not wiped", ("before", "B", "after", "B+me", "before", "B+me+C", "after"), None),
+                          ("a refused edit, the person's change, then two overlapping edits", ("before", "A+me", "before", "before", "B", "after", "C", "after"), None)):
     d_, w_ = pathlib.Path(_t.mkdtemp()), pathlib.Path(_t.mkdtemp()) / "f.txt"; w_.write_text("A", encoding="utf-8")
     for st_ in steps:
         if st_ == "before": _g.keep_before(str(d_), "Edit", {"file_path": str(w_)})

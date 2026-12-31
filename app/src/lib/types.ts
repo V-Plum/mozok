@@ -558,6 +558,7 @@ export interface ProfileSummary {
 export interface SetupInfo {
   fresh?: boolean;                 // тут ще нічого не налаштовано: можна прийняти профіль з іншого комп'ютера
   moving?: boolean;                // профіль прийнято, він чекає перезапуску ядра
+  cancelled?: boolean;             // його вже скасовано: перезапуск лише поверне все, як було
   preflight?: { state: "ok" | "warn" | "bad"; items: PreflightItem[]; problems: number };
   active: boolean; steps: SetupStep[]; next: SetupStep["id"] | null; left: number; focus: SetupStep["id"] | null;
   chat: string | null; terminal: string | null; tested: number | null; result?: string;

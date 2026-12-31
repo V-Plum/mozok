@@ -375,6 +375,11 @@ check("a permission request is in the inbox with its tool and input", settle(lam
       and reg9.inbox()[0]["chat"] == nid and reg9.inbox()[0]["title"] == "Скринька")
 n.answer(reg9.inbox()[0]["req"], True, "", "ui"); th.join(2)
 check("an answered request leaves the inbox", got.get("allow") is True and reg9.inbox() == [])
+for lines, cut in ((60, False), (150, True)):      # the card over the window offers "Allow" only when it shows the whole edit
+    body = "".join(f"line number {k}\n" for k in range(lines)) + "LAST\n"; (tmp / "card.txt").unlink(missing_ok=True)
+    th = threading.Thread(target=lambda: n.ask("Write", {"file_path": str(tmp / "card.txt"), "content": body}, f"w{lines}"), daemon=True); th.start(); settle(lambda: len(reg9.inbox()) == 1); row = reg9.inbox()[0]
+    check(f"a new file of {lines} lines: the card {'is marked as cut' if cut else 'is complete'}", bool(row.get("cut")) is cut and ("LAST" in json.dumps(row.get("diff"))) is not cut)
+    n.answer(row["req"], False, "", "ui"); th.join(2)
 pn.stdout.put({"type": "result", "subtype": "success", "is_error": False, "duration_ms": 5, "num_turns": 1, "usage": {}})
 check("a finished turn nobody saw is unread, with the agent's last words", settle(lambda: len(reg9.inbox()) == 1)
       and reg9.inbox()[0]["kind"] == "done" and reg9.inbox()[0]["text"] == "Готово, зробив." and n.public()["unread"] is True)

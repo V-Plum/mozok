@@ -488,6 +488,12 @@ def pending() -> bool:
     return STAGED.exists() and not _over
 
 
+def cancelled() -> bool:
+    """Перенесення скасовано, але повернути, як було, має ще перезапуск."""
+    return pending() and _cancelled
+
+
+_cancelled = False
 _over = False                                    # імпорт закінчено, хоч сам файл зайнятий і ще лежить
 
 
@@ -649,6 +655,8 @@ def stage(p: dict, seal, keyring_fn=_keyring) -> None:
 
 def apply(config, seal, log) -> str | None:
     """На старті, до двигунів: розкласти підготовлений профіль по файлах. Повертає рядок для журналу."""
+    global _cancelled
+    _cancelled = False
     try:
         raw = STAGED.read_bytes()
     except FileNotFoundError:
@@ -675,6 +683,9 @@ def apply(config, seal, log) -> str | None:
         cancel(seal, log)
         return (CANCELLED_MINE if mine else CANCELLED) if undo else None
     if not whole:
+        if said == "new":
+            _cancelled = True
+            return CANCEL_WAITS
         return WAITS                             # минула спроба обірвалась посередині, а повернути, як було, ще не вийшло: паузи лишились
     if said != "ok":
         log.error("профіль: файл імпорту змінено не через Mozok — відкинуто")
@@ -725,6 +736,7 @@ def _ended() -> bool:
 
 
 CANCELLED = "Перенесення профілю скасовано, тут усе, як було"
+CANCEL_WAITS = "Перенесення профілю скасовано, але повернуто ще не все: диск або сховище паролів не відповіли. Mozok спробує після перезапуску"
 CANCELLED_MINE = "Перенесення профілю скасовано. Те, що ви відтоді змінили самі, лишилось"
 
 
@@ -1024,6 +1036,7 @@ class Profile:
 
     def cancel(self, actor: str) -> dict:
         """Передумали до перезапуску."""
+        global _cancelled
         log = logging.getLogger("aihome_cc")
         if not pending() and not any(f.exists() for f in _junk()):      # проміжне без самого імпорту — залишок першої спроби скасувати
             raise ProfileError("Перенесення, яке чекало б перезапуску, немає.")
@@ -1033,6 +1046,7 @@ class Profile:
                 # Модулі вже прочитали покладене з файла: повернути його зараз — вони записали б своє поверх. Тож лише
                 # позначаємо (печатки немає — не переносити), а повертає, як було, наступний старт, до модулів.
                 self.seal.put_macs({SEAL: None})
+                _cancelled = True
                 self.facade.journal.add(actor, "profile.import", None, "Перенесення профілю скасовано: перезапуск поверне все, як було")
                 return {"cancelled": True, "restart": True}
             gone = cancel(self.seal, log)

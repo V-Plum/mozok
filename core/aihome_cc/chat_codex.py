@@ -315,9 +315,13 @@ class CodexChat(Chat):
                             return
                         row["turn"] = None       # відповідь спізнилась: того ходу вже немає, а повідомлення лишилось невзятим
                 except Silent:                   # чи взяв — скаже подія; не скаже до кінця ходу — поїде наступним
+                    if proc.poll() is not None:  # не мовчить, а помер
+                        raise
                     with self.lock:
                         row["turn"] = row["turn"] or turn
-                    return
+                        if row["turn"] not in self._gone or self._said.get(seq) is not row:
+                            return
+                        row["turn"] = None       # хід скінчився, поки ми чекали: про це повідомлення він уже не згадає
                 except ChatError:                # хід саме скінчився — починаємо новий; процес помер — скаже наступний запит
                     if proc is None or proc.poll() is not None:
                         raise

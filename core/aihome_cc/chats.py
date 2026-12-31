@@ -905,7 +905,7 @@ class Chat:
         short = dict(diff["diff"], lines=diff["diff"]["lines"][:80], more=diff["diff"]["more"] + max(0, len(diff["diff"]["lines"]) - 80)) if diff else None
         full, small = brief(shown, CARD_CAP, 1000), brief(shown, 600)
         # Картка поверх вікна вкорочена: чого на ній не видно, на те з неї й не погоджуються — лише в розмові.
-        hides = small != full and not (short and not short["more"] and not short.get("cut"))
+        hides = bool(short and short["more"] > diff["diff"]["more"]) or (small != full and not (short and not short["more"] and not short.get("cut")))
         p = {"req": req, "done": False, "allow": False, "message": "", "tool": tool, "t": round(self.reg.now(), 1),
              "input": small, **({"cut": True} if hides else {}), "raw": data if asks else None, "question": asks, **({"diff": short} if short else {}), **({"once": True} if once else {}),
              **({"plan": True, "sub": bool(sub), "plan_text": plan.strip()[:240] + ("…" if len(plan.strip()) > 240 else "")} if plans else {})}

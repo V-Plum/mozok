@@ -2001,7 +2001,7 @@ export const EN: Record<string, string> = {
   "Mozok стандартний, нічого не змінено.": "Mozok is standard, nothing has been changed.",
   "Сховано карток: {n}. Показати їх можна в «Налаштувати картки».": "Hidden cards: {n}. Show them in “Arrange cards”.",
   "Щоб вона знову діяла, перезапустіть Mozok.": "To bring it back, restart Mozok.",
-  "Запит завеликий для картки: частину тут не видно. Прочитайте його повністю в розмові й дозвольте там.": "This request is too large for the card: part of it is not shown here. Read it in full in the conversation and allow it there.",
+  "Запит завеликий для картки: частину тут не видно. Прочитайте його в розмові й дозвольте там.": "This request is too large for the card: part of it is not shown here. Read it in the conversation and allow it there.",
   "Перенесення скасовано. Mozok перезапускається й повертає все, як було.": "The move is cancelled. Mozok is restarting and putting everything back as it was.",
   "Знімок для агента": "Picture for the agent",
   "Агент ще зайнятий, звернення в черзі…": "The agent is still busy, your request is in the queue…",
@@ -2010,4 +2010,5 @@ export const EN: Record<string, string> = {
   "Підсумок не дійшов у Telegram: {why}": "The summary did not reach Telegram: {why}",
   "Підсумок — ще й у Telegram": "The summary also goes to Telegram",
   "Підсумок доручення в Telegram": "Errand summary in Telegram",
+  "Перенесення скасовано. Щоб повернути все, як було, перезапустіть Mozok.": "The move is cancelled. Restart Mozok to put everything back as it was.",
 };

@@ -435,8 +435,8 @@ class Onboarding:
                 r["state"] = "skipped"
             rows.append({"id": sid, "title": title, "summary": why, "optional": optional, **r})
         left = [r["id"] for r in rows if r["state"] in ("todo", "error", "wait") and not (r["optional"] and r["state"] == "wait")]
-        from .profile import configured, pending
-        return {"active": self.active(), "fresh": not configured(self.facade), "moving": pending(), "steps": rows, "next": left[0] if left else None, "left": len(left), "focus": self.focus,
+        from .profile import cancelled, configured, pending
+        return {"active": self.active(), "fresh": not configured(self.facade), "moving": pending(), "cancelled": cancelled(), "steps": rows, "next": left[0] if left else None, "left": len(left), "focus": self.focus,
                 "chat": self.saved.get("chat") if self.saved.get("chat") in self.facade.chats.chats else None, "pair": self.pair.public(),
                 "tested": self.saved.get("tested"), "terminal": self.terminal, "preflight": self.preflight()}
 

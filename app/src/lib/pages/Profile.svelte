@@ -6,7 +6,7 @@
   import Button from "$lib/ui/Button.svelte";
 
   // moving — профіль уже прийнято, але ядро ще не перезапустилось: він чекає
-  let { toast, bring = false, moving = false }: { toast: (ok: boolean, text: string) => void; bring?: boolean; moving?: boolean } = $props();
+  let { toast, bring = false, moving = false, cancelled = false }: { toast: (ok: boolean, text: string) => void; bring?: boolean; moving?: boolean; cancelled?: boolean } = $props();
 
   const MIN = 10, MAX = 32 * 1024 * 1024;
   let open = $state(false);
@@ -102,15 +102,15 @@
     {#if !open && !done && !moving}<Button onclick={() => (open = true)}>{bring ? t("Відкрити файл…") : t("Зберегти профіль…")}</Button>{/if}
   </div>
   {#if moving && (!done || error)}
-    <p role="status">{t("Профіль прийнято, він почне діяти після перезапуску Mozok. Доти нічого тут не налаштовуйте.")}</p>
+    <p role="status">{cancelled || undoing ? t("Перенесення скасовано. Щоб повернути все, як було, перезапустіть Mozok.") : t("Профіль прийнято, він почне діяти після перезапуску Mozok. Доти нічого тут не налаштовуйте.")}</p>
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     <div class="row">
       <div class="grow"></div>
-      <Button disabled={busy} onclick={cancel}>{t("Скасувати перенесення")}</Button>
+      {#if !cancelled && !undoing}<Button disabled={busy} onclick={cancel}>{t("Скасувати перенесення")}</Button>{/if}
       <Button kind="accent" {busy} onclick={restart}>{t("Перезапустити зараз")}</Button>
     </div>
   {:else if done}
-    <p role="status">{undoing ? t("Перенесення скасовано. Mozok перезапускається й повертає все, як було.") : t("Профіль прийнято. Mozok перезапускається, це кілька секунд.")}</p>
+    <p role="status">{undoing || cancelled ? t("Перенесення скасовано. Mozok перезапускається й повертає все, як було.") : t("Профіль прийнято. Mozok перезапускається, це кілька секунд.")}</p>
     {#if error}<p class="error" role="alert">{error}</p>{/if}
   {:else if open}
     <form onsubmit={(e) => { e.preventDefault(); if (!bring) save(); else if (found) accept(); else look(); }}>

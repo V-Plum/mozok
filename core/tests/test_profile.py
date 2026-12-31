@@ -390,7 +390,7 @@ check("скасовано попри зайнятий файл", over and not P.
 # кнопка «Скасувати» після невдалого відкату не лишає половини чужого
 clean(); st = Store(); f, seal, prof = machine(st); give(prof, good)
 real, P._write = failing("setup.json"); pathlib.Path.unlink = stuck; P.apply(f.config, seal, log)
-prof.cancel("ui"); f, seal, prof = machine(st); check("доки не повернути, як було, — чекає", P.apply(f.config, seal, log) == P.WAITS and P.pending())
+prof.cancel("ui"); f, seal, prof = machine(st); check("доки не повернути, як було, — чекає й каже, що скасовано", P.apply(f.config, seal, log) == P.CANCEL_WAITS and P.pending() and P.cancelled())
 pathlib.Path.unlink, P._write = gone, real
 f, seal, prof = machine(st); P.apply(f.config, seal, log); check("звільнилось — прибрано все", not paths.JOBS.exists() and not mine(st, seal) and not P.configured(f))
 

@@ -543,6 +543,8 @@ class JobRegistry:
     # ---- керування ----
     def run_now(self, jid: str, force: bool = False) -> str:
         """force — для дій ядра з власним підтвердженням (плановий перезапуск комп'ютера)."""
+        with self._lock:
+            self._see()                          # і чия це подоба — ядра чи Windows — теж записано там
         d = self._eff(jid)
         if d["risk"] == "dangerous" and not force:
             raise JobError("Це завдання із застосунку не запускається.")
@@ -560,6 +562,8 @@ class JobRegistry:
         return "Завдання запущено."
 
     def set_paused(self, jid: str, paused: bool) -> None:
+        with self._lock:
+            self._see()
         d = self._eff(jid)
         if d["kind"] == "native":
             with self._lock:
@@ -665,5 +669,7 @@ class JobRegistry:
                                 result=("не запущено" if stopped_service else "ok" if res in _WIN_OK
                                         else f"код 0x{res:X}"),
                                 runs=None, fails=None, has_log=False)
+            if self._blind and (d["kind"] == "native" or base["mode"]):      # чи на паузі й чиє воно, зараз невідомо
+                base.update(state="unknown", result="стан не читається: файл зайнятий", next=None, starting=False)
             out.append(base)
         return out
