@@ -51,6 +51,18 @@ each("the pattern names a key itself, the file need not exist", ["more secrets.l
 check("a search tool's file pattern works at every depth", g.blocked({"pattern": "x", "path": str(HOME), "glob": "*.yaml"}, str(STATE), str(HOME / "src")))
 check("and is free where no key lies", not g.blocked({"pattern": "x", "glob": "*.yaml"}, str(STATE), str(HOME / "src")))
 
+link = HOME / "side"
+if sys.platform == "win32":
+    import _winapi
+    _winapi.CreateJunction(str(STATE), str(link))
+else:
+    link.symlink_to(STATE)
+each("the state folder under another name", ["more side/*", "more ../home/side/*.json"], True, "")
+short = HOME / "LONGNA~1"
+short.mkdir()
+(short / "a.txt").write_text("x")
+check("a short Windows name is an ordinary folder", not refused("ls *", "LONGNA~1") and refused("more ~/*"))
+
 before, g.wild.BUDGET = g.wild.BUDGET, 10
 check("too many files to look through: refused, not guessed", refused("more *", "many"))
 g.wild.BUDGET = before

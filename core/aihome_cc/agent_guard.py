@@ -122,7 +122,7 @@ def _hit(path: str, state: str, writer: bool = False) -> bool:
         return False
     name = path.rsplit("/", 1)[-1]
     if _WILD.search(path):
-        return wild.names_key(path, ANY_FILES) or bool(state) and wild.reaches(path, [state, *_samples(state)])
+        return wild.names_key(path, ANY_FILES) or bool(state) and any(wild.reaches(p, [state, *_samples(state)]) for p in {path, wild.real(path)})
     if name in ANY_FILES or (writer and path in _SELF):
         return True
     if not state or not (path == state or path.startswith(state + "/")):

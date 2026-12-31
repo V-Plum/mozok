@@ -12,7 +12,7 @@ import re
 BUDGET = 20000                             # стільки записів тек переглядаємо: хук має вкластись у свій час; не вистачило — відмова
 _CARD = re.compile(r"\[[^\]]*\]|[*?\[\]{}]")
 _ABSOLUTE = re.compile(r"^(?:[a-z]:)?/")
-_UNKNOWN = re.compile(r"[$%`~]")
+_UNKNOWN = re.compile(r"[$%`]|(?:^|/)~")      # тильда посеред назви — звичайне коротке ім'я Windows (RUNNER~1)
 # Команда, що йде вглиб тек: там шаблон без скісної («-name *.yaml», «-g *.yaml», «cp -r *») дістає й файли в підтеках.
 _DEEP = re.compile(r"\b(?:find|fd|rg|tree|tar|zip|7z|robocopy|xcopy|r?glob|walk|scandir)\b|(?:^|\s)-[a-z]*r[a-z]*\b|--dereference|recurs|(?:^|\s)/[se]\b|\*\*", re.I)
 
@@ -84,6 +84,19 @@ def _lies(folder: str, parts: list[str], names: tuple, left: list[int]) -> bool:
     if not _CARD.search(here) and os.path.isdir(f"{folder}/{here}"):
         return _lies(f"{folder}/{here}", rest, names, left)
     return any(_lies(f"{folder}/{n}", rest, names, left) for n, d in _entries(folder or "/", left) if d and fnmatch.fnmatchcase(n.lower(), here))
+
+
+def real(path: str) -> str:
+    """Той самий шаблон, але тека перед першою зірочкою — справжня: коротке ім'я (STATE~1) чи посилання веде туди ж."""
+    first = _CARD.search(path)
+    cut = path.rfind("/", 0, first.start()) if first else -1
+    if cut <= 0 or not _known(path[:cut]):
+        return path
+    try:
+        folder = os.path.realpath(path[:cut] + "/").replace("\\", "/").rstrip("/").lower()
+    except (OSError, ValueError):
+        return path
+    return re.sub(r"^//[?.]/", "", folder) + path[cut:]
 
 
 def names_key(path: str, names: tuple) -> bool:
