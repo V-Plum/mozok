@@ -185,7 +185,10 @@ def until(fn, sec=10):
         if fn(): return True
         time.sleep(0.05)
     return False
-check("the port opens", until(lambda: w.listening and live.context) and w.describe()["error"] == "")
+def answers():
+    try: socket.create_connection(("127.0.0.1", PORT), timeout=1).close(); return True
+    except OSError: return False
+check("the port opens", until(lambda: w.listening and live.context and answers()) and w.describe()["error"] == "")
 def trust():
     c = ssl.create_default_context(cadata=live.ca_pem()); return c
 def get(path, tls=True, method="GET", body=None, headers=None, h="127.0.0.1", ctx=None):
