@@ -46,6 +46,7 @@
   import Errands from "$lib/pages/Errands.svelte";
   import Memory from "$lib/pages/Memory.svelte";
   import HaChangesCard from "$lib/ui/HaChangesCard.svelte";
+  import DevicesCard from "$lib/ui/DevicesCard.svelte";
   import AgentLog from "$lib/pages/AgentLog.svelte";
   import Tour, { tourSeen } from "$lib/pages/Tour.svelte";
   import Inbox from "$lib/pages/Inbox.svelte";
@@ -747,6 +748,7 @@
               </article>
             {/each}
           </div>
+          <DevicesCard {toast} />
         {:else if page === "inbox"}
           <Inbox {toast} onchat={openChat} onoverview={() => (page = "overview")} onask={canAsk ? askAgent : undefined} {asking} />
         {:else if page === "jobs"}

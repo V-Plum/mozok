@@ -1893,6 +1893,21 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             return _Json({"error": str(e)}, status_code=409)
         return _Json(dict(await run_in_threadpool(facade.ha_changes.describe), result=text))
 
+    async def device_health_get(_r):
+        """Здоров'я пристроїв (AH-208): батарейки з прогнозом, хто замовк, слабкі ланки Zigbee, що купити."""
+        dev = getattr(facade, "device_health", None)
+        return _Json(await run_in_threadpool(dev.describe) if dev else {"batteries": [], "silent": [], "links": [], "buy": [], "muted": [], "gaps": [], "at": None})
+
+    async def device_health_set(r):
+        """{"device", "type": "2×AAA"} — які батарейки; {"device", "muted": bool} — не нагадувати про пристрій. Рішення людини."""
+        from ..device_health import DeviceError
+        b = await _body(r)
+        try:
+            return _Json(await run_in_threadpool(facade.device_health.set, str(b.get("device") or ""), r.state.actor,
+                                                 b["type"] if isinstance(b.get("type"), str) else None, b["muted"] if isinstance(b.get("muted"), bool) else None))
+        except DeviceError as e:
+            return _Json({"error": str(e)}, status_code=400)
+
     async def security_known(r):
         """«Знаю цей пристрій»: {"device": mac | "all"}. Нічого не блокує й не дозволяє — лише прибирає знахідку."""
         from ..security import SecurityError
@@ -2326,6 +2341,8 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         Route("/api/v1/security", v1(security_get), methods=["GET"]),
         Route("/api/v1/ha/changes", v1(ha_changes_get), methods=["GET"]),
         Route("/api/v1/ha/changes/restore", v1(ha_changes_restore, "act"), methods=["POST"]),
+        Route("/api/v1/devices", v1(device_health_get), methods=["GET"]),
+        Route("/api/v1/devices", v1(device_health_set, "act"), methods=["POST"]),
         Route("/api/v1/security/known", v1(security_known, "act"), methods=["POST"]),
         Route("/api/v1/voice", v1(voice_get), methods=["GET"]),
         Route("/api/v1/voice", v1(voice_set, "act"), methods=["POST"]),

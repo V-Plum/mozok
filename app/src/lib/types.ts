@@ -494,6 +494,12 @@ export interface SecurityInfo {
   findings: { id: string; state: "warn" | "note" | "ok"; title: string; detail: string; device?: string }[];
   gaps: { title: string }[]; at: number | null; new: number; settle_days: number;
 }
+export interface BatteryRow { id: string; name: string; area: string; level: number | null; state: "now" | "soon" | "later" | "ok"; days: number | null; replaced: number | null; type: string }
+export interface DeviceHealthInfo {
+  batteries: BatteryRow[]; silent: { id: string; name: string; area: string; since: number; battery: boolean; level: number | null; flat: boolean }[];
+  links: { id: string; name: string; area: string; lqi: number; before: number | null; worse: boolean }[];
+  buy: { type: string; n: number; names: string[] }[]; muted: { id: string; name: string; at: number | null }[]; gaps: { title: string }[]; at: number | null;
+}
 export interface NetType { id: string; title: string; fields: string[]; labels?: Record<string, string>; hint: string }
 export interface NetInfo { routers: NetRouter[]; types: NetType[]; trouble: NetTrouble[]; ignored?: NetIgnored[]; trouble_at: number | null; features?: Features }
 export interface NetEvent { at: string; kind: "connected" | "disconnected" | "roamed" | "device" | "other"; device_name?: string; to_name?: string; signal?: number; lasted?: number }

@@ -70,6 +70,8 @@ MCP_TOOLS: dict[str, dict] = {
                                                      "перевірка Home Assistant, застереження, зміни відносно чинного тексту і скільки разів тригери спрацювали б за останні 3 доби. "
                                                      "Параметри — як у ha_config_save.",
                         "params": {"kind": "string", "config": "object", "id": "string?"}},
+    "ha_devices": {"read": True, "description": "Здоров'я пристроїв: батарейки (рівень, через скільки днів сяде, тип), що купити цього місяця, пристрої, що давно мовчать, "
+                                                "слабкі ланки Zigbee. days порожнє — розряд непомітний, прогнозу немає.", "params": {}},
     "ha_changes": {"read": True, "description": "Журнал змін автоматизацій, скриптів і сцен: коли, що, хто (порожньо — поза Mozok). id — одна зміна з рядками «−/+». "
                                                 "Повертає попередній текст лише власник у вікні.",
                    "params": {"search": "string?", "id": "string?"}},
@@ -438,6 +440,11 @@ def mcp_read(facade, tool: str, args: dict):
         return _read_check(facade, args)
     if tool == "ha_changes":
         return _read_changes(facade, args)
+    if tool == "ha_devices":
+        dev = getattr(facade, "device_health", None)
+        if dev is None or dev.describe()["at"] is None:
+            _no("Пристрої ще не перевірено: спробуйте за кілька хвилин.")
+        return dev.describe()
     return _READ[tool](args)
 
 

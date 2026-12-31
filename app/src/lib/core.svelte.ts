@@ -385,6 +385,13 @@ export async function networkIgnore(client: string, ignore: boolean, comment = "
 export async function security(): Promise<import("./types").SecurityInfo> {
   return call("/api/v1/security");
 }
+/** Здоров'я пристроїв (AH-208): батарейки, мовчазні пристрої, слабкі ланки. */
+export async function deviceHealth(): Promise<import("./types").DeviceHealthInfo> {
+  return call("/api/v1/devices");
+}
+export async function deviceSet(device: string, what: { type?: string; muted?: boolean }): Promise<import("./types").DeviceHealthInfo> {
+  return call("/api/v1/devices", { device, ...what });
+}
 /** Зміни автоматизацій, скриптів і сцен Home Assistant (AH-205). */
 export async function haChanges(): Promise<import("./types").HaChangesInfo> {
   return call("/api/v1/ha/changes");

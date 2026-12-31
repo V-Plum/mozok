@@ -85,6 +85,7 @@ class RadioWatch(Engine):
         self._http, self._addons_fn, self._otbr_fn, self._dead_fn, self._now = http, addons, otbr_url, ha_dead, now
         self._state_path = state
         self.mqtt = None                          # MqttAdapter — ставить ядро
+        self.devices = None                       # DeviceHealth (AH-208) — ставить ядро: ті самі повідомлення, інший висновок
         self.base = "zigbee2mqtt"
         self._lock = threading.Lock()
         self._echo = threading.Event()
@@ -119,7 +120,8 @@ class RadioWatch(Engine):
     # ---- MQTT: викликає адаптер зі свого потоку ----
     def topics(self) -> list[str]:
         b = f"{self.base}/bridge"
-        return [self.mqtt.t_loop, f"{b}/state", f"{b}/info", f"{b}/health", f"{self.base}/+/availability"]
+        return [self.mqtt.t_loop, f"{b}/state", f"{b}/info", f"{b}/health", f"{self.base}/+/availability",
+                *([f"{self.base}/+"] if self.devices is not None else [])]      # повідомлення пристроїв: брокер їх і так отримує, міст нічого додаткового не робить
 
     def on_message(self, topic: str, payload: bytes) -> bool:
         """True — повідомлення наше."""
@@ -154,7 +156,12 @@ class RadioWatch(Engine):
                     self.known.pop("hub", None)      # інша адреса — ще не знаємо, чи це SLZB
                     self._know(host=host)
             elif topic.endswith("/bridge/health"):
-                self._on_health(json.loads(payload))
+                report = json.loads(payload)
+                self._on_health(report)
+                if self.devices is not None:
+                    self.devices.on_health(report)
+            elif self.devices is not None and "/" not in topic[len(self.base) + 1:]:
+                self.devices.on_payload(topic[len(self.base) + 1:], payload)
         except (ValueError, AttributeError, TypeError) as e:
             self.log.info("ланцюг MQTT/Zigbee: незрозуміле повідомлення %s: %r", topic, e)
         return True

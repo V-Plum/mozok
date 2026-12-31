@@ -214,6 +214,10 @@ class AppCore:
         from .ha_changes import HaChanges                                        # AH-205: що змінилось в автоматизаціях і хто змінив
         self.facade.ha_changes = HaChanges(self.facade, self.log)
         self.engines.append(self.facade.ha_changes)
+        from . import device_health                                              # AH-208: батарейки, мовчазні пристрої, слабкі ланки Zigbee
+        self.facade.device_health = self.radio.devices = device_health.DeviceHealth(self.facade, self.log)
+        device_health.register(self.facade.checks, self.facade.device_health)
+        self.engines.append(self.facade.device_health)
         self.facade.plugins = Plugins(self.facade, self.log, seal=self.seal)          # AH-159: останніми — їм потрібен увесь фасад
         self.facade.plugins.load_all()
         self.engines += self.facade.plugins.engines

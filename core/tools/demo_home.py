@@ -146,6 +146,7 @@ class Home:
             self.add(f"sensor.{key}_temperature", str(v), f"{a(key)}: {t('температура', 'temperature')}", key, dev, device_class="temperature", unit_of_measurement="°C", state_class="measurement")
             self.add(f"sensor.{key}_humidity", str(round(38 + v % 7 * 3)), f"{a(key)}: {t('вологість', 'humidity')}", key, dev, device_class="humidity", unit_of_measurement="%", state_class="measurement")
             self.add(f"sensor.{key}_climate_battery", str(int(60 + v * 1.3) % 100), f"{a(key)}: {t('батарея датчика', 'sensor battery')}", key, dev, device_class="battery", unit_of_measurement="%")
+            self.entities[-1]["entity_category"] = "diagnostic"
         self.states["sensor.garage_climate_battery"]["state"] = "7"
         for key in ("living", "kitchen", "hall", "bath"):
             dev = f"{a(key)}: {t('датчик руху', 'motion sensor')}"
@@ -305,6 +306,8 @@ class Home:
         if kind == "trace/get":
             run = next((r for r in self.runs(str(cmd.get("item_id") or "")) if r["run_id"] == cmd.get("run_id")), None) if cmd.get("domain") == "automation" else None
             return run is not None, run, None
+        if kind == "recorder/statistics_during_period" and cmd.get("period") == "day":
+            return True, {e: self.daily(e) for e in cmd.get("statistic_ids") or [] if e.endswith("_battery") and e in self.states}, None
         if kind in ( "search/related", "logbook/get_events", "recorder/statistics_during_period"):
             return True, [] if kind != "search/related" else {}, None
         if kind == "validate_config":
@@ -318,6 +321,13 @@ class Home:
         if kind == "get_services":
             return True, self.services(), None
         return False, None, None
+
+    def daily(self, entity_id: str) -> list[dict]:
+        """Розряд батарейки за 90 діб до нинішнього рівня; у ванній її замінено 20 днів тому, на подвір'ї сідає найшвидше."""
+        end, today = float(self.states[entity_id]["state"]), int(time.time() // 86400)
+        per_day = 0.75 if "yard" in entity_id else 0.02
+        level = lambda ago: 22 + ago * 0.3 if "bath" in entity_id and ago > 20 else min(100.0, end + ago * per_day)      # noqa: E731
+        return [{"start": (today - ago) * 86400000, "end": (today - ago + 1) * 86400000, "mean": round(level(ago), 1)} for ago in range(90, 0, -1)]
 
     def notes(self, entity_id: str) -> str:
         t = self.t
