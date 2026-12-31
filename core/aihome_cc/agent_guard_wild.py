@@ -19,7 +19,7 @@ _ROOTED = re.compile(r"(?<![\w.*?\]\-/\\])[/\\]|(?:^|\s)-\w*[/\\]")         # с
 _NULL = re.compile(r"/dev/null\b|(?<=>)\s*nul\b", re.I)
 _MOVES = re.compile(r"\b(?:cd|chdir|pushd|popd|sl|(?:set|push|pop)-location)\b", re.I)
 _DOWN = re.compile(r"(?:^|(?<=[;&\n]))\s*cd\s+(?![-.]*\s*(?:$|[;&\n]))\w[\w./-]*\s*(?=&&|;|\n|$)", re.I)      # «cd підтека»
-_START = re.compile(r"""^\s*cd\s+(?:"([^"$`%~*?]+)"|'([^'$`%~*?]+)'|([^\s"'$`%~*?;&|<>()\\]+))\s*&&""", re.I)
+_START = re.compile(r"""^\s*cd\s+(?:"([^"$`%*?]+)"|'([^'$`%*?]+)'|([^\s"'$`%*?;&|<>()\\]+))\s*&&""", re.I)
 _NAMES = re.compile(r"^\s*(?:ls|dir|echo|git\s+(?:add|status))(?=\s|$)", re.I)
 _WILD = re.compile(r"[*?\[]")
 
@@ -28,7 +28,7 @@ def starts_in(command: str) -> tuple[str, str]:
     """«cd тека && решта» → (тека, решта). «&&» означає: не перейшли — решта не виконається. Інакше ("", команда)."""
     m = _START.match(command)
     folder = next((x for x in m.groups() if x), "") if m else ""
-    return (folder, command[m.end():]) if folder and ".." not in folder and folder != "-" else ("", command)
+    return (folder, command[m.end():]) if folder and ".." not in folder and folder != "-" and not re.search(r"(?<!\w)~|~(?!\d)", folder) else ("", command)
 
 
 def stays(command: str) -> bool:
