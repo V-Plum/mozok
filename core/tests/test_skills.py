@@ -65,7 +65,7 @@ srv = json.loads(mf.read_text(encoding="utf-8"))["mcpServers"]["mozok"]; check("
 check("розмова: без власного --mcp-config", "--mcp-config" not in kit.claude_args())
 reg[0] = True; check("уже зареєстровано — лише скіли", len(kit.claude_args(mcp_file=mf)) == 2 and kit.servers("x") == {}); reg[0] = False
 kit.set_enabled(False); check("вимкнено — без скілів, сервер лишається", "--plugin-dir" not in kit.claude_args() and kit.servers("x")); kit.set_enabled(True)
-c = kit.codex_args(); t = tomllib.loads("\n".join(x for x in c if x != "-c")); check("codex: чинний TOML", t["mcp_servers"]["mozok"]["command"].endswith(".exe") and t["mcp_servers"]["mozok"]["env"]["MOZOK_AGENT"] == "Codex")
+c = kit.codex_args(); t = tomllib.loads("\n".join(x for x in c if x != "-c")); check("codex: чинний TOML", t["mcp_servers"]["mozok"]["command"].endswith(".exe" if os.name == "nt" else pathlib.Path(sys.executable).name) and t["mcp_servers"]["mozok"]["env"]["MOZOK_AGENT"] == "Codex")
 os.environ["CLAUDE_CONFIG_DIR"] = str(_env.DATA)
 (_env.DATA / ".claude.json").write_text(json.dumps({"mcpServers": {"x": {"args": [str(s.paths.DATA / "mcp_server.py")]}}}), encoding="utf-8")
 check("реєстрацію знайдено", s.registered()); (_env.DATA / ".claude.json").write_text("{}"); check("реєстрації немає", not s.registered())

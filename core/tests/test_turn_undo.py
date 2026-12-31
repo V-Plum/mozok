@@ -2,6 +2,7 @@
 import json, logging, os, pathlib, subprocess, tempfile, time
 import _env  # noqa: F401 — ізольована тека даних
 from aihome_cc import agent_guard as g, agents, chats as ch, i18n, turn_undo as tu
+from aihome_cc.os_process import command_line as cl
 
 ok = fail = 0
 def check(name, cond):
@@ -47,7 +48,7 @@ check("a store that cannot be created does not raise", True)
 
 # ---- справжній запуск хука ----
 hook = agents.guard_hook(None, str(store))["hooks"][0]["command"]
-run = lambda ev, cmd=hook: subprocess.run(cmd, input=json.dumps(ev).encode(), capture_output=True)
+run = lambda ev, cmd=hook: subprocess.run(cl(cmd), input=json.dumps(ev).encode(), capture_output=True)
 a.write_text("second", encoding="utf-8")
 t0 = time.time()
 p = run({"tool_name": "Edit", "tool_input": {"file_path": str(a)}, "cwd": str(work)})

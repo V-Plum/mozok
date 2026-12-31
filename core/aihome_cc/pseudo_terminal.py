@@ -1,0 +1,34 @@
+"""Псевдотермінал для сесій агентів (AH-316): ConPTY у Windows (pywinpty), pty у Linux (ptyprocess).
+
+Обидва пакети мають той самий вигляд: read, write, setwinsize, isalive, terminate, pid, exitstatus.
+"""
+from __future__ import annotations
+import os
+
+
+def spawn(argv: list[str], cwd: str | None, env: dict, rows: int, cols: int):
+    if os.name == "nt":
+        from winpty import PtyProcess
+        return PtyProcess.spawn(argv, cwd=cwd, env=env, dimensions=(rows, cols))
+    return _posix().spawn(argv, cwd=cwd, env=env, dimensions=(rows, cols))
+
+
+def _posix():
+    from ptyprocess import PtyProcessUnicode
+
+    class Pty(PtyProcessUnicode):
+        def __init__(self, pid, fd):
+            super().__init__(pid, fd, codec_errors="replace")      # байт не в UTF-8 — ще не кінець сесії
+
+        def read(self, size=1024):
+            while True:                     # розрізаний посередині символ дає порожній рядок: чекаємо решту
+                text = super().read(size)
+                if text:
+                    return text
+    return Pty
+
+
+def exit_code(proc) -> int | None:
+    """Код виходу; процес, зупинений сигналом, — від'ємний номер сигналу, як у subprocess."""
+    signal = getattr(proc, "signalstatus", None)
+    return proc.exitstatus if proc.exitstatus is not None or not signal else -signal

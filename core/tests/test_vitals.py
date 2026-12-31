@@ -70,7 +70,8 @@ check("no config: only automatic cards", d["power"] is None and d["battery"] is 
 x.sample_machine(); clock[0] += 60; x.sample_machine()
 m = x.machine()
 check("machine now", m["cpu"] == 12.5 and m["mem"] == 42.0 and m["disk"] == 50.0 and len(m["cpu_series"]) == 96 and 40.0 <= m["mem_series"][-1] <= 42.0)
-real, cur = v.machine_sample(None); real2, _ = v.machine_sample(cur)
+from aihome_cc import machine
+real, cur = machine.machine_sample(None); real2, _ = machine.machine_sample(cur)
 check("real sampler works on this machine", real["cpu"] is None and 0 < real["mem"] <= 100 and 0 < real["disk"] <= 100 and (real2["cpu"] is None or 0 <= real2["cpu"] <= 100))
 
 clock[0] = 500000.0

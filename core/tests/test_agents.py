@@ -2,6 +2,7 @@
 import sys, os, json, time, logging, pathlib, tempfile, subprocess, uuid
 import _env  # noqa: F401 — ізольована тека даних
 from aihome_cc import agents as ag, ptyhost
+from aihome_cc.os_process import NO_WINDOW, list_processes
 from websockets.sync.client import connect
 
 ok = fail = 0
@@ -11,10 +12,13 @@ def check(name, cond):
     else: fail += 1; print("FAIL", name)
 
 PORT = 8799
+NT = os.name == "nt"
+SHOW = 'cmd.exe /k "echo custom-ok"' if NT else "sh -c 'echo custom-ok; exec sh'"
+NOWHERE = r"C:\нема-такої" if NT else "/нема/такої"
 tmp = pathlib.Path(tempfile.mkdtemp())
 log = logging.getLogger("t"); log.addHandler(logging.NullHandler())
 host = subprocess.Popen([sys.executable, "-m", "aihome_cc.ptyhost", str(PORT)], cwd=str(_env.CORE),
-                        creationflags=0x08000000)
+                        creationflags=NO_WINDOW)
 try:
     reg = ag.AgentRegistry(log, PORT, tmp / "tabs.json", spawn_host=False, status_dir=tmp / "st")
     for _ in range(40):
@@ -32,7 +36,7 @@ try:
     check("tab saved", json.loads((tmp / "tabs.json").read_text(encoding="utf-8"))[0]["id"] == tid)
     ws = connect(f"ws://127.0.0.1:{PORT}/sessions/{tid}/io?token={tok}")
     head = json.loads(ws.recv()); check("ws header", head["t"] == "h" and head["alive"])
-    ws.send(json.dumps({"t": "i", "d": "echo MOZOK-$(6*7)\r"}))
+    ws.send(json.dumps({"t": "i", "d": "echo MOZOK-" + ("$(6*7)" if NT else "$((6*7))") + "\r"}))
     buf, t0 = "", time.time()
     while "MOZOK-42" not in buf and time.time() - t0 < 15:
         try: m = json.loads(ws.recv(timeout=2))
@@ -62,11 +66,11 @@ try:
     try: connect(f"ws://127.0.0.1:{PORT}/sessions/{tid}/io?token={tok}", origin="http://evil.example.com").recv(); check("ws foreign origin", False)
     except Exception: check("ws foreign origin", True)
     # обмеження й помилки
-    for bad, kw in (("no provider", dict(provider="nope")), ("bad cwd", dict(provider="shell", cwd=r"C:\нема-такої")),
+    for bad, kw in (("no provider", dict(provider="nope")), ("bad cwd", dict(provider="shell", cwd=NOWHERE)),
                     ("empty custom", dict(provider="custom", command="  "))):
         try: reg.open(**kw); check(bad, False)
         except ag.AgentError: check(bad, True)
-    c = reg.open("custom", "", str(tmp), 'cmd.exe /k "echo custom-ok"'); time.sleep(1.5)
+    c = reg.open("custom", "", str(tmp), SHOW); time.sleep(1.5)
     w = connect(f"ws://127.0.0.1:{PORT}/sessions/{c['id']}/io?token={tok}"); w.recv()
     check("custom command", "custom-ok" in json.loads(w.recv(timeout=5))["d"]); w.close()
     # відновлення після нового хоста: вкладки лишились у файлі, хост — свіжий
@@ -88,14 +92,16 @@ try:
     # Jarvis у хості: сталий id, продовження, захист від кола
     ag._JARVIS_STATE = tmp / "jarvis.json"
     # заступник claude.exe: cmd терпить невідомі аргументи перед /c; друкує свій рядок запуску й чекає
-    def fake_argv(sec): return ["cmd.exe", "/d", "/c", f"wmic process where processid=%RANDOM% get name >nul 2>&1 & echo started & ping -n {int(sec)+1} 127.0.0.1 >nul"]
+    def fake_argv(sec):
+        if not NT:                      # сценарій, що не зважає на прапорці CLI: останній аргумент — скільки чекати
+            stub = tmp / "claude"; stub.write_text('#!/bin/sh\nfor a; do n=$a; done; echo started; sleep "$n"\n'); stub.chmod(0o755)
+            return [str(stub), "-c", str(sec)]
+        return ["cmd.exe", "/d", "/c", f"wmic process where processid=%RANDOM% get name >nul 2>&1 & echo started & ping -n {int(sec)+1} 127.0.0.1 >nul"]
     reg.launch_jarvis(fake_argv(30), {"CLAUDE_CONFIG_DIR": str(cfg)}, str(tmp)); time.sleep(1.5)
     j = [x for x in reg.describe()["sessions"] if x["kind"] == "jarvis"][0]
     sid1 = j["session"]; check("jarvis session id", j["alive"] and uuid.UUID(sid1) and j["meta"]["resumed"] is False)
-    import subprocess as sp
-    cl = sp.run(["powershell", "-NoProfile", "-Command", f"(Get-CimInstance Win32_Process -Filter 'ProcessId={j['pid']}').CommandLine"],
-                capture_output=True, text=True, creationflags=0x08000000).stdout
-    check("jarvis args order", ("--session-id " + sid1 + " --name Jarvis") in cl and cl.index("--session-id") < cl.index("/c")) or print(repr(cl))
+    cl = dict(list_processes()).get(j["pid"], "")
+    check("jarvis args order", ("--session-id " + sid1 + " --name Jarvis") in cl and cl.index("--session-id") < cl.index("/c" if NT else "-c")) or print(repr(cl))
     try: reg.launch_jarvis(fake_argv(30), {}, str(tmp)); check("no double jarvis", False)
     except ag.AgentError: check("no double jarvis", True)
     reg._call("/sessions/jarvis/kill", {}); time.sleep(1.5)

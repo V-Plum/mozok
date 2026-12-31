@@ -2,6 +2,7 @@
 import json, pathlib, subprocess, tempfile, threading
 import _env  # noqa: F401 — ізольована тека даних
 from aihome_cc import agent_guard as g, agents
+from aihome_cc.os_process import command_line as cl
 
 ok = fail = 0
 def check(name, cond):
@@ -69,7 +70,7 @@ REAL = str(agents.paths.STATE)
 
 
 def run(event, raw=None):
-    p = subprocess.run(hook, input=raw if raw is not None else json.dumps(event).encode(), capture_output=True)
+    p = subprocess.run(cl(hook), input=raw if raw is not None else json.dumps(event).encode(), capture_output=True)
     return p.returncode, p.stderr.decode("utf-8")
 
 
@@ -141,12 +142,12 @@ check("errand: a folder that cannot be made out means no edits at all", bool(g.e
 odd = tmp / "odd $HOME %TEMP% `x`"; odd.mkdir()
 ohook = agents.guard_hook(str(odd))["hooks"][0]["command"]
 check("errand: the folder travels encoded, so no shell can change it", str(odd) not in ohook and "$HOME" not in ohook and "\\\\nas" not in agents.guard_hook("\\\\nas\\share\\p")["hooks"][0]["command"]
-      and subprocess.run(ohook, input=json.dumps({"tool_name": "Edit", "tool_input": {"file_path": str(odd / "a.txt")}}).encode(), capture_output=True).returncode == 0
-      and subprocess.run(ohook, input=json.dumps({"tool_name": "Edit", "tool_input": {"file_path": str(work / "a.txt")}}).encode(), capture_output=True).returncode == 2
-      and subprocess.run(ohook.rsplit(" ", 1)[0] + " !!!", input=json.dumps({"tool_name": "Edit", "tool_input": {"file_path": str(odd / "a.txt")}}).encode(), capture_output=True).returncode == 2)
+      and subprocess.run(cl(ohook), input=json.dumps({"tool_name": "Edit", "tool_input": {"file_path": str(odd / "a.txt")}}).encode(), capture_output=True).returncode == 0
+      and subprocess.run(cl(ohook), input=json.dumps({"tool_name": "Edit", "tool_input": {"file_path": str(work / "a.txt")}}).encode(), capture_output=True).returncode == 2
+      and subprocess.run(cl(ohook.rsplit(" ", 1)[0] + " '!!!'"), input=json.dumps({"tool_name": "Edit", "tool_input": {"file_path": str(odd / "a.txt")}}).encode(), capture_output=True).returncode == 2)
 ehook = agents.guard_hook(str(work) + "\\")["hooks"][0]["command"]
 def erun(event):
-    p = subprocess.run(ehook, input=json.dumps(event).encode(), capture_output=True)
+    p = subprocess.run(cl(ehook), input=json.dumps(event).encode(), capture_output=True)
     return p.returncode, p.stderr.decode("utf-8")
 out_e = erun({"tool_name": "Edit", "cwd": str(work), "tool_input": {"file_path": str(tmp / "other" / "a.txt")}})
 check("errand, as a hook: a folder with a space and a trailing slash still arrives whole; the refusal names the folder",
@@ -165,12 +166,12 @@ check("errands: those files are themselves out of an agent's reach", g.blocked({
 
 # AH-296: у дорученні все, чого немає в переліку безпечних, питає
 def eout(event, raw=None):
-    p = subprocess.run(ehook, input=raw if raw is not None else json.dumps(event).encode(), capture_output=True)
+    p = subprocess.run(cl(ehook), input=raw if raw is not None else json.dumps(event).encode(), capture_output=True)
     return p.returncode, (json.loads(p.stdout)["hookSpecificOutput"]["permissionDecision"] if p.stdout.strip() else None)
 check("errand: shell, web, skills, foreign MCP servers and tools not invented yet ask", all(eout({"tool_name": n, "tool_input": {}}) == (0, "ask") for n in ("Bash", "Monitor", "WebFetch", "Skill", "mcp__jira__search", "FutureTool")))
 check("errand: reading, searching, its own files and Mozok's tools do not", all(eout({"tool_name": n, "tool_input": {"file_path": str(work / "a.txt")}}) == (0, None) for n in ("Read", "Grep", "Edit", "Agent", "mcp__mozok__mozok_state")))
 check("errand: a call that cannot be made out is refused", eout(None, b"{oops")[0] == 2 and eout(None, b"[]")[0] == 2 and eout({"tool_input": {}})[0] == 2)
-check("an ordinary chat gets no such answer", run({"tool_name": "WebFetch", "tool_input": {}})[0] == 0 and not subprocess.run(hook, input=b'{"tool_name": "WebFetch"}', capture_output=True).stdout)
+check("an ordinary chat gets no such answer", run({"tool_name": "WebFetch", "tool_input": {}})[0] == 0 and not subprocess.run(cl(hook), input=b'{"tool_name": "WebFetch"}', capture_output=True).stdout)
 
 check("errand: a crash of the hook is a refusal, in an ordinary chat it is not", eout(None, b"[" * 200000)[0] == 2 and eout(None, b'{"tool_name":"X","tool_input":' + b"[" * 200000)[0] == 2)
 from aihome_cc import skills

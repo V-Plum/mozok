@@ -31,11 +31,11 @@ import time
 import yaml
 
 from . import jobs_state, paths
+from .os_process import NO_WINDOW
 
 _DEFS = paths.JOBS
 _STATE = paths.STATE / "jobs.json"
 _LOGS = paths.LOGS / "jobs"
-_NO_WINDOW = 0x08000000
 _LOG_KEEP = 256 * 1024          # байт журналу на завдання
 _WIN_REFRESH = 120              # с між опитуваннями Планувальника
 KICK_GRACE = 30                 # с після «запустити» / «перезапустити» / зняття паузи: служба ще піднімається
@@ -57,7 +57,7 @@ class JobError(Exception):
 
 
 def _hidden(cmd, timeout=60, **kw):
-    return subprocess.run(cmd, capture_output=True, timeout=timeout, creationflags=_NO_WINDOW, **kw)
+    return subprocess.run(cmd, capture_output=True, timeout=timeout, creationflags=NO_WINDOW, **kw)
 
 
 def _next_daily(hhmm: str, now: float) -> float:
@@ -531,7 +531,7 @@ class JobRegistry:
         code, note = None, ""
         try:
             r = subprocess.run(cmd, capture_output=True, timeout=float(d.get("timeout_sec", 600)),
-                               creationflags=_NO_WINDOW, cwd=d.get("cwd") or None,
+                               creationflags=NO_WINDOW, cwd=d.get("cwd") or None,
                                env=dict(os.environ, PYTHONIOENCODING="utf-8"), stdin=subprocess.DEVNULL)
             code = r.returncode
             text = (r.stdout + r.stderr).decode("utf-8", errors="replace")
@@ -583,7 +583,7 @@ class JobRegistry:
     # ---- задачі Windows ----
     def refresh_windows(self, force: bool = False) -> None:
         names = sorted({d["task"] for d in self._defs.values() if d["kind"] == "wintask"})
-        if not names or (not force and time.time() - self._win_at < _WIN_REFRESH):
+        if not names or os.name != "nt" or (not force and time.time() - self._win_at < _WIN_REFRESH):
             return
         self._win_at = time.time()
         self._win_tried = True
@@ -608,6 +608,8 @@ class JobRegistry:
                 self._save()
 
     def _schtasks(self, *args) -> None:
+        if os.name != "nt":
+            raise JobError("Задачі Планувальника є лише у Windows.")
         r = _hidden(["schtasks", *args], timeout=30)
         if r.returncode != 0:
             raise JobError("Планувальник Windows відмовив: " +
