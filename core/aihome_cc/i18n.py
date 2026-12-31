@@ -457,8 +457,15 @@ EN = {
     'сховище копій цієї розмови повне, копії перед правкою немає': "this conversation's copy store is full, there is no copy from before the edit",
     'файл не вдалося прочитати перед правкою, копії немає': 'the file could not be read before the edit, there is no copy',
     'копію перед правкою втрачено': 'the copy from before the edit is lost',
-    'файл із ключами Mozok звідси не змінюється': "a file with Mozok's own keys is not changed from here",
     'файл не вдалося замінити (зайнятий або немає прав)': 'the file could not be replaced (in use, or no rights)',
+    'файли в теці стану Mozok звідси не змінюються': "files in Mozok's own state folder are not changed from here",
+    'після агента файл змінив хтось іще (ви, інша розмова чи команда): теперішній вміст не чіпаємо': 'someone else changed the file after the agent (you, another conversation or a command): the current content is left alone',
+    'це посилання або файл із кількома іменами: такі звідси не змінюються': 'this is a link or a file with several names: such files are not changed from here',
+    'Саме скасовуються правки файлів; надішліть повідомлення за мить.': 'File edits are being undone right now; send the message in a moment.',
+    'Спершу перегляньте, що саме буде скасовано.': 'First look at what exactly will be undone.',
+    'Правки вже скасовуються.': 'The edits are already being undone.',
+    'Відколи ви дивились перелік, файли змінились. Перегляньте його ще раз.': 'The files changed since you looked at the list. Look at it again.',
+    'Жодного файла повернути не вдалося.': 'No file could be restored.',
     "Спершу ввімкніть плагін.":
         "Switch the plugin on first.",
     "Список захищеного від агентів не читається: агентам закрито всі вимикачі, кнопки, скрипти й автоматизації, доки файл не прочитається або власник не почне список заново":
@@ -727,7 +734,7 @@ EN = {
 
 # Шаблони з числами й часом; групи, позначені T, перекладаються рекурсивно.
 _PATTERNS = [
-    (re.compile(r"^Жодного файла повернути не вдалося: (.+)\.$", re.S), 'No file could be restored: {0}.', ()),
+    (re.compile(r"^Скасування зірвалось: (\w+)\. Версії файлів до скасування, якщо їх уже відкладено, — у (.+)\.$", re.S), 'The undo failed: {0}. The versions from before it, if already set aside, are in {1}.', ()),
     (re.compile("^У Windows зареєстровано: (.+)\\. Захист у реальному часі вимкнено\\. Якщо\\ антивірус\\ блокує\\ Mozok\\ чи\\ Claude\\ Code,\\ додайте\\ теку\\ програми\\ у\\ винятки\\ самі:\\ Mozok\\ цього\\ не\\ робить,\\ бо\\ виняток\\ послаблює\\ захист\\ комп'ютера\\.$"), "Registered in Windows: {0}. Real-time protection is off. If the antivirus blocks Mozok or Claude Code, add the program folder to the exclusions yourself: Mozok does not do it, because an exclusion weakens the computer's protection.", ()),
     (re.compile('^Усі збої в одному розділі: «(.+)»$'), 'All failures are in one section: “{0}”', (0,)),
     (re.compile('^Збої одразу в кількох розділах \\(«([^»]+)», «([^»]+)»\\): схоже на спільну причину — живлення або мережу$'), 'Failures in several sections at once (“{0}”, “{1}”): looks like a common cause — power or the network', (0, 1)),

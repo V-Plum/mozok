@@ -682,7 +682,7 @@ export interface ChatBudget { minutes?: number; steps?: number; limit?: number }
 export interface BudgetStop { kind: "minutes" | "steps" | "limit"; n: number; used?: number }
 /** Що зробить скасування правок файлів від повідомлення (AH-225). */
 export interface UndoPlan {
-  seq: number; t: number; shell: number; tools: string[]; agents: number;
+  seq: number; t: number; shell: number; tools: string[]; agents: number; plan: string; kept_in: string;
   files: { path: string; do: "restore" | "delete" | "none"; reason?: string; gone?: boolean }[];
 }
 export interface ChatsInfo {

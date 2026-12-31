@@ -1129,7 +1129,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             elif isinstance(body.get("undo"), dict):            # AH-225: скасувати правки файлів від повідомлення
                 seq = int(_num(body["undo"].get("seq"), 0))
                 if body["undo"].get("apply") is True:
-                    done = await run_in_threadpool(chat.undo, seq, who)
+                    done = await run_in_threadpool(chat.undo, seq, who, body["undo"].get("plan"))
                     facade.journal.add(who, "chats.undo", True, f"Розмова «{chat.meta['title']}»: скасовано правки файлів — повернуто {len(done['restored'])}, "
                                        f"прибрано створених {len(done['deleted'])}, лишилось як є {len(done['skipped'])}")
                     return _Json(dict(chat.view(int(_num(body.get("after"), 0))), undone=i18n.localize(done, lang_of(r))))

@@ -537,21 +537,21 @@
     const beyond = [plan.shell ? t("команд оболонки — {n}", { n: plan.shell }) : "", plan.tools.length ? t("дії через інструменти ({list})", { list: plan.tools.join(", ") }) : "",
       plan.agents ? t("робота підагентів поза правками файлів") : ""].filter(Boolean).join("; ");
     if (!back.length && !gone.length) {
-      toast(false, (stay.length ? t("Жодного файла повернути не можна: копій перед правками немає.") : t("Правок файлів від цього повідомлення Mozok не бачив."))
+      toast(false, (stay.length ? t("Жодного файла повернути не можна: {why}.", { why: [...new Set(stay.map((f) => f.reason ?? ""))].filter(Boolean).join("; ") }) : t("Правок файлів від цього повідомлення Mozok не бачив."))
         + (beyond ? " " + t("Не скасовується: {what}.", { what: beyond }) : ""));
       return;
     }
-    const list = (rows: UndoPlan["files"], note = false) => rows.slice(0, 12).map((f) => "• " + f.path + (note && f.reason ? " — " + f.reason : "")).join("\n") + (rows.length > 12 ? "\n" + t("… і ще {n}", { n: rows.length - 12 }) : "");
+    const list = (rows: UndoPlan["files"], note = false) => rows.map((f) => "• " + f.path + (note && f.reason ? " — " + f.reason : "")).join("\n");   // усі: підтверджують те, що бачать
     const parts = [
       back.length ? t("Повернути попередній вміст ({n}):", { n: back.length }) + "\n" + list(back) : "",
       gone.length ? t("Прибрати файли, яких до цього не було ({n}):", { n: gone.length }) + "\n" + list(gone) : "",
       stay.length ? t("Лишаться як є ({n}):", { n: stay.length }) + "\n" + list(stay, true) : "",
       t("Не скасовується: {what}.", { what: beyond || t("усе, що агент зробив не правкою файла (файли, записані командами, дії в домі)") }),
-      t("Теперішні версії файлів Mozok спершу збереже у своїй теці. Агент дізнається про скасування з вашим наступним повідомленням."),
+      t("Теперішні версії файлів Mozok спершу збереже в {dir}. Агент дізнається про скасування з вашим наступним повідомленням.", { dir: plan.kept_in }),
     ].filter(Boolean);
     ask = {
       def: { id: "chats.undo", title: t("Скасувати правки файлів"), risk: "confirm", target: t("від повідомлення о {t}", { t: hhmm(plan.t) }), running: false, summary: parts.join("\n\n") },
-      run: async () => { ask = null; if (await post({ undo: { seq, apply: true } })) toast(true, t("Правки файлів скасовано.")); },
+      run: async () => { ask = null; if (await post({ undo: { seq, apply: true, plan: plan.plan } })) toast(true, t("Правки файлів скасовано.")); },
     };
   }
   async function branchFrom(seq: number) {

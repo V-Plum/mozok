@@ -1,20 +1,26 @@
 """Скасування правок ходу агента (AH-225).
 
-Запобіжник сесій (agent_guard.py, хук PreToolUse) перед кожною правкою файла інструментами Write / Edit / MultiEdit /
-NotebookEdit кладе копію файла в теку розмови й рядок у index.jsonl: що це за файл і яким він був (вміст, «не було»
-або «копії немає» — завеликий, сховище повне). Хук спрацьовує в усіх режимах дозволів і для підагентів, тому копія є
-й там, де власника ніхто не питав.
+Запобіжник сесій (agent_guard.py) для розмов працює двома хуками:
 
-Цей модуль із тих копій повертає файли до стану на початок обраного ходу:
+  • PreToolUse — перед кожною правкою файла інструментами Write / Edit / MultiEdit / NotebookEdit кладе копію файла
+    в теку розмови й рядок в index.jsonl: яким файл був (вміст, «не було» або «копії немає»);
+  • PostToolUse — після правки, яка справді відбулась, дописує рядок із відбитком того, що агент лишив.
 
-  • plan(тека, відколи)  — що буде зроблено: повернути вміст, прибрати створений файл, або чому файл лишиться як є;
-  • apply(тека, відколи) — зробити це; теперішні версії спершу переносяться в окрему теку «undone-…» поруч, тож
-    і скасування можна скасувати руками.
+Хуки діють у всіх режимах дозволів і для підагентів. Із цих рядків модуль повертає файли до стану на початок
+обраного ходу, і лише там, де це чесно:
 
-Чого тут немає й не може бути: команди оболонки (файл, який записав python чи перенаправлення, хук не бачить), дії
-Mozok і Home Assistant, усе, що агент зробив поза файлами. Перелік такого збирає розмова — власник бачить його до
-підтвердження. Рядки index.jsonl — дані з диска: шлях мусить бути повним, назва копії — нашого вигляду, а файли з
-ключами Mozok звідси не перезаписуються.
+  • правки, якій відмовили (рядка «після» немає), для скасування не існує;
+  • файл, який після агента змінив хтось іще (власник, інша розмова, команда оболонки), не чіпаємо й кажемо чому:
+    теперішній вміст не той, що лишив агент;
+  • файли в теці стану Mozok, посилання й файли з кількома іменами (hard link) звідси не змінюються.
+
+plan(тека, відколи) каже, що буде зроблено, і дає відбиток плану; apply виконує лише план із тим самим відбитком —
+те, що власник бачив у підтвердженні. Теперішні версії спершу лягають у теку «до скасування» (вона переживає й
+закриття розмови), тож скасування можна скасувати руками.
+
+Чого тут немає й не може бути: команди оболонки (файл, який записав python чи перенаправлення, хуки не бачать),
+дії Mozok і Home Assistant, усе, що агент зробив поза файлами. Рядки index.jsonl — дані з диска: шлях мусить бути
+повним, назва копії — нашого вигляду.
 """
 from __future__ import annotations
 import hashlib
@@ -28,39 +34,78 @@ import time
 from . import agent_guard
 
 INDEX = agent_guard.UNDO_INDEX
-KEEP_UNDONE = 3               # скільки тек «undone-…» (версій до скасування) тримаємо на розмову
-_COPY = re.compile(r"^[0-9a-f]{1,32}\.bak$")
+KEEP_UNDONE = 10              # скільки тек «до скасування» тримаємо разом на всі розмови
+_COPY = re.compile(r"^[0-9a-f]{1,40}\.bak$")
+_SHA = re.compile(r"^[0-9a-f]{40}$")
 WHY = {
     "big": "файл завеликий, копії перед правкою немає",
     "full": "сховище копій цієї розмови повне, копії перед правкою немає",
     "unknown": "файл не вдалося прочитати перед правкою, копії немає",
     "lost": "копію перед правкою втрачено",
-    "keys": "файл із ключами Mozok звідси не змінюється",
+    "keys": "файли в теці стану Mozok звідси не змінюються",
     "busy": "файл не вдалося замінити (зайнятий або немає прав)",
+    "changed": "після агента файл змінив хтось іще (ви, інша розмова чи команда): теперішній вміст не чіпаємо",
+    "link": "це посилання або файл із кількома іменами: такі звідси не змінюються",
 }
 
 
+class Drift(Exception):
+    """План змінився між показом і підтвердженням."""
+
+
 def rows(directory: pathlib.Path) -> list[dict]:
-    """Рядки індексу, яким можна вірити за формою; решту пропускаємо."""
-    try:
-        lines = (directory / INDEX).read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeDecodeError):
-        return []
+    """Рядки індексу, яким можна вірити за формою (усі, від найдавнішого); решту пропускаємо.
+    «До правки»: {t, path, was, copy}; «після правки»: {t, path, post} — відбиток вмісту або "absent"."""
     out = []
-    for ln in lines[-agent_guard.UNDO_MAX_ROWS:]:
-        try:
-            r = json.loads(ln)
-        except ValueError:
-            continue
-        if not isinstance(r, dict) or isinstance(r.get("t"), bool) or not isinstance(r.get("t"), (int, float)):
-            continue
-        path, was, copy = r.get("path"), r.get("was"), r.get("copy")
-        if not isinstance(path, str) or not os.path.isabs(path) or "\x00" in path or was not in ("file", "absent", "big", "full", "unknown"):
-            continue
-        if was == "file" and not (isinstance(copy, str) and _COPY.match(copy)):
-            continue
-        out.append({"t": float(r["t"]), "path": os.path.normpath(path), "was": was, "copy": copy if was == "file" else None})
+    try:
+        f = (directory / INDEX).open(encoding="utf-8", errors="replace")
+    except OSError:
+        return out
+    with f:
+        for ln in f:
+            try:
+                r = json.loads(ln)
+            except ValueError:
+                continue
+            if not isinstance(r, dict) or isinstance(r.get("t"), bool) or not isinstance(r.get("t"), (int, float)):
+                continue
+            path = r.get("path")
+            if not isinstance(path, str) or not os.path.isabs(path) or "\x00" in path:
+                continue
+            base = {"t": float(r["t"]), "path": _plain(os.path.normpath(path))}
+            if "post" in r:
+                post = r["post"]
+                if isinstance(post, str) and (post in ("absent", "unknown") or _SHA.match(post)):
+                    out.append({**base, "post": post})
+                continue
+            was, copy = r.get("was"), r.get("copy")
+            if was not in ("file", "absent", "big", "full", "unknown"):
+                continue
+            if was == "file" and not (isinstance(copy, str) and _COPY.match(copy)):
+                continue
+            out.append({**base, "was": was, "copy": copy if was == "file" else None})
     return out
+
+
+def _plain(path: str) -> str:
+    r"""Шлях без префіксів \\?\ та \\.\: той самий файл під звичайним іменем."""
+    up = path.upper()
+    if up.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + path[8:]
+    if up.startswith(("\\\\?\\", "\\\\.\\")) and path[5:6] == ":":
+        return path[4:]
+    return path
+
+
+def _drop(folder) -> None:
+    """Прибрати теку разом із файлами «лише для читання» (копія зберігає цю позначку)."""
+    def loose(fn, target, _exc):
+        try:
+            os.chmod(target, 0o600)
+            fn(target)
+        except OSError:
+            pass
+    shutil.rmtree(folder, onerror=loose)
 
 
 def _sha(path) -> str | None:
@@ -74,61 +119,119 @@ def _sha(path) -> str | None:
     return h.hexdigest()
 
 
+def _key(path: str) -> str:
+    """Один файл — один ключ, яким би шляхом його не назвали (\\\\?\\, інший регістр, коротке ім'я)."""
+    try:
+        return os.path.normcase(os.path.realpath(path))
+    except (OSError, ValueError):
+        return os.path.normcase(path)
+
+
+def _inside(path: str, root: str) -> bool:
+    if not root:
+        return False
+    try:
+        r = os.path.normcase(os.path.realpath(root))
+        return os.path.commonpath([_key(path), r]) == r
+    except (OSError, ValueError):
+        return True                                        # не розібрати — вважаємо, що всередині: не чіпаємо
+
+
+def _linked(path: str) -> bool:
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    import stat as _stat
+    return _stat.S_ISLNK(st.st_mode) or getattr(st, "st_nlink", 1) > 1 or bool(getattr(st, "st_file_attributes", 0) & 0x400)
+
+
 def plan(directory: pathlib.Path, since: float, state_dir: str = "") -> list[dict]:
     """Що зробить скасування правок, зроблених від моменту since: по рядку на файл, у порядку першої правки.
-    do: restore (повернути вміст) | delete (файла до ходу не було) | none (нічого не змінилось або не можемо); why — чому none."""
+    do: restore (повернути вміст) | delete (файла до ходу не було) | none (не чіпаємо); why — чому none."""
     first: dict[str, dict] = {}
+    last_post: dict[str, str] = {}
     for r in rows(directory):
-        if r["t"] >= since:
-            first.setdefault(os.path.normcase(r["path"]), r)
+        if r["t"] < since:
+            continue
+        k = _key(r["path"])
+        if "post" in r:
+            last_post[k] = r["post"]
+        else:
+            first.setdefault(k, r)
     out = []
-    for r in first.values():
+    for k, r in first.items():
+        left = last_post.get(k)
+        if left is None:
+            continue                                       # правка не відбулась (відмовили чи впала): скасовувати нічого
         path, item = r["path"], {"path": r["path"], "do": "none"}
-        if agent_guard.blocked({"file_path": path}, state_dir, "", "Write"):
+        now_sha = _sha(path) if os.path.isfile(path) else None
+        gone = not os.path.lexists(path)
+        if _inside(path, state_dir) or agent_guard.blocked({"file_path": path}, state_dir, "", "Write"):
             item["why"] = WHY["keys"]
+        elif _linked(path):
+            item["why"] = WHY["link"]
+        elif not ((left == "absent" and gone) or (left not in ("absent", "unknown") and now_sha == left)):
+            item["why"] = WHY["changed"]                   # теперішній вміст — не той, що лишив агент
         elif r["was"] == "absent":
-            if os.path.isfile(path):
-                item["do"] = "delete"
-            elif os.path.lexists(path):
-                item["why"] = WHY["unknown"]
-            else:
-                continue                                   # файла не було й немає: правка не відбулась
+            if gone:
+                continue                                   # файла не було й немає
+            item["do"] = "delete"
         elif r["was"] == "file":
             copy = directory / r["copy"]
             if not copy.is_file():
                 item["why"] = WHY["lost"]
-            elif os.path.isdir(path):
-                item["why"] = WHY["unknown"]
-            elif os.path.isfile(path) and _sha(path) == _sha(copy):
+            elif now_sha is not None and now_sha == _sha(copy):
                 continue                                   # вміст той самий: скасовувати нічого
             else:
-                item.update(do="restore", copy=r["copy"], gone=not os.path.lexists(path))
+                item.update(do="restore", copy=r["copy"], gone=gone)
         else:
             item["why"] = WHY[r["was"]]
         out.append(item)
     return out
 
 
-def apply(directory: pathlib.Path, since: float, state_dir: str = "", now=time.time) -> dict:
-    """Виконати план. Повертає {restored: [шляхи], deleted: [шляхи], skipped: [{path, why}], kept: тека з версіями до скасування | None}."""
+def token(items: list[dict]) -> str:
+    """Відбиток плану: що саме буде повернуто й прибрано. Підтвердження діє лише для цього переліку."""
+    acts = sorted((os.path.normcase(i["path"]), i["do"], i.get("copy") or "") for i in items if i["do"] != "none")
+    return hashlib.sha256(json.dumps(acts, ensure_ascii=False).encode("utf-8")).hexdigest()[:32]
+
+
+def apply(directory: pathlib.Path, since: float, state_dir: str = "", now=time.time, confirm: str | None = None, keep_root: pathlib.Path | None = None, tag: str = "") -> dict:
+    """Виконати план. confirm — відбиток плану, який бачив власник: інший план не виконується (Drift).
+    Повертає {restored: [шляхи], deleted: [шляхи], skipped: [{path, why}], kept: тека з версіями до скасування | None}."""
     todo = plan(directory, since, state_dir)
+    if confirm is not None and confirm != token(todo):
+        raise Drift()
     done = {"restored": [], "deleted": [], "skipped": [{"path": i["path"], "why": i["why"]} for i in todo if i["do"] == "none"], "kept": None}
     work = [i for i in todo if i["do"] != "none"]
     if not work:
         return done
-    keep = directory / f"undone-{int(now())}"
-    n = 1
+    root = keep_root or directory
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now()))
+    keep, n = root / f"undone-{stamp}{'-' + tag if tag else ''}", 1
     while keep.exists():
         n += 1
-        keep = directory / f"undone-{int(now())}-{n}"
+        keep = root / f"undone-{stamp}{'-' + tag if tag else ''}-{n}"
     keep.mkdir(parents=True)
-    manifest = []
+    # Спершу теперішні версії й опис, де чиє, — убік; лише потім чіпаємо файли. Збій посередині лишає зрозумілу теку.
+    manifest, ready = [], []
     for k, item in enumerate(work):
         path = item["path"]
         try:
-            if os.path.isfile(path):                       # теперішня версія — убік: скасування теж можна скасувати
+            if os.path.isfile(path):
                 shutil.copy2(path, keep / f"{k}.now")
-                manifest.append({"path": path, "file": f"{k}.now"})
+                manifest.append({"path": path, "file": f"{k}.now", "then": item["do"]})
+            ready.append(item)
+        except OSError:
+            done["skipped"].append({"path": path, "why": WHY["busy"]})
+    try:
+        (keep / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
+    except OSError:
+        pass
+    for item in ready:
+        path = item["path"]
+        try:
             if item["do"] == "delete":
                 os.unlink(path)
                 done["deleted"].append(path)
@@ -144,12 +247,11 @@ def apply(directory: pathlib.Path, since: float, state_dir: str = "", now=time.t
                 os.unlink(f"{path}.mozok-undo.tmp")
             except OSError:
                 pass
+    done["kept"] = str(keep)
     try:
-        (keep / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
+        old = sorted((p for p in root.glob("undone-*") if p.is_dir()), key=lambda p: p.name)
+        for p in old[:-KEEP_UNDONE]:
+            _drop(p)
     except OSError:
         pass
-    done["kept"] = str(keep)
-    old = sorted((p for p in directory.glob("undone-*") if p.is_dir()), key=lambda p: p.stat().st_mtime)
-    for p in old[:-KEEP_UNDONE]:
-        shutil.rmtree(p, ignore_errors=True)
     return done

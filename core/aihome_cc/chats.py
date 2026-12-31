@@ -178,6 +178,7 @@ class Chat:
         self.snapping = False             # знімок стану дому саме збирається чи їде з першим повідомленням (AH-229)
         self.stdin_lock = threading.Lock()      # у stdin CLI пишуть і надсилання, і переривання — по одному рядку
         self.over: dict | None = None     # яку межу бюджету перевищено: хід зупиняється, підсумок це назве
+        self.undoing = False              # саме скасовуються правки файлів: новий хід зачекає (AH-225)
         self.halting = None               # процес, якому надіслано прохання перервати хід (чекаємо на підсумок)
         self.pending: dict[str, dict] = {}      # req → {event, allow, message, done}
         self.proc: subprocess.Popen | None = None
@@ -663,9 +664,13 @@ class Chat:
             if used is not None and used >= limit:
                 raise ChatError(f"Бюджет розмови: ліміт підписки вже використано на {round(used)} % (межа {limit} %). "
                                 "Підніміть межу або зніміть бюджет.")
+        with self.lock:
+            if self.undoing:
+                raise ChatError("Саме скасовуються правки файлів; надішліть повідомлення за мить.")
         blocks, shown, paths = self._attach(files) if files else ([], [], [])
-        with self.lock:                   # що власник скасував чи звідки гілка — агент дізнається з першим же повідомленням
-            notes = [self.meta.get(k) for k in ("preface", "undo_note") if self.meta.get(k)]
+        with self.lock:                   # що власник скасував чи звідки гілка — агент дізнається з першим же повідомленням;
+            taken = {k: self.meta.pop(k) for k in ("preface", "undo_note") if self.meta.get(k)}   # забираємо одразу: друге одночасне надсилання їх не повторить
+        notes = list(taken.values())
         if notes:
             context = "\n\n".join(notes + ([context] if context else []))
         # Знімок стану дому (AH-229) — раз, разом із першим повідомленням розмови; збирається до запуску ходу.
@@ -712,6 +717,8 @@ class Chat:
                     self.busy, self.phase = False, {}
                 if first:                 # агент знімка не отримав: наступна спроба надішле його знову
                     self.snapping = False
+                for k, v in taken.items():            # агент нотатки не отримав: вона поїде з наступним повідомленням
+                    self.meta.setdefault(k, v)
             self.emit("error", text=f"Не вдалося передати повідомлення Claude Code: {e}")
             raise ChatError("Claude Code не прийняв повідомлення; спробуйте ще раз.") from e
         if first:
@@ -719,11 +726,6 @@ class Chat:
                 self.meta["snapped"], self.snapping = True, False
             if snap:                      # власник бачить у стрічці рівно те, що агент справді отримав
                 self.emit("snapshot", text=snap, of=ev["seq"])
-        if notes:
-            with self.lock:
-                for k in ("preface", "undo_note"):
-                    if self.meta.get(k) in notes:          # нова нотатка, що з'явилась посеред надсилання, лишається
-                        self.meta.pop(k, None)
         if first or notes:
             self.reg.save()
         self.touch()
@@ -746,20 +748,36 @@ class Chat:
         with self.lock:
             later = [e for e in self.events if e["seq"] > seq and e["kind"] == "tool"]
         other = list(dict.fromkeys(str(e.get("name") or "") for e in later if str(e.get("name") or "").startswith("mcp__")))
-        return {"seq": seq, "t": ev["t"], "files": [{"path": i["path"], "do": i["do"], **({"reason": i["why"]} if i.get("why") else {}), **({"gone": True} if i.get("gone") else {})} for i in files],
+        return {"seq": seq, "t": ev["t"], "plan": turn_undo.token(files), "kept_in": str(self.reg.undo_root / "undone"), "files": [{"path": i["path"], "do": i["do"], **({"reason": i["why"]} if i.get("why") else {}), **({"gone": True} if i.get("gone") else {})} for i in files],
                 "shell": sum(1 for e in later if e.get("name") in SHELL_TOOLS), "tools": other[:12],
                 "agents": sum(1 for e in later if e.get("name") in ("Task", "Agent"))}
 
-    def undo(self, seq, by: str) -> dict:
-        """Повернути файли до стану перед повідомленням seq. Лише між ходами: агент не має правити їх тієї ж миті."""
+    def undo(self, seq, by: str, confirm: str = "") -> dict:
+        """Повернути файли до стану перед повідомленням seq. Лише між ходами: агент не має правити їх тієї ж миті.
+        confirm — відбиток плану, який власник бачив у підтвердженні: якщо план відтоді змінився, нічого не робимо."""
         ev = self._from(seq)
+        if not isinstance(confirm, str) or not confirm:
+            raise ChatError("Спершу перегляньте, що саме буде скасовано.")
         with self.lock:
             if self.busy:
                 raise ChatError("Агент саме працює: дочекайтесь кінця ходу або зупиніть його, тоді скасовуйте правки.")
-        done = turn_undo.apply(self.undo_dir, ev["t"] - 0.2, str(self.reg.state), self.reg.now)
+            if self.undoing:
+                raise ChatError("Правки вже скасовуються.")
+            self.undoing = True           # доки файли повертаються, новий хід не почнеться
+        try:
+            done = turn_undo.apply(self.undo_dir, ev["t"] - 0.2, str(self.reg.state), self.reg.now, confirm,
+                                   self.reg.undo_root / "undone", self.meta["id"][:8])
+        except turn_undo.Drift:
+            raise ChatError("Відколи ви дивились перелік, файли змінились. Перегляньте його ще раз.") from None
+        except Exception as e:            # noqa: BLE001 — несподіване: кажемо прямо, а не «ядро не відповіло»
+            self.reg.log.exception("розмова %s: скасування правок зірвалось", self.meta["id"])
+            raise ChatError(f"Скасування зірвалось: {type(e).__name__}. Версії файлів до скасування, якщо їх уже відкладено, — у {self.reg.undo_root / 'undone'}.") from e
+        finally:
+            with self.lock:
+                self.undoing = False
         if not done["restored"] and not done["deleted"]:
             if done["skipped"]:
-                raise ChatError("Жодного файла повернути не вдалося: " + "; ".join(f"{os.path.basename(s['path'])} — {s['why']}" for s in done["skipped"][:5]) + ".")
+                raise ChatError("Жодного файла повернути не вдалося.")
             raise ChatError("Скасовувати нічого: файли вже такі, як були перед цим повідомленням.")
         done["skipped"] = [{"path": s["path"], "reason": s["why"]} for s in done["skipped"]]
         self.emit("undo", of=seq, by=by, restored=done["restored"][:200], deleted=done["deleted"][:200], skipped=done["skipped"][:50], kept=done["kept"])
@@ -776,12 +794,13 @@ class Chat:
     def digest(self, seq) -> str:
         """Переказ розмови до повідомлення seq включно — для гілки: слова власника й відповіді агента, найновіше ціле."""
         with self.lock:
-            rows = [e for e in self.events if e["seq"] <= seq and e["kind"] in ("user", "text") and not e.get("parent") and e.get("text")]
-        if not any(e["seq"] == seq for e in rows):
+            rows = [e for e in self.events if e["seq"] <= seq and e["kind"] in ("user", "text") and not e.get("parent") and (e.get("text") or e.get("files"))]
+        if not any(e["seq"] == seq and e["kind"] == "user" for e in rows):
             raise ChatError("Від цього повідомлення гілку почати не можна.")
         parts, used = [], 0
         for e in reversed(rows):
-            line = ("Власник: " if e["kind"] == "user" else "Агент: ") + _quote(e["text"], BRANCH_MSG)
+            files = f" [вкладень: {len(e['files'])}; у переказ вони не входять]" if e.get("files") else ""
+            line = ("Власник: " if e["kind"] == "user" else "Агент: ") + _quote(e.get("text") or "", BRANCH_MSG) + files
             if used + len(line) + 2 > BRANCH_CHARS:
                 parts.append(f"… раніших реплік у переказ не влізло: {len(rows) - len(parts)}")
                 break
@@ -1043,7 +1062,7 @@ class ChatRegistry:
         self.log, self.core_url, self.exe, self.now, self.ask_wait = log, core_url, exe, now, ask_wait
         self.file, self.dir = state / "agent_chats.json", state / "agent_chats"
         self.files_root = state / "agent_chat_files"   # окрема тека: її одним шляхом виключено з бекапів (AH-176)
-        self.undo_root = self.files_root.joinpath(*agent_guard.UNDO_DIR[1:])   # копії файлів перед правками (AH-225); агентам закрита
+        self.undo_root = state / agent_guard.UNDO_DIR   # копії файлів перед правками (AH-225); уся тека агентам закрита
         self.state = state
         self.snapshot_fn = None                          # знімок стану дому для першого повідомлення (ставить ядро; AH-229)
         self.limits_fn = None                            # звідки брати ліміти підписки (ставить ядро)
@@ -1205,7 +1224,8 @@ class ChatRegistry:
         import shutil
         shutil.rmtree(self.dir / cid, ignore_errors=True)    # вкладення цієї розмови (стара тека до AH-176)
         shutil.rmtree(self.files_root / cid, ignore_errors=True)
-        shutil.rmtree(self.undo_root / cid, ignore_errors=True)   # копії перед правками: без розмови скасовувати нічого
+        shutil.rmtree(self.undo_root / cid, ignore_errors=True)   # копії перед правками: без розмови скасовувати нічого;
+        # версії «до скасування» (undo_root/undone) лишаються: вони можуть бути єдиною копією чиєїсь роботи
         return c.meta["title"]
 
     def inbox(self) -> list[dict]:

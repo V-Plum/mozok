@@ -121,7 +121,11 @@ def guard_settings(directory: pathlib.Path | None = None, errand_root: str | Non
     else:
         name = "guard.errand." + hashlib.sha256(os.path.normcase(str(errand_root)).encode("utf-8")).hexdigest()[:12] if errand_root else "guard"
     path = directory / f"{name}.settings.json"
-    text = json.dumps({"hooks": {"PreToolUse": [guard_hook(errand_root, undo_dir)]}}, ensure_ascii=False)
+    hooks = {"PreToolUse": [guard_hook(errand_root, undo_dir)]}
+    if undo_dir:                        # після правки, що відбулась, — відбиток того, що агент лишив (AH-225)
+        after = f'"{_py()}" "{pathlib.Path(agent_guard.__file__).resolve()}" "{paths.STATE}" --undo-after ' + base64.urlsafe_b64encode(str(undo_dir).encode("utf-8")).decode("ascii")
+        hooks["PostToolUse"] = [{"matcher": "|".join(sorted(agent_guard.WRITERS)), "hooks": [{"type": "command", "timeout": 5, "command": after}]}]
+    text = json.dumps({"hooks": hooks}, ensure_ascii=False)
     with _GUARD_LOCK:                   # кілька розмов стартують разом: CLI не має побачити файл наполовину записаним
         try:
             same = path.read_text(encoding="utf-8") == text
