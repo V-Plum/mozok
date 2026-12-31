@@ -55,5 +55,13 @@ was_default = w.describe()["default_level"]; w.new_code("ask"); check("ask: a co
 w.set_level(sid, "ask"); row = next(x for x in w.describe()["sessions"] if x["id"] == sid)
 check("ask: may not act, has no agents; an older core reads it as view only", not row["can_act"] and not row["agents"] and next(x for x in json.loads(w._ssp.read_text(encoding="utf-8")) if x["id"] == sid)["can_act"] is False)
 
+from aihome_cc import voice_ask as va
+from aihome_cc.agents import AgentError
+class Down:
+    def voice_folder(self): raise ConnectionError("Служба агентів не відповідає.")
+try: va.conversation(types.SimpleNamespace(chats=types.SimpleNamespace(place=Down(), chats={})), "s", "Кухня", tmp / "no"); said = ""
+except AgentError as e: said = str(e)
+check("the agents' service is down: the device is told so", said == "Служба агентів не відповідає." and not (tmp / "no").exists())
+
 print(f"{ok} ok, {fail} fail")
 raise SystemExit(1 if fail else 0)
