@@ -896,7 +896,7 @@
             {:else if b.kind === "error"}
               <div class="msg err selectable">{b.ev.text}</div>
             {:else if b.kind === "compact"}
-              <div class="compact" role="separator">
+              <div class="compact" role="note">
                 <b>{b.ev.manual ? t("Розмову стиснуто на ваше прохання") : t("Розмову стиснуто: контекст заповнився")}</b>
                 <span class="muted">{b.ev.tokens ? t("Було {n} токенів. Сказане вище агент далі пам'ятає лише в короткому переказі.", { n: num(b.ev.tokens) }) : t("Сказане вище агент далі пам'ятає лише в короткому переказі.")}</span>
               </div>

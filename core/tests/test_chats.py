@@ -100,17 +100,35 @@ check("tool result capped, turn result closes the turn", settle(lambda: c.events
 check("limits and context window kept", reg.rate_limit == {"status": "allowed", "resetsAt": 123} and c.info["context_window"] == 200000 and c.meta["last"])
 # ---- стиснення розмови (AH-227) ----
 check("the context size survives a core restart: it is kept with the conversation", c.meta["context_window"] == 200000 and ch.Chat(reg, dict(c.meta)).info.get("context_window") == 200000
-      and "context_window" not in ch.Chat(reg, {**c.meta, "context_window": "big"}).info)
-c.info["context_tokens"] = 190000; c.busy = True
+      and all("context_window" not in ch.Chat(reg, {**c.meta, "context_window": bad}).info for bad in ("big", True, -200000, 0, 10 ** 12, 1.5)))
+check("...and so does the last fill, so the ring is there right after a restart", ch.Chat(reg, {**c.meta, "context_tokens": 50000}).info.get("context_tokens") == 50000
+      and all("context_tokens" not in ch.Chat(reg, {**c.meta, "context_tokens": bad}).info for bad in (True, -1, "x", 10 ** 12)))
+c.handle({"type": "system", "subtype": "status", "status": "compacting"})
+check("a 'compacting' status outside a turn sets no phase", not c.phase)
+c.info["context_tokens"] = 190000; c.meta["context_tokens"] = 190000; c.busy = True
 c.handle({"type": "system", "subtype": "status", "status": "compacting"})
 check("while the CLI compacts, the conversation says so", c.phase.get("what") == "compacting")
+c.partial = ""
+c.handle({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "summary the CLI writes for itself"}}})
+check("text streamed while compacting is not shown as the agent's answer", c.partial == "" and c.phase.get("what") == "compacting")
+c.owed = [(77, True)]; n_ev = len(c.events)
+c.handle({"type": "user", "isReplay": True, "isSynthetic": True, "message": {"role": "user", "content": "summary"}})
+check("a synthetic replayed message takes nobody's queued message", c.owed == [(77, True)] and len(c.events) == n_ev)
+c.owed = []
 c.handle({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"trigger": "auto", "pre_tokens": 190000}})
+check("the boundary itself ends the compacting phase", c.phase.get("what") == "waiting" and "context_tokens" not in c.meta and "context_tokens" not in c.view()["info"])
 ev_c = c.events[-1]
 check("compaction leaves a mark in the feed with how much there was; the old fill figure is dropped until the next answer",
       ev_c["kind"] == "compact" and ev_c["tokens"] == 190000 and "manual" not in ev_c and "context_tokens" not in c.info and c.info["context_window"] == 200000)
 c.handle({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"trigger": "manual", "pre_tokens": "many"}})
 c.handle({"type": "system", "subtype": "compact_boundary"})
+c.handle({"type": "system", "subtype": "status", "status": "compacting"}); c.handle({"type": "system", "subtype": "status", "status": None})
+check("a compaction that ends without a boundary (status: null) ends the phase as well", c.phase.get("what") == "waiting")
 check("a manual one is marked as such; odd or missing figures are simply left out", c.events[-2].get("manual") is True and "tokens" not in c.events[-2] and c.events[-1]["kind"] == "compact" and "tokens" not in c.events[-1])
+c.handle({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"trigger": "auto", "pre_tokens": -5}})
+c.handle({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"trigger": "auto", "pre_tokens": True}})
+check("negative or boolean figures are left out too", "tokens" not in c.events[-1] and "tokens" not in c.events[-2])
+c.handle({"type": "system", "subtype": "compact_boundary", "compact_metadata": "odd"})
 c.handle({"type": "system", "subtype": "status", "status": "requesting"})
 check("after it the phase goes back to waiting for the model", c.phase.get("what") == "waiting")
 c.busy = False; c.phase = {}

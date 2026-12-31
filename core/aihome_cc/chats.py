@@ -133,6 +133,11 @@ inside = agent_guard.inside          # та сама перевірка, що й
 ERRAND_SERVERS = frozenset({"mozok", "mozok_ask"})   # сервери MCP, які доручення має бачити; інший — обхід переліку дозволів
 
 
+def _count(v, low: int, high: int) -> int | None:
+    """Число токенів із файла чи від CLI, якщо воно схоже на правду; інакше None."""
+    return v if type(v) is int and low <= v <= high else None
+
+
 class Chat:
     """Одна розмова: налаштування, події, процес CLI."""
 
@@ -161,8 +166,10 @@ class Chat:
         self.errand_run = False
         self.last_io = 0.0
         self.info: dict = {}              # із system/init і підсумків: модель, контекст, ліміти
-        if isinstance(meta.get("context_window"), int):
-            self.info["context_window"] = meta["context_window"]
+        for k, low in (("context_window", 1000), ("context_tokens", 1)):    # кільце контексту є й одразу після перезапуску ядра
+            v = _count(meta.get(k), low, 10_000_000)
+            if v is not None:
+                self.info[k] = v
         self._load()
 
     # ---- події ----
@@ -446,6 +453,8 @@ class Chat:
             et, delta = ev.get("type"), ev.get("delta") or {}
             if et == "content_block_delta" and delta.get("type") == "text_delta":
                 with self.lock:
+                    if self.phase.get("what") == "compacting":     # переказ розмови, який CLI пише сам собі, — не відповідь агента
+                        return
                     self.partial += delta.get("text", "")
                     if self.phase.get("what") != "writing":
                         self.phase = {"what": "writing", "since": round(self.reg.now(), 1)}
@@ -458,14 +467,18 @@ class Chat:
         elif kind == "system" and sub == "status":
             if m.get("status") == "compacting" and self.busy:      # CLI стискає розмову: це може тривати з хвилину
                 self._phase("compacting")
-            elif m.get("status") == "requesting" and self.busy:
-                self._phase("waiting")
+            elif self.busy and (m.get("status") == "requesting" or self.phase.get("what") == "compacting"):
+                self._phase("waiting")                             # і коли стиснення скінчилось чи не вдалось (status: null)
         elif kind == "system" and sub == "compact_boundary":
             # Розмова стиснулась (AH-227): далі агент пам'ятає раніше сказане лише в переказі — власник має це бачити в стрічці.
             cm = m.get("compact_metadata") if isinstance(m.get("compact_metadata"), dict) else {}
-            pre = cm.get("pre_tokens") if isinstance(cm.get("pre_tokens"), int) and not isinstance(cm.get("pre_tokens"), bool) else None
+            pre = _count(cm.get("pre_tokens"), 1, 100_000_000)
             with self.lock:
                 self.info.pop("context_tokens", None)             # скільки зайнято тепер, скаже наступна відповідь
+                self.meta.pop("context_tokens", None)
+                ended = self.busy and self.phase.get("what") == "compacting"
+            if ended:                                             # не кожна версія CLI каже «requesting» після стиснення
+                self._phase("waiting")
             self.emit("compact", **({"tokens": pre} if pre else {}), **({"manual": True} if cm.get("trigger") == "manual" else {}))
         elif kind == "assistant":
             parent = m.get("parent_tool_use_id")
@@ -499,6 +512,8 @@ class Chat:
                                                    + u.get("cache_creation_input_tokens", 0))
         elif kind == "user" and m.get("isReplay"):
             # CLI підтверджує: це повідомлення він узяв у роботу (одразу або після поточного кроку).
+            if m.get("isSynthetic"):      # не слова власника (переказ після стиснення): нічиє повідомлення цим не «взято»
+                return
             content = (m.get("message") or {}).get("content")
             if isinstance(content, list) and any(c.get("type") == "tool_result" for c in content):
                 return
@@ -540,9 +555,14 @@ class Chat:
                 self.turn += 1
                 if self.busy:
                     self.turn_since = round(self.reg.now(), 1)
-                for name, mu in (m.get("modelUsage") or {}).items():
-                    if mu.get("contextWindow"):
-                        self.info["context_window"] = self.meta["context_window"] = mu["contextWindow"]   # і після перезапуску ядра
+                usage_by = m.get("modelUsage") if isinstance(m.get("modelUsage"), dict) else {}
+                for name, mu in usage_by.items():
+                    win = _count(mu.get("contextWindow"), 1000, 10_000_000) if isinstance(mu, dict) else None
+                    if win is not None:
+                        self.info["context_window"] = self.meta["context_window"] = win   # і після перезапуску ядра
+                now_used = _count(self.info.get("context_tokens"), 1, 10_000_000)
+                if now_used is not None:
+                    self.meta["context_tokens"] = now_used
             self.emit("result", ok=halted or bool(over) or not m.get("is_error"), subtype=sub, **({"stopped": True} if halted or over else {}), **({"budget": over} if over else {}), ms=m.get("duration_ms"), turns=m.get("num_turns"),
                       out_tokens=usage.get("output_tokens"), cost=m.get("total_cost_usd"),
                       **({"text": str(m.get("result"))[:TEXT_CAP]} if m.get("is_error") and m.get("result") and not halted and not over else {}))
