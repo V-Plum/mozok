@@ -420,8 +420,11 @@ export async function profileExport(password: string): Promise<{ name: string; d
 export async function profileOpen(data: string, password: string): Promise<{ summary: ProfileSummary }> {
   return call("/api/v1/profile/open", { data, password });
 }
-export async function profileImport(data: string, password: string): Promise<{ summary: ProfileSummary; restart: boolean }> {
-  return call("/api/v1/profile/import", { data, password });
+export async function profileImport(data: string, password: string, rules: boolean): Promise<{ summary: ProfileSummary; restart: boolean }> {
+  return call("/api/v1/profile/import", { data, password, rules });
+}
+export async function profileCancel(): Promise<void> {
+  await call("/api/v1/profile/cancel", {});
 }
 /** Що зараз працює в ядрі й до якого часу система на паузі (AH-177). */
 export async function activity(): Promise<ActivityInfo> {

@@ -1,11 +1,12 @@
 <script lang="ts">
   // Перенесення на інший комп'ютер (AH-218): у налаштуваннях — зберегти файл, у майстрі на новому місці — відкрити.
-  import { profileExport, profileImport, profileOpen, shutdownCore, why } from "$lib/core.svelte";
+  import { profileCancel, profileExport, profileImport, profileOpen, shutdownCore, why } from "$lib/core.svelte";
   import { t } from "$lib/i18n.svelte";
   import type { ProfileSummary } from "$lib/types";
   import Button from "$lib/ui/Button.svelte";
 
-  let { toast, bring = false }: { toast: (ok: boolean, text: string) => void; bring?: boolean } = $props();
+  // moving — профіль уже прийнято, але ядро ще не перезапустилось: він чекає
+  let { toast, bring = false, moving = false }: { toast: (ok: boolean, text: string) => void; bring?: boolean; moving?: boolean } = $props();
 
   const MIN = 10, MAX = 32 * 1024 * 1024;
   let open = $state(false);
@@ -16,11 +17,15 @@
   let file = $state<{ name: string; data: string } | null>(null);
   let found = $state<ProfileSummary | null>(null);
   let done = $state(false);
+  let closed = $state(false);      // Mozok на старому комп'ютері закрито
+  let rules = $state(false);       // прийняти сталі дозволи агентів
+  let saved = $state<ProfileSummary | null>(null);
 
   function reset() {
     open = false;
     password = again = error = "";
     file = found = null;
+    closed = rules = false;
   }
   const b64 = (f: File) => new Promise<string>((ok, no) => {
     const r = new FileReader();
@@ -51,24 +56,31 @@
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 30000);
     reset();
+    saved = r.summary;
     toast(true, t("Профіль збережено у теку завантажень: {name}", { name: r.name }));
   });
   const look = () => guard(async () => { found = (await profileOpen(file!.data, password)).summary; });
   const accept = () => guard(async () => {
-    await profileImport(file!.data, password);
+    await profileImport(file!.data, password, rules);
     reset();
     done = true;
-    await shutdownCore(false).catch(() => {});
+    await shutdownCore(false);
   });
-  function rows(s: ProfileSummary): [string, string][] {
+  const restart = () => guard(async () => { done = true; await shutdownCore(false); });
+  const cancel = () => guard(async () => { await profileCancel(); done = false; toast(true, t("Перенесення скасовано.")); });
+  function rows(s: ProfileSummary): [string, string[]][] {
     const all: [string, string | string[]][] = [
       ["Home Assistant", s.home], [t("Роутери"), s.routers], [t("Копії"), s.backups], [t("Завдання"), s.jobs], [t("Доручення"), s.errands],
       [t("Сталі дозволи агентів"), s.rules], [t("Плагіни"), s.plugins], [t("Захищено від агентів"), s.protected ? String(s.protected) : ""],
       [t("Сповіщення"), s.telegram ? "Telegram" : ""], [t("Ключі й паролі"), s.secrets ? String(s.secrets) : ""],
     ];
-    return all.map(([k, v]): [string, string] => [k, Array.isArray(v) ? v.join(", ") : v]).filter(([, v]) => v);
+    return all.map(([k, v]): [string, string[]] => [k, Array.isArray(v) ? v : v ? [v] : []]).filter(([, v]) => v.length);
   }
 </script>
+
+{#snippet list(s: ProfileSummary)}
+  <dl>{#each rows(s) as [k, v] (k)}<dt class="muted">{k}</dt><dd class="selectable">{#each v as line, i (i)}<div>{line}</div>{/each}</dd>{/each}</dl>
+{/snippet}
 
 <article class="card glass-2 rise form">
   <div class="field">
@@ -78,10 +90,19 @@
         ? t("Відкрийте файл, збережений там у налаштуваннях: під'єднання, копії, завдання й дозволи з'являться тут.")
         : t("Один файл під паролем: під'єднання й ключі, копії, завдання, доручення, дозволи, плагіни. Відкрийте його в майстрі на новому комп'ютері.")}</span>
     </div>
-    {#if !open && !done}<Button onclick={() => (open = true)}>{bring ? t("Відкрити файл…") : t("Зберегти профіль…")}</Button>{/if}
+    {#if !open && !done && !moving}<Button onclick={() => (open = true)}>{bring ? t("Відкрити файл…") : t("Зберегти профіль…")}</Button>{/if}
   </div>
-  {#if done}
+  {#if moving && (!done || error)}
+    <p role="status">{t("Профіль прийнято, він почне діяти після перезапуску Mozok. Доти нічого тут не налаштовуйте.")}</p>
+    {#if error}<p class="error" role="alert">{error}</p>{/if}
+    <div class="row">
+      <div class="grow"></div>
+      <Button disabled={busy} onclick={cancel}>{t("Скасувати перенесення")}</Button>
+      <Button kind="accent" {busy} onclick={restart}>{t("Перезапустити зараз")}</Button>
+    </div>
+  {:else if done}
     <p role="status">{t("Профіль прийнято. Mozok перезапускається, це кілька секунд.")}</p>
+    {#if error}<p class="error" role="alert">{error}</p>{/if}
   {:else if open}
     <form onsubmit={(e) => { e.preventDefault(); if (!bring) save(); else if (found) accept(); else look(); }}>
       {#if !found}
@@ -93,22 +114,27 @@
         {#if !bring}
           <label class="field"><span>{t("Ще раз")}</span><input type="password" bind:value={again} autocomplete="new-password" /></label>
           <p class="muted">{t("Щонайменше 10 символів. Mozok його не зберігає: забудете — файл уже не відкрити. З паролем файл дає доступ до вашого дому, тож не передавайте його нікому.")}</p>
-          <p class="muted">{t("Не переноситься: журнал та історія, розмови, під'єднані пристрої, помічник у Telegram і тека дому.")}</p>
+          <p class="muted">{t("Не переноситься: журнал та історія, розмови, під'єднані пристрої, помічник у Telegram, власні скіли, дані плагінів і тека дому. Що саме стояло на паузі, теж не запам'ятовується.")}</p>
         {/if}
       {:else}
-        <dl>{#each rows(found) as [k, v] (k)}<dt class="muted">{k}</dt><dd class="selectable">{v}</dd>{/each}</dl>
+        {@render list(found)}
         <p class="muted">{t("Приймайте лише власний профіль: у ньому є команди й дозволи агентам.")}</p>
         <p class="muted">{t("Завдання, копії й доручення стоятимуть на паузі, плагіни будуть вимкнені. Закрийте Mozok на старому комп'ютері, перевірте теки й увімкніть потрібне.")}</p>
+        {#if found.rules.length}<label class="pick"><input type="checkbox" bind:checked={rules} /> <span>{t("Перенести й сталі дозволи: ці дії агенти виконуватимуть без запиту")}</span></label>{/if}
+        <label class="pick"><input type="checkbox" bind:checked={closed} /> <span>{t("Mozok на старому комп'ютері закрито. Разом вони надсилали б ті самі сповіщення двічі й заважали один одному")}</span></label>
       {/if}
       {#if error}<p class="error" role="alert">{error}</p>{/if}
       <div class="row">
         <div class="grow"></div>
         <Button disabled={busy} onclick={reset}>{t("Скасувати")}</Button>
         {#if !bring}<Button kind="accent" {busy} disabled={password.length < MIN || !again}>{t("Зберегти файл")}</Button>
-        {:else if found}<Button kind="accent" {busy}>{t("Перенести сюди")}</Button>
+        {:else if found}<Button kind="accent" {busy} disabled={!closed}>{t("Перенести сюди")}</Button>
         {:else}<Button kind="accent" {busy} disabled={!file || !password}>{t("Показати, що всередині")}</Button>{/if}
       </div>
     </form>
+  {:else if saved}
+    <p>{t("У файлі:")}</p>
+    {@render list(saved)}
   {/if}
 </article>
 
@@ -120,6 +146,7 @@
   .it { flex: 1 1 240px; min-width: 0; display: grid; }
   .row { display: flex; gap: var(--s2); flex-wrap: wrap; }
   .grow { flex: 1; }
+  .pick { display: flex; gap: var(--s2); align-items: baseline; }
   .error { color: var(--crit); }
   dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--s1) var(--s4); }
   dd { margin: 0; overflow-wrap: anywhere; }

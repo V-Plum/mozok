@@ -112,6 +112,31 @@ def _check_native(jid: str, d: dict) -> None:
         _next_daily(str(d["daily"]), 0.0)
 
 
+def read_defs(rows: list) -> dict[str, dict]:
+    """Рядки jobs.yaml → id → визначення, як їх побачить ядро (шляхи вже підставлено, і в id теж). Помилка — виняток."""
+    defs = {}
+    for d in _expand(rows):
+        jid = str(d["id"])
+        kind = d.get("kind")
+        if kind == "native":
+            _check_native(jid, d)
+        elif kind == "wintask":
+            if not d.get("task"):
+                raise ValueError(f"{jid}: wintask потребує task")
+            if d.get("native") is not None:
+                if not isinstance(d["native"], dict):
+                    raise ValueError(f"{jid}: native має бути словником")
+                _check_native(jid, d["native"])
+        else:
+            raise ValueError(f"{jid}: невідомий kind")
+        d.setdefault("category", "schedule")
+        d.setdefault("risk", "confirm")
+        if d["category"] not in CATEGORIES or d["risk"] not in RISKS:
+            raise ValueError(f"{jid}: невідома category або risk")
+        defs[jid] = d
+    return defs
+
+
 def _next_run(d: dict, now: float) -> float:
     """Наступний запуск власного завдання за розкладом (щоденний або щотижневий)."""
     if d.get("weekly"):
@@ -193,28 +218,10 @@ class JobRegistry:
             return
         try:
             raw = yaml.safe_load(self._defs_path.read_text(encoding="utf-8")) or {}
-            defs = {}
-            for d in _expand(raw.get("jobs") or []):
-                jid = str(d["id"])
-                kind = d.get("kind")
-                if kind == "native":
-                    _check_native(jid, d)
-                    if d.get("start_paused") and jid not in self._st:      # нове завдання, яке вмикає людина
-                        self._st[jid] = {"paused": True}
-                elif kind == "wintask":
-                    if not d.get("task"):
-                        raise ValueError(f"{jid}: wintask потребує task")
-                    if d.get("native") is not None:
-                        if not isinstance(d["native"], dict):
-                            raise ValueError(f"{jid}: native має бути словником")
-                        _check_native(jid, d["native"])
-                else:
-                    raise ValueError(f"{jid}: невідомий kind")
-                d.setdefault("category", "schedule")
-                d.setdefault("risk", "confirm")
-                if d["category"] not in CATEGORIES or d["risk"] not in RISKS:
-                    raise ValueError(f"{jid}: невідома category або risk")
-                defs[jid] = d
+            defs = read_defs(raw.get("jobs") or [])
+            for jid, d in defs.items():
+                if d["kind"] == "native" and d.get("start_paused") and jid not in self._st:      # нове завдання, яке вмикає людина
+                    self._st[jid] = {"paused": True}
             self._defs, self._defs_mtime = {**{k: v for k, v in self._extra.items() if k not in defs}, **defs}, mtime
             self._win_at = 0.0
             self.log.info("завдання: прочитано %d із %s", len(defs), self._defs_path.name)

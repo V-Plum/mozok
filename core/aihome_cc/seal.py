@@ -159,6 +159,31 @@ class Seal:
                 self._warn(e)
                 return None
 
+    def vault(self):
+        """Те саме сховище паролів — для ключів, які треба прибрати."""
+        return self._kr()
+
+    def macs(self) -> dict[str, str]:
+        """Останні відбитки зі сховища — щоб повернути їх разом із файлами (profile.py). Сховище мовчить — OSError."""
+        with self._lock:
+            try:
+                return dict((self._read() or {"macs": {}})["macs"])
+            except Exception as e:               # noqa: BLE001
+                raise SealDown(type(e).__name__) from None
+
+    def put_macs(self, macs: dict[str, str | None]) -> None:
+        """Повернути відбитки названих файлів; None — файла ще не запечатували. Лише те, що дав macs()."""
+        with self._lock:
+            try:
+                rec = self._read()
+                if rec is None:
+                    return
+                new = {**{k: v for k, v in rec["macs"].items() if k not in macs}, **{k: v for k, v in macs.items() if v}}
+                if new != rec["macs"]:
+                    self._store({**rec, "macs": new})
+            except Exception as e:               # noqa: BLE001
+                raise SealDown(type(e).__name__) from None
+
     def _warn(self, e: Exception) -> None:
         if self.log is not None and not self._warned:
             self._warned = True

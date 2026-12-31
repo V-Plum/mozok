@@ -18,4 +18,25 @@ os.environ["MOZOK_HOUSE"] = ""
 for k in ("HA_URL", "HA_TOKEN", "AIHOME_HA_CREDENTIALS"):
     os.environ.pop(k, None)
 sys.path.insert(0, str(CORE))
+
+
+class _Vault:
+    """Сховище паролів у пам'яті: справжнє сховище власника тестам недосяжне, навіть якщо тест забув передати своє."""
+    _d: dict = {}
+
+    def get_password(self, s, a): return self._d.get((s, a))
+    def set_password(self, s, a, v): self._d[(s, a)] = v
+    def delete_password(self, s, a): del self._d[(s, a)]
+
+
+try:
+    import keyring
+    keyring.set_keyring = lambda *_: None
+    keyring.get_keyring = _Vault
+    keyring.get_password, keyring.set_password, keyring.delete_password = _Vault().get_password, _Vault().set_password, _Vault().delete_password
+    if sys.platform == "win32":
+        import keyring.backends.Windows
+        keyring.backends.Windows.WinVaultKeyring = _Vault
+except ImportError:
+    pass
 atexit.register(lambda: shutil.rmtree(DATA, ignore_errors=True))

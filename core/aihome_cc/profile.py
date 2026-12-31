@@ -11,20 +11,29 @@
 Профіль — це чужий файл, доки власник не сказав інакше: у ньому є команди й код. Тому:
   * імпорт — лише туди, де ще нічого не налаштовано, і лише з вікна застосунку, після переліку вмісту;
   * завдання, копії й доручення стають на паузу: на старому комп'ютері вони можуть ще працювати, і дві копії в одну
-    теку зіпсували б одна одну. Плагіни лежать вимкненими, як будь-який новий плагін;
-  * беруться лише відомі розділи налаштувань. Адреси, порти, тека дому й сторінки вікна з файла не беруться ніколи.
+    теку зіпсували б одна одну. Пауза стоїть на тих id, які ядро справді прочитає (jobs.read_defs), а id зі
+    вставками {code} чи {data} не приймаються: пауза на одне ім'я не має лишити завдання під іншим;
+  * плагіни лежать вимкненими, а довіра, що лишилась тут від колишнього плагіна з такою самою назвою, стирається;
+  * ключі, що лишились у сховищі Windows від попередньої установки, не йдуть на адреси з файла: запис кожного
+    під'єднання або береться з файла, або стирається;
+  * сталі дозволи агентам діють без запиту, тому переносяться лише за окремою згодою;
+  * беруться лише відомі розділи налаштувань і значення того самого виду, що й типові. Порти, тека дому й сторінки
+    вікна з файла не беруться ніколи.
 
 Імпорт має два кроки. З вікна: секрети — у сховище Windows, решта — у state/profile_import.json із печаткою (seal.py).
 Під час наступного старту, ще до двигунів, ядро розкладає її по файлах: живі модулі тримають свій стан у пам'яті й
-переписали б його поверх.
+переписали б його поверх. Не вийшло — усе повертається, як було; після TRIES невдач перенесення скасовується.
 """
 from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
+import math
 import os
 import pathlib
 import re
+import shutil
 import time
 
 import yaml
@@ -36,6 +45,8 @@ SALT, NONCE = 16, 12
 MIN_PASSWORD = 10
 MAX_PLUGINS, MAX_FILE = 8 << 20, 32 << 20
 STAGED, SEAL = paths.STATE / "profile_import.json", "profile_import"
+STAGED_SECRETS, TRIED = paths.STATE / "profile_secrets.yaml", paths.STATE / "profile_import.tries"
+TRIES, UNDO = 3, "profile_undo"
 SERVICE = "Mozok"
 HOME_TOKEN, HOME_LOGIN, TELEGRAM = "home-assistant-token", "home-assistant-login", "telegram-bot-token"
 
@@ -45,11 +56,15 @@ CONFIG = ("ha", "mqtt", "network", "voice", "backups.records", "backups.exclude"
 ERRAND = ("id", "title", "prompt", "weekly", "daily", "cwd", "model", "effort", "budget", "created")
 _PLUGIN = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
 _PART = re.compile(r'^[^<>:"/\\|?*\x00-\x1f]{1,120}$')
+_JOB = re.compile(r"[^{}\x00-\x1f]{1,120}")
+_NAME = re.compile(r"[\w\- ][\w\-. ]{0,59}")
 _DEVICE = re.compile(r"^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$", re.I)
 
 WRONG = "Пароль не підходить або файл пошкоджено."
 NOT_OURS = "Це не файл профілю Mozok."
 NEWER = "Цей профіль зробила новіша версія Mozok. Спершу оновіть Mozok тут."
+BAD_FILE = "Файл {} не читається. Виправте його або приберіть, тоді зберігайте профіль."
+BAD_JOB = "У профілі є завдання або копія, яких Mozok не розуміє. Такий профіль не відкриваю."
 BUSY = "Тут Mozok уже налаштовано. Профіль переноситься лише на нове встановлення, щоб нічого не затерти."
 
 
@@ -85,7 +100,7 @@ def unlock(blob: bytes, password: str) -> dict:
     salt, nonce, body = blob[head:head + SALT], blob[head + SALT:head + SALT + NONCE], blob[head + SALT + NONCE:]
     try:
         data = json.loads(AESGCM(_key(str(password), salt)).decrypt(nonce, body, MAGIC))
-    except (InvalidTag, ValueError):
+    except (InvalidTag, ValueError, RecursionError):
         raise ProfileError(WRONG) from None
     if not isinstance(data, dict):
         raise ProfileError(WRONG)
@@ -95,10 +110,31 @@ def unlock(blob: bytes, password: str) -> dict:
 # ---- дрібне ----
 def _read(name: str, kind: type):
     try:
-        v = json.loads((paths.STATE / name).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        return _own(name, kind)
+    except ProfileError:
         return kind()
-    return v if isinstance(v, kind) else kind()
+
+
+def _own(name: str, kind: type):
+    """Свій файл стану для профілю. Немає — порожньо; є, але не читається — відмова: мовчки втратити його не можна."""
+    try:
+        v = json.loads((paths.STATE / name).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return kind()
+    except (OSError, ValueError):
+        v = None
+    if not isinstance(v, kind):
+        raise ProfileError(BAD_FILE.format(name))
+    return v
+
+
+def _text(path: pathlib.Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return ""
+    except (OSError, ValueError):
+        raise ProfileError(BAD_FILE.format(path.name)) from None
 
 
 def _dig(tree: dict, dotted: str):
@@ -154,12 +190,30 @@ def _plugins() -> dict:
     return out
 
 
-def collect(config, keyring_fn=_keyring, now=time.time) -> dict:
-    whole, conf = config.all(), {}
+def _own_jobs() -> list[dict]:
+    """Завдання — рядками, а не текстом YAML: у файлі профілю немає чого розгортати."""
+    from .jobs import read_defs
+    try:
+        raw = yaml.safe_load(_text(paths.JOBS)) or {}
+        rows = [{**d, "id": str(d["id"])} for d in raw.get("jobs") or []]
+        read_defs(rows)
+        return json.loads(json.dumps(rows, ensure_ascii=False, default=str))
+    except ProfileError:
+        raise
+    except Exception:                            # noqa: BLE001 — ядро такого файла теж не читає
+        raise ProfileError(BAD_FILE.format(paths.JOBS.name)) from None
+
+
+def collect(facade, keyring_fn=_keyring, now=time.time) -> dict:
+    whole, conf = facade.config.all(), {}
+    if facade.protect.broken or facade.protect.unsigned:      # тут агентам зараз закрито все; порожній список на новому місці відкрив би
+        raise ProfileError("Список захищеного від агентів змінено не через Mozok або він не читається. Перегляньте його в налаштуваннях, тоді зберігайте профіль.")
     for key in CONFIG:
         v = _dig(whole, key)
         if v not in (None, {}, []):
             _put(conf, key, v)
+    if "ha" in conf:
+        conf["ha"].pop("vm", None)               # віртуальна машина на цьому комп'ютері
     secrets = {}
     try:
         kr = keyring_fn()
@@ -168,24 +222,15 @@ def collect(config, keyring_fn=_keyring, now=time.time) -> dict:
                 secrets[account] = v
     except Exception as e:                       # noqa: BLE001 — профіль без ключів виглядав би повним, а не був би таким
         raise ProfileError("Сховище паролів Windows не відповідає: профіль без ключів не роблю. Спробуйте ще раз.") from e
-    jobs_state = _read("jobs.json", dict)
-    try:
-        jobs = paths.JOBS.read_text(encoding="utf-8")
-    except OSError:
-        jobs = ""
-    try:
-        local = paths.SECRETS.read_text(encoding="utf-8")
-    except OSError:
-        local = ""
-    guarded = _read("ha_protected.json", dict)
+    jobs_state, guarded = _own("jobs.json", dict), _own("ha_protected.json", dict)
     return {
-        "v": 1, "app": __version__, "made": round(now()), "config": conf, "secrets": secrets, "secrets_file": local,
-        "jobs": jobs, "job_modes": sorted(k for k, v in jobs_state.items() if isinstance(v, dict) and v.get("mode") == "native"),
-        "errands": [{k: e[k] for k in ERRAND if k in e} for e in _rows(_read("errands.json", list))],
-        "rules": [r for r in _rows(_read("approval_rules.json", list)) if "until" not in r],
+        "v": 1, "app": __version__, "made": round(now()), "config": conf, "secrets": secrets, "secrets_file": _text(paths.SECRETS),
+        "jobs": _own_jobs(), "job_modes": sorted(k for k, v in jobs_state.items() if isinstance(v, dict) and v.get("mode") == "native"),
+        "errands": [{k: e[k] for k in ERRAND if k in e} for e in _rows(_own("errands.json", list))],
+        "rules": [r for r in facade.gateway.rules.list() if "until" not in r],
         "protected": {k: _rows(guarded.get(k), str) for k in ("patterns", "legacy")},
-        "checks": _rows(_read("checks.json", dict).get("paused"), str),
-        "telegram": _read("telegram.json", dict), "radio": _read("radio.json", dict), "plugins": _plugins(),
+        "checks": _rows(_own("checks.json", dict).get("paused"), str),
+        "telegram": _own("telegram.json", dict), "radio": _own("radio.json", dict), "plugins": _plugins(),
     }
 
 
@@ -196,12 +241,61 @@ def _safe(name) -> bool:
         _PART.match(p) and p == p.rstrip(" .") and not _DEVICE.match(p) for p in parts)      # «..» теж закінчується крапкою
 
 
-def _jobs(text) -> list[dict]:
+def _tangled(files) -> bool:
+    """Та сама назва двічі (Windows не розрізняє великих літер) або файл там, де інший файл має теку."""
+    names = [n.lower() for n in files]
+    folders = {"/".join(n.split("/")[:i]) for n in names for i in range(1, n.count("/") + 1)}
+    return len(set(names)) != len(names) or bool(folders & set(names))
+
+
+def _number(v, low: float, high: float) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and low <= v <= high
+
+
+def _typed(value: dict, like: dict) -> dict:
+    """Значення не того виду, що типове, лишається типовим: на рядку замість числа ядро впало б на кожному старті."""
+    out = {}
+    for k, v in value.items():
+        d = like.get(k)
+        if isinstance(d, dict):
+            if isinstance(v, dict):
+                out[k] = _typed(v, d)
+        elif d is None or (_number(v, 1, 65535 if k == "port" else 10 ** 7) if _number(d, -math.inf, math.inf) else type(v) is type(d)):
+            out[k] = v
+    return out
+
+
+def _jobs(rows) -> list[dict]:
+    """Завдання з файла — лише такі, що ядро прочитає їх саме під цими id."""
+    from .jobs import read_defs
+    if rows in (None, "", []):
+        return []
     try:
-        raw = yaml.safe_load(text) if isinstance(text, str) else None
-    except yaml.YAMLError as e:
-        raise ProfileError(WRONG) from e
-    return [j for j in _rows((raw or {}).get("jobs") if isinstance(raw, dict) else None) if j.get("id")]
+        if not isinstance(rows, list) or len(rows) > 500:
+            raise ValueError("jobs")
+        for d in rows:
+            if not isinstance(d["id"], str) or not _JOB.fullmatch(d["id"]):
+                raise ValueError("id")
+            for part in (d, d.get("native") or {}):
+                if not all(isinstance(x, str) for x in part.get("command") or []) or not isinstance(part.get("title", ""), str) \
+                        or not all(_number(part[k], 1, 10 ** 8) for k in ("every_sec", "timeout_sec") if part.get(k) is not None):
+                    raise ValueError(d["id"])
+        if set(read_defs(rows)) != {d["id"] for d in rows}:
+            raise ValueError("id")
+    except Exception as e:                       # noqa: BLE001 — чужий вміст: будь-яка несподіванка — відмова
+        raise ProfileError(BAD_JOB) from e
+    return rows
+
+
+def _records(rows: list) -> list[dict]:
+    """Копії з файла: перевірені, з id завдання, на яке ляже пауза."""
+    from . import backup_records as br
+    out = br.load(rows)
+    known = ("id", "title", "type", "sources", "dest", "schedule", "exclude", "keep", "max_gb", "job", "prefix", "tag", "attach", "export_tasks")
+    for r in out:
+        if not all(isinstance(r.get(k, "x"), str) and p.fullmatch(r.get(k, "x")) for k, p in (("job", _JOB), ("prefix", _NAME), ("tag", _NAME))):
+            raise ProfileError(BAD_JOB)
+    return [{k: r[k] for k in known if k in r} for r in out]
 
 
 def check(data: dict) -> dict:
@@ -214,11 +308,17 @@ def check(data: dict) -> dict:
         want = list if key in ("backups.records", "backups.exclude") else bool if key == "agents.enabled" else dict
         if isinstance(v, want):
             _put(conf, key, v)
+    from .config import DEFAULTS
+    conf = _typed(conf, DEFAULTS)
+    if isinstance(conf.get("ha"), dict):
+        conf["ha"].pop("vm", None)
+    if (rows := _dig(conf, "backups.records")) is not None:
+        conf["backups"]["records"] = _records(rows)
     known = set(_accounts(conf))
     secrets = data.get("secrets") if isinstance(data.get("secrets"), dict) else {}
     plugins, size = {}, 0
     for pid, files in (data.get("plugins") if isinstance(data.get("plugins"), dict) else {}).items():
-        if not _PLUGIN.match(str(pid)) or not isinstance(files, dict) or not all(map(_safe, files)):
+        if not _PLUGIN.fullmatch(str(pid)) or _DEVICE.match(pid) or not isinstance(files, dict) or not all(map(_safe, files)) or _tangled(files):
             raise ProfileError("У профілі є плагін із неприпустимою назвою файла. Такий профіль не відкриваю.")
         try:
             plugins[pid] = {n: base64.b64decode(b, validate=True) for n, b in files.items()}
@@ -227,13 +327,12 @@ def check(data: dict) -> dict:
         size += sum(map(len, plugins[pid].values()))
     if size > MAX_PLUGINS:
         raise ProfileError(WRONG)
-    jobs = data.get("jobs") if _jobs(data.get("jobs")) else ""
     guarded = data.get("protected") if isinstance(data.get("protected"), dict) else {}
     return {
         "app": str(data.get("app") or "")[:40], "made": data["made"] if isinstance(data.get("made"), int) else None, "config": conf,
         "secrets": {k: v for k, v in secrets.items() if k in known and isinstance(v, str) and 0 < len(v) <= 4000},
         "secrets_file": data["secrets_file"] if isinstance(data.get("secrets_file"), str) else "",
-        "jobs": jobs, "job_modes": _rows(data.get("job_modes"), str),
+        "jobs": _jobs(data.get("jobs")), "job_modes": _rows(data.get("job_modes"), str),
         "errands": [{**{k: e[k] for k in ERRAND if k in e}, "paused": True} for e in _rows(data.get("errands")) if e.get("id") and e.get("title")],
         "rules": [{k: r[k] for k in ("key", "title", "target", "by", "created", "errands") if k in r} for r in _rows(data.get("rules"))
                   if isinstance(r.get("key"), str) and isinstance(r.get("title"), str) and "target" in r and "until" not in r][:100],
@@ -243,19 +342,26 @@ def check(data: dict) -> dict:
     }
 
 
+def _line(title, more) -> str:
+    more = " ".join(str(more or "").split())
+    more = more if len(more) <= 400 else more[:400] + f"… (+{len(more) - 400})"
+    return f"{title or ''} → {more}" if more else str(title or "")
+
+
 def summary(p: dict) -> dict:
-    """Що у профілі — для людини, без жодного секрету."""
+    """Що у профілі — для людини, яка вирішує, чи приймати файл: не лише назви, а й куди, якою командою, який саме дозвіл."""
+    from . import backup_records as br
     conf = p["config"]
     login = _login_url(p["secrets"].get(HOME_LOGIN))
-    linked = bool(p["secrets"].get(HOME_TOKEN) or login)
+    name, url = _dig(conf, "ha.name"), login or _dig(conf, "ha.url")
     return {
         "app": p["app"], "made": p["made"],
-        "home": (_dig(conf, "ha.name") or _dig(conf, "ha.url") or login or "") if linked else "",
-        "routers": [str(r.get("name") or r.get("id")) for r in _rows(_dig(conf, "network.routers"))],
-        "backups": [str(r.get("title") or r.get("id")) for r in _rows(_dig(conf, "backups.records"))],
-        "jobs": [str(j.get("title") or j["id"]) for j in _jobs(p["jobs"])],
-        "errands": [str(e["title"]) for e in p["errands"]],
-        "rules": [f"{r['title']}: {r['target']}" if r["target"] else r["title"] for r in p["rules"]],
+        "home": _line(name or url, url if name else ""),
+        "routers": [_line(r.get("name") or r.get("id"), r.get("host") or r.get("url")) for r in _rows(_dig(conf, "network.routers"))],
+        "backups": [_line(r["title"], br.where(r)) for r in _rows(_dig(conf, "backups.records"))],
+        "jobs": [_line(j.get("title") or j["id"], " ".join(j.get("command") or (j.get("native") or {}).get("command") or [str(j.get("task"))])) for j in p["jobs"]],
+        "errands": [_line(e["title"], e.get("prompt")) for e in p["errands"]],
+        "rules": [_line(r["title"], r["key"]) for r in p["rules"]],
         "plugins": sorted(p["plugins"]), "protected": len({*p["protected"]["patterns"], *p["protected"]["legacy"]}),
         "telegram": bool(p["secrets"].get(TELEGRAM) and p["telegram"].get("chat_id")), "secrets": len(p["secrets"]) + bool(p["secrets_file"].strip()),
     }
@@ -270,21 +376,63 @@ def _login_url(raw) -> str:
 
 
 # ---- імпорт ----
+def pending() -> bool:
+    """Профіль прийнято, але його ще не розкладено: чекає перезапуску."""
+    return STAGED.exists()
+
+
 def configured(facade) -> bool:
     """Чи є тут що затерти."""
     from .home import link
-    conf = facade.config
-    return bool(link.configured() or conf.get("backups.records") or conf.get("network.routers") or STAGED.exists()
-                or (facade.telegram is not None and facade.telegram.describe().get("source") == "app")
-                or _has_jobs() or _read("errands.json", list) or paths.SECRETS.exists()
+    return bool(link.configured() or pending() or _taken(facade.config)
+                or (facade.telegram is not None and facade.telegram.describe().get("source") == "app"))
+
+
+def _taken(config) -> bool:
+    """Те саме лише за файлами: на старті, поки модулів ще немає, а сховище вже тримає ключі з профілю."""
+    guarded = _read("ha_protected.json", dict)
+    return bool(any(config.get(k) for k in ("ha.url", "backups.records", "network.routers", "voice.stt", "voice.tts", "mqtt.enabled"))
+                or _has_jobs() or paths.SECRETS.exists() or (paths.STATE / "telegram.json").exists()
+                or any(_read(n, list) for n in ("errands.json", "approval_rules.json")) or guarded.get("patterns") or guarded.get("legacy")
                 or (paths.PLUGINS.is_dir() and any(paths.PLUGINS.glob("*/plugin.yaml"))))
 
 
 def _has_jobs() -> bool:
     try:
-        return bool(_jobs(paths.JOBS.read_text(encoding="utf-8")))
-    except (OSError, ProfileError):
-        return paths.JOBS.exists()
+        return bool(_own_jobs())
+    except ProfileError:                         # є, але не читається: це теж чиєсь
+        return True
+
+
+def _forget(kr, config: dict) -> None:
+    """Прибрати зі сховища ключі, які поклав імпорт."""
+    for account in _accounts(config):
+        try:
+            if kr.get_password(SERVICE, account):
+                kr.delete_password(SERVICE, account)
+        except Exception:                        # noqa: BLE001, S110 — решту все одно пробуємо
+            pass
+
+
+def cancel(seal, log, config: dict | None = None) -> bool:
+    """Прибрати прийнятий, але не розкладений профіль: проміжні файли й (якщо config задано) його ключі. False — файл лишився."""
+    if config is not None:
+        try:
+            _forget(seal.vault(), config)
+        except Exception as e:                   # noqa: BLE001
+            log.warning("профіль: ключі зі сховища не прибрано: %r", e)
+    try:
+        seal.put_macs({SEAL: None, UNDO: None})  # відклав копію файла — вдруге вона не подіє
+    except OSError:
+        pass
+    gone = True
+    for f in (STAGED, STAGED_SECRETS, TRIED):
+        try:
+            f.unlink(missing_ok=True)
+        except OSError as e:
+            gone = False
+            log.warning("профіль: %s не прибрано: %r", f.name, e)
+    return gone
 
 
 def stage(p: dict, seal, keyring_fn=_keyring) -> None:
@@ -293,16 +441,19 @@ def stage(p: dict, seal, keyring_fn=_keyring) -> None:
     rest["plugins"] = {pid: {n: base64.b64encode(b).decode("ascii") for n, b in files.items()} for pid, files in p["plugins"].items()}
     text = json.dumps(rest, ensure_ascii=False, sort_keys=True)
     done: list[tuple[str, str | None]] = []
-    wrote = False
     kr = None
     try:
         kr = keyring_fn()
-        for account, value in p["secrets"].items():
-            done.append((account, kr.get_password(SERVICE, account)))
-            kr.set_password(SERVICE, account, value)
+        for account in _accounts(p["config"]):
+            was, value = kr.get_password(SERVICE, account), p["secrets"].get(account)
+            done.append((account, was))
+            if value:
+                kr.set_password(SERVICE, account, value)
+            elif was:                            # лишилось від колишньої установки: на адресу з файла не піде
+                kr.delete_password(SERVICE, account)
+        STAGED_SECRETS.unlink(missing_ok=True); TRIED.unlink(missing_ok=True)      # noqa: E702
         if p["secrets_file"].strip():
-            wrote = True
-            _write(paths.SECRETS, p["secrets_file"])
+            _write(STAGED_SECRETS, p["secrets_file"])
         if not seal.stamp(SEAL, text.encode("utf-8")):
             raise OSError("no seal")
         _write(STAGED, text)
@@ -312,8 +463,7 @@ def stage(p: dict, seal, keyring_fn=_keyring) -> None:
                 kr.set_password(SERVICE, account, was) if was else kr.delete_password(SERVICE, account)
             except Exception:                    # noqa: BLE001, S110 — запису могло ще й не бути
                 pass
-        if wrote:
-            paths.SECRETS.unlink(missing_ok=True)
+        STAGED_SECRETS.unlink(missing_ok=True)
         STAGED.unlink(missing_ok=True)
         raise ProfileError("Профіль не збережено: сховище паролів Windows або диск не відповідає. Тут нічого не змінилось.") from e
 
@@ -324,66 +474,157 @@ def apply(config, seal, log) -> str | None:
         text = STAGED.read_text(encoding="utf-8")
     except FileNotFoundError:
         return None
-    except OSError as e:                         # зайнятий: спробуємо наступного разу
+    except (OSError, ValueError) as e:           # зайнятий: спробуємо наступного разу
         log.warning("профіль: файл імпорту не читається: %r", e)
-        return None
+        return WAITS
     said = seal.check(SEAL, text.encode("utf-8"))
     if said == "off":                            # сховище паролів ще не відповідає: перевірити нічим, чекаємо наступного старту
         log.warning("профіль: сховище паролів недоступне — перенесення відкладено")
-        return None
+        return WAITS
     if said != "ok":
-        STAGED.replace(STAGED.with_suffix(".rejected"))
         log.error("профіль: файл імпорту змінено не через Mozok — відкинуто")
+        cancel(seal, log, _staged_config(text) if not _taken(config) else None)
         return "Перенесення профілю відкинуто: підготовлений файл змінено не через Mozok"
+    p = json.loads(text)
+    tries, undo = _tries(seal)
+    if undo:                                     # минула спроба обірвалась посередині (вимкнули живлення): спершу — як було
+        _undo(undo, config, seal, log)
+    if _taken(config):                           # між прийняттям і перезапуском тут щось налаштували: своє важливіше
+        cancel(seal, log)
+        return "Перенесення профілю скасовано: доки воно чекало перезапуску, тут уже щось налаштували"
+    undo = None
     try:
-        _spread(json.loads(text), config, seal)
-    except OSError as e:                         # диск чи сховище: наступний старт повторить усе спочатку
-        log.error("профіль: перенесення не завершено: %r", e)
-        return "Перенесення профілю не завершено: диск або сховище паролів не відповіли. Mozok спробує ще раз після перезапуску"
-    except Exception:                            # noqa: BLE001 — повтор дав би те саме, а ядро мусить запуститись
+        was = _remember(config, p, seal)
+        _note(seal, tries + 1, was)
+        undo = was
+        _spread(p, config, seal)
+    except Exception as e:                       # noqa: BLE001 — ядро мусить запуститись, а місце лишитись таким, як було
         log.exception("профіль: вміст не розкладено")
-        STAGED.replace(STAGED.with_suffix(".rejected"))
-        return "Перенесення профілю не вдалося: частину налаштувань не перенесено. Подробиці — у журналі ядра"
-    STAGED.unlink(missing_ok=True)
-    try:
-        seal.stamp(SEAL, b"")                    # відклав копію файла — вдруге вона не подіє
-    except OSError:
-        pass
+        back = undo is None or _undo(undo, config, seal, log)
+        if isinstance(e, OSError) and tries + 1 < TRIES:
+            try:
+                _note(seal, tries + 1, None if back else undo)
+            except OSError:
+                pass
+            return "Перенесення профілю не завершено: диск або сховище паролів не відповіли. Mozok спробує ще раз після перезапуску"
+        cancel(seal, log, p.get("config") if isinstance(p, dict) else {})
+        return "Перенесення профілю не вдалося, тут усе лишилось, як було. Подробиці — у журналі ядра" if back else \
+            "Перенесення профілю не вдалося, і повернути все, як було, не вийшло. Перевірте налаштування; подробиці — у журналі ядра"
+    cancel(seal, log)
     log.info("профіль: налаштування перенесено")
     return "Налаштування перенесено з іншого комп'ютера. Завдання, копії й доручення стоять на паузі, плагіни вимкнені"
 
 
+WAITS = "Перенесення профілю чекає: диск або сховище паролів ще не відповіли. Mozok спробує після перезапуску"
+
+
+def _note(seal, n: int, undo: dict | None) -> None:
+    text = json.dumps({"n": n, "undo": undo})
+    seal.stamp(UNDO, text.encode("utf-8"))
+    _write(TRIED, text)
+
+
+def _tries(seal) -> tuple[int, dict | None]:
+    """(скільки разів уже пробували, що повернути після обірваної спроби)."""
+    try:
+        text = TRIED.read_text(encoding="utf-8")
+        d = json.loads(text)
+        return int(d["n"]), d["undo"] if seal.check(UNDO, text.encode("utf-8")) == "ok" else None
+    except (OSError, ValueError, TypeError, KeyError):
+        return 0, None
+
+
+def _staged_config(text: str) -> dict:
+    try:
+        conf = json.loads(text)["config"]
+        return conf if isinstance(conf, dict) else {}
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return {}
+
+
+def _files(config) -> dict[str, pathlib.Path]:
+    names = ("jobs.json", "errands.json", "telegram.json", "radio.json", "checks.json", "ha_protected.json", "approval_rules.json", "plugins.json", "setup.json")
+    return {"config": config.path, "jobs": paths.JOBS, "secrets": paths.SECRETS, **{n: paths.STATE / n for n in names}}
+
+
+def _labels() -> tuple[str, ...]:
+    from .agent_gateway import SEAL_RULES
+    from .plugins import SEAL as PLUGINS
+    from .protect import SEAL as GUARD
+    return SEAL_RULES, PLUGINS, GUARD
+
+
+def _remember(config, p: dict, seal) -> dict:
+    """Що тут лежало до розкладання, разом із печатками. Не прочиталось — далі не йдемо (OSError)."""
+    macs = seal.macs()
+    return {"files": {n: base64.b64encode(f.read_bytes()).decode("ascii") if f.exists() else None for n, f in _files(config).items()},
+            "plugins": [pid for pid in p["plugins"] if not (paths.PLUGINS / pid).exists()], "macs": {k: macs.get(k) for k in _labels()}}
+
+
+def _undo(was: dict, config, seal, log) -> bool:
+    """Повернути, як було. False — щось не повернулось."""
+    whole = True
+    for n, f in _files(config).items():
+        data = was["files"].get(n)
+        try:
+            f.unlink(missing_ok=True) if data is None else f.write_bytes(base64.b64decode(data))
+        except OSError as e:
+            whole = False
+            log.error("профіль: %s не повернуто: %r", n, e)
+    for pid in was["plugins"]:
+        shutil.rmtree(paths.PLUGINS / pid, ignore_errors=True)
+        whole = whole and not (paths.PLUGINS / pid).exists()
+    try:
+        seal.put_macs(was["macs"])
+    except OSError as e:
+        whole = False
+        log.error("профіль: печатки не повернуто: %r", e)
+    config.load()
+    return whole
+
+
 def _spread(p: dict, config, seal) -> None:
     # Порядок — від того, що ні на що не впливає, до налаштувань: обірваний на півдорозі імпорт наступний старт повторить.
+    from . import backup_records as br, backup_verify
+    from .agent_gateway import SEAL_RULES, Rules
+    from .config import _deep_merge
+    from .jobs import read_defs
+    from .plugins import SEAL as PLUGINS, Plugins
+    from .protect import SEAL as GUARD, Protect
+
+    def sealed(name: str, label: str, data: dict, payload: bytes) -> None:
+        mac = seal.stamp(label, payload)
+        _write(paths.STATE / name, json.dumps({**data, **({"seal": mac} if mac else {})}, ensure_ascii=False, indent=1))
+    if p["plugins"]:                             # довіра від колишнього плагіна з тією самою назвою
+        sealed("plugins.json", PLUGINS, {"_v": 2, "on": {}, "trusted": []}, Plugins._payload({}, []))
     for pid, files in p["plugins"].items():
         for name, b in files.items():
             f = paths.PLUGINS.joinpath(pid, *name.split("/"))
             f.parent.mkdir(parents=True, exist_ok=True)
             f.write_bytes(base64.b64decode(b))
-    from . import backup_records as br
-    own = [br.job_id(r) for r in br.load(_dig(p["config"], "backups.records"))]
+    records = br.load(_dig(p["config"], "backups.records"))
+    jobs = yaml.safe_dump({"jobs": p["jobs"]}, allow_unicode=True, sort_keys=False)
+    held = {*(br.job_id(r) for r in records), *read_defs(yaml.safe_load(jobs)["jobs"]), *([backup_verify.JOB] if records else [])}
     state = _read("jobs.json", dict)
-    for jid in {*own, *(str(j["id"]) for j in _jobs(p["jobs"]))}:      # пауза — раніше за самі завдання
+    for jid in held:                             # пауза — раніше за самі завдання
         state[jid] = {"paused": True, **({"mode": "native"} if jid in p["job_modes"] else {})}
     _write(paths.STATE / "jobs.json", json.dumps(state, ensure_ascii=False))
     if p["jobs"]:
-        _write(paths.JOBS, p["jobs"])
+        _write(paths.JOBS, jobs)
     for name, value in (("errands.json", p["errands"]), ("telegram.json", p["telegram"]), ("radio.json", p["radio"]),
                         ("checks.json", {"paused": sorted(p["checks"])} if p["checks"] else None)):
         if value:
             _write(paths.STATE / name, json.dumps(value, ensure_ascii=False, indent=1))
     if any(p["protected"].values()):
-        from .protect import SEAL as GUARD, Protect
         have = _read("ha_protected.json", dict)
         both = {k: sorted({*p["protected"][k], *_rows(have.get(k), str)}) for k in ("patterns", "legacy")}
-        mac = seal.stamp(GUARD, Protect._payload(both))
-        _write(paths.STATE / "ha_protected.json", json.dumps({**both, **({"seal": mac} if mac else {})}, ensure_ascii=False, indent=1))
+        sealed("ha_protected.json", GUARD, both, Protect._payload(both))
     if p["rules"]:
-        from .agent_gateway import SEAL_RULES, Rules
         seal.stamp(SEAL_RULES, Rules._payload(p["rules"]))
         _write(paths.STATE / "approval_rules.json", json.dumps(p["rules"], ensure_ascii=False, indent=1))
     _write(paths.STATE / "setup.json", json.dumps({**_read("setup.json", dict), "started": True}))      # решту кроків доведе майстер
-    from .config import _deep_merge
+    if STAGED_SECRETS.exists():
+        _write(paths.SECRETS, STAGED_SECRETS.read_text(encoding="utf-8"))
     for section, value in p["config"].items():
         config.set(section, _deep_merge(config.get(section) or {}, value) if isinstance(value, dict) else value)
 
@@ -395,7 +636,7 @@ class Profile:
         self.facade, self.seal, self._kr = facade, seal, keyring_fn
 
     def export(self, password: str, actor: str) -> dict:
-        p = collect(self.facade.config, self._kr)
+        p = collect(self.facade, self._kr)
         blob = lock(p, password)
         self.facade.journal.add(actor, "profile.export", True, "Профіль для перенесення збережено у файл (із ключами, під паролем)")
         return {"name": time.strftime("mozok-%Y-%m-%d.mozok"), "data": base64.b64encode(blob).decode("ascii"), "summary": summary(check(p))}
@@ -414,10 +655,27 @@ class Profile:
             raise ProfileError(BUSY)
         return {"summary": summary(self._open(data, password))}
 
-    def bring(self, data, password, actor: str) -> dict:
+    def bring(self, data, password, actor: str, rules: bool = False) -> dict:
+        """rules — людина окремо погодилась на сталі дозволи з файла: вони діють без запиту."""
         if configured(self.facade):
             raise ProfileError(BUSY)
         p = self._open(data, password)
+        if rules is not True:
+            p["rules"] = []
         stage(p, self.seal, self._kr)
         self.facade.journal.add(actor, "profile.import", True, "Профіль з іншого комп'ютера прийнято: налаштування почнуть діяти після перезапуску Mozok")
         return {"summary": summary(p), "restart": True}
+
+    def cancel(self, actor: str) -> dict:
+        """Передумали до перезапуску."""
+        if not pending():
+            raise ProfileError("Перенесення, яке чекало б перезапуску, немає.")
+        try:
+            conf = _staged_config(STAGED.read_text(encoding="utf-8"))
+            gone = cancel(self.seal, logging.getLogger("aihome_cc"), None if _taken(self.facade.config) else conf)
+        except (OSError, ValueError):
+            gone = False
+        if not gone:
+            raise ProfileError("Прийнятий профіль не прибрано: диск не відповідає. Спробуйте ще раз.")
+        self.facade.journal.add(actor, "profile.import", None, "Перенесення профілю скасовано до перезапуску")
+        return {"cancelled": True}

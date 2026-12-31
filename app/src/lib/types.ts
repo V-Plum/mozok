@@ -519,13 +519,14 @@ export interface PreflightItem {
   id: "agent" | "ports" | "home" | "disk" | "antivirus"; title: string; state: "ok" | "info" | "warn" | "bad"; detail: string; note?: string;
   fix?: { label: string; action?: string; params?: Record<string, unknown>; step?: SetupStep["id"] };
 }
-/** Що у файлі профілю (AH-218) — без секретів. */
+/** Що у файлі профілю (AH-218) — без ключів. Рядки «назва → куди, якою командою чи який дозвіл». */
 export interface ProfileSummary {
   app: string; made: number | null; home: string; routers: string[]; backups: string[]; jobs: string[]; errands: string[];
   rules: string[]; plugins: string[]; protected: number; telegram: boolean; secrets: number;
 }
 export interface SetupInfo {
   fresh?: boolean;                 // тут ще нічого не налаштовано: можна прийняти профіль з іншого комп'ютера
+  moving?: boolean;                // профіль прийнято, він чекає перезапуску ядра
   preflight?: { state: "ok" | "warn" | "bad"; items: PreflightItem[]; problems: number };
   active: boolean; steps: SetupStep[]; next: SetupStep["id"] | null; left: number; focus: SetupStep["id"] | null;
   chat: string | null; terminal: string | null; tested: number | null; result?: string;
