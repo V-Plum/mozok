@@ -27,7 +27,12 @@ class RemoteProcess:
     def __init__(self, sock: socket.socket, pid: int, fds: list[int], args: list[str]):
         self.args, self.pid, self.returncode = args, pid, None
         self._sock, self._ended, self._lock = sock, threading.Event(), threading.Lock()
-        self._end, self._killed = pipes.End(), False
+        try:
+            self._end, self._killed = pipes.End(), False
+        except OSError:                       # відкритих файлів уже забагато: не лишати за собою ще три
+            for fd in fds:
+                os.close(fd)
+            raise
         self.stdin = pipes.Writer(fds[0], self._end, self.kill)
         self.stdout, self.stderr = (pipes.Reader(fd, self._end, self.kill) for fd in fds[1:])
         threading.Thread(target=self._wait_exit, daemon=True, name=f"agent-{pid}").start()

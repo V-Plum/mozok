@@ -162,6 +162,13 @@ class PlaceRegistry(AgentRegistry):
     def _programs(self) -> tuple[str | None, str | None]:
         return self.place.claude(), self.place.codex()
 
+    def open(self, *a, **kw) -> dict:
+        try:
+            self.place.look()                        # щойно встановлений Claude Code вже можна запускати
+        except OSError as e:
+            raise AgentError(str(e)) from e
+        return super().open(*a, **kw)
+
     def _is_folder(self, path: str) -> bool:
         return self.place.folder(path)
 

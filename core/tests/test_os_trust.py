@@ -47,6 +47,11 @@ check("a program anyone may put into a shared folder", why(None, defs=[{"command
 import grp, pwd
 class G: gr_mem = ["ghost"]
 real, grp.getgrgid = grp.getgrgid, lambda gid: G; O._private_group.cache_clear(); check("an unknown member of a group is a stranger", O._private_group(os.getgid()) is False); grp.getgrgid = real; O._private_group.cache_clear()
+def job_why(*cmd, **k): return why(None, defs=[{"command": list(cmd), **k}])
+plain = data / "job"; plain.write_text("x")
+for cmd in (["/bin/bash", str(plain)], ["/usr/bin/env", "python3", "-X", "utf8", str(plain)], ["/usr/bin/env", "node", "-r", str(plain), "/bin/true"], ["/bin/echo", "/dev/shm/later.py"], ["/bin/sh", "/dev/shm/later"]): check(f"code by any name: {cmd[1:]}", job_why(*cmd) != "")
+check("data of a script is still data", job_why("/usr/bin/env", "python3", str(f), str(plain)) == "" and job_why("/usr/bin/env", "python3", "-m", "json.tool", str(plain)) == "", job_why("/usr/bin/env", "python3", str(f), str(plain)))
+if os.getuid(): data.chmod(0); check("a script the core cannot see is not trusted", job_why("/usr/bin/env", "python3", str(data / "x.py")) != "" and job_why("/bin/echo", str(data / "x")) != ""); data.chmod(0o777)
 check("odd jobs do no harm", why(None, defs=[{"command": None}, {"native": None}, {"command": [], "cwd": 5}, {"command": "/bin/sh"}]) == "")
 # ---- нові завдання на ходу ----
 import logging
@@ -61,6 +66,10 @@ except ValueError: check("a plugin's job is checked too", False)
 reg.vet = lambda d: "ні"
 try: reg.add_defs("p", [{"id": "x", "title": "A", "command": ["/bin/true"], "manual": True}]); check("a plugin's job is checked too", False)
 except ValueError as e: check("a plugin's job is checked too", str(e) == "ні")
+clock = [1e9]; reg._now = lambda: clock[0]; no = ["ні"]; reg.vet = lambda d: no[0] if d["id"] == "two" else ""
+defs.write_text((text % "two").replace("title: A, ", "") + (text % "good").split("\n", 1)[1]); os.utime(defs, (3, 3)); reg.told(); reg.reload(); check("a refused job without a title stops nobody", [t for _, t in reg.told()] == ["Завдання «two» не запускається. ні"] and [d["id"] for d in reg.definitions()] == ["good"])
+clock[0] += 61; reg.reload(); check("the same refusal is told once", reg.told() == [])
+no[0] = ""; reg.reload(); check("not looked at each time", len(reg.definitions()) == 1); clock[0] += 61; reg.reload(); check("a job comes back when its rights are fixed", len(reg.definitions()) == 2)
 reg.vet = None
 defs.write_text(text % "three"); os.utime(defs, (2, 2)); reg.reload(); check("good ones are", "three" in [d["id"] for d in reg.definitions()], reg.definitions())
 print(f"{ok} ok, {fail} fail")

@@ -507,6 +507,11 @@ class Onboarding:
         title, windows, linux = setup_agent.TERMINALS[what]
         command = windows if WINDOWS else linux
         if command is None:
+            if place is not None:
+                try:
+                    place.look()                 # його могли щойно встановити
+                except OSError as e:
+                    raise SetupError(str(e)) from e
             command = setup_agent.login_command(what, *((_claude_exe(), codex_exe(wrapper=True)) if place is None else (place.claude(), place.codex())), WINDOWS)
             if not command:
                 raise SetupError("Спершу встановіть Codex." if what == "codex_login" else "Спершу встановіть Claude Code.")
