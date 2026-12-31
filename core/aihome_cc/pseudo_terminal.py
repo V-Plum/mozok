@@ -28,7 +28,7 @@ def _posix():
             """Програма, що не читає ввід, зупиняє запис: чекає цей потік, а не цикл подій з усіма сесіями."""
             while (text := self._typed.get()) is not None:
                 try:
-                    super().write(text)
+                    super().write(text.encode("utf-8", "replace").decode())      # половина емоджі — не привід оглухнути
                 except (OSError, ValueError):       # сесія скінчилась
                     return
 
@@ -45,6 +45,12 @@ def _posix():
                 if text:
                     return text
     return Pty
+
+
+def done(proc) -> None:
+    """Сесія скінчилась: віддати канал і потік запису. У Windows це робить сам winpty."""
+    if os.name != "nt":
+        proc.close()
 
 
 def exit_code(proc) -> int | None:

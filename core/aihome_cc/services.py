@@ -38,15 +38,22 @@ def _kill(pid: int) -> None:
         pass
 
 
-def _runs(cmd: str, match: str, program: str) -> bool:
+def _runs(cmd: str, match: str, command: list) -> bool:
     """Чи це справді служба, а не редактор чи агент, у чиєму рядку команди згадано її файл."""
     words = [w.strip('"') for w in re.findall(r'(?:[^\s"]|"[^"]*")+', cmd.lower())]
     if not words:
         return False
     exe = _program(words[0])
-    if exe != _program(program.lower()) and not re.fullmatch(r"python[\d.]*|py", exe.removesuffix("w")):
+    if match in exe:                          # служба — сама програма
+        return True
+    args = words[1:]
+    if re.fullmatch(r"node|bun|deno|perl|ruby|cmd|sh|bash|dash", exe):      # у цих файл служби — перше слово, решта — його аргументи
+        args = [w for w in args if not re.match(r"-|/\w$", w)][:1]
+    elif exe != _program(str(command[0]).lower()) and not re.fullmatch(r"python[\d.]*w?|pyw?", exe):
         return False
-    return any(match in w and (" " not in w or w.endswith(match)) for w in words[1:]) or " " in match and match in cmd.lower()
+    own = {str(a).lower() for a in command[1:]}
+    # Файл служби — окреме слово («тека з пробілом\\x.py» теж), а не згадка всередині тексту чи команди.
+    return any(match in w and (" " not in w or w in own or match in _program(w) and " " not in _program(w)) for w in args) or " " in match and match in cmd.lower()
 
 
 def _program(path: str) -> str:
@@ -109,8 +116,8 @@ class ServiceSupervisor:
                 i.update(note="не вдалося перевірити, чи служба вже працює", retry_at=self._now() + EXTERNAL_RECHECK)
                 self.log.warning("служба '%s': перелік процесів недоступний: %r", sid, e)
                 return
-            same = [pid for pid, cmd in procs if pid != os.getpid() and _runs(cmd, match, str(d["command"][0]))]
-            mine = self._pids.get(sid)
+            mine = self._pids.get(sid)        # свою впізнаємо за номером і згадкою файла, чужу — лише за справжнім запуском
+            same = [pid for pid, cmd in procs if pid != os.getpid() and (pid == mine and match in cmd.lower() or _runs(cmd, match, d["command"]))]
             if mine in same:             # лишилась від попереднього запуску ядра — це наша, перезапускаємо під наглядом
                 self.log.info("служба '%s': знайдено копію від попереднього запуску ядра (pid %s) — зупиняю", sid, mine)
                 self._kill(mine)
