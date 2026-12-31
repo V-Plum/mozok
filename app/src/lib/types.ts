@@ -792,3 +792,9 @@ export type MemoryInfo = {
   removed: { id: string; file: string; title: string; at: number }[];
 };
 export type MemoryRecord = { file: string; title: string; hook: string; description: string; described: boolean; type: string; body: string; sha: string; path: string };
+/** Підсумок дій агентів (AH-238): n — скільки (для файлів — різних файлів); result перекладає ядро, text — як є. */
+export type AgentLogGroup = {
+  kind: string; n: number; failed: number; more: number;
+  items: { t: number; ok: boolean | null; who: string; result?: string; text?: string; chat?: string }[];
+};
+export type AgentLogInfo = { days: { day: string; groups: AgentLogGroup[] }[]; week: AgentLogGroup[]; chats: Record<string, string> };

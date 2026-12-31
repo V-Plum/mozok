@@ -266,7 +266,7 @@ from aihome_cc.web_access import level_of
 def lvl(): return next(x["level"] for x in w.describe()["sessions"] if x["id"] == sid)
 check("levels: a session from the two-level days keeps what it had", level_of({"can_act": True}) == "full" and level_of({"can_act": False}) == "view"
       and level_of({"level": "act", "can_act": True}) == "act" and level_of({"level": "root", "can_act": False}) == "view")
-AGENT_READS = ("/api/v1/chats", "/api/v1/chats/search?q=ab", "/api/v1/chats/x1/export", "/api/v1/memory", "/api/v1/chats/x1", "/api/v1/chats/x1/files/a.txt", "/api/v1/errands", "/api/v1/agents", "/api/v1/mcp")
+AGENT_READS = ("/api/v1/chats", "/api/v1/chats/search?q=ab", "/api/v1/chats/x1/export", "/api/v1/memory", "/api/v1/chats/x1", "/api/v1/chats/x1/files/a.txt", "/api/v1/errands", "/api/v1/agents", "/api/v1/agents/log", "/api/v1/mcp")
 AGENT_WRITES = (("/api/v1/chats", {"title": "x"}), ("/api/v1/memory", {"delete": True, "place": "p", "file": "a.md"}), ("/api/v1/chats/about", {"kind": "alert", "id": "x"}), ("/api/v1/chats/x1", {"send": "rm -rf"}),
                 ("/api/v1/errands", {"run": "e1"}), ("/api/v1/agents", {"kind": "shell"}), ("/api/v1/agents/s1", {"close": True}),
                 ("/api/v1/approvals/rules", {"revoke": "k"}), ("/api/v1/mcp", {"add": {}}), ("/api/v1/mcp/x", {"remove": True}),

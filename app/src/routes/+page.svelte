@@ -44,6 +44,7 @@
   import Chats from "$lib/pages/Chats.svelte";
   import Errands from "$lib/pages/Errands.svelte";
   import Memory from "$lib/pages/Memory.svelte";
+  import AgentLog from "$lib/pages/AgentLog.svelte";
   import Inbox from "$lib/pages/Inbox.svelte";
   import Setup from "$lib/pages/Setup.svelte";
   import Pulse from "$lib/pages/Pulse.svelte";
@@ -739,6 +740,7 @@
         {:else if page === "data"}
           <Data {toast} start={sub} bind:tab={dataTab} />
         {:else if page === "journal"}
+          {#if agentPage && canAsk}<AgentLog onchat={openChat} />{/if}
           {#if entries.length}
             <article class="card glass-2 rise jsum">
               <div class="summary two">

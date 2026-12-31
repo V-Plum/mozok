@@ -450,6 +450,10 @@ export async function chatPost(id: string, body: Record<string, unknown>): Promi
 export async function chatsSearch(q: string): Promise<import("./types").ChatFound[]> {
   return (await call<{ found: import("./types").ChatFound[] }>("/api/v1/chats/search?q=" + encodeURIComponent(q))).found;
 }
+/** Що робили агенти за день і тиждень (AH-238). */
+export async function agentLog(): Promise<import("./types").AgentLogInfo> {
+  return call("/api/v1/agents/log");
+}
 /** Пам'ять агента (AH-231). */
 export async function memoryGet(place?: string): Promise<import("./types").MemoryInfo> {
   return call("/api/v1/memory" + (place ? "?place=" + encodeURIComponent(place) : ""));

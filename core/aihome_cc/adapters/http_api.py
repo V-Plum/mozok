@@ -44,7 +44,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from .. import OWNER_KEY, home as home_mod, owner as owner_mod, paths
 from ..home import link
-from .. import agent_memory, chat_text, chats as chats_mod, discovery, i18n
+from .. import agent_log, agent_memory, chat_text, chats as chats_mod, discovery, i18n
 from .. import state as state_mod
 from ..actions import ActionError
 from ..facade import ServiceFacade
@@ -1135,6 +1135,12 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
     memory = agent_memory.AgentMemory(_memory_cwds)
 
     # Самі записи — JSONResponse, а не _Json: слова агента не перекладаються.
+    async def agents_log(_r):
+        """Підсумок дій агентів за день і тиждень (AH-238)."""
+        def build():
+            return agent_log.build(facade.journal.tail(6000)[::-1], list(facade.chats.chats.values()) if facade.chats else [])
+        return _Json(await run_in_threadpool(build))
+
     async def memory_get(r):
         try:
             if r.query_params.get("file"):
@@ -2080,6 +2086,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         Route("/api/v1/chats/{chat_id}/files/{name}", v1(chat_file, "agents-read"), methods=["GET"]),
         Route("/api/v1/chats/{chat_id}/permission", chat_permission, methods=["POST"]),
         Route("/api/v1/agents", v1(agents_get, "agents-read"), methods=["GET"]),
+        Route("/api/v1/agents/log", v1(agents_log, "agents-read"), methods=["GET"]),
         Route("/api/v1/agents", v1(agents_open, "agents"), methods=["POST"]),
         Route("/api/v1/agents/{session_id}", v1(agent_post, "agents"), methods=["POST"]),
         WebSocketRoute("/api/v1/agents/{session_id}/io", agent_io),
