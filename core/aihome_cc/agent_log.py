@@ -12,9 +12,11 @@ import re
 import time
 
 from . import chat_text
+from .actions import _JOURNAL_KEEP
 from .agent_guard import ERRAND_MARK
 
 DAYS, PER_GROUP = 7, 40
+KEEP_EVENTS = 4000            # стільки подій тримає розмова (chats.KEEP_EVENTS)
 ORDER = ("denied", "restarts", "updates", "automations", "devices", "network", "backups", "pauses", "jobs", "files", "commands", "mcp", "other")
 _KIND = (("ha.config.", "automations"), ("ha_config_", "automations"), ("ha.call", "devices"), ("ha_call", "devices"), ("ops.restart", "restarts"), ("restart", "restarts"), ("services.", "restarts"),
          ("ops.update", "updates"), ("update_install", "updates"), ("updates.verdict", None), ("net.device_restart", "restarts"), ("net_device_restart", "restarts"), ("net.", "network"), ("net_", "network"),
@@ -147,6 +149,11 @@ def build(journal_rows: list[dict], chats, now: float | None = None, requests=()
     for c in chats:
         items += _from_chat(c, starts[-1])
         titles[c.meta["id"]] = str(c.meta.get("title") or "")
+    # Журнал і стрічка розмови тримають останні тисячі рядків: за насичений тиждень найстаріше могло вже зникнути, і це треба сказати.
+    cut = len(journal_rows) >= _JOURNAL_KEEP and (journal_rows[0].get("ts") or 0) > starts[-1]
+    for c in chats:
+        with c.lock:
+            cut = cut or (len(c.events) >= KEEP_EVENTS and (c.events[0].get("t") or 0) > starts[-1])
     items.sort(key=lambda x: x["t"], reverse=True)
     asked = {r.get("id"): r for r in requests}
 
@@ -174,4 +181,4 @@ def build(journal_rows: list[dict], chats, now: float | None = None, requests=()
         b = starts[k - 1] if k else float("inf")
         days.append({"day": time.strftime("%Y-%m-%d", time.localtime(a + 7200)), "groups": groups([x for x in items if a <= x["t"] < b])})
     used = {x["chat"] for x in items if x.get("chat")}
-    return {"days": days, "week": groups(items), "chats": {k: v for k, v in titles.items() if k in used}}
+    return {"days": days, "week": groups(items), "chats": {k: v for k, v in titles.items() if k in used}, "cut": bool(cut)}

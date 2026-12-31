@@ -52,6 +52,10 @@ def build(facade, now=time.time) -> str:
         items = [(g["title"], i) for g in st.get("groups") or [] for i in g.get("items") or [] if not i.get("paused")]
         bad = [(title, i) for title, i in items if i.get("state") in ("warn", "crit")]
         blind = [i for _, i in items if i.get("state") not in ("ok", "warn", "crit")]
+        hold = st.get("hold")
+        if hold:                         # AH-294: агент має знати, чому все «без результату», і не лагодити те, що саме стартує
+            out.append(_line(f"{hold.get('title', '')}: {hold.get('run', '')}, з {_hhmm(hold.get('since') or t)} (робить Mozok)."))
+            out.append("Поки це триває, недоступні сутності й перевірки без відповіді — очікувані.")
         if any(i.get("id") == "ha:setup" for _, i in items):
             out.append("Home Assistant до Mozok не під'єднано: стану дому Mozok не бачить.")
         if bad:

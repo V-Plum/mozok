@@ -800,4 +800,4 @@ export type AgentLogGroup = {
   kind: string; n: number; failed: number; more: number;
   items: { t: number; ok: boolean | null; who: string; title?: string; target?: string; result?: string; text?: string; note?: string; chat?: string; request?: { summary: string; state: string; at: number | null } }[];
 };
-export type AgentLogInfo = { days: { day: string; groups: AgentLogGroup[] }[]; week: AgentLogGroup[]; chats: Record<string, string> };
+export type AgentLogInfo = { days: { day: string; groups: AgentLogGroup[] }[]; week: AgentLogGroup[]; chats: Record<string, string>; cut?: boolean };

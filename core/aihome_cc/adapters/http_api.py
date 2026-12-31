@@ -1419,15 +1419,9 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         rid = r.path_params["approval_id"]
 
         def decide():
-            origin = {"approval": rid, "chat": _FromChat.ASKED.get(rid)}
-            token = ORIGIN.set(origin)
+            token = ORIGIN.set({"approval": rid, "chat": _FromChat.ASKED.get(rid)})
             try:
-                rec = facade.gateway.decide(rid, body["approve"], r.state.actor, body.get("always") is True, body.get("minutes"))
-                # Дозволена дія не вдалась, а виконавець про це не записав: у журналі лишилось би саме «дозволено» (AH-238).
-                if body["approve"] and rec.get("ok") is False and not any(a[:4] != "mcp." and ok is False for a, ok in origin.get("rows", [])):
-                    facade.journal.add(f"{rec['actor']} (дозволив {r.state.actor})", "failed." + str(rec["tool"]), False, f"{rec['title']} — {rec['target']}: {rec['result']}",
-                                       {"title": rec["title"], "target": rec["target"], "error": rec["result"]})
-                return rec
+                return facade.gateway.decide(rid, body["approve"], r.state.actor, body.get("always") is True, body.get("minutes"))
             finally:
                 ORIGIN.reset(token)
         try:

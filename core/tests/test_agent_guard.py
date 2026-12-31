@@ -155,13 +155,22 @@ check("errand, as a hook: the key guard still works", erun({"tool_name": "Read",
 check("an ordinary conversation's hook knows nothing of folders", run({"tool_name": "Edit", "tool_input": {"file_path": str(tmp / "other" / "a.txt")}})[0] == 0)
 pe, pe2 = pathlib.Path(agents.guard_settings(tmp, str(work))), pathlib.Path(agents.guard_settings(tmp, str(tmp / "other")))
 check("errand settings make every shell command ask, whatever the user allowed beforehand; a plain chat is left alone",
-      json.loads(pe.read_text(encoding="utf-8"))["permissions"] == {"ask": ["Bash", "PowerShell", "Monitor"]}
+      json.loads(pe.read_text(encoding="utf-8"))["permissions"] == {"ask": list(agents.ERRAND_ASK)}
       and "permissions" not in json.loads(pathlib.Path(agents.guard_settings(tmp)).read_text(encoding="utf-8"))
       and json.loads(pathlib.Path(agents.guard_settings(tmp, str(work), str(tmp / "undo"), "c1")).read_text(encoding="utf-8"))["permissions"]["ask"][0] == "Bash"
       and "permissions" not in json.loads(pathlib.Path(agents.guard_settings(tmp, None, str(tmp / "undo"), "c1")).read_text(encoding="utf-8")))
 check("errands: each folder has its own settings file, the ordinary one is untouched", pe != pe2 and pe != path and pe.parent == tmp
       and "--errand" in pe.read_text(encoding="utf-8") and "--errand" not in pathlib.Path(agents.guard_settings(tmp)).read_text(encoding="utf-8"))
 check("errands: those files are themselves out of an agent's reach", g.blocked({"file_path": str(agents.paths.STATE / "agent_chats" / pe.name)}, str(agents.paths.STATE)))
+
+# AH-296: у дорученні все, чого немає в переліку безпечних, питає
+def eout(event, raw=None):
+    p = subprocess.run(ehook, input=raw if raw is not None else json.dumps(event).encode(), capture_output=True)
+    return p.returncode, (json.loads(p.stdout)["hookSpecificOutput"]["permissionDecision"] if p.stdout.strip() else None)
+check("errand: shell, web, skills, foreign MCP servers and tools not invented yet ask", all(eout({"tool_name": n, "tool_input": {}}) == (0, "ask") for n in ("Bash", "Monitor", "WebFetch", "Skill", "mcp__jira__search", "FutureTool")))
+check("errand: reading, searching, its own files and Mozok's tools do not", all(eout({"tool_name": n, "tool_input": {"file_path": str(work / "a.txt")}}) == (0, None) for n in ("Read", "Grep", "Edit", "Agent", "mcp__mozok__mozok_state")))
+check("errand: a call that cannot be made out is refused", eout(None, b"{oops")[0] == 2 and eout(None, b"[]")[0] == 2 and eout({"tool_input": {}})[0] == 2)
+check("an ordinary chat gets no such answer", run({"tool_name": "WebFetch", "tool_input": {}})[0] == 0 and not subprocess.run(hook, input=b'{"tool_name": "WebFetch"}', capture_output=True).stdout)
 
 print(f"{ok} ok, {fail} fail")
 raise SystemExit(1 if fail else 0)

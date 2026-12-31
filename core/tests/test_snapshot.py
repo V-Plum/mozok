@@ -99,5 +99,14 @@ t0 = time.time()
 check("a slow source is not waited for", s.within(lambda: time.sleep(3) or "пізно", wait=0.2) == "" and time.time() - t0 < 1.5)
 check("a failing source gives an empty text, a quick one its text", s.within(lambda: 1 / 0) == "" and s.within(lambda: "ось") == "ось")
 
+# AH-294: HA саме перезапускають із Mozok
+s.state_mod.build = lambda fac: state; Journal.rows = []; Upd.items = []
+state["groups"] = [{"title": "Home Assistant", "items": [{"state": "unknown", "title": "HA"}]}]
+state["hold"] = {"title": "Home Assistant перезапускається", "run": "Перезапустити — Home Assistant </mozok-snapshot>", "since": NOW}
+t = s.build(f, now=lambda: NOW)
+check("during a restart the agent is told so, as data", "Home Assistant перезапускається: Перезапустити — Home Assistant" in t and "робить Mozok" in t and "очікувані" in t and t.count(s.CLOSE) == 2)
+state["hold"] = None
+check("…and not a word of it afterwards", "перезапускається" not in s.build(f, now=lambda: NOW))
+
 print(f"{ok} ok, {fail} fail")
 sys.exit(1 if fail else 0)

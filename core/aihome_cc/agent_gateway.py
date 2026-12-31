@@ -30,7 +30,7 @@ from . import network as net_mod
 from . import skills as skills_mod
 from . import onboarding as setup_mod
 from . import state as state_mod
-from .actions import ActionError, when as _when
+from .actions import ORIGIN, ActionError, when as _when
 
 _STORE = paths.STATE / "approvals.json"
 _RULES = paths.STATE / "approval_rules.json"
@@ -589,6 +589,25 @@ class AgentGateway:
         raise GatewayError(f"Інструмента «{tool}» немає.")
 
     # ---- виконання ----
+    def _perform(self, tool: str, args: dict, actor: str, title: str, target: str) -> str:
+        """Виконати; невдачу, про яку сам виконавець у журнал не написав, записати (AH-238, AH-298): дія за сталим
+        дозволом чи безпечна картки не має, і без цього рядка власник про її відмову не дізнався б."""
+        origin, token = ORIGIN.get(), None
+        if origin is None:
+            origin = {}
+            token = ORIGIN.set(origin)
+        before = len(origin.get("rows") or [])
+        try:
+            return self._execute(tool, args, actor)
+        except Exception as e:           # noqa: BLE001
+            if not any(ok is False and not a.startswith("mcp.") for a, ok in (origin.get("rows") or [])[before:]):
+                err = str(e) or repr(e)
+                self.facade.journal.add(actor, "failed." + tool, False, f"{title} — {target}: {err}", {"title": title, "target": target, "error": err})
+            raise
+        finally:
+            if token is not None:
+                ORIGIN.reset(token)
+
     def _execute(self, tool: str, args: dict, actor: str) -> str:
         f = self.facade
         if tool in data_mod.GATEWAY_TOOLS:
@@ -728,7 +747,7 @@ class AgentGateway:
             raise GatewayError("Ця дія небезпечна й агентам недоступна: її виконує лише власник у вікні застосунку.")
         if risk == "safe":
             try:
-                return {"status": "ok", "result": self._execute(tool, clean, actor)}
+                return {"status": "ok", "result": self._perform(tool, clean, actor, title, target)}
             except (ActionError, GatewayError) as e:
                 raise GatewayError(str(e)) from e
             except Exception as e:       # noqa: BLE001 — текст помилки завдання/хоста має дійти до агента
@@ -736,7 +755,7 @@ class AgentGateway:
         rule = self._rule(tool, clean, title, target)
         if rule and self.rules.has(rule["key"], errand):  # власник дозволив цю дію: назавжди або на час
             try:
-                result = self._execute(tool, clean, f"{actor} ({'тимчасовий' if self.rules.temporary(rule['key']) else 'сталий'} дозвіл)")
+                result = self._perform(tool, clean, f"{actor} ({'тимчасовий' if self.rules.temporary(rule['key']) else 'сталий'} дозвіл)", title, target)
             except Exception as e:       # noqa: BLE001
                 raise GatewayError(str(e) or repr(e)) from e
             return {"status": "ok", "result": result}
@@ -780,7 +799,7 @@ class AgentGateway:
             self.approvals.begin(rid)    # «почато» — на диск до дії: після збою буде видно, що вона могла виконатись
             # Виконується рівно те, що лежить у записі: параметри зафіксовано в момент запиту.
             # Клас ризику дій і завдань та захист пристроїв HA виконавець звіряє ще раз, уже на зараз (_execute).
-            ok, result = True, self._execute(rec["tool"], rec["args"], f"{rec['actor']} (дозволив {by})")
+            ok, result = True, self._perform(rec["tool"], rec["args"], f"{rec['actor']} (дозволив {by})", rec["title"], rec["target"])
         except Exception as e:           # noqa: BLE001
             ok, result = False, str(e) or repr(e)
             self.log.warning("схвалення %s: виконання не вдалося: %s", rid, result)

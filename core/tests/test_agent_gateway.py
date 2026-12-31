@@ -480,5 +480,23 @@ gw8 = g.AgentGateway(types.SimpleNamespace(journal=Journal()), logging.getLogger
 nf.write_text(json.dumps(PLANT), encoding="utf-8"); gw8.rules = nr(); gw8.accept_rules("ui")
 check("seal: accepting through the gateway is journalled", gw8.describe()["rules_changed"] is False and any("переглянуто" in str(r) for r in gw8.facade.journal.rows))
 
+# AH-298: невдача без картки (безпечна дія, сталий дозвіл) лишає слід у журналі
+from aihome_cc import actions as _act
+class F298: pass
+f298 = F298(); f298.__dict__.update({k: getattr(f, k) for k in dir(f) if not k.startswith("__")}); f298.journal = _act.Journal(pathlib.Path(tempfile.mkdtemp()) / "j.jsonl")
+gw298 = g.AgentGateway(f298, logging.getLogger("t"), approvals=g.Approvals(pathlib.Path(tempfile.mkdtemp()) / "a.json"), rules=g.Rules(pathlib.Path(tempfile.mkdtemp()) / "r.json"))
+def tries(tool, args):
+    try: gw298.call(tool, args, "mcp:X")
+    except g.GatewayError: return f298.journal.tail(1)[0]
+r = tries("action_run", {"id": "bad"})
+check("a safe action that failed is in the journal", (r["actor"], r["action"], r["ok"]) == ("mcp:X", "failed.action_run", False) and r["params"]["error"] == "не вийшло")
+gw298.rules.add({"key": "job_run:j.conf", "title": "Запустити завдання", "target": "Бекап"}, "ui")
+f298.jobs = type("J2", (Jobs,), {"run_now": lambda self, jid: (_ for _ in ()).throw(RuntimeError("зайнято"))})()
+r = tries("job_run", {"id": "j.conf"})
+check("…and one run under a standing permission, naming the permission", r["actor"] == "mcp:X (сталий дозвіл)" and r["action"] == "failed.job_run" and r["params"]["error"] == "зайнято")
+def own(self, jid): f298.journal.add("mcp:X", "jobs.run", False, "сам записав"); raise RuntimeError("зайнято")
+f298.jobs = type("J3", (Jobs,), {"run_now": own})(); n298 = len(f298.journal.tail(99)); tries("job_run", {"id": "j.conf"})
+check("a failure the action has already logged is not logged twice", len(f298.journal.tail(99)) == n298 + 1)
+
 print(f"{ok} ok, {fail} fail")
 sys.exit(1 if fail else 0)

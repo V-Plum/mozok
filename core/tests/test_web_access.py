@@ -694,7 +694,7 @@ class GW3:
             f.journal.add(actor, "jobs.run", True, "Запущено завдання «Копія»"); return {"status": "ok", "result": "ok"}
         f.journal.add(actor, "mcp.request", True, "Запит"); return {"status": "approval_required", "approval_id": "ap_1"}
     def decide(self, rid, approve, by, always=False, minutes=None):
-        f.journal.add(by, "mcp.approve", True, "Дозволено"); return dict(self.recs[rid])
+        f.journal.add(by, "mcp.approve", True, "Дозволено"); f.journal.add("mcp:Claude Code (дозволив ui)", "failed.ha_call", False, "500", {"title": "Увімкнути", "target": "Лампа", "error": "500"}); return dict(self.recs[rid])
     def describe(self): return {"pending": [], "recent": [], "rules": []}
 f.gateway = GW3()
 f.chats = _t0.SimpleNamespace(chats={}, by_key=lambda cid, key: _t0.SimpleNamespace(is_errand=lambda: False) if (cid, key) == ("c1", "k1") else None)

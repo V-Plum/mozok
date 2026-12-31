@@ -111,7 +111,7 @@ def guard_selftest() -> str | None:
 
 # Інструменти CLI, що виконують команди оболонки. Правило «питати» у файлі налаштувань доручення переважає правило
 # «дозволяти» з налаштувань користувача (перевірено наживо: core/tools/errand_ask_live.py, Claude Code 2.1.358).
-ERRAND_ASK = ("Bash", "PowerShell", "Monitor")
+ERRAND_ASK = ("Bash", "PowerShell", "Monitor", "WebFetch", "WebSearch", "Skill")      # другий рубіж; перший — хук: він питає про все, чого немає в agent_guard.ERRAND_SAFE
 
 
 def guard_settings(directory: pathlib.Path | None = None, errand_root: str | None = None, undo_dir: str | None = None, chat: str = "") -> str:

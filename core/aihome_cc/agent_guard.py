@@ -55,6 +55,12 @@ ERRAND_MARK = "Mozok: доручення "            # з цього почин
 ERRAND_FILES = "Mozok: доручення править файли лише у своїй теці ({root}). Цю правку не виконано; якщо вона потрібна, напишіть про це у відповіді."
 ERRAND_SETUP = ("Mozok: доручення не править налаштування агентів, редактора й git у своїй теці (.claude, .git, .vscode, .mcp.json): "
                 "такий файл може виконати команду без дозволу під час наступного запуску. Цю правку не виконано; якщо вона потрібна, напишіть про це у відповіді.")
+# Що доручення робить без запиту (AH-296): читання, пошук, власні списки справ, субагенти (кожен їхній виклик проходить
+# цей самий хук) і правки файлів — ті далі обмежує errand_refusal, а сам CLI ще й питає. Решта — оболонка, мережа, скіли,
+# чужі сервери MCP, інструменти, яких ще не існує, — стає запитом власникові, навіть якщо налаштування CLI їх дозволяють.
+ERRAND_SAFE = frozenset({"Read", "Grep", "Glob", "LS", "NotebookRead", "LSP", "ToolSearch", "TodoWrite", "TodoRead", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet",
+                         "Agent", "Task", "TaskOutput", "BashOutput", "TaskStop", "KillShell", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode"}) | WRITERS
+ERRAND_ASKS = "Mozok: у дорученні цей інструмент потребує дозволу власника."
 ERRAND_SETUP_DIRS = (".claude", ".git", ".vscode", ".codex")
 ERRAND_SETUP_FILES = (".mcp.json",)
 ERRAND_DOOR = ("Mozok: доручення звертається до Mozok лише через свої інструменти mozok_*: "
@@ -309,10 +315,13 @@ def main(argv=None) -> int:
     try:
         event = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace") or "{}")
     except ValueError:
-        return 0                       # незрозумілий вхід — не заважати роботі; хук не єдиний рубіж
+        event = None
     tool = str(event.get("tool_name", "")) if isinstance(event, dict) else ""
+    if not tool and "--errand" in argv:  # виклик доручення, якого не розібрати: власника поруч немає, тож ні
+        sys.stderr.buffer.write((ERRAND_MARK + "виклик інструмента не вдалося розібрати, його не виконано.").encode("utf-8"))
+        return 2
     if not isinstance(event, dict) or tool.startswith(OWN_TOOLS):
-        return 0
+        return 0                       # незрозумілий вхід — не заважати роботі; хук не єдиний рубіж
     cwd = event.get("cwd") if isinstance(event.get("cwd"), str) else ""
     after = _b64_arg(argv, "--undo-after")
     if after is not None:                # PostToolUse: правка вже відбулась, тут лише запис; відмовляти нічому
@@ -331,6 +340,8 @@ def main(argv=None) -> int:
     undo = _b64_arg(argv, "--undo")
     if undo:                             # виклик дозволено: копія файла перед правкою (AH-225)
         keep_before(undo, tool, event.get("tool_input"), cwd)
+    if root is not None and tool not in ERRAND_SAFE:      # «спитати» від хука переважає «дозволяти» з налаштувань користувача
+        sys.stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": ERRAND_ASKS}}))
     return 0
 
 

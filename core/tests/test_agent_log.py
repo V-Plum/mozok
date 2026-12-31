@@ -69,5 +69,13 @@ again = [row(9 * H, "mcp:Jarvis", "ops.restart", True, "Розпочато: Пе
 got = al.build(again, [], NOW)["week"][0]
 check("the owner's later restart does not rewrite the agent's result", (got["n"], got["failed"], got["items"][0]["result"]) == (1, 0, "повернувся"))
 check("nothing yet", all(not x["groups"] for x in al.build([], [], NOW)["days"]))
+# AH-298: історія обірвана — сказати
+from aihome_cc import actions
+full = [{"ts": NOW - 3600 + i / 10, "actor": "ui", "action": "a", "ok": True, "result": "r"} for i in range(actions._JOURNAL_KEEP)]
+check("a journal that no longer reaches back seven days says so; a short or a long enough one does not", al.build(full, [], NOW)["cut"] is True and al.build(full[:50], [], NOW)["cut"] is False
+      and al.build([dict(full[0], ts=NOW - 9 * 86400)] + full, [], NOW)["cut"] is False)
+from aihome_cc import chats as _ch
+check("the chat limit is the same number in both places", al.KEEP_EVENTS == _ch.KEEP_EVENTS)
+
 print(f"{ok} ok, {fail} fail")
 sys.exit(1 if fail else 0)

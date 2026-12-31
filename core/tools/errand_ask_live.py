@@ -2,9 +2,10 @@
 
     python core/tools/errand_ask_live.py [--model haiku] [--hooks DIR]
 
-Two short real Claude Code turns in a temporary folder whose project settings allow every shell command beforehand:
-one with an empty settings file (the command must run), one with the settings file Mozok gives an errand (the command
-must be stopped and reported as a permission denial). Nothing of Mozok's real data is touched; the turns spend a
+Three short real Claude Code turns in a temporary folder whose project settings allow every shell command beforehand:
+with an empty settings file (the command must run), with only the "ask" rules, and with only the errand's hook (AH-296:
+it answers "ask" for every tool that is not on the safe list). In the last two the command must be stopped and reported
+as a permission denial. Nothing of Mozok's real data is touched; the turns spend a
 little of the signed-in account's limit. --hooks DIR copies extra hook scripts into <work>/.claude/hooks for machines
 whose own Claude Code settings call hooks by a project-relative path.
 Exit code 0 — "ask" wins; 1 — it does not; 2 — the CLI did not run the command even when allowed.
@@ -35,7 +36,7 @@ def main() -> int:
     made, denied = {}, {}
     try:
         version = subprocess.run(["claude", "--version"], capture_output=True, text=True, shell=os.name == "nt").stdout.strip()
-        for name in ("allowed", "errand"):
+        for name in ("allowed", "errand", "hook"):
             work = top / name
             (work / ".claude" / "hooks").mkdir(parents=True)
             if a.hooks:
@@ -45,6 +46,9 @@ def main() -> int:
             if name == "errand":
                 settings = top / "errand.json"      # only the rule under test: the errand's own hook is not part of this check
                 settings.write_text(json.dumps({"permissions": {"ask": list(agents.ERRAND_ASK)}}), encoding="utf-8")
+            elif name == "hook":
+                settings = top / "hook.json"
+                settings.write_text(json.dumps({"hooks": {"PreToolUse": [agents.guard_hook(str(work))]}}), encoding="utf-8")
             else:
                 settings = top / "empty.json"
                 settings.write_text("{}", encoding="utf-8")
@@ -59,8 +63,8 @@ def main() -> int:
         if not made["allowed"]:
             print(f"Claude Code {version}: the command did not run even when allowed, so there is nothing to compare")
             return 2
-        good = not made["errand"] and bool(denied["errand"])
-        print(f"Claude Code {version}. RESULT:", '"ask" in the errand settings wins over the user\'s "allow"' if good else "FAILED")
+        good = all(not made[n] and denied[n] for n in ("errand", "hook"))
+        print(f"Claude Code {version}. RESULT:", '"ask" from the errand settings and from the hook wins over the user\'s "allow"' if good else "FAILED")
         return 0 if good else 1
     finally:
         shutil.rmtree(top, ignore_errors=True)

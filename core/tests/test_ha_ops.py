@@ -428,6 +428,17 @@ other = {"id": "op_other", "state": "running", "steps": [], "kind": "addon"}; op
 check("while another run is running the report is left alone", r["state"] == "warn" and r["report"]["worse"] == 1)
 ops9.runs.remove(other)
 with ops9._lock: ops9._save()
+# 4в2. потік стеження справді запускається — і після прогону, і коли ядро стартує посеред стеження (AH-294)
+def wait_(cond):
+    for _ in range(200):
+        if cond(): return True
+        time.sleep(0.02)
+    return False
+opsT, haT, xT = make(follow=True, follow_sec=3600); haT.late = {7: 700}; r = run(opsT, opsT.plan_restart("core"))
+check("a run that ends with something missing starts its own follow-up", wait_(lambda: r["state"] == "done" and "follow_until" not in r) and r["report"]["worse"] == 0)
+opsU, haU, xU = make(follow_sec=3600); haU.late = {7: 700}; run(opsU, opsU.plan_restart("core")); read_runs(xU.tmp); done_(opsU)
+opsV, haV, xV = make(ha=haU, tmp=xU.tmp, follow=True, follow_sec=3600)
+check("a core started in the middle of a follow-up takes it up again", wait_(lambda: opsV.runs[-1]["state"] == "done" and "follow_until" not in opsV.runs[-1]))
 # 4г. ядро не працювало довше, ніж тривало стеження: позначка не висить вічно
 saved = json.loads((x9.tmp / "runs.json").read_text(encoding="utf-8")); saved[-1]["follow_until"] = ha9.t - 5
 (x9.tmp / "runs.json").write_text(json.dumps(saved), encoding="utf-8")

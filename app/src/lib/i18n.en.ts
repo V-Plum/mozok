@@ -1774,4 +1774,5 @@ export const EN: Record<string, string> = {
   "Перевірить кожен крок і покаже, що лишилось.": "Checks every step and shows what is left.",
   "Агентів вимкнено в config.yaml ядра (agents → enabled: false). Решта Mozok працює й без них.": "Agents are turned off in the core’s config.yaml (agents → enabled: false). The rest of Mozok works without them.",
   "Агентів вимкнено, тож відповідати на голос нема кому. Цей комп'ютер ще слухає: вимкніть клавішу й активатор нижче.": "Agents are turned off, so there is nobody to answer by voice. This computer is still listening: turn off the hotkey and the wake word below.",
+  "За ці 7 днів подій було більше, ніж зберігає журнал: найстаріших тут немає.": "These 7 days had more events than the journal keeps: the oldest ones are not here.",
 };
