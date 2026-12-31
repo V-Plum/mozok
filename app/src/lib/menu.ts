@@ -118,17 +118,18 @@ function blockText(block: HTMLElement): string {
 }
 
 async function copyImage(img: HTMLImageElement): Promise<void> {
-  let bitmap: ImageBitmap;
+  // Малюємо сам елемент, а не качаємо його адресу: мініатюри — це blob:, а політика вмісту (AH-259) дозволяє
+  // сторінці з'єднання лише з ядром. Свої зображення полотна не «забруднюють».
+  const canvas = document.createElement("canvas");
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  let png: Blob;
   try {
-    bitmap = await createImageBitmap(await (await fetch(img.currentSrc || img.src)).blob());
+    canvas.getContext("2d")!.drawImage(img, 0, 0);
+    png = await new Promise<Blob>((ok, no) => canvas.toBlob((b) => (b ? ok(b) : no(new Error("no image"))), "image/png"));
   } catch {
     throw new MenuError(N("Не вдалося прочитати зображення."));
   }
-  const canvas = document.createElement("canvas");
-  canvas.width = bitmap.width;
-  canvas.height = bitmap.height;
-  canvas.getContext("2d")!.drawImage(bitmap, 0, 0);
-  const png = await new Promise<Blob>((ok, no) => canvas.toBlob((b) => (b ? ok(b) : no(new Error("no image"))), "image/png"));
   await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
 }
 

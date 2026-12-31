@@ -21,6 +21,7 @@
 """
 from __future__ import annotations
 import asyncio
+import time
 import hashlib
 import hmac
 import ipaddress
@@ -119,6 +120,71 @@ def local_host_ok(host: str, client: str) -> bool:
     return is_private(h) or _own_name(h)
 
 
+def page_csp(index: pathlib.Path, host: str = "") -> str:
+    """Політика вмісту для сторінки, яку ядро роздає пристроям мережі (AH-259) — другий рубіж після екранування:
+    сторінка показує текст агентів і назви з Home Assistant та роутера. Код — лише свій (вбудований скрипт
+    запуску дозволено за його відбитком), з'єднання — лише зі своїм сервером, жодних рамок, форм і чужих джерел.
+    Стилі в атрибутах лишаються дозволені: ними користуються сам інтерфейс і термінал."""
+    import base64
+    import re
+    try:
+        html = index.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        html = ""
+    inline = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", html, re.S | re.I)
+    hashes = " ".join("'sha256-" + base64.b64encode(hashlib.sha256(s.encode("utf-8")).digest()).decode() + "'" for s in inline)
+    # 'self' для ws:// розуміють не всі браузери (старіший Safari) — канал подій називаємо явно.
+    sockets = f" ws://{host} wss://{host}" if host and re.fullmatch(r"[A-Za-z0-9.\-\[\]:]+", host) else ""
+    return "; ".join((
+        "default-src 'self'",
+        "script-src 'self'" + (" " + hashes if hashes else ""),
+        "style-src 'self' 'unsafe-inline'",
+        "img-src 'self' data: blob:",
+        "media-src 'self' blob:",
+        "font-src 'self'",
+        "connect-src 'self' ipc: http://ipc.localhost" + sockets,      # ipc — вікно клієнта Mozok, що показує цю сторінку
+        "worker-src 'none'",
+        "object-src 'none'", "base-uri 'self'", "form-action 'none'", "frame-src 'none'", "frame-ancestors 'none'",
+    ))
+
+
+class _PageHeaders:
+    """Політика вмісту для всього, що віддає мережевий порт (решту заголовків безпеки ставить _LanGuard)."""
+
+    def __init__(self, app, index: pathlib.Path):
+        self.app, self.index = app, index
+        self._made: dict[str, tuple[tuple, str]] = {}
+
+    def _csp(self, host: str) -> str:
+        try:
+            st = self.index.stat()
+            stamp, age = (st.st_mtime_ns, st.st_size), time.time() - st.st_mtime
+        except OSError:
+            stamp, age = (0, 0), 0.0
+        got = self._made.get(host)
+        if got is None or got[0] != stamp:
+            got = (stamp, page_csp(self.index, host))
+            # Сторінку оновили — відбиток скрипта інший. Щойно записаний файл не запам'ятовуємо: збірка могла
+            # ще не дописати його, а час зміни на диску грубий — недописаний відбиток лишився б назавжди.
+            if age > 3:
+                if len(self._made) > 32:
+                    self._made.clear()
+                self._made[host] = got
+        return got[1]
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        host = next((v.decode("latin-1") for k, v in scope.get("headers", []) if k == b"host"), "")
+
+        async def out(message):
+            if message["type"] == "http.response.start":
+                message = dict(message, headers=list(message.get("headers", [])) + [
+                    (b"content-security-policy", self._csp(host).encode("latin-1"))])
+            await send(message)
+        await self.app(scope, receive, out)
+
+
 class _LocalGuard:
     """Основний порт: запит із невідомим Host не доходить до жодного шляху, зокрема тих, що без токена."""
 
@@ -166,10 +232,13 @@ class _LanGuard:
 
         async def send_wrapped(msg):
             if msg["type"] == "http.response.start":
-                msg.setdefault("headers", []).extend([
+                have = {k.lower() for k, _ in msg.setdefault("headers", [])}
+                msg["headers"].extend(h for h in (
                     (b"x-content-type-options", b"nosniff"), (b"x-frame-options", b"DENY"),
                     (b"referrer-policy", b"no-referrer"),
-                    (b"content-security-policy", b"frame-ancestors 'none'; base-uri 'self'; form-action 'self'")])
+                    # повну політику сторінки ставить _PageHeaders (AH-259); це — найменше, коли сторінок немає
+                    (b"content-security-policy", b"frame-ancestors 'none'; base-uri 'self'; form-action 'self'"),
+                ) if h[0] not in have)
             await send(msg)
         await self.app(scope, receive, send_wrapped)
 
@@ -1709,7 +1778,9 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             Mount("/", StaticFiles(directory=static_dir, html=True))
             if static_dir and (static_dir / "index.html").is_file() else Route("/", no_ui),
         ]
-        return Starlette(routes=routes, middleware=[Middleware(_LanGuard)])
+        ui = bool(static_dir and (static_dir / "index.html").is_file())
+        return Starlette(routes=routes, middleware=[Middleware(_LanGuard)] + (
+            [Middleware(_PageHeaders, index=static_dir / "index.html")] if ui else []))
     routes = [
         Route("/health", health), Route("/status", status), Route("/telemetry", telemetry),
         Route("/behavior", behavior), Route("/behavior/summary", behavior_summary),

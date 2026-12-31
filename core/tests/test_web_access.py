@@ -121,6 +121,37 @@ def cl(ip="192.168.1.50", host="192.168.1.2:8790"):
     return TestClient(app, base_url="http://" + host, client=(ip, 5555))
 c = cl()
 check("static index", c.get("/").status_code == 200 and "mozok" in c.get("/").text)
+# ---- політика вмісту сторінки для мережі (AH-259) ----
+import base64 as _b64, hashlib as _hl
+(static / "index.html").write_text("<html><script src=\"/a.js\"></script><script>boot(1)</script>mozok</html>", encoding="utf-8")
+pol = c.get("/").headers.get("content-security-policy", "")
+want = "'sha256-" + _b64.b64encode(_hl.sha256(b"boot(1)").digest()).decode() + "'"
+check("the page comes with a content policy: own code only, the start script by its digest", "default-src 'self'" in pol and want in pol
+      and "script-src 'self' " + want in pol and "'unsafe-inline'" not in pol.split("script-src")[1].split(";")[0] and "unsafe-eval" not in pol)
+check("…no frames, forms, plugins or foreign bases", all(x in pol for x in ("object-src 'none'", "frame-src 'none'", "frame-ancestors 'none'", "form-action 'none'", "base-uri 'self'")))
+check("…and its own server named for the live channel", "ws://192.168.1.2:8790" in pol and "http://" not in pol.split("connect-src")[1].split(";")[0].replace("http://ipc.localhost", ""))
+check("api answers carry it too, and no type guessing", "default-src" in c.get("/api/v1/web/hello").headers.get("content-security-policy", "")
+      and c.get("/").headers.get("x-content-type-options") == "nosniff")
+(static / "index.html").write_text("<html><script>boot(2)</script>mozok</html>", encoding="utf-8")
+import os as _os0; _os0.utime(static / "index.html", ns=(1, 1))
+check("a rebuilt page gets a new digest at once", "'sha256-" + _b64.b64encode(_hl.sha256(b"boot(2)").digest()).decode() + "'" in c.get("/").headers["content-security-policy"])
+check("one policy and one nosniff per answer, not two glued together", all(len(c.get(u).headers.get_list(h)) == 1 for u in ("/", "/api/v1/web/hello") for h in ("content-security-policy", "x-content-type-options")))
+(static / "index.html").write_text("<html><script>boot(3)</script>mozok</html>", encoding="utf-8")
+half = c.get("/").headers["content-security-policy"]
+(static / "index.html").write_text("<html><script>boot(4)</script>mozok</html>", encoding="utf-8")
+check("a page still being written is not remembered: the next answer has the final digest", "'sha256-" + _b64.b64encode(_hl.sha256(b"boot(3)").digest()).decode() + "'" in half and "'sha256-" + _b64.b64encode(_hl.sha256(b"boot(4)").digest()).decode() + "'" in c.get("/").headers["content-security-policy"])
+(static / "index.html").write_bytes(b"\xff\xfe broken")
+check("an unreadable page still answers, with own code only", "script-src 'self';" in c.get("/api/v1/web/hello").headers["content-security-policy"])
+(static / "index.html").write_text("<html>mozok</html>", encoding="utf-8")
+bare = TestClient(http_api.build_app(f, "SHELLTOKEN" * 4, lan=True), base_url="http://192.168.1.2:8790", client=("192.168.1.50", 5))
+check("without built pages the port still forbids framing", "frame-ancestors 'none'" in bare.get("/api/v1/web/hello").headers.get("content-security-policy", ""))
+conf = json.loads((pathlib.Path(http_api.__file__).parents[3] / "app" / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8"))["app"]["security"]
+parts = {d.split()[0]: d.split()[1:] for d in conf["csp"].split("; ")}
+check("the window's own policy: no inline or evaluated scripts, connections to the core and the shell only, styles left to the page",
+      parts["script-src"] == ["'self'"] and parts["default-src"] == ["'self'"] and {"ipc:", "http://ipc.localhost", "http://127.0.0.1:8787", "ws://127.0.0.1:8787"} <= set(parts["connect-src"])
+      and not any("*" in x for x in parts["connect-src"]) and parts["object-src"] == ["'none'"] and parts["frame-src"] == ["'none'"]
+      and "'unsafe-inline'" in parts["style-src"] and conf["dangerousDisableAssetCspModification"] == ["style-src"])
+check("a strange Host is not copied into the policy", "evil" not in http_api.page_csp(static / "index.html", "evil.example; script-src *"))
 check("sec headers", c.get("/").headers.get("x-frame-options") == "DENY")
 check("public ip refused", cl(ip="8.8.8.8").get("/").status_code == 403)
 check("foreign host refused", cl(host="evil.example.com").get("/").status_code == 403)

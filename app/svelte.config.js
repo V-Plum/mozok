@@ -9,7 +9,11 @@ import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 const config = {
   preprocess: vitePreprocess(),
   kit: {
+    // MOZOK_BUILD_DIR — зібрати сторінки в іншу теку (перевірки), не чіпаючи ту, яку ядро вже роздає пристроям мережі.
+    // Для збірки застосунку змінну не задавати: оболонка вбудовує саме ../build.
     adapter: adapter({
+      pages: process.env.MOZOK_BUILD_DIR || "build",
+      assets: process.env.MOZOK_BUILD_DIR || "build",
       fallback: "index.html",
     }),
   },
