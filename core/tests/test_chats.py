@@ -1,7 +1,7 @@
 """AH-174: розмови з агентом — розбір потоку CLI, дозволи, відновлення. Без справжнього Claude Code."""
 import sys, json, pathlib, tempfile, threading, time, queue, logging
 import _env  # noqa: F401 — ізольована тека даних
-from aihome_cc import chats as ch
+from aihome_cc import chats as ch, snapshot
 
 ok = fail = 0
 def check(name, cond):
@@ -768,7 +768,7 @@ check("an empty snapshot adds nothing, leaves no feed entry and is not tried aga
       and [e["kind"] for e in h3.events if e["kind"] in ("user", "snapshot")] == ["user", "user"] and len(empty) == 1)
 regS.snapshot_fn = lambda: "x" * 99999
 h4 = regS.create(cwd=str(tmp), snapshot=True); h4.send("довго", "ui")
-check("an oversized snapshot is cut", len(procs[-1].sent[-1]["message"]["content"]) <= ch.snapshot.MAX_CHARS + 10)
+check("an oversized snapshot is cut", len(procs[-1].sent[-1]["message"]["content"]) <= snapshot.MAX_CHARS + 10)
 # запис не вдався — агент знімка не отримав: стрічка цього не стверджує, а повтор надсилає знімок знову
 regS.snapshot_fn = lambda: calls.append(1) or SNAP
 h5 = regS.create(cwd=str(tmp), snapshot=True)

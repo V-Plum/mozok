@@ -19,6 +19,7 @@ import difflib
 import hashlib
 import json
 import pathlib
+import re
 import threading
 import time
 import uuid
@@ -119,7 +120,7 @@ class HaChanges(Engine):
     @staticmethod
     def _source(it: dict) -> dict | None:
         """Текст, який можна редагувати; None — такого немає (описано у файлі або видалено). HA мовчить — HaToolError."""
-        if not ht.re.fullmatch(r"[A-Za-z0-9_\-]{1,120}", it["id"]):
+        if not re.fullmatch(r"[A-Za-z0-9_\-]{1,120}", it["id"]):
             return None
         return _clean(ht._config(it["kind"], it["id"]))
 
