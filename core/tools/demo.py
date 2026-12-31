@@ -94,7 +94,7 @@ def stand_in_agent(data: pathlib.Path) -> None:
     agents.DEFAULT_CWD = home             # робоча тека розмов — вигадані файли, а не тека користувача
     agents._claude_exe = lambda: sys.executable
     from aihome_cc import chats, facade
-    from aihome_cc.adapters import http_api
+    from aihome_cc.adapters import http_base
 
     class Registry(chats.ChatRegistry):
         def __init__(self, *a, **kw):
@@ -107,7 +107,7 @@ def stand_in_agent(data: pathlib.Path) -> None:
 
     chats.ChatRegistry = Registry
     facade.ServiceFacade.agents_shown = True
-    http_api.AGENT_WRITES = tuple(p for p in http_api.AGENT_WRITES if p not in ("/api/v1/chats", "/api/v1/memory", "/api/v1/errands", "/api/v1/mentions"))
+    http_base.AGENT_WRITES = tuple(p for p in http_base.AGENT_WRITES if p not in ("/api/v1/chats", "/api/v1/memory", "/api/v1/errands", "/api/v1/mentions"))
 
 
 def made_up_machine(agent: bool) -> None:

@@ -1,0 +1,175 @@
+"""Спільне для всіх розділів API: хто питає, що йому можна (v1, v0), якою мовою й у якому обсязі відповісти.
+
+Перевірка доступу живе лише тут; розділи отримують її готовою (g) і самі нічого про токени, сеанси й підписи не знають."""
+from __future__ import annotations
+import hmac
+import math
+import pathlib
+import types
+import time
+
+from .. import OWNER_KEY, i18n, owner as owner_mod, paths, state as state_mod
+from ..facade import ServiceFacade
+from ..home import link
+from .http_base import (AGENTS_OFF, COOKIE, COOKIE_AGE, COOKIE_TLS, LOCAL_ONLY, NO_AGENTS, OPEN_READ_DAYS, OWNER_ONLY, VIEW_ONLY, _Json,
+                        agent_path)
+
+
+def shared(facade: ServiceFacade, token: str, lan: bool, static_dir: pathlib.Path | None, owner: str | None, open_read: float, log) -> types.SimpleNamespace:
+    """lan, owner, open_read — див. build_app у http_api.py."""
+    verifier = owner_mod.Verifier(OWNER_KEY if owner is None else owner, "core")
+    web = facade.web
+
+    def authed(conn) -> bool:
+        got = conn.headers.get("authorization", "")
+        got = got[7:] if got.lower().startswith("bearer ") else conn.query_params.get("token", "")
+        return hmac.compare_digest(got.encode(), token.encode())
+
+    async def owner_ok(request) -> bool:
+        if not verifier.key:
+            return True
+        stamp = request.headers.get(owner_mod.HEADER)
+        if not verifier.plausible(stamp):          # без схожого на підпис заголовка тіло в пам'ять не читаємо
+            return False
+        body = b"" if request.method in ("GET", "HEAD") else await request.body()   # тіло лишається й обробникові
+        return verifier.check(stamp, request.method, owner_mod.target_of(request.scope), body)
+
+    def owner_ok_ws(ws) -> bool:
+        """Канал підписується в адресі (заголовків сторінка для WebSocket задати не може): лише шлях, без параметрів."""
+        return verifier.check(ws.query_params.get("sign"), "GET", ws.scope.get("path", ""))
+
+    def client_ip(conn) -> str:
+        return conn.client.host if conn.client else ""
+
+    def session_of(conn) -> dict | None:
+        return web.auth(session_key(conn), client_ip(conn), is_tls(conn))
+
+    def is_tls(conn) -> bool:
+        return conn.url.scheme in ("https", "wss")
+
+    def session_key(conn) -> str:
+        """Ключ сеансу з cookie. У шифрованому каналі діє й давніший, виданий без шифрування: пристрій, що перейшов на
+        https, лишається під'єднаним."""
+        old = conn.cookies.get(COOKIE, "")
+        new = conn.cookies.get(COOKIE_TLS, "") if is_tls(conn) else ""
+        return new if new and (not old or web.auth(new) is not None) else old
+
+    def give_key(resp, tok: str, secure: bool) -> None:
+        resp.set_cookie(COOKIE_TLS if secure else COOKIE, tok, max_age=COOKIE_AGE, httponly=True, samesite="strict", path="/", secure=secure)
+
+    def drop_key(resp) -> None:
+        resp.delete_cookie(COOKIE_TLS, path="/", secure=True, httponly=True, samesite="strict")
+        resp.delete_cookie(COOKIE, path="/")
+
+    def deny(text: str, code: str):
+        return _Json({"error": text, "code": code}, status_code=403)
+
+    def lang_of(conn) -> str:
+        return i18n.pick(conn.headers.get("accept-language"), conn.query_params.get("lang"))
+
+    def level_of(r) -> str:
+        """Рівень того, хто питає: для вікна на самій машині — повний."""
+        return getattr(r.state, "level", "full")
+
+    def state_for(r) -> dict:
+        """Огляд для того, хто питає: пристрій без повного рівня отримує його без розмов агентів."""
+        return state_mod.trim(state_mod.build(facade), level_of(r))
+
+    def v1(handler, need: str = "read", unsigned: bool = False):
+        """need: read — будь-який під'єднаний; act — пристрій із дозволом на дії;
+        agents — пристрій із повним рівнем: розмови, доручення й термінал агентів (AH-257); agents-read — те саме для
+        читання (чужі розмови «перегляду» не показуємо; для вікна це звичайне читання);
+        local — лише вікно застосунку на самому комп'ютері. unsigned — обробник сам вирішує, коли потрібен
+        підпис власника (лише перезапуск ядра)."""
+        async def wrapped(request):
+            if lan:
+                sess = session_of(request)
+                if sess is None:
+                    return _Json({"error": "unauthorized"}, status_code=401)
+                lang = lang_of(request)
+                if need == "local":
+                    return deny(i18n.tr(LOCAL_ONLY, lang), "local_only")
+                if need in ("act", "agents") and not sess["can_act"]:
+                    return deny(i18n.tr(VIEW_ONLY, lang), "view_only")
+                if need in ("agents", "agents-read") and not sess["agents"]:
+                    return deny(i18n.tr(NO_AGENTS, lang), "no_agents")
+                request.state.actor = "web:" + sess["name"]
+                request.state.level = sess["level"]
+            else:
+                if not authed(request):
+                    return _Json({"error": "unauthorized"}, status_code=401)
+                if ((need not in ("read", "agents-read") or request.method not in ("GET", "HEAD")) and not unsigned
+                        and not await owner_ok(request)):
+                    return deny(i18n.tr(OWNER_ONLY, lang_of(request)), "owner_key")
+                request.state.actor = "ui"
+            if not getattr(facade, "agents_on", True) and agent_path(request.url.path, request.method):
+                return deny(i18n.tr(AGENTS_OFF, lang_of(request)), "agents_off")
+            resp = await handler(request)
+            lang = lang_of(request)
+            if lang != "uk" and isinstance(resp, _Json) and resp.raw is not None:
+                return _Json(i18n.localize(resp.raw, lang), status_code=resp.status_code)
+            return resp
+        return wrapped
+
+    # ---- v0 (сумісність) ----
+    # Стан дому й поведінка мешканців — лише з токеном (оболонки або агентів): без нього їх читала б будь-яка
+    # програма на комп'ютері (AH-255). /health лишається відкритим: це лише «живий».
+    warned: dict[str, float] = {}
+    if not (isinstance(open_read, (int, float)) and math.isfinite(open_read) and open_read <= time.time() + OPEN_READ_DAYS * 86400 + 300):
+        open_read = 0.0                                  # довший за тиждень чи не число — періоду немає
+
+    def v0(handler):
+        async def wrapped(request):
+            if not (authed(request) or agent_authed(request)):
+                if not (time.time() < open_read):        # саме так: усе, що не «ще триває», — відмова
+                    return _Json({"error": "unauthorized", "hint": "Потрібен токен агентів (Authorization: Bearer …, файл state/agent_token)."},
+                                 status_code=401)
+                path = request.url.path                  # перехідний період: пропускаємо, але кажемо про це
+                if time.time() - warned.get(path, 0) > 86400:      # раз на добу на маршрут
+                    warned[path] = time.time()
+                    text = (f"Запит {path} без токена: після {time.strftime('%d.%m.%Y', time.localtime(open_read))} такі запити "
+                            "отримають відмову. Перезапустіть сесію агента, яка його надсилає (у неї старий сервер MCP).")
+                    if log is not None:
+                        log.warning(text)
+                    journal = getattr(facade, "journal", None)
+                    if journal is not None:
+                        journal.add("ядро", "api.open_read", False, text)
+            return await handler(request)
+        return wrapped
+
+    def _chat_err(e):
+        return _Json({"error": str(e)}, status_code=400)
+
+    # ---- агенти через MCP: окремий токен — маршрути агентів і читання v0; схвалити ним нічого не можна ----
+    def agent_authed(r) -> bool:
+        from ..agent_gateway import load_agent_token
+        got = r.headers.get("authorization", "")
+        got = got[7:] if got.lower().startswith("bearer ") else ""
+        return bool(got) and hmac.compare_digest(got.encode(), load_agent_token().encode())
+
+    # ---- профіль дому й плагіни (AH-159) ----
+    def features() -> dict:
+        """Що є в цьому встановленні: сторінки й кнопки без підтримки інтерфейс не показує."""
+        from .. import paths
+        eng = facade._engine_objs
+        return {"home": link.configured(), "supervisor": link.supervisor(), "collector": "collector" in eng, "jarvis": "jarvis_supervisor" in eng or facade.assistant.ready(), "setup": facade.setup.active(),
+                "agents": bool(getattr(facade, "agents_shown", False) or getattr(facade, "agents_on", True)),     # shown — демо з вигаданим агентом (AH-284)
+                "demo": bool(getattr(facade, "agents_shown", False)),      # у демо термінали й розбір приміток нічого не роблять: вікно їх не показує
+                "helper": facade.agents.helper_name() if facade.agents else None,
+                "model": (paths.house("house-model", "structure", "areas")).is_dir(),
+                "network": bool(getattr(facade, "network", None) and facade.network.configured()),
+                "backups": facade.backups is not None, "jobs": bool(facade.jobs and facade.jobs.list())}
+
+    async def _body(r) -> dict:
+        try:
+            b = await r.json()
+        except ValueError:
+            b = {}
+        return b if isinstance(b, dict) else {}
+
+    return types.SimpleNamespace(
+        lan=lan, token=token, static_dir=static_dir, log=log, web=web, verifier=verifier,
+        authed=authed, owner_ok=owner_ok, owner_ok_ws=owner_ok_ws, client_ip=client_ip, session_of=session_of,
+        is_tls=is_tls, session_key=session_key, give_key=give_key, drop_key=drop_key, deny=deny,
+        lang_of=lang_of, level_of=level_of, state_for=state_for, v1=v1, v0=v0,
+        agent_authed=agent_authed, _body=_body, _chat_err=_chat_err, features=features)
