@@ -29,9 +29,10 @@ import demo  # noqa: E402
 import demo_seed  # noqa: E402
 
 DATA = pathlib.Path(r"C:\MozokDemo")
-UI_PORT, CORE_PORT, CDP_PORT = 1420, 8797, 9347
+UI_PORT, CORE_PORT = 1420, 8797
+CDP_PORT = 0                    # 0 — браузер сам бере вільний порт
 # Лише сторінки без назви комп'ютера й адрес мережі: «Налаштування» показують їх навіть у демо.
-PAGES = ["overview", "updates", "backups"]
+PAGES = ["overview", "updates", "backups", "setup", "agents"]
 EDGE = [r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
         r"C:\Program Files\Google\Chrome\Application\chrome.exe"]
 
@@ -53,6 +54,19 @@ def wait_port(port: int, seconds: float) -> bool:
     return False
 
 
+def ours() -> bool:
+    """Чи на порту інтерфейсу справді сторінка з ЦІЄЇ теки: в адресу піде токен демо-ядра, а знімати треба поточний код."""
+    base = f"http://localhost:{UI_PORT}"
+    try:
+        with urllib.request.urlopen(base + "/", timeout=30) as f:
+            if b"<title>Mozok</title>" not in f.read():
+                return False
+        with urllib.request.urlopen(f"{base}/@fs/{(REPO / 'app/src/lib/core.svelte.ts').as_posix()}", timeout=30) as f:
+            return f.status == 200
+    except OSError:
+        return False
+
+
 class Browser:
     """Edge без вікна, керований через DevTools: стільки, скільки треба для знімка."""
 
@@ -65,14 +79,26 @@ class Browser:
         self.proc = subprocess.Popen([exe, "--headless=new", f"--remote-debugging-port={CDP_PORT}", f"--user-data-dir={self.profile}", f"--window-size={width},{height}",
                                       "--hide-scrollbars", "--no-first-run", "--disable-extensions", "--force-device-scale-factor=1", "about:blank"],
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if not wait_port(CDP_PORT, 20):
+        port = self._port()
+        if not port or not wait_port(port, 20):
+            self.proc.kill()
             raise SystemExit("Браузер для знімків не запустився.")
-        tabs = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{CDP_PORT}/json", timeout=5).read())
+        tabs = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/json", timeout=5).read())
         page = next(t for t in tabs if t.get("type") == "page")
         self.ws = connect(page["webSocketDebuggerUrl"], max_size=64 * 2**20)
         self.n = 0
         self.cmd("Page.enable")
         self.cmd("Runtime.enable")
+
+    def _port(self) -> int:
+        """Порт DevTools: заданий або той, що його браузер записав у свій профіль."""
+        note, end = pathlib.Path(self.profile) / "DevToolsActivePort", time.time() + 20
+        while not CDP_PORT and time.time() < end:
+            try:
+                return int(note.read_text(encoding="ascii").split()[0])
+            except (OSError, ValueError, IndexError):
+                time.sleep(0.2)
+        return CDP_PORT
 
     def cmd(self, method: str, **params):
         self.n += 1
@@ -123,10 +149,12 @@ def main() -> None:
             raise SystemExit("Інтерфейс (bun run dev) не піднявся на порту 1420.")
     browser = None
     try:
+        if not ours():
+            raise SystemExit(f"На порту {UI_PORT} відповідає не інтерфейс Mozok із цієї теки: закрийте ту програму й повторіть.")
         for lang in args.lang:
             DATA.mkdir()
             try:
-                proc, stop, data, token = demo.start(CORE_PORT, lang, DATA, demo_seed.seed)
+                proc, stop, data, token = demo.start(CORE_PORT, lang, DATA, demo_seed.seed, agent=True)
             except BaseException:
                 shutil.rmtree(DATA, ignore_errors=True)
                 raise
@@ -136,15 +164,25 @@ def main() -> None:
                     print("seed problems:", bad)
                 time.sleep(75)            # сторінка копій тримає стан пів хвилини; вартовий і другий замір процесора встигають
                 browser = Browser(width, height)
-                for theme in args.theme:
+                # Розмови — останніми: запит дозволу від вигаданого агента інакше закривав би решту сторінок.
+                # Майстер — перед ними: відкритий, він додає пункт у меню кожної сторінки.
+                order = sorted(args.pages, key=lambda p: (p == "agents", p == "setup"))
+                for page, theme in [(p, th) for p in order for th in args.theme]:
+                    if page == "setup" and theme == args.theme[0]:
+                        demo_seed._call(CORE_PORT, token, "POST", "/api/v1/setup", {"action": "start"})
+                    if page == "agents" and theme == args.theme[0]:
+                        demo_seed._call(CORE_PORT, token, "POST", "/api/v1/setup", {"action": "hide"})
+                        bad = demo_seed.chats(CORE_PORT, token, data, lang)
+                        if bad:
+                            print("seed problems:", bad)
+                        time.sleep(8)
                     prefs = json.dumps({"theme": theme, "lang": lang, "anim": "off"})
                     browser.cmd("Page.addScriptToEvaluateOnNewDocument",
                                 source=f"try{{localStorage.setItem('cc.prefs',{json.dumps(prefs)});localStorage.setItem('cc.theme',{json.dumps(theme)});}}catch(e){{}}")
-                    for page in args.pages:
-                        browser.cmd("Page.navigate", url=f"http://localhost:{UI_PORT}/?core=http://127.0.0.1:{CORE_PORT}&token={token}&page={page}")
-                        time.sleep(7)
-                        browser.shot(out / f"{page}-{theme}-{lang}.png")
-                        print("shot", f"{page}-{theme}-{lang}.png")
+                    browser.cmd("Page.navigate", url=f"http://localhost:{UI_PORT}/?core=http://127.0.0.1:{CORE_PORT}&token={token}&page={page}")
+                    time.sleep(7)
+                    browser.shot(out / f"{page}-{theme}-{lang}.png")
+                    print("shot", f"{page}-{theme}-{lang}.png")
                 browser.close()
                 browser = None
             finally:

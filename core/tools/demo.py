@@ -16,7 +16,7 @@ Home Assistant, робити знімки екрана без чужих наз�
   • Home Assistant — тут він лише заступник на 127.0.0.1.
 
 Що лишається справжнім: це той самий комп'ютер. Вартовий перевіряє інтернет і місце на диску, сторінка копій
-працює по-справжньому (копіює туди, куди їй скажуть), кроки майстра читають стан Windows.
+працює по-справжньому (копіює туди, куди їй скажуть). Майстер першого запуску бачить вигаданий комп'ютер.
 
 Вікно до демо-ядра під'єднується адресою з параметром ?core=…&token=… (її друкує цей скрипт).
 """
@@ -110,6 +110,62 @@ def stand_in_agent(data: pathlib.Path) -> None:
     http_api.AGENT_WRITES = tuple(p for p in http_api.AGENT_WRITES if p not in ("/api/v1/chats", "/api/v1/memory", "/api/v1/errands", "/api/v1/mentions"))
 
 
+def made_up_machine(agent: bool) -> None:
+    """Комп'ютер очима майстра першого запуску теж вигаданий: у демо він не питає справжній Claude Code, не читає
+    антивірус і задачі Windows, а «Запуск разом із Windows» не переписує задачу справжнього Mozok."""
+    import types
+    from aihome_cc import onboarding, vmware
+
+    class NoVmware(vmware.Vmware):
+        folder = None                     # VMware «немає»: ні читати, ні перезапускати справжні машини нічим
+
+        def list(self):
+            return []
+
+        def plan_create(self, folder):
+            raise vmware.VmError("VMware на цьому комп'ютері немає")
+
+    class Setup(onboarding.Onboarding):
+        def __init__(self, facade, log, vm=None, run=None, path=onboarding.STATE):
+            super().__init__(facade, log, vm=NoVmware(), run=self._nothing, path=path)
+            self._disk = lambda _p: types.SimpleNamespace(free=int(212.4 * (1 << 30)))
+            self._with_windows = False
+
+        @staticmethod
+        def _nothing(*_a, **_kw):
+            raise OSError("демо не запускає програм Windows")
+
+        def _login(self):
+            return {"installed": agent, "signed_in": agent, "plan": ""}
+
+        def _pf_ports(self):
+            return {"state": "ok", "detail": "Працюють: ядро"}
+
+        def _antivirus(self):
+            return {"products": ["Windows Defender"], "realtime": True}
+
+        def _task(self):
+            return self._with_windows
+
+        def do_autostart(self, p, actor):
+            self._with_windows = True
+            return "Mozok запускатиметься разом із Windows і повертатиметься після збою"
+
+    onboarding.Onboarding = Setup
+
+
+def end_with_launcher() -> None:
+    """Запускач тримає наш stdin: щойно він зник (навіть якщо його вбили), демо-ядро теж завершується."""
+    def wait():
+        try:
+            while sys.stdin.buffer.read(1024):
+                pass
+        except (OSError, ValueError):
+            pass
+        os._exit(0)
+    threading.Thread(target=wait, daemon=True).start()
+
+
 def run_core() -> None:
     """Усередині процесу демо-ядра: спершу сховище в пам'яті, потім звичайний запуск."""
     if not os.environ.get("MOZOK_DEMO"):
@@ -117,10 +173,12 @@ def run_core() -> None:
     why = refusal(pathlib.Path(os.environ.get("MOZOK_DATA") or ""))
     if why:
         raise SystemExit(f"Демо-ядро не запущено: {why}.")
+    end_with_launcher()
     memory_keyring()
     sys.path.insert(0, str(CORE))
     if os.environ.get("MOZOK_DEMO_AGENT"):
         stand_in_agent(pathlib.Path(os.environ["MOZOK_DATA"]))
+    made_up_machine(bool(os.environ.get("MOZOK_DEMO_AGENT")))
     from aihome_cc.__main__ import main
     main([])
 
@@ -205,7 +263,7 @@ def start(port: int = 8797, lang: str = "uk", data: pathlib.Path | None = None, 
         seed(data, lang)
     server = demo_home.serve(home_port, lang)
     threading.Thread(target=lambda: asyncio.run(server.serve()), daemon=True).start()
-    proc = subprocess.Popen([sys.executable, "-X", "utf8", str(pathlib.Path(__file__).resolve()), "--core"], cwd=str(data), env=child_env(data, home_port, lang, agent))
+    proc = subprocess.Popen([sys.executable, "-X", "utf8", str(pathlib.Path(__file__).resolve()), "--core"], cwd=str(data), stdin=subprocess.PIPE, env=child_env(data, home_port, lang, agent))
 
     def stop():
         try:

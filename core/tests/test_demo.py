@@ -189,6 +189,12 @@ try:
     check("with the stand-in agent the window shows the agents page", st == 200 and homeinfo["features"]["agents"] is True and homeinfo["features"]["demo"] is True)
     codes = [api("GET", "/api/v1/mcp"), api("POST", "/api/v1/agents", {"open": {}}), api("POST", "/api/v1/updates/review", {"id": "x"})] + [api("POST", "/api/v1/setup", {"action": a_}) for a_ in http_api.AGENT_SETUP]
     check("...but terminals, MCP servers and the wizard's agent steps stay closed", all(c == 403 and b.get("code") == "agents_off" for c, b in codes) and not demo.busy(port + 2))
+    st, su = api("GET", "/api/v1/setup")
+    steps = {x["id"]: x["state"] for x in su["steps"]}
+    check("the wizard sees a made-up computer, not this one", steps["agent"] == "done" and steps["vm"] == "na" and steps["autostart"] == "todo" and su["preflight"]["state"] == "ok"
+          and next(x for x in su["preflight"]["items"] if x["id"] == "disk")["detail"].count("212") == 1)
+    st, su = api("POST", "/api/v1/setup", {"action": "autostart"})
+    check("...and 'start with Windows' only pretends", st == 200 and next(x for x in su["steps"] if x["id"] == "autostart")["state"] == "done")
     check("three conversations are seeded", demo_seed.chats(port, token, data, "en") == [])
     listed = lambda: {c["title"]: c for c in api("GET", "/api/v1/chats")[1]["chats"]}
     check("their folder is the made-up one", api("GET", "/api/v1/chats")[1]["default_cwd"] == str(data / "demo-home-files"))
