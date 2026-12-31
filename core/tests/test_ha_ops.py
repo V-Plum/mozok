@@ -95,7 +95,7 @@ def make(ha=None, items=None, tmp=None, on_sleep=None, **kw):
         ha.t += s
     facade.rechecks = []; facade.run_engine_now = lambda name: facade.rechecks.append(name)
     ops = o.HaOps(facade, logging.getLogger("t"), ha, tmp, quiet=lambda m: quiet.append(m), pc_reboot=lambda: pc.append(1),
-                  sleep=sleep, now=lambda: ha.t, poll=10, settle_gap=30, **{"settle_max": 600, "follow": False, **kw})
+                  sleep=sleep, now=lambda: ha.t, poll=10, settle_gap=30, **{"settle_max": 600, "follow": False, "watch": False, **kw})
     box.append(ops); ops.facade_ = facade
     return ops, ha, types.SimpleNamespace(journal=journal, quiet=quiet, pc=pc, tmp=tmp)
 def read_runs(tmp):
@@ -205,7 +205,7 @@ check("describe shows the current run", ops.describe()["current"]["state"] == "r
 raw = read_runs(x.tmp)
 gate.set(); time.sleep(0.1)
 (x.tmp / "runs.json").write_text(json.dumps(raw), encoding="utf-8")          # файл, яким його застав би збій ядра
-ops2 = o.HaOps(types.SimpleNamespace(), logging.getLogger("t"), ha, x.tmp)
+ops2 = o.HaOps(types.SimpleNamespace(), logging.getLogger("t"), ha, x.tmp, watch=False)
 check("interrupted run → failed with an explanation", ops2.runs[-1]["state"] == "failed" and "Ядро перезапустилось" in ops2.runs[-1]["result"] and ops2.describe()["current"] is None)
 
 # ---- поновлення після перезапуску ядра (AH-171) ----
@@ -232,7 +232,7 @@ def reopen(ha, x):
     journal = []
     facade = types.SimpleNamespace(journal=types.SimpleNamespace(add=lambda *a, **k: journal.append(a)))
     def sleep(s_): ha.t += s_
-    ops = o.HaOps(facade, logging.getLogger("t"), ha, x.tmp, sleep=sleep, now=lambda: ha.t, poll=10, settle_gap=30, settle_max=600)
+    ops = o.HaOps(facade, logging.getLogger("t"), ha, x.tmp, sleep=sleep, now=lambda: ha.t, poll=10, settle_gap=30, settle_max=600, watch=False)
     for _ in range(400):
         if ops.runs[-1]["state"] != "running": break
         time.sleep(0.01)
@@ -480,6 +480,56 @@ seen[:] = [(0, h) for h in seen_addon]
 check("an add-on restart holds too, under its own name", r["state"] == "done" and any(h and h["title"] == "Триває обслуговування Home Assistant" for _, h in seen))
 for h in held[:1] + [h for _, h in seen if h][:1]:
     check("english: hold " + h["title"][:20], not any("\u0400" <= ch <= "\u04ff" for ch in i18n.tr(h["title"], "en") + i18n.tr(h["detail"], "en")))
+
+# ---- Home Assistant перезапустили не з Mozok (AH-291, AH-292) ----
+def outage(ha, ops, down_for, late=None):
+    """HA зникає на down_for секунд і повертається перезапущеним; спостерігач опитує його раз на пів хвилини."""
+    ha.down_until = ha.t + down_for; ha.boot = ha.t + down_for - 5; ha.late = late or {}
+    for _ in range(int(down_for // 30) + 2):
+        ops._watch_step(); ha.t += 30
+ops, ha, x = make()
+ops._watch_step(); ha.t += 30; ops._watch_step()
+check("watching: a healthy Home Assistant starts nothing", ops.runs == [] and ops._w_base is not None)
+outage(ha, ops, 70, late={7: 100})
+r = ops.runs[-1] if ops.runs else {}
+check("a restart made outside Mozok becomes a run of its own", r.get("external") and r["state"] == "done" and r["title"] == o.EXTERNAL_TITLE and r["by"] == "Home Assistant"
+      and steps(r) == [(s, "done") for s in ("act", "wait", "settle", "compare")] and r["report"]["worse"] == 0)
+check("…notifications get the same quiet window as after our own restart", x.quiet == [20])
+check("…the entity that needed time was waited for and its time learned", 90 <= learned(x.tmp)["core"]["sensor.s7"][0] <= 140)
+check("…it is journalled and the «before» snapshot is kept", any("не з Mozok" in str(a) for a in x.journal) and (x.tmp / f"{r['id']}-before.json").is_file())
+ALL.append(r)
+# довго стартує: звіт із погіршенням і стеження, як після власного перезапуску
+ops, ha, x = make(); ops._watch_step(); ha.t += 30
+outage(ha, ops, 70, late={7: 500})
+r = ops.runs[-1]
+check("outside restart with a slow integration: warn and a follow-up, then it heals", r["state"] == "warn" and r["report"]["newly_unavailable"] == ["sensor.s7"] and "follow_until" in r
+      and (ops._follow(r), r["state"])[1] == "done")
+# тихе вікно огляду діє й тут
+seen.clear(); ops, ha, x = make(on_sleep=lambda op: seen.append((op.ha.t, op.settling()))); ops._watch_step(); ha.t += 30
+outage(ha, ops, 70, late={7: 100})
+check("…the overview holds during it too", any(h and h["title"] == "Home Assistant перезапускається" for _, h in seen) and ops.settling() is None)
+# мережа блимнула, HA не перезапускався: нічого не починаємо
+ops, ha, x = make(); ops._watch_step(); ha.t += 30
+ha.down_until = ha.t + 40
+for _ in range(4): ops._watch_step(); ha.t += 30
+check("a network blip without a restart starts nothing", ops.runs == [] and x.quiet == [])
+# HA ще запускається (API відповідає, але стан не RUNNING): чекаємо, а не рахуємо
+ops, ha, x = make(); ops._watch_step(); ha.t += 30
+ha.boot = ha.t + 5; ha.core_state = "NOT_RUNNING"; ops._watch_step(); ha.t += 30; ops._watch_step(); ha.t += 30
+check("while Home Assistant says it is still starting nothing is judged", ops.runs == [])
+ha.core_state = "RUNNING"; ops._watch_step()
+check("…and once it is running the run starts", len(ops.runs) == 1 and ops.runs[0]["external"])
+check("…and such a run can be resumed after a core restart like any other", o.HaOps._resume_point(dict(ops.runs[0], steps=[dict(s_, state="pending") if s_["id"] in ("settle", "compare") else s_ for s_ in ops.runs[0]["steps"]])) == "settle")
+# одразу після нашого власного прогону, і без знімка «як було» (ядро щойно стартувало) — не чужий перезапуск
+ops, ha, x = make(); r0 = run(ops, ops.plan_restart("core")); n0 = len(ops.runs)
+ops._watch_step(); ha.t += 30; outage(ha, ops, 40)
+check("an outage right after our own run is not an outside restart", len(ops.runs) == n0)
+ops, ha, x = make(); outage(ha, ops, 70)
+check("no «before» picture yet (the core has just started): nothing to compare, no run", ops.runs == [])
+# наш прогін триває: спостерігач мовчить
+ops, ha, x = make(); ops._watch_step(); ops.runs.append({"id": "op_x", "state": "running", "steps": [], "kind": "core"})
+outage(ha, ops, 70)
+check("while our own run is running the watcher stays out of it", len(ops.runs) == 1 and ops._w_base is None)
 
 for r_ in ALL:
     en = i18n.localize(o.HaOps._public(r_), "en")

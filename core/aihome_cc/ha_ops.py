@@ -198,6 +198,7 @@ def _pc_reboot() -> None:
 
 
 AFTER = ["wait", "settle", "compare"]
+EXTERNAL_TITLE = "Home Assistant перезапустили не з Mozok"
 INTERRUPTED_NOT_SENT = "Ядро перезапустилось до дії: команду не надіслано. Запустіть прогін ще раз."
 INTERRUPTED_UNKNOWN = "Ядро перезапустилось під час прогону. Дію Home Assistant міг завершити сам — перевірте стан."
 INTERRUPTED_PC = "Ядро перезапустилось під час прогону. Плановий перезапуск комп'ютера міг запуститись — перевірте."
@@ -210,8 +211,16 @@ STEP_TITLES = {"snapshot": "Знімок стану до", "check": "Перев�
 class HaOps:
     def __init__(self, facade, log, ha=None, directory: pathlib.Path = DIR, quiet=_quiet, pc_reboot=_pc_reboot,
                  sleep=time.sleep, now=time.time, poll: float = 10, settle_gap: float = 30, settle_max: float = 900,
-                 resume: bool = True, settle_floor: float = 180, follow_sec: float = 3600, follow_gap: float = 60, follow: bool = True):
+                 resume: bool = True, settle_floor: float = 180, follow_sec: float = 3600, follow_gap: float = 60, follow: bool = True,
+                 watch: bool = True, watch_gap: float = 30, baseline_gap: float = 300):
         self.facade, self.log, self.ha, self.dir = facade, log, ha or Ha(), directory
+        # AH-291: перезапуск HA, зроблений не з Mozok. Раз на watch_gap питаємо HA, чи він працює; раз на baseline_gap
+        # запам'ятовуємо знімок «як було», щоб після чужого перезапуску було з чим порівняти.
+        self.watch_gap, self.baseline_gap = watch_gap, baseline_gap
+        self._w_down: float | None = None       # відколи HA не відповідає
+        self._w_up: float | None = None         # коли востаннє бачили його робочим
+        self._w_base: dict | None = None
+        self._w_base_at = 0.0
         self._quiet, self._pc_reboot, self._sleep, self._now = quiet, pc_reboot, sleep, now
         self.poll, self.settle_gap, self.settle_max = poll, settle_gap, settle_max
         # AH-290: скільки чекати на сутності, про які ще нічого не відомо; скільки й як часто стежити за звітом «із погіршеннями»
@@ -258,6 +267,8 @@ class HaOps:
             for r in self.runs:
                 if r["state"] == "warn" and isinstance(r.get("follow_until"), (int, float)) and r["follow_until"] > self._now():
                     threading.Thread(target=self._follow, args=(r,), daemon=True, name="ha-op-follow").start()
+        if watch:
+            threading.Thread(target=self._watch_loop, daemon=True, name="ha-op-watch").start()
         stale = [r for r in self.runs if "follow_until" in r and not (resume and follow and r["state"] == "warn"
                                                                       and isinstance(r["follow_until"], (int, float)) and r["follow_until"] > self._now())]
         for r in stale if resume else ():      # стеження скінчилось, поки ядро не працювало: позначка «стежу далі» не має висіти вічно
@@ -468,6 +479,73 @@ class HaOps:
                      "Готово, погіршень немає." if not rep["worse"] else "Готово, але дещо змінилось на гірше — дивіться звіт.")
         if rep["worse"] and self.follow:
             threading.Thread(target=self._follow, args=(run,), daemon=True, name="ha-op-follow").start()
+
+    # ---- перезапуск Home Assistant, зроблений не з Mozok (AH-291) ----
+    def _watch_loop(self) -> None:
+        while True:
+            try:
+                self._watch_step()
+            except Exception as e:       # noqa: BLE001 — спостереження не має зупинитись через один збій
+                self.log.warning("прогони: спостереження за перезапусками HA: %r", e)
+            self._sleep(self.watch_gap)
+
+    def _watch_step(self) -> None:
+        """Один крок спостереження. HA зник і повернувся, а всі його стани записано заново — його перезапустили
+        (з його власного вікна, автооновленням, після збою живлення). Тоді те саме, що й після нашого перезапуску:
+        вікно тиші, очікування за вивченим часом, звіт і стеження — прогоном «не з Mozok»."""
+        now = self._now()
+        with self._lock:
+            busy = any(r["state"] == "running" for r in self.runs)
+            last_end = max((r.get("finished") or 0 for r in self.runs), default=float("-inf"))
+        if busy:                         # наш власний прогін сам усе веде; знімок «як було» потім зробимо заново
+            self._w_down = self._w_base = None
+            return
+        if not self._alive():
+            if self._w_down is None:
+                self._w_down = now
+            return
+        if self._w_down is not None:
+            down, self._w_down = self._w_down, None
+            base, up, self._w_base = self._w_base, self._w_up, None
+            # Одразу після нашого прогону HA ще може «доперезапускатись» — це не чужий перезапуск.
+            if base is not None and up is not None and down - last_end > 120 and self._restarted_since(up):
+                self._external(base, down)
+                return
+        self._w_up = now
+        if self._w_base is None or now - self._w_base_at >= self.baseline_gap:
+            try:
+                self._w_base, self._w_base_at = snapshot(self.ha), now
+            except Exception:            # noqa: BLE001 — не вдалося зараз, спробуємо наступного разу
+                pass
+
+    def _external(self, before: dict, down_at: float) -> None:
+        plan = {"op": "restart", "kind": "core", "title": EXTERNAL_TITLE, "target": "Home Assistant Core", "name": "Home Assistant Core",
+                "external": True}
+        now = self._now()
+        steps = {"act": ("done", f"Не з Mozok: Home Assistant не відповідав {_mins(now - down_at)} хв"), "wait": ("done", "Home Assistant знову працює"),
+                 "settle": ("pending", ""), "compare": ("pending", "")}
+        with self._lock:
+            if any(r["state"] == "running" for r in self.runs):
+                return
+            run = {"id": "op_" + secrets.token_hex(4), "op": "restart", "kind": "core", "title": plan["title"], "target": plan["target"],
+                   "by": "Home Assistant", "started": now, "finished": None, "state": "running", "result": "", "from": None, "to": None,
+                   "report": None, "plan": dict(plan), "external": True, "sent_at": now,
+                   "steps": [{"id": s, "title": STEP_TITLES[s], "state": st, "note": note, "at": now if st == "done" else None}
+                             for s, (st, note) in steps.items()]}
+            self.runs.append(run)
+            self._save()
+        cur = ["settle"]
+        try:
+            self.dir.mkdir(parents=True, exist_ok=True)
+            (self.dir / f"{run['id']}-before.json").write_text(json.dumps(before, ensure_ascii=False), encoding="utf-8")
+            self.facade.journal.add("ядро", "ops.restart", True, f"Помічено: {EXTERNAL_TITLE} — стежу, чи все повернеться")
+            try:                         # сповіщення мовчать стільки ж, як після нашого перезапуску (AH-292)
+                self._quiet(QUIET["core"])
+            except Exception as e:       # noqa: BLE001 — без вікна тиші прогін усе одно корисний
+                self.log.warning("прогін %s: вікно тиші не ввімкнулось: %r", run["id"], e)
+            self._after(run, plan, before, "settle", cur)
+        except Exception as e:           # noqa: BLE001
+            self._fail(run, cur[0], e)
 
     # ---- після прогону: час, який потрібен сутностям, і стеження за звітом (AH-290) ----
     def _typical(self, kind: str, entity: str) -> float | None:
