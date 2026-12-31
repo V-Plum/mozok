@@ -370,24 +370,24 @@ def done7():
 a7 = e7.save({**good, "title": "A", "cwd": str(tmp7)}, "ui")["id"]; b7 = e7.save({**good, "title": "B", "cwd": str(tmp7)}, "ui")["id"]
 c1 = run7(a7)
 check("a new errand starts its run with no permissions", not c1.meta.get("allow") and e7.describe()["allow_policy"] == "errand")
-with c1.lock: c1.meta["allow"] = ["Bash"]
-f7.chats.rule_changed(c1, "Bash", True)       # те, що робить розмова, коли власник натиснув «Завжди дозволяти»
+with c1.lock: c1.meta["allow"] = ["Bash: x"]
+f7.chats.rule_changed(c1, "Bash: x", True)       # те, що робить розмова, коли власник натиснув «Завжди дозволяти»
 row = lambda i: next(x for x in e7.describe()["items"] if x["id"] == i)
-check("«always allow» in an errand chat is remembered in the errand itself, with a journal line", row(a7)["allow"] == ["Bash"] and Journal.rows[-1][1] == "errand.allow" and row(b7)["allow"] == [])
+check("«always allow» in an errand chat is remembered in the errand itself, with a journal line", row(a7)["allow"] == ["Bash: x"] and Journal.rows[-1][1] == "errand.allow" and row(b7)["allow"] == [])
 done7(); c2 = run7(a7)
-check("the next run of that errand starts with it", c2.meta.get("allow") == ["Bash"])
+check("the next run of that errand starts with it", c2.meta.get("allow") == ["Bash: x"])
 done7(); cb = run7(b7)
 check("…and another errand does not get it", not cb.meta.get("allow"))
 done7()
 e8 = er.Errands(f7, log, path=tmp7 / "errands.json", now=lambda: clock[0])
-check("the permission survives a restart of the core", next(x for x in e8.describe()["items"] if x["id"] == a7)["allow"] == ["Bash"])
-c2.forget("Bash")
+check("the permission survives a restart of the core", next(x for x in e8.describe()["items"] if x["id"] == a7)["allow"] == ["Bash: x"])
+c2.forget("Bash: x")
 check("removing the rule in the chat header removes it from the errand too", row(a7)["allow"] == [])
-with c2.lock: c2.meta["allow"] = ["Bash", "Edit"]
-f7.chats.rule_changed(c2, "Bash", True); f7.chats.rule_changed(c2, "Edit", True)
-title = e7.forget(a7, "Bash")
+with c2.lock: c2.meta["allow"] = ["Bash: x", "Edit"]
+f7.chats.rule_changed(c2, "Bash: x", True); f7.chats.rule_changed(c2, "Edit", True)
+title = e7.forget(a7, "Bash: x")
 check("removing it on the errand card removes it from the errand and from its live chats", title == "A" and row(a7)["allow"] == ["Edit"] and c2.meta.get("allow") == ["Edit"])
-try: e7.forget(a7, "Bash"); nope = False
+try: e7.forget(a7, "Bash: x"); nope = False
 except er.ErrandError: nope = True
 check("…a permission that is not there cannot be removed", nope)
 same = e7.save({**good, "id": a7, "title": "A2", "cwd": str(tmp7), "daily": "08:00"}, "ui")
@@ -403,11 +403,11 @@ except er.ErrandError: badp = True
 check("an unknown policy value is refused", badp)
 e7.set_policy("run")
 for cid in list(f7.chats.chats): f7.chats.close(cid)
-cr = run7(b7); f7.chats.rule_changed(cr, "Bash", True)
+cr = run7(b7); f7.chats.rule_changed(cr, "Bash: x", True)
 check("policy «this run only»: nothing is remembered", row(b7)["allow"] == [] and e7.describe()["allow_policy"] == "run")
-e7._get(b7)["allow"] = ["Bash"]; e7.set_policy("run")
+e7._get(b7)["allow"] = ["Bash: x"]; e7.set_policy("run")
 check("switching to «this run only» drops what was remembered", row(b7)["allow"] == [])
-e7._get(b7)["allow"] = ["Bash"]; done7(); cr2 = run7(b7)
+e7._get(b7)["allow"] = ["Bash: x"]; done7(); cr2 = run7(b7)
 check("…and what was remembered before is not handed to a new run", not cr2.meta.get("allow"))
 done7(); e7._get(b7)["allow"] = []; e7.set_policy("errand")
 
@@ -424,17 +424,17 @@ cn = run7(b7)
 ask7(cn, "PowerShell", {"command": "x"}, minutes=60)
 check("«for an hour» stays in the chat", "PowerShell" in cn.meta["allow_until"] and row(b7)["allow"] == [])
 ask7(cn, "Bash", {"command": "x"}, always=True)
-check("the owner's real answer «always» lands in the errand, signed by the device that gave it", row(b7)["allow"] == ["Bash"] and Journal.rows[-1][:2] == ("web:Телефон", "errand.allow"))
+check("the owner's real answer «always» lands in the errand, signed by the device that gave it", row(b7)["allow"] == ["Bash: x"] and Journal.rows[-1][:2] == ("web:Телефон", "errand.allow"))
 done7(); cm = run7(b7)
-check("the next run does not ask for it", ask7(cm, "Bash", {"command": "y"}).get("allow") is True and not cm.pending)
-cm.meta["allow_until"] = {"Edit": clock[0] + 600}; e7._get(b7)["allow"] = ["Bash", "Edit"]
+check("the next run does not ask for it", ask7(cm, "Bash", {"command": "x"}).get("allow") is True and not cm.pending)
+cm.meta["allow_until"] = {"Edit": clock[0] + 600}; e7._get(b7)["allow"] = ["Bash: x", "Edit"]
 cm.forget("Edit")
-check("removing an hourly permission leaves the errand's own one", row(b7)["allow"] == ["Bash", "Edit"])
-e7._get(b7)["allow"] = ["Bash"]
+check("removing an hourly permission leaves the errand's own one", row(b7)["allow"] == ["Bash: x", "Edit"])
+e7._get(b7)["allow"] = ["Bash: x"]
 e7.save({**good, "id": b7, "title": "B", "cwd": (str(tmp7).upper() if os.name == "nt" else str(tmp7)) + "/"}, "ui")
-check("the same folder spelled differently is the same task", row(b7)["allow"] == ["Bash"])
+check("the same folder spelled differently is the same task", row(b7)["allow"] == ["Bash: x"])
 e7.save({**good, "id": b7, "title": "B", "cwd": str(tmp7), "prompt": "Інше"}, "ui")
-f7.chats.rule_changed(cm, "Bash", True)
+f7.chats.rule_changed(cm, "Bash: x", True)
 check("a run of the old task cannot give permissions to the new one", row(b7)["allow"] == [])
 done7(); co = run7(b7); done7()
 co.send("а ще ось це", "ui"); f7.chats.rule_changed(co, "WebFetch", True)
@@ -442,7 +442,7 @@ check("once the owner wrote in the chat it no longer feeds the errand, without w
 done7(); cq = run7(b7)
 real_save = e7._save
 def broken(): raise OSError("disk full")
-e7._save = broken; f7.chats.rule_changed(cq, "Bash", True); e7._save = real_save
+e7._save = broken; f7.chats.rule_changed(cq, "Bash: x", True); e7._save = real_save
 check("a permission that could not be saved is not promised", row(b7)["allow"] == [] and Journal.rows[-1][2] is False)
 for i in range(er.MAX_ALLOW + 5): f7.chats.rule_changed(cq, f"T{i:02}", True)
 check("the list is capped", len(row(b7)["allow"]) == er.MAX_ALLOW)
@@ -462,20 +462,20 @@ s1 = se(); sid = s1.save({**good, "title": "S", "cwd": str(tmp7)}, "ui")["id"]
 allow_of = lambda e: next(x for x in e.describe()["items"] if x["id"] == sid)["allow"]
 def edit_file(fn):
     d = json.loads(sf.read_text(encoding="utf-8")); fn(d[0]); sf.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
-edit_file(lambda r: r.update(allow=["Bash"])); s2 = se()
+edit_file(lambda r: r.update(allow=["Bash: x"])); s2 = se()
 check("a permission written into the file behind Mozok's back is dropped, with a journal line", allow_of(s2) == [] and s2.notes and s2.notes[0][:2] == ("errand.allow.unsigned", False))
 s3 = se(); check("…once: the next start is quiet", not s3.notes and allow_of(s3) == [])
-s3._get(sid)["allow"] = ["Bash"]; s3._save(); s4 = se()
-check("a permission saved by Mozok survives a restart", allow_of(s4) == ["Bash"] and not s4.notes)
+s3._get(sid)["allow"] = ["Bash: x"]; s3._save(); s4 = se()
+check("a permission saved by Mozok survives a restart", allow_of(s4) == ["Bash: x"] and not s4.notes)
 edit_file(lambda r: r.update(prompt="зроби інше")); s5 = se()
 check("a swapped prompt loses the permission given to the old one", allow_of(s5) == [] and s5.notes)
-s5._get(sid)["allow"] = ["Bash"]; vault.down = True
+s5._get(sid)["allow"] = ["Bash: x"]; vault.down = True
 try: s5._save(); down = False
 except er.ErrandError: down = True
 vault.down = False
-check("the password store gone in the middle: nothing is written", down and "Bash" not in sf.read_text(encoding="utf-8"))
+check("the password store gone in the middle: nothing is written", down and "Bash: x" not in sf.read_text(encoding="utf-8"))
 # сховище мовчить на старті: підкладене не отримає печатки, коли воно повернеться
-s5._save(); edit_file(lambda r: r.update(allow=["Bash", "PowerShell"])); vault.down = True; sd = se(); vault.down = False
+s5._save(); edit_file(lambda r: r.update(allow=["Bash: x", "PowerShell"])); vault.down = True; sd = se(); vault.down = False
 sd.set_paused(sid, True)
 check("a list nobody could check at start is checked before its first seal", allow_of(sd) == [] and Journal.rows[-1][1] == "errand.allow.unsigned" and allow_of(se()) == [])
 edit_file(lambda r: r.update(allow=["PowerShell"])); vault.down = True; sf2 = se(); vault.down = False
@@ -484,25 +484,33 @@ try: sf2.set_paused(sid, False); lost = False
 except er.ErrandError: lost = True
 check("…and a failed write does not bring the dropped list back", lost and allow_of(sf2) == [])
 sf2.set_policy("run"); check("with nothing to drop, a broken disk does not keep the looser policy", sf2.policy() == "run"); sf2.set_policy("errand")
-sd._get(sid)["allow"] = ["Bash"]; sd._sealed = None; sd._save(); vault.down = True; sk = se(); vault.down = False; sk.set_paused(sid, False)
-check("…and a genuine one stays", allow_of(sk) == ["Bash"] and allow_of(se()) == ["Bash"])
+sd._get(sid)["allow"] = ["Bash: x"]; sd._sealed = None; sd._save(); vault.down = True; sk = se(); vault.down = False; sk.set_paused(sid, False)
+check("…and a genuine one stays", allow_of(sk) == ["Bash: x"] and allow_of(se()) == ["Bash: x"])
 # невдалий запис: зміни або немає зовсім, або про це сказано
 vault.down = True
 def fails(fn):
     try: fn(); return False
     except er.ErrandError: return True
-check("«this run only» that could not be saved changes nothing", fails(lambda: sk.set_policy("run")) and allow_of(sk) == ["Bash"] and sk.policy() == "errand")
+check("«this run only» that could not be saved changes nothing", fails(lambda: sk.set_policy("run")) and allow_of(sk) == ["Bash: x"] and sk.policy() == "errand")
 check("…neither does a new task or a removal", fails(lambda: sk.save({**good, "id": sid, "title": "S", "cwd": str(tmp7), "prompt": "X"}, "ui")) and fails(lambda: sk.remove(sid))
-      and allow_of(sk) == ["Bash"] and sk._get(sid)["prompt"] != "X")
+      and allow_of(sk) == ["Bash: x"] and sk._get(sid)["prompt"] != "X")
 class Talk: meta = {"errand": sid, "id": "t"}; events = []
-sk.rule_changed(Talk(), "Bash", False)
+sk.rule_changed(Talk(), "Bash: x", False)
 check("a removed permission stops at once, and the journal says it was not written", allow_of(sk) == [] and Journal.rows[-1][2] is False)
 vault.down = False; sk._save()
-sk._get(sid)["allow"] = ["Bash"]; sk._save(); real_path = sk.path
+sk._get(sid)["allow"] = ["Bash: x"]; sk._save(); real_path = sk.path
 sk.path = tmp7 / "nodir.json"; (tmp7 / "nodir.json").mkdir()
-check("a disk error is an error with words, and the seal still knows the old content", fails(lambda: sk.forget(sid, "Bash")) and allow_of(sk) == ["Bash"] and allow_of(se()) == ["Bash"])
+check("a disk error is an error with words, and the seal still knows the old content", fails(lambda: sk.forget(sid, "Bash: x")) and allow_of(sk) == ["Bash: x"] and allow_of(se()) == ["Bash: x"])
 sk.path = real_path
-edit_file(lambda r: r.update(allow="Bash")); s6 = se()
+# AH-324: загальний дозвіл на командний рядок, даний і запечатаний попередньою версією, після оновлення не діє; решта лишається
+s2w = se(); s2w._get(sid)["allow"] = ["Bash", "Edit", "PowerShell: ls"]; s2w._save(); sw = se()
+check("a whole-shell permission of the previous version is dropped, the others stay, the journal says so", allow_of(sw) == ["Edit", "PowerShell: ls"]
+      and [n[:2] for n in sw.notes] == [("errand.allow", True)] and "будь-яку команду" in sw.notes[0][2])
+quiet = se(); check("…once: the next start is quiet and the seal fits", not quiet.notes and allow_of(quiet) == ["Edit", "PowerShell: ls"])
+quiet._get(sid)["allow"] = ["Bash", "Edit"]; quiet._save(); vault.down = True; dark = se(); vault.down = False
+check("the password store silent at start: the wide one is off at once", allow_of(dark) == ["Edit"]); after = se()
+check("…and the file still fits its seal", allow_of(after) == ["Edit"] and [n[0] for n in after.notes] == ["errand.allow"])
+edit_file(lambda r: r.update(allow="Bash: x")); s6 = se()
 check("a malformed list is no list", allow_of(s6) == [])
 from aihome_cc import i18n
 for uk in (er.ALLOW_CHANGED, "Доручення «A»: дозвіл на Bash не запам'ятався, наступний запуск спитає знову", "Доручення «A»: дозвіл на Bash знято, але не записано; після перезапуску Mozok перевірте його на картці доручення", "Доручення: дозвіл, даний у розмові, діє лише в цьому запуску; запам'ятані дозволи скинуто"):

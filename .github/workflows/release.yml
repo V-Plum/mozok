@@ -55,6 +55,10 @@ jobs:
         run: |
           cd app; bun run build; if ($LASTEXITCODE) { exit 1 }
           cd ..; python -X utf8 stage.py
+      # The shell embeds the interface, so its tests run after that build and before the installer
+      - name: Shell tests before the installer is built
+        working-directory: app/src-tauri
+        run: cargo test --locked
       # Without the secret the release goes out unsigned, as before (docs/RELEASING.md)
       - name: Code signing certificate
         id: signing

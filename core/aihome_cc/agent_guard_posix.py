@@ -1,10 +1,8 @@
-"""Шляхи Linux у запобіжнику агентів (AH-316): інші імена того самого місця й теки, названі без урахування регістру.
+"""Написання шляхів у Linux для запобіжника агентів (AH-316): інші імена того самого місця й слова так, як їх читає sh.
 
-Запобіжник порівнює шляхи малими літерами. У Linux теки «Proj» і «proj» різні, тож прочитати теку за таким шляхом можна
-лише знайшовши її справжню назву (або кілька). Модуль не має залежностей: хук запускає запобіжник файлом.
+Модуль не має залежностей: хук запускає запобіжник файлом.
 """
 from __future__ import annotations
-import functools
 import os
 import re
 
@@ -37,32 +35,3 @@ def path(text: str, cwd: str = "") -> str:
         if short == t:
             return t
         t = short
-
-
-@functools.lru_cache(maxsize=4096)
-def _names(folder: str) -> tuple[str, ...] | None:
-    try:
-        return tuple(os.listdir(folder))
-    except OSError:
-        return None
-
-
-def forget() -> None:
-    """Перед кожним викликом теки читаємо наново: між викликами агент міг їх створити."""
-    _names.cache_clear()
-    folders.cache_clear()
-
-
-@functools.lru_cache(maxsize=4096)
-def folders(where: str) -> tuple[str, ...]:
-    """Справжні теки за шляхом, у якому регістр загублено: жодної, одна або кілька («Proj» і «proj»)."""
-    if where in ("", "/"):
-        return ("/",)
-    parent, name = os.path.split(where.rstrip("/"))
-    found = []
-    for up in folders(parent):
-        names = _names(up)
-        if names is None:                  # перелік закритий, але ввійти в теку за точною назвою ще можна
-            names = (name,)
-        found += [os.path.join(up, n) for n in names if n.lower() == name.lower()]
-    return tuple(f for f in found if os.path.isdir(f))

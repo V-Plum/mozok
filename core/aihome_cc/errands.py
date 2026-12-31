@@ -33,7 +33,7 @@ import threading
 import time
 import uuid
 
-from . import agent_roles, errand_telegram, paths
+from . import agent_roles, chat_rules, errand_telegram, paths
 from .agents import DEFAULT_CWD, EFFORTS, MODELS, AgentError, _pick
 from .chats import MAX_CHATS, ChatError, budget_of
 from .jobs import _DAYS, _DAYS_UK, _next_run, _weekly
@@ -210,6 +210,7 @@ class Errands:
             self._keep_bad(text)
         if seal is not None and not self._frozen:
             self._check_seal()
+        self._drop_wide()
 
     def _allow_payload(self) -> bytes:
         """Що саме запечатано: дозвіл разом із завданням і текою, яким його дали, — підміна підказки теж рахується."""
@@ -235,6 +236,15 @@ class Errands:
             self._stamp()
         except ErrandError as e:
             self.log.warning("доручення: дозволи не запечатано (%s)", e)
+
+    def _drop_wide(self) -> None:
+        """Дозволи на весь командний рядок, дані до AH-324, уже не діють: потрібні команди власник дозволить поіменно."""
+        wide = [r for r in self._items if chat_rules.narrow(r.get("allow")) != (r.get("allow") or [])]
+        for r in wide:
+            r["allow"] = chat_rules.narrow(r["allow"])
+            self.notes.append(("errand.allow", True, f"Доручення «{r['title']}»: дозвіл на будь-яку команду більше не діє — агент спитає про кожну нову команду окремо"))
+        if wide and not self._frozen and self._unchecked is None:      # сховище мовчить — не писати: печатка на старті не збіглась би
+            self._save_quiet()
 
     def _verify(self) -> bool:
         """Сховище мовчало на старті: не запечатати того, чого ніхто не перевірив. False — воно мовчить і досі."""
@@ -405,13 +415,13 @@ class Errands:
                 if on and not saved:
                     r["allow"] = have          # не записалось — не обіцяємо: наступний запуск спитає
         if not on and not saved:               # знятий дозвіл уже не діє, але на диску лишився: сказати, а не мовчати
-            self.facade.journal.add(by, "errand.allow", False, f"Доручення «{title}»: дозвіл на {tool} знято, але не записано; після перезапуску Mozok перевірте його на картці доручення")
+            self.facade.journal.add(by, "errand.allow", False, f"Доручення «{title}»: дозвіл на {chat_rules.short(tool)} знято, але не записано; після перезапуску Mozok перевірте його на картці доручення")
             return
         if not saved:
-            self.facade.journal.add(by, "errand.allow", False, f"Доручення «{title}»: дозвіл на {tool} не запам'ятався, наступний запуск спитає знову")
+            self.facade.journal.add(by, "errand.allow", False, f"Доручення «{title}»: дозвіл на {chat_rules.short(tool)} не запам'ятався, наступний запуск спитає знову")
             return
-        self.facade.journal.add(by, "errand.allow", True, f"Доручення «{title}»: інструмент {tool} дозволено без запиту в усіх наступних запусках" if on
-                                else f"Доручення «{title}»: дозвіл на {tool} без запиту знято")
+        self.facade.journal.add(by, "errand.allow", True, f"Доручення «{title}»: без запиту в усіх наступних запусках дозволено {chat_rules.short(tool)}" if on
+                                else f"Доручення «{title}»: дозвіл на {chat_rules.short(tool)} без запиту знято")
 
     def forget(self, eid: str, tool: str) -> str:
         """Зняти сталий дозвіл доручення — і з нього самого, і з його розмов, що ще живі."""

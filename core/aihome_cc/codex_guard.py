@@ -27,8 +27,10 @@ except ImportError:                      # Codex запускає файл на�
     import agent_guard as guard          # type: ignore[no-redef]
 
 PATCH_TOOL = "apply_patch"
-WHERE = "Mozok: у латці всередині команди оболонки мають бути повні шляхи до файлів. Її не виконано; можна скористатись інструментом apply_patch."
-_FULL = re.compile(r"^(?:[a-z]:)?[\\/]", re.I)
+WHERE = "Mozok: латку в команді оболонки не виконано: видно наперед лише «apply_patch <<'EOF' … EOF» без інших команд і з повними шляхами до файлів. Скористайтесь інструментом apply_patch."
+_FULL = re.compile(r"^(?:[a-z]:)?[\\/](?:[^$%`~*?\[{]|(?<=\w)~(?=\d))*$", re.I)      # і без того, що оболонка розгорнула б по-своєму
+# Єдина форма латки в оболонці, яку видно наперед: дослівний текст (лапки навколо мітки) і нічого до чи після нього.
+_SHELL = re.compile(r"""^\s*apply_patch\s*<<\s*(['"])(\w+)\1[ \t]*\r?\n(?P<body>.*?)\r?\n\2\s*$""", re.S)
 UNREAD = "Mozok: виклик інструмента не вдалося розібрати, його не виконано."
 _SELF = guard._resolve(str(pathlib.Path(__file__).resolve()))
 _FILE = re.compile(r"^\s*\*\*\*\s*(?:Add File|Update File|Delete File|Move to)\s*:\s*(.*?)\s*$", re.I)
@@ -62,9 +64,23 @@ def _patch_of(tool: str, data) -> tuple[bool, list[str] | None]:
         command = "\n".join(str(c) for c in command)
     if tool == PATCH_TOOL:
         return True, patch_paths(command if isinstance(command, str) else data.get("input") if isinstance(data, dict) else None)
-    if isinstance(command, str) and PATCH_TOOL in command and _BEGIN.search(command):
-        return True, patch_paths(command)
+    for text in _texts(data):
+        if _BEGIN.search(text):
+            return True, patch_paths(text)
     return False, []
+
+
+def _texts(data) -> list[str]:
+    """Усе у вході, що може виконати оболонка, під якою б назвою воно не їхало."""
+    rows = [data.get(k) for k in ("command", *_TYPED)] if isinstance(data, dict) else []
+    return ["\n".join(map(str, r)) if isinstance(r, list) else r for r in rows if isinstance(r, (str, list)) and r]
+
+
+def _shell_patch(data, paths: list[str]) -> bool:
+    """Чи латка в оболонці має саме ту форму, з якої видно, що вона зробить."""
+    texts = _texts(data)
+    m = _SHELL.match(texts[0]) if len(texts) == 1 and isinstance(data.get("command"), str) else None
+    return bool(m) and m["body"].strip().startswith("***") and not re.search(rf"^{m[2]}\s*$", m["body"], re.M) and all(_FULL.match(p) for p in paths)
 
 
 def _own(path: str, cwd: str) -> bool:
@@ -117,14 +133,15 @@ def main(argv=None) -> int:
     if edits and paths is None:
         return _say(UNREAD)
     # Латка в команді оболонки: у якій теці її буде виконано, хук не знає («cd …», workdir), тож шлях має бути повним.
-    if edits and tool != PATCH_TOOL and not all(_FULL.match(p) for p in paths or []):
+    if edits and tool != PATCH_TOOL and not _shell_patch(data, paths or []):
         return _say(WHERE)
     state = argv[0] if argv else ""
     if any(guard.blocked({"file_path": p}, state, cwd, "Edit") or _own(p, cwd) for p in paths or []):
         return _say(guard.REASON)
-    if tool != PATCH_TOOL:
+    if not edits:                        # латку вже перевірено за її шляхами; решта тексту в ній — вміст файлів
+        look = guard.wild.Look(state, guard.ANY_FILES)
         where = [cwd, *(str(data[k]) for k in ("workdir", "cwd") if isinstance(data, dict) and isinstance(data.get(k), str) and data[k])]
-        if any(guard.blocked(v, state, w if w == cwd else guard._resolve(w, guard._resolve(cwd)), tool) for v in _views(data) for w in where):
+        if any(guard.blocked(v, state, w if w == cwd else guard._folder(w, cwd), tool, look) for v in _views(data) for w in where):
             return _say(guard.REASON)
     undo = guard._b64_arg(argv, "--undo")
     for path in (paths or []) if undo else []:
