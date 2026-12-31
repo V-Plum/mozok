@@ -2011,4 +2011,5 @@ export const EN: Record<string, string> = {
   "Підсумок — ще й у Telegram": "The summary also goes to Telegram",
   "Підсумок доручення в Telegram": "Errand summary in Telegram",
   "Перенесення скасовано. Щоб повернути все, як було, перезапустіть Mozok.": "The move is cancelled. Restart Mozok to put everything back as it was.",
+  "Файл стану завдань був зіпсований": "The jobs state file was damaged",
 };

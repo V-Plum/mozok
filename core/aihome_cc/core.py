@@ -5,7 +5,7 @@ import pathlib
 import threading
 import time
 
-from . import paths, startup
+from . import jobs_state, paths, startup
 from . import APP_NAME, __version__
 from .config import Config
 from .logging_setup import setup as setup_log
@@ -21,7 +21,7 @@ from . import ha_link
 from .home import link
 from .plugins import Plugins
 from .telegram import TelegramSettings
-from .actions import Action, ActionRegistry, Journal, when as actions_when
+from .actions import Action, ActionRegistry, Journal
 from . import builtin_actions
 from .engines.watchdog_engine import WatchdogEngine
 from .engines.collector_client import CollectorClient
@@ -107,13 +107,7 @@ class AppCore:
         self.facade.journal = Journal()
         if brought:
             self.facade.journal.add("ядро", "profile.import", brought.startswith("Налаштування перенесено"), brought)
-        for j in self.facade.jobs.interrupted():     # завдання, які застав минулий збій ядра (AH-260)
-            try:
-                at = actions_when(j["started"])
-                self.facade.journal.add("ядро", "jobs.interrupted", None, f"Завдання «{j['title']}»" + (f" (розпочато о {at})" if at else "")
-                                        + ": ядро перезапустилось під час запуску — невідомо, чи воно завершилось. Перевірте журнал завдання.")
-            except Exception as e:                   # noqa: BLE001
-                self.log.warning("завдання: запис про перерваний запуск не потрапив у журнал: %r", e)
+        jobs_state.tell(self.facade, self.log)       # AH-260, AH-311
         self.facade.actions = ActionRegistry(self.facade.journal, self.log)
         builtin_actions.register(self.facade)
         for action, ok, text in self.facade.web.notes:                         # що печатка сказала про файли доступу з мережі

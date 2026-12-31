@@ -30,7 +30,7 @@ import time
 
 import yaml
 
-from . import paths
+from . import jobs_state, paths
 
 _DEFS = paths.JOBS
 _STATE = paths.STATE / "jobs.json"
@@ -191,6 +191,10 @@ class JobRegistry:
         self._win_at = 0.0
         self._st: dict = {}
         self._blind = False                        # jobs.json є, але зайнятий: чия пауза, невідомо — нічого не запускаємо й не пишемо
+        self._lost = False                         # стан зіпсований і копії немає: завдання, про які нічого не відомо, — на паузу
+        self._held_ids: set[str] = set()           # уже поставлені так на паузу: зняту людиною паузу не повертаємо
+        self._told: list[tuple[bool | None, str]] = []
+        self._copy = jobs_state.Copy(state, now)
         self._interrupted: list[tuple[str, float]] = []
         for pause in (0, 0.2, 0.5):
             time.sleep(pause)
@@ -201,21 +205,17 @@ class JobRegistry:
     def _load(self) -> bool:
         """Прочитати паузи й позначки. False — файл зайнятий."""
         try:
-            raw = self._state_path.read_text(encoding="utf-8")
-        except FileNotFoundError:
-            raw = "{}"
+            st, how = jobs_state.read(self._state_path)
         except OSError as e:
             if not self._blind:
                 self.log.warning("завдання: стан не читається (%r): доки не прочитаю, за розкладом нічого не запускаю", e)
             self._blind = True
             return False
-        except ValueError:
-            raw = "{}"
-        try:
-            st = json.loads(raw)
-        except ValueError:
-            st = {}
-        self._st, self._blind = {**self._st, **(st if isinstance(st, dict) else {})}, False
+        self._st, self._blind = {**self._st, **st}, False
+        if how:
+            self.log.error("завдання: %s", how)
+            self._told.append((how == jobs_state.RESTORED, how))
+            self._lost = how == jobs_state.LOST
         # Завдання, яке застав збій ядра (AH-260): підсумок невідомий — так і показуємо, а не мовчимо.
         for jid, st in self._st.items():
             since = st.pop("running_since", None) if isinstance(st, dict) else None
@@ -223,12 +223,47 @@ class JobRegistry:
                 st.update(last_start=since, last_end=None, last_code=None, last_ms=None, last_note=INTERRUPTED, last_unknown=True)
                 st.pop("catching", None)                # надолуження теж обірвалось: наступний запуск — звичайний
                 self._interrupted.append((jid, since))
-        if self._interrupted:
+        if self._interrupted or how == jobs_state.RESTORED:      # утрачене пишемо разом із паузами, не раніше
             try:
                 self._save()                            # щоб другий збій поспіль не повідомив про те саме ще раз
             except OSError as e:
                 self.log.warning("завдання: стан після збою не записано: %r", e)
+        else:
+            self._spare()
+        self._hold_unknown(self._defs)
         return True
+
+    def _spare(self) -> None:
+        try:
+            self._copy.keep(self._st)
+        except OSError as e:                            # без копії працюємо, як працювали; наступний запис спробує ще раз
+            self.log.warning("завдання: копію стану не записано: %r", e)
+
+    def _hold_unknown(self, ids) -> None:
+        """Стан утрачено: чиє завдання стояло на паузі, невідомо, тож не запускаємо жодного. Завдання плагінів і копій
+        приходять слідом за файлом, тому це діє й для них, доки ядро стартує; створене людиною пізніше — вже ні."""
+        if not self._lost or self._now() - self._born > STARTUP_GRACE:
+            return
+        new = [j for j in ids if j in self._defs and j not in self._held_ids and (self._defs[j]["kind"] == "native" or self.mode(j))]
+        self._held_ids.update(new)
+        for j in new:
+            self._s(j).update(paused=True, lost=True)
+        if new:
+            try:
+                self._save()
+            except OSError as e:
+                self.log.warning("завдання: паузи після втрати стану не записано: %r", e)
+
+    @property
+    def lost(self) -> bool:
+        """Є завдання, які людина ще не переглянула після втрати стану."""
+        return any(v.get("lost") for j, v in self._st.items() if j in self._defs)
+
+    def told(self) -> list[tuple[bool | None, str]]:
+        """Що сталося з файлом стану, — один раз, для журналу."""
+        with self._lock:
+            out, self._told = self._told, []
+            return out
 
     @property
     def blind(self) -> bool:
@@ -261,6 +296,7 @@ class JobRegistry:
                     self._st[jid] = {"paused": True}
             self._defs, self._defs_mtime = {**{k: v for k, v in self._extra.items() if k not in defs}, **defs}, mtime
             self._win_at = 0.0
+            self._hold_unknown(defs)
             self.log.info("завдання: прочитано %d із %s", len(defs), self._defs_path.name)
         except Exception as e:      # зіпсований файл не має зупиняти вже відомі завдання
             self._defs_mtime = mtime
@@ -280,6 +316,7 @@ class JobRegistry:
                 self._st[jid] = {"paused": True}
             self._extra[jid] = d
             self._defs.setdefault(jid, d)
+            self._hold_unknown([jid])
 
     def replace_defs(self, group: str, rows: list[dict]) -> None:
         """Завдання, які веде саме ядро за власними налаштуваннями (копії, AH-179): весь перелік групи наново."""
@@ -294,17 +331,13 @@ class JobRegistry:
             keep = lambda defs: {k: v for k, v in defs.items() if v.get("group") != group}
             self._extra = {**keep(self._extra), **rows}
             self._defs = {**rows, **keep(self._defs)}
+            self._hold_unknown(rows)
 
     def _save(self) -> None:
         if self._blind and not self._load():             # на диску — паузи, яких ми не бачили: не затираємо
             raise OSError("jobs.json is busy")
-        self._state_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self._state_path.with_suffix(".tmp")       # цілком або ніяк: обірваний запис не має стерти паузи й позначки (AH-260)
-        with tmp.open("w", encoding="utf-8") as f:
-            f.write(json.dumps(self._st, ensure_ascii=False))
-            f.flush()
-            os.fsync(f.fileno())
-        tmp.replace(self._state_path)
+        jobs_state.write(self._state_path, json.dumps(self._st, ensure_ascii=False))
+        self._spare()
 
     def _s(self, jid: str) -> dict:
         return self._st.setdefault(jid, {})
@@ -356,7 +389,7 @@ class JobRegistry:
                 st["paused"] = False
             else:
                 st.pop("mode", None)
-            for k in ("next", "catchup"):
+            for k in ("next", "catchup", "lost"):
                 st.pop(k, None)
             self._save()
         self._win_at = 0.0
@@ -579,6 +612,7 @@ class JobRegistry:
                 st = self._s(jid)
                 st["paused"] = paused
                 st.pop("catchup", None)
+                st.pop("lost", None)
                 if not paused:
                     self._kicked[jid] = self._now()
                     st.pop("next", None)
@@ -586,6 +620,11 @@ class JobRegistry:
                 self._save()
         else:
             self._schtasks("/change", "/tn", d["task"], "/disable" if paused else "/enable")
+            if (self._st.get(jid) or {}).get("lost"):    # людина подивилась і вирішила: далі веде Windows
+                with self._lock:
+                    self._st[jid].pop("lost")
+                    self._st[jid].pop("paused", None)
+                    self._save()
             self.refresh_windows(force=True)
 
     # ---- подання ----
@@ -677,6 +716,8 @@ class JobRegistry:
                                 result=("не запущено" if stopped_service else "ok" if res in _WIN_OK
                                         else f"код 0x{res:X}"),
                                 runs=None, fails=None, has_log=False)
+            if (self._st.get(jid) or {}).get("lost"):
+                base.update(result="стан завдань було зіпсовано: перегляньте й зніміть паузу, якщо воно потрібне")
             if self._blind and (d["kind"] == "native" or base["mode"]):      # чи на паузі й чиє воно, зараз невідомо
                 base.update(state="unknown", result="стан не читається: файл зайнятий", next=None, starting=False)
             out.append(base)

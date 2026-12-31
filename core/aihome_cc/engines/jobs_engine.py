@@ -3,6 +3,7 @@
 from __future__ import annotations
 import time
 
+from .. import jobs_state
 from .base import Engine
 
 
@@ -20,6 +21,7 @@ class JobsEngine(Engine):
                 reg.start(jid)
             except Exception as e:
                 self.log.warning("завдання '%s' не стартувало: %r", jid, e)
+        jobs_state.tell(self.facade, self.log)      # стан міг прочитатись лише зараз (AH-311)
         reg.refresh_windows()
         if reg.services is not None:           # AH-177: постійні служби під наглядом ядра
             reg.services.sync(reg.service_defs())

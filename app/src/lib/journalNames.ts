@@ -31,6 +31,7 @@ const NAMES: Record<string, () => string> = {
   "core.shutdown": () => t("Завершення ядра"),
   "jobs.run": () => t("Запуск завдання"),
   "jobs.interrupted": () => t("Завдання застав перезапуск ядра"),
+  "jobs.state": () => t("Файл стану завдань був зіпсований"),
   "eyes.look": () => t("Знімок для агента"),
   "mcp.add": () => t("Сервер MCP додано"),
   "mcp.update": () => t("Сервер MCP змінено"),
