@@ -256,7 +256,7 @@ class Protect:
         st = self.seal.state(SEAL, self._payload(raw), raw.get("seal"))
         was = self.unsigned
         self.unsigned = st == sl.BAD
-        self.unsealed = st in (sl.NEW, sl.OFF)
+        self.unsealed = st == sl.OFF or (st == sl.NEW and self.path.exists())      # нового дому без файла це не стосується
         if st == sl.NEW and self.path.exists() and not self.lost:      # файл із версії без печатки: приймаємо й запечатуємо
             try:                                             # (із нечитаними записами — ні: запис стер би їх; це зробить власник)
                 self._write(self._data)
@@ -346,6 +346,7 @@ class Protect:
         Файл списку не читається — закрито всі домени, де служба щось фізично робить: відмічене власником могло мати
         будь-яку назву, тож вгадувати нема з чого. Краще зайва відмова агентові, ніж відчинені ворота."""
         self._heal()
+        self._watch_disk()
         with self._lock:
             out = {*self._data["patterns"], *self._data["legacy"], *self._over}
             broken = self.broken or self.unsigned
@@ -368,8 +369,16 @@ class Protect:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         mac = self.seal.stamp(SEAL, self._payload(data)) if self.seal is not None else None
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(dict(data, seal=mac) if mac else data, ensure_ascii=False, indent=1), encoding="utf-8")
-        tmp.replace(self.path)
+        try:
+            tmp.write_text(json.dumps(dict(data, seal=mac) if mac else data, ensure_ascii=False, indent=1), encoding="utf-8")
+            tmp.replace(self.path)
+        except OSError:
+            if mac:                                          # сховище вже знає новий відбиток, а файл лишився старим:
+                try:                                         # повертаємо відбиток того, що на диску, інакше старт побачив би «змінено»
+                    self.seal.stamp(SEAL, self._payload(self._data))
+                except OSError:
+                    pass
+            raise
         self.unsealed = self.seal is not None and not mac
         self._disk_at = self._now()
 
@@ -440,6 +449,7 @@ class Protect:
 
     def known_problems(self) -> list[tuple[str, str]]:
         """Те саме, що problems(), але лише вже відоме: без звернення до Home Assistant (для бейджа розділу, AH-273)."""
+        self._watch_disk()                                   # огляд будується щокілька секунд: звідси й «раз на хвилину»
         out = []
         if self.broken or self.unsigned:
             out.append(("protect:list", ""))
@@ -496,6 +506,7 @@ class Protect:
         """Дописати позначки нагадувань (не захист). Не вдалося — лишаються в пам'яті до наступного разу."""
         with self._lock:
             if self.broken or self.unsigned or self.lost:        # із нечитаними записами файл не чіпаємо: запис стер би їх
+                self._data = dict(self._data, **marks)       # але в пам'яті відлік іде
                 return
             data = dict(self._data, **marks)
             try:

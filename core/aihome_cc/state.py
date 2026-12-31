@@ -255,7 +255,8 @@ def _protect_row(facade, reach) -> list:
     store = getattr(facade, "protect", None)
     if reach or store is None or not (getattr(store, "broken", False) or getattr(store, "unsigned", False)):
         return []
-    return [_item("protect:list", "Список захищеного від агентів змінено не через Mozok" if store.unsigned else "Список захищеного від агентів не читається",
+    return [_item("protect:list", "Список захищеного від агентів змінено не через Mozok" if store.unsigned else
+                  "Файл списку захищеного від агентів зник" if getattr(store, "vanished", False) else "Список захищеного від агентів не читається",
                   "crit", "перегляньте його в налаштуваннях")]
 
 

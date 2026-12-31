@@ -335,7 +335,8 @@ def sealed(cfg=None, clock=lambda: tk[0], states=lambda: STATES, s=seal):
 def accept(p, add=()): return p.save(list(add), [], "ui", repair=True, digest=p.describe()["digest"])
 def acts(f): return [a for _w, a, _g, _t in f.journal.rows]
 fs, ps = sealed()
-check("seal: a new home has an empty unsealed list and nothing is closed", ps.patterns() == [] and not ps.unsigned and not ps.broken and not sp.exists())
+check("seal: a new home has an empty list, nothing is closed and nobody is told the password store is missing", ps.patterns() == [] and not ps.unsigned and not ps.broken
+      and not sp.exists() and ps.describe()["sealed"])
 ps.save(["switch.gate_relay", "automation.gates_*"], [], "ui")
 raw = json.loads(sp.read_text(encoding="utf-8"))
 check("seal: a saved list carries a seal and the window says so", isinstance(raw.get("seal"), str) and len(raw["seal"]) == 64 and ps.describe()["sealed"])
@@ -411,9 +412,9 @@ ps.problems()
 back = json.loads(sp.read_text(encoding="utf-8"))
 check("seal: a file swapped under a running core is put back from memory, with a journal row", ps.patterns() == ["switch.gate_relay"]
       and back["patterns"] == ["switch.gate_relay"] and isinstance(back.get("seal"), str) and acts(fs) == ["protect.restored"] and not sealed()[1].unsigned)
-sp.write_text(json.dumps({"patterns": []}), encoding="utf-8"); ps.problems()
+sp.write_text(json.dumps({"patterns": []}), encoding="utf-8"); ps.problems(); ps.patterns()
 check("seal: the disk is compared once a minute, not on every tick", json.loads(sp.read_text(encoding="utf-8"))["patterns"] == [])
-tk[0] += pr.DISK_EVERY + 1; ps.problems()
+tk[0] += pr.DISK_EVERY + 1; ps.patterns()
 check("seal: and a minute later the swap is undone", json.loads(sp.read_text(encoding="utf-8"))["patterns"] == ["switch.gate_relay"])
 sp.unlink(); tk[0] += pr.DISK_EVERY + 1; ps.problems()
 check("seal: a file deleted under a running core comes back too", sp.exists() and not sealed()[1].unsigned and sealed()[1].patterns() == ["switch.gate_relay"])
@@ -457,6 +458,19 @@ check("seal: an unsealed adoption is not announced as a seal", "protect.seal" no
 sp.unlink(); ring6 = Ring(); s6 = sl.Seal(None, lambda: ring6, "T"); fs, ps = sealed(s=s6); ps.save(["switch.gate_relay"], [], "ui")
 for k in ring6.d: ring6.d[k] = "{not json"
 check("seal: a garbled store entry does not pass for a fresh install", sealed(s=sl.Seal(None, lambda: ring6, "T"))[1].unsigned)
+s6b = sl.Seal(None, lambda: ring6, "T"); s6b.stamp("other_file", b"x")
+check("seal: sealing one file after that does not clear the other one", sealed(s=sl.Seal(None, lambda: ring6, "T"))[1].unsigned)
+# файл не записався, хоча сховище вже взяло новий відбиток: наступний старт не має бачити «змінено»
+sp.unlink(); ring7 = Ring(); s7 = sl.Seal(None, lambda: ring7, "T"); fs, ps = sealed(s=s7); ps.save(["switch.gate_relay"], [], "ui")
+real = pathlib.Path.replace
+def stuck(self, target):
+    if str(target) == str(sp): raise PermissionError("зайнято")
+    return real(self, target)
+pathlib.Path.replace = stuck
+try: held = refused(ps.save, ["switch.pump_outlet"], [], "ui", part="не записано")
+finally: pathlib.Path.replace = real
+check("seal: a write that failed after the store took the new seal leaves a file the next start accepts", held and not sealed(s=sl.Seal(None, lambda: ring7, "T"))[1].unsigned
+      and sealed(s=sl.Seal(None, lambda: ring7, "T"))[1].patterns() == ["switch.gate_relay"])
 # зіпсований файл із печаткою лишається «не читається»
 sp.write_text("{oops", encoding="utf-8")
 check("seal: an unreadable file is still the broken case", sealed()[1].broken)

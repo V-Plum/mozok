@@ -194,6 +194,7 @@ check("starting anew keeps the unreadable file as a copy", len(kept) == 1 and ke
 ring3 = Ring(); sf3 = _env.DATA / "plugins_unsealed.json"
 sf3.write_text(json.dumps({"_v": 2, "on": {}, "trusted": []}), encoding="utf-8")
 p3 = pl.Plugins(facade(), log, state_file=sf3, seal=sl.Seal(log, lambda: ring3, "T"))
+check("and the journal says the list was sealed", any(e["action"] == "plugin.seal" for e in p3.facade.journal.tail(20)))
 check("a new-style file without a seal gets one as soon as the store works", isinstance(json.loads(sf3.read_text(encoding="utf-8")).get("seal"), str) and p3.describe()["sealed"] and not p3.unsigned)
 raw3 = json.loads(sf3.read_text(encoding="utf-8")); raw3.pop("seal"); raw3["trusted"] = ["clash"]; sf3.write_text(json.dumps(raw3), encoding="utf-8")
 check("and after that the same file without a seal is a change behind Mozok's back", pl.Plugins(facade(), log, state_file=sf3, seal=sl.Seal(log, lambda: ring3, "T")).unsigned)

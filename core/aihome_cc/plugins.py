@@ -314,6 +314,8 @@ class Plugins:
             elif st == sl.NEW:                     # файл нового вигляду без печатки (сховище паролів тоді не працювало): запечатуємо зараз
                 try:
                     self._write()
+                    if not self.unsealed:
+                        self._say("plugin.seal", True, "Перелік увімкнених плагінів запечатано: зміни не через Mozok тепер буде видно")
                 except OSError as e:
                     self.log.error("плагіни: файл стану не запечатано (%r)", e)
             extra = sorted(set(listed) - self._trust)
@@ -555,6 +557,11 @@ class Plugins:
             self._write()
         except OSError as e:
             self._on, self._trust = was
+            if self.seal is not None and not self.unsigned:      # сховище могло вже взяти новий відбиток, а файл лишився старим
+                try:
+                    self.seal.stamp(SEAL, self._payload(self._on, self._trust))
+                except OSError:
+                    pass
             raise PluginError(f"Не записано на диск: {e}") from None
         self.unsigned = False
 

@@ -88,7 +88,7 @@ class Seal:
     def _known(self, rec: dict | None, name: str) -> str | None:
         if rec is None:
             return None
-        return rec["macs"].get(name) or rec["macs"].get("*")
+        return rec["macs"].get(name) or rec["macs"].get("*")       # "*" — позначка зіпсованого запису: діє на ще не запечатані заново
 
     def state(self, name: str, payload: bytes, got) -> str:
         """Що каже печатка про прочитаний файл: OK, NEW (ще не запечатували), BAD (змінено не через Mozok), OFF."""
@@ -127,11 +127,12 @@ class Seal:
             try:
                 rec = self._read()
                 fresh = rec is None                # печатки в цій теці ще не було: втрачати нічого
-                if rec is None or not rec["key"]:
+                if rec is None:
                     rec = {"key": secrets.token_hex(32), "macs": {}}
+                elif not rec["key"]:               # запис зіпсовано: новий секрет, а решта файлів лишається «зміненими»,
+                    rec = {"key": secrets.token_hex(32), "macs": {"*": "?"}}      # доки кожен не запечатають окремо
                 mac = self._mac(rec["key"], name, payload)
                 if rec["macs"].get(name) != mac:
-                    rec["macs"] = {k: v for k, v in rec["macs"].items() if k != "*"}
                     rec["macs"][name] = mac
                     self._store(rec)
                 return mac

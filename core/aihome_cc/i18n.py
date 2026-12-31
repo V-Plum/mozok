@@ -410,6 +410,8 @@ EN = {
         "The list of enabled plugins was started anew: none is on",
     "Список захищеного від агентів почато заново: старий файл зник":
         "The list protected from agents was started anew: the old file was gone",
+    "Перелік увімкнених плагінів запечатано: зміни не через Mozok тепер буде видно":
+        "The list of enabled plugins is sealed: changes made outside Mozok will now be noticed",
     "Спершу ввімкніть плагін.":
         "Switch the plugin on first.",
     "Список захищеного від агентів не читається: агентам закрито всі вимикачі, кнопки, скрипти й автоматизації, доки файл не прочитається або власник не почне список заново":
