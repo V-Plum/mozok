@@ -549,6 +549,10 @@ export async function approvalRules(): Promise<ApprovalRule[]> {
 export async function approvalRulesInfo(): Promise<{ rules: ApprovalRule[]; rules_changed?: boolean }> {
   return call<{ rules: ApprovalRule[]; rules_changed?: boolean }>("/api/v1/approvals");
 }
+/** «Переглянуто»: позначка про змінений файл дозволів зникає, перелік лишається порожнім (AH-287). */
+export async function acceptRules(): Promise<{ rules: ApprovalRule[]; rules_changed?: boolean }> {
+  return call<{ rules: ApprovalRule[]; rules_changed?: boolean }>("/api/v1/approvals/rules", { accept: true });
+}
 export async function ruleErrands(key: string, on: boolean): Promise<ApprovalRule[]> {
   return (await call<{ rules: ApprovalRule[] }>("/api/v1/approvals/rules", { key, errands: on })).rules;
 }
@@ -633,7 +637,7 @@ export async function logout(): Promise<void> {
 export async function webAccess(): Promise<WebAccessInfo> {
   return call<WebAccessInfo>("/api/v1/web");
 }
-export async function setWebAccess(body: { enabled?: boolean; port?: number }): Promise<WebAccessInfo> {
+export async function setWebAccess(body: { enabled?: boolean; port?: number; accept?: "sessions" | "settings" }): Promise<WebAccessInfo> {
   return call<WebAccessInfo>("/api/v1/web", body);
 }
 export async function webCode(level?: "view" | "act" | "full"): Promise<WebAccessInfo> {

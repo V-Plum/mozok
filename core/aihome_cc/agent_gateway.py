@@ -217,42 +217,60 @@ class Rules:
         listed = raw if isinstance(raw, list) else []
         # Запис із незрозумілим терміном не стає сталим дозволом — він просто не діє.
         self._items: list[dict] = [r for r in listed if isinstance(r, dict) and r.get("key") and ("until" not in r or self._timed(r["until"]))]
+        self._disk: bytes | None = None     # вміст, який лежить на диску й відомий сховищу; None — змінено не через Mozok або печатки немає
         if seal is None:
             return
         # Сталий дозвіл, дописаний у файл не через Mozok, — це дія агента без запиту власникові. Печатка (seal.py)
-        # лежить лише в сховищі паролів: вигляд файла той самий, що й раніше.
-        st = seal.check(SEAL_RULES, self._payload(listed)) if there else ("bad" if seal.missing(SEAL_RULES) else "ok")
-        if st == "bad" or (there and not isinstance(raw, list) and st != "off" and seal.missing(SEAL_RULES)):
+        # лежить лише в сховищі паролів: вигляд файла той самий, що й раніше. Відсутній файл і порожній — одне й те
+        # саме, і перший запуск із печаткою запечатує й «порожньо»: файл, якого не було, не з'явиться «як зі старої версії».
+        was = self._payload(listed)
+        st = seal.check(SEAL_RULES, was)
+        if st == "bad" or (st == "ok" and there and not isinstance(raw, list)):
             self.changed, self._items = True, []
             self.notes.append(("mcp.rules.unsigned", False, RULES_CHANGED))
-        elif there and (st == "new" or listed != self._items):      # файл із версії без печатки або з непридатними рядками: запечатуємо те, що діє
-            try:
+            return
+        if st == "ok":
+            self._disk = was
+        try:
+            if st == "new" and not there:
+                if seal.stamp(SEAL_RULES, was):
+                    self._disk = was
+            elif there and (st == "new" or (st == "ok" and listed != self._items)):      # файл із версії без печатки або з непридатними рядками: запечатуємо те, що діє
                 self._save()
-                if st == "new" and seal.check(SEAL_RULES, self._payload(self._items)) == "ok":
+                if st == "new" and self._disk is not None:
                     self.notes.append(("mcp.rules.seal", True, "Сталі дозволи агентів запечатано: зміни не через Mozok тепер буде видно"))
-            except OSError:
-                pass
+        except OSError:
+            pass
 
     @staticmethod
     def _payload(items) -> bytes:
         return json.dumps(items, ensure_ascii=False, sort_keys=True).encode("utf-8")
 
     def _save(self) -> None:
-        """Відбиток у сховище, потім файл. Сховище щойно зникло (SealDown, це OSError) — нічого не записано."""
+        """Відбиток у сховище, потім файл. Сховище щойно зникло (SealDown, це OSError) — нічого не записано. Файл не
+        записався — сховищу повертаємо відбиток того, що Mozok записав востаннє, а не того, що зараз лежить на диску:
+        інакше підмінений файл, який не дає себе переписати, отримав би печатку від самого ядра."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        mac = self.seal.stamp(SEAL_RULES, self._payload(self._items)) if self.seal is not None else None
+        payload = self._payload(self._items)
+        mac = self.seal.stamp(SEAL_RULES, payload) if self.seal is not None else None
         tmp = self.path.with_suffix(".tmp")
         try:
             tmp.write_text(json.dumps(self._items, ensure_ascii=False, indent=1), encoding="utf-8")
             tmp.replace(self.path)
         except OSError:
-            if mac:                         # сховище вже знає нове, а файл лишився старим: повертаємо відбиток того, що на диску
+            if mac and self._disk is not None:
                 try:
-                    self.seal.stamp(SEAL_RULES, self._payload(json.loads(self.path.read_text(encoding="utf-8"))))
-                except (OSError, ValueError):
+                    self.seal.stamp(SEAL_RULES, self._disk)
+                except OSError:
                     pass
             raise
+        self._disk = payload if mac else None
         self.changed = False                # власник щойно сам змінив дозволи: файл знову з печаткою
+
+    def accept(self) -> None:
+        """Власник прочитав «змінено не через Mozok» і лишає те, що діє зараз (зі зміненого файла не взято нічого)."""
+        with self._lock:
+            self._save()
 
     @staticmethod
     def _timed(v) -> bool:
@@ -317,8 +335,14 @@ class Rules:
                 if r["key"] == rule["key"]:
                     if "until" in r and (until is None or until > r["until"]):
                         # тимчасовий став сталим: позначку «і в дорученнях» давали на строк, сталому її ставлять окремо
+                        keep = dict(r)
                         r.update(until=until, by=by) if until else (r.pop("until"), r.pop("errands", None), r.update(by=by))
-                        self._save()
+                        try:
+                            self._save()
+                        except OSError:   # не записалось — не діє: у пам'яті не має лишитись ширший дозвіл, ніж на диску
+                            r.clear()
+                            r.update(keep)
+                            raise
                     return dict(r)
             if len(self._items) >= MAX_RULES:
                 raise GatewayError("Забагато сталих дозволів. Відкличте зайві в налаштуваннях.")
@@ -769,6 +793,11 @@ class AgentGateway:
         if granted:                      # що саме запам'ятано — вікно показує це, а не те, що просило
             out["granted"] = {"until": granted["until"]} if "until" in granted else {"always": True}
         return out
+
+    def accept_rules(self, by: str) -> None:
+        """Власник прочитав, що файл дозволів змінено не через Mozok, і лишає перелік порожнім."""
+        self.rules.accept()
+        self.facade.journal.add(by, "mcp.rules.unsigned", True, "Сталі дозволи агентів, змінені не через Mozok, переглянуто: перелік почато заново")
 
     def revoke(self, key: str, by: str) -> dict:
         r = self.rules.remove(key)

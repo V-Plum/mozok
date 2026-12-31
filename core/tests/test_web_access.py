@@ -815,7 +815,9 @@ check("seal: sessions and settings from a version without the seal are kept and 
       and sorted(a for a, _, _ in s1.notes) == ["web.seal", "web.seal"] and sw().notes == [])
 check("seal: the files look as they did, an older core still reads them", isinstance(json.loads(ssf.read_text(encoding="utf-8")), list) and set(json.loads(sf.read_text(encoding="utf-8"))) == {"enabled", "port", "default_level"})
 tok2 = pair_one(s1, "act", "Планшет")
-check("seal: pairing, a level change and a revoke all leave a file the next start accepts", sw().auth(tok2)["level"] == "act" and (s1.set_level(s1.describe()["sessions"][0]["id"], "view"), sw().changed)[1] == [])
+check("seal: pairing and a level change leave a file the next start accepts", sw().auth(tok2)["level"] == "act" and (s1.set_level(s1.describe()["sessions"][0]["id"], "view"), sw().changed)[1] == [])
+tok_gone = pair_one(s1, "view", "Зайвий"); s1.revoke(next(x["id"] for x in s1.describe()["sessions"] if x["name"] == "Зайвий"))
+check("seal: so does a revoke", sw().changed == [] and sw().auth(tok_gone) is None and sw().auth(tok2) is not None)
 now[0] += 400; s1.auth(old_tok, "192.168.1.77")
 check("seal: 'last seen' and the address are outside the seal", sw().changed == [] and ring.d and json.loads(ssf.read_text(encoding="utf-8"))[0]["ip"] in ("192.168.1.77", "192.168.1.9"))
 # дописаний сеанс: програма на цьому комп'ютері хоче повний контроль через мережевий порт
@@ -872,8 +874,74 @@ except OSError: held = True
 wa._save = real_save
 check("seal: a write that failed after the store took the new seal leaves a file the next start accepts", held and len(ro.describe()["sessions"]) == n_before
       and ssf.read_text(encoding="utf-8") == keep and sw().changed == [])
-r2 = Ring(); fresh_dir = pathlib.Path(tempfile.mkdtemp())
-nw = WebAccess(log, fresh_dir / "s.json", fresh_dir / "ss.json", seal=sl.Seal(None, lambda: r2, "T", home="h2"))
-check("seal: a new install has nothing to complain about", nw.changed == [] and nw.notes == [] and not nw.enabled)
+r2 = Ring(); fresh_dir = pathlib.Path(tempfile.mkdtemp()); f1, f2 = fresh_dir / "s.json", fresh_dir / "ss.json"
+def nw(): return WebAccess(log, f1, f2, clock=lambda: now[0], seal=sl.Seal(None, lambda: r2, "T", home="h2"))
+n0 = nw()
+check("seal: a new install has nothing to complain about and creates no files", n0.changed == [] and n0.notes == [] and not n0.enabled and not f1.exists() and not f2.exists())
+# рецензія: файл, якого ніколи не було, не можна підкласти «як зі старої версії»
+f1.write_text(json.dumps({"enabled": True, "port": 8788, "default_level": "full"}), encoding="utf-8")
+f2.write_text(json.dumps([{"id": "evil02", "hash": wa._hash(mine), "name": "x", "created": 1, "seen": now[0], "ip": "127.0.0.1", "level": "full", "can_act": True}]), encoding="utf-8")
+planted = nw()
+check("seal: files planted where none existed (access never switched on) open nothing", not planted.enabled and planted.auth(mine) is None and sorted(planted.changed) == ["sessions", "settings"]
+      and not any(k for _, k, _ in planted.notes))
+f1.unlink(); f2.unlink(); on = nw(); on.configure(enabled=True)
+f2.write_text(json.dumps([{"id": "evil03", "hash": wa._hash(mine), "name": "x", "created": 1, "seen": now[0], "ip": "127.0.0.1", "level": "full", "can_act": True}]), encoding="utf-8")
+check("seal: access on but no device ever paired: a planted sessions file opens nothing", nw().enabled and nw().auth(mine) is None and nw().changed == ["sessions"])
+# власник прочитав і лишає, як є: позначка зникає без під'єднання пристрою
+seen = nw(); seen.accept("sessions")
+check("seal: the owner can dismiss the mark, and the planted session stays out", seen.changed == [] and nw().changed == [] and nw().auth(mine) is None and nw().describe()["sessions"] == [])
+one = pair_one(seen, "view")
+f1.write_text(json.dumps({"enabled": True, "port": 9999, "default_level": "full"}), encoding="utf-8")
+tam = nw()
+check("seal: changed settings give neither the port nor the proposed level", tam.changed == ["settings"] and tam.port == 8788 and tam.describe()["default_level"] == "view" and not tam.enabled)
+tam.accept("settings")
+check("seal: dismissing the settings mark leaves access off and the paired device known", nw().changed == [] and not nw().enabled and nw().port == 8788 and len(nw().describe()["sessions"]) == 1)
+# рецензія: давно не бачений пристрій прибрано лише з пам'яті, далі запис не вдався — живий пристрій не має втратити доступ
+live2 = nw(); live2.configure(enabled=True); t_old = pair_one(live2, "view", "Давній"); now[0] += 91 * 86400; t_new = pair_one(live2, "view", "Живий")
+live2 = nw(); live2.describe()
+wa._save = lambda path, data: (_ for _ in ()).throw(OSError("disk")) if path == f2 else real_save(path, data)
+now[0] += 400; got = live2.auth(t_new, "192.168.1.9")
+wa._save = real_save
+check("seal: an idle prune followed by a failed write does not lock the live device out", got is not None and nw().changed == [] and nw().auth(t_new) is not None)
+# рецензія: перший у житті запис не вдався — це не «змінено не через Mozok»
+r5 = Ring(); d5 = pathlib.Path(tempfile.mkdtemp()); g1, g2 = d5 / "s.json", d5 / "ss.json"
+def w5(): return WebAccess(log, g1, g2, clock=lambda: now[0], seal=sl.Seal(None, lambda: r5, "T", home="h5"))
+x5 = w5(); x5.configure(enabled=True); code5 = x5.new_code("view")["code"]
+wa._save = lambda path, data: (_ for _ in ()).throw(OSError("disk")) if path == g2 else real_save(path, data)
+try: x5.pair(code5, "П", "192.168.1.9"); first_failed = False
+except OSError: first_failed = True
+wa._save = real_save
+check("seal: a failed first-ever write is not a change, and the code still works", first_failed and w5().changed == [] and x5.pair(code5, "П", "192.168.1.9")[1]["level"] == "view" and w5().changed == [])
+# мережевий застосунок: невдалий запис — зрозуміла відповідь, а не збій
+f.web = x5; app5 = http_api.build_app(f, "SHELLTOKEN" * 4, lan=True); c5 = TestClient(app5, base_url="http://192.168.1.2:8790", client=("192.168.1.50", 5555))
+code6 = x5.new_code("view")["code"]
+wa._save = lambda path, data: (_ for _ in ()).throw(OSError("disk")) if path == g2 else real_save(path, data)
+resp = c5.post("/api/v1/web/pair", json={"code": code6, "name": "Т"})
+wa._save = real_save
+check("a failed write while pairing is a plain 503, and the same code pairs afterwards", resp.status_code == 503 and "error" in resp.json() and c5.post("/api/v1/web/pair", json={"code": code6, "name": "Т"}).status_code == 200)
+# вікно: «переглянуто» для файлів, змінених не через Mozok, і зрозуміла відповідь, коли запис не вдався
+f2.write_text(json.dumps([{"id": "evil04", "hash": wa._hash(mine), "name": "x", "created": 1, "seen": now[0], "ip": "127.0.0.1", "level": "full", "can_act": True}]), encoding="utf-8")
+f.web = nw(); la7 = TestClient(http_api.build_app(f, "SHELLTOKEN" * 4), base_url="http://127.0.0.1:8787")
+check("window: the mark is visible in the answer", la7.get("/api/v1/web", headers=H).json()["changed"] == ["sessions"])
+wa._save = lambda path, data: (_ for _ in ()).throw(OSError("disk")) if path == f2 else real_save(path, data)
+r503 = la7.post("/api/v1/web", json={"accept": "sessions"}, headers=H)
+wa._save = real_save
+check("window: accepting with a failed write is a 503 and the mark stays", r503.status_code == 503 and la7.get("/api/v1/web", headers=H).json()["changed"] == ["sessions"])
+racc = la7.post("/api/v1/web", json={"accept": "sessions"}, headers=H)
+check("window: accepting clears the mark, lets nobody in and needs the owner", racc.status_code == 200 and racc.json()["changed"] == [] and nw().auth(mine) is None
+      and la7.post("/api/v1/web", json={"accept": "sessions"}).status_code == 401 and la7.post("/api/v1/web", json={"accept": "x"}, headers=H).status_code == 400)
+class GW2(GW):
+    fail = True; seen = []
+    def accept_rules(self, by):
+        if self.fail: raise OSError("disk")
+        self.seen.append(by)
+    def revoke(self, key, by): raise OSError("disk")
+    def rule_errands(self, key, on, by): raise OSError("disk")
+f.gateway = GW2()
+check("window: a permissions change that could not be written is a 503, not a crash",
+      [la7.post("/api/v1/approvals/rules", json=b, headers=H).status_code for b in ({"accept": True}, {"revoke": "k"}, {"key": "k", "errands": True})] == [503, 503, 503])
+GW2.fail = False
+check("window: accepting the permissions file reaches the gateway", la7.post("/api/v1/approvals/rules", json={"accept": True}, headers=H).status_code == 200 and len(GW2.seen) == 1)
+f.gateway = GW(); f.web = w
 
 print(f"{ok} ok, {fail} fail")

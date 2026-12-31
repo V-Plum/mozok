@@ -1,7 +1,7 @@
 <script lang="ts">
   // Налаштування → сталі дозволи агентам (AH-168): дії, які агенти виконують без запиту.
   import { onMount } from "svelte";
-  import { approvalRulesInfo, core, isWeb, revokeRule, ruleErrands, why } from "$lib/core.svelte";
+  import { acceptRules, approvalRulesInfo, core, isWeb, revokeRule, ruleErrands, why } from "$lib/core.svelte";
   import { locale, t } from "$lib/i18n.svelte";
   import type { ApprovalRule } from "$lib/types";
   import Button from "$lib/ui/Button.svelte";
@@ -23,6 +23,18 @@
     }
   }
   onMount(load);
+  async function seen() {
+    busy = "seen";
+    try {
+      const got = await acceptRules();
+      rules = got.rules;
+      changed = !!got.rules_changed;
+    } catch (e) {
+      toast(false, why(e, t("Ядро не відповіло.")));
+    } finally {
+      busy = null;
+    }
+  }
   // Дозвіл дають рішенням на картці запиту: коли запит зник зі стану, перелік перечитується.
   let count = 0;
   $effect(() => {
@@ -72,7 +84,8 @@
   <p class="muted">{t("Дії, які агенти виконують без запиту. Дозвіл з'являється, коли на картці запиту ви натискаєте «Завжди дозволяти» або «На годину».")}
     {t("У дорученнях, які агент виконує без вас, дозвіл діє, лише якщо ви це окремо позначили.")}</p>
   {#if changed}
-    <p class="changed">{t("Файл дозволів змінено не через Mozok (або відновлено зі старої копії), тому жоден сталий дозвіл не діє: агенти знову питають про кожну дію. Потрібні дозволи дайте заново, коли агент попросить.")}</p>
+    <p class="changed">{t("Файл дозволів змінено не через Mozok (або відновлено зі старої копії), тому жоден сталий дозвіл не діє: агенти знову питають про кожну дію. Потрібні дозволи дайте заново, коли агент попросить.")}
+      {#if canAct}<Button kind="ghost" busy={busy === "seen"} disabled={busy !== null} onclick={seen}>{t("Переглянуто, сховати позначку")}</Button>{/if}</p>
   {/if}
   {#if rules && rules.length}
     {#each rules as r (r.key)}

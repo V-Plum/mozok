@@ -89,6 +89,7 @@ FULL_ONLY = "Для цього потрібен повний рівень при
 # Рядки журналу з назвами розмов, доручень і сесій агентів: пристрій без повного рівня їх не бачить (AH-257).
 AGENT_ROWS = ("chats.", "errand.", "errands.", "agents.", "updates.review")
 LEVEL_TEXT = {"view": "лише перегляд", "act": "перегляд і дії", "full": "повний контроль, з розмовами й терміналом агентів"}
+DISK_FAILED = "Зміну не вдалося записати. Спробуйте ще раз."
 OWNER_ONLY = "Зміни приймаються лише з вікна Mozok: токена з файлу для цього не досить."
 
 
@@ -761,12 +762,24 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         except ValueError:
             body = {}
         enabled, port = body.get("enabled"), body.get("port")
+        if body.get("accept") in ("sessions", "settings"):      # «змінено не через Mozok» прочитано: лишити, як є зараз (AH-287)
+            try:
+                await run_in_threadpool(web.accept, body["accept"])
+            except WebAccessError as e:
+                return _Json({"error": str(e)}, status_code=400)
+            except OSError:
+                return _Json({"error": i18n.tr(DISK_FAILED, lang_of(r))}, status_code=503)
+            facade.journal.add(r.state.actor, "web.unsigned", True, "Файл доступу з мережі, змінений не через Mozok, переглянуто: " +
+                               ("перелік пристроїв почато заново" if body["accept"] == "sessions" else "доступ лишається вимкненим"))
+            return _Json(await run_in_threadpool(web.describe))
         if not isinstance(enabled, bool) and port is None:
             return _Json({"error": "enabled або port"}, status_code=400)
         try:
             await run_in_threadpool(web.configure, enabled if isinstance(enabled, bool) else None, port)
         except WebAccessError as e:
             return _Json({"error": str(e)}, status_code=400)
+        except OSError:
+            return _Json({"error": DISK_FAILED}, status_code=503)
         if isinstance(enabled, bool):
             facade.journal.add(r.state.actor, "web.access", True,
                                "Доступ із мережі ввімкнено" if enabled else "Доступ із мережі вимкнено")
@@ -809,6 +822,8 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             return _Json({"error": "unknown session"}, status_code=404)
         except WebAccessError as e:
             return _Json({"error": str(e)}, status_code=400)
+        except OSError:
+            return _Json({"error": DISK_FAILED}, status_code=503)
         return _Json(await run_in_threadpool(web.describe))
 
     # ---- доступ із мережі: сам пристрій ----
@@ -824,6 +839,8 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
                 r.headers.get("user-agent", ""))
         except WebAccessError as e:
             return _Json({"error": i18n.tr(str(e), lang)}, status_code=403)
+        except OSError:                  # код лишається чинним: пристрій спробує ще раз
+            return _Json({"error": i18n.tr(DISK_FAILED, lang)}, status_code=503)
         facade.journal.add("web:" + sess["name"], "web.session", True,
                            f"Під'єднано пристрій «{sess['name']}» ({sess['ip']}): {LEVEL_TEXT[sess['level']]}")
         resp = _Json({"name": sess["name"], "can_act": sess["can_act"], "level": sess["level"]})
@@ -850,7 +867,10 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         tok = r.cookies.get(COOKIE, "")
         sess = session_of(r)
         if sess is not None:
-            await run_in_threadpool(web.revoke_token, tok)
+            try:
+                await run_in_threadpool(web.revoke_token, tok)
+            except (OSError, WebAccessError):
+                return _Json({"error": i18n.tr(DISK_FAILED, lang_of(r))}, status_code=503)
             facade.journal.add("web:" + sess["name"], "web.session", True,
                                f"Пристрій «{sess['name']}» від'єднався сам")
         resp = _Json({"ok": True})
@@ -1315,6 +1335,14 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
                 await run_in_threadpool(facade.gateway.rule_errands, body["key"], body["errands"], r.state.actor)
             except KeyError:
                 return _Json({"error": "unknown rule"}, status_code=404)
+            except OSError:
+                return _Json({"error": i18n.tr(DISK_FAILED, lang_of(r))}, status_code=503)
+            return _Json(await run_in_threadpool(facade.gateway.describe))
+        if isinstance(body, dict) and body.get("accept") is True:      # «змінено не через Mozok» прочитано: перелік лишається порожнім (AH-287)
+            try:
+                await run_in_threadpool(facade.gateway.accept_rules, r.state.actor)
+            except OSError:
+                return _Json({"error": i18n.tr(DISK_FAILED, lang_of(r))}, status_code=503)
             return _Json(await run_in_threadpool(facade.gateway.describe))
         if not isinstance(body, dict) or not isinstance(body.get("revoke"), str):
             return _Json({"error": "revoke: ключ дозволу"}, status_code=400)
@@ -1322,6 +1350,8 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             await run_in_threadpool(facade.gateway.revoke, body["revoke"], r.state.actor)
         except KeyError:
             return _Json({"error": "unknown rule"}, status_code=404)
+        except OSError:
+            return _Json({"error": i18n.tr(DISK_FAILED, lang_of(r))}, status_code=503)
         return _Json(await run_in_threadpool(facade.gateway.describe))
 
     # ---- бекапи: стан цілей, знімки restic, відновлення в окрему теку ----

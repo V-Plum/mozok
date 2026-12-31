@@ -438,8 +438,39 @@ ring.down = False
 check("seal: and the file is accepted when the store is back", not sr().changed and sr().has("action:a.safe"))
 tm = sr(); tm.add({"key": "job:j3", "title": "t", "target": "t"}, "ui", minutes=5); clock[0] += 400
 check("seal: a timed permission running out reseals the shorter list", not tm.has("job:j3") and not sr().changed and [r["key"] for r in sr().list()] == ["action:a.safe"])
-r3 = Ring(); nd = pathlib.Path(tempfile.mkdtemp())
-check("seal: a new install has nothing to complain about", not g.Rules(nd / "r.json", seal=sl.Seal(None, lambda: r3, "T", home="h3")).changed)
+r3 = Ring(); nd = pathlib.Path(tempfile.mkdtemp()); nf = nd / "r.json"
+def nr(): return g.Rules(nf, now=lambda: clock[0], seal=sl.Seal(None, lambda: r3, "T", home="h3"))
+check("seal: a new install has nothing to complain about and creates no file", not nr().changed and nr().notes == [] and not nf.exists())
+# рецензія: файл, якого ніколи не було, не можна підкласти «як зі старої версії»
+PLANT = [{"key": "ha:call:lock.unlock:lock.front", "title": "x", "target": "y", "by": "ui", "created": 1}]
+nf.write_text(json.dumps(PLANT), encoding="utf-8")
+check("seal: a permissions file planted where none existed is not in force", nr().changed and nr().list() == [] and not any(k for _, k, _ in nr().notes))
+seen = nr(); seen.accept()
+check("seal: the owner can dismiss the mark and the planted permission stays out", not seen.changed and not nr().changed and nr().list() == [])
+# рецензія: підмінений файл, який не дає себе переписати, не має отримати печатку від самого ядра
+own = nr(); own.add(RULE, "ui"); own.add({"key": "job:t", "title": "t", "target": "t"}, "ui", minutes=5)
+nf.write_text(json.dumps(PLANT), encoding="utf-8")
+real_replace = pathlib.Path.replace
+def stuck(self, target):
+    if pathlib.Path(target) == nf: raise PermissionError("read-only")
+    return real_replace(self, target)
+pathlib.Path.replace = stuck
+try: own.add({"key": "job:n", "title": "n", "target": "n"}, "ui"); wrote = True
+except OSError: wrote = False
+clock[0] += 400; swept = own.has("job:t")                 # і вичерпання строку — теж запис, що не вдасться
+pathlib.Path.replace = real_replace
+after = nr()
+check("seal: a failed write never seals what lies on disk", not wrote and not swept and after.changed and not after.has("ha:call:lock.unlock:lock.front"))
+# рецензія: строковий дозвіл робили сталим, запис не вдався — у пам'яті він лишається строковим
+after.accept(); after.add({"key": "job:p", "title": "p", "target": "p"}, "ui", minutes=5)
+r3.down = True
+try: after.add({"key": "job:p", "title": "p", "target": "p"}, "ui"); promoted = True
+except OSError: promoted = False
+r3.down = False
+check("seal: a promotion that was not saved leaves the permission timed in memory too", not promoted and after.temporary("job:p") and "until" in after.list()[0])
+gw8 = g.AgentGateway(types.SimpleNamespace(journal=Journal()), logging.getLogger("t"), g.Approvals(nd / "ap.json"), nr())
+nf.write_text(json.dumps(PLANT), encoding="utf-8"); gw8.rules = nr(); gw8.accept_rules("ui")
+check("seal: accepting through the gateway is journalled", gw8.describe()["rules_changed"] is False and any("переглянуто" in str(r) for r in gw8.facade.journal.rows))
 
 print(f"{ok} ok, {fail} fail")
 sys.exit(1 if fail else 0)

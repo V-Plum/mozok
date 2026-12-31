@@ -64,7 +64,7 @@ def main() -> int:
             return 2
         rows = turn_undo.rows(undo)
         before = sorted(pathlib.Path(r["path"]).name for r in rows if "was" in r)
-        after = sorted(pathlib.Path(r["path"]).name for r in rows if r.get("post") is not None or "post" in r)
+        after = sorted(pathlib.Path(r["path"]).name for r in rows if "post" in r)
         print("PreToolUse rows (copy before the edit):", before)
         print("PostToolUse rows (what the agent left):", after)
         plan = turn_undo.plan(undo, t0 - 1, str(paths.STATE))
