@@ -6,7 +6,7 @@ import os
 import secrets
 import threading
 
-from . import agent_roles, difftext
+from . import agent_roles, difftext, safe_json
 from .agents import DEFAULT_CWD
 from .chat_base import ChatError, LIMIT_FRESH, ROLE_MODES, _ARG_DROP
 
@@ -231,7 +231,7 @@ class ChatProcess:
         for line in proc.stdout:
             self.last_io = self.reg.now()
             try:
-                msg = json.loads(line)
+                msg = safe_json.loads(line)
             except ValueError:
                 continue
             try:

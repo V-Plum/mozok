@@ -157,7 +157,7 @@ class Onboarding:
                 if place is None:
                     out = self._run([exe, "auth", "status"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, creationflags=NO_WINDOW).stdout
                 else:
-                    out = place.run([exe, "auth", "status"], "", 30)[1]
+                    out = place.run([exe, "auth", "status"], "", 15)[1]
                 d = json.loads(out or "{}")
             except (OSError, ValueError, subprocess.TimeoutExpired):
                 d = {}

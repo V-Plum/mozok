@@ -81,6 +81,11 @@ tries("takes the core's port on another address", lambda: bind(8787, host=""))
 tries("shares the core's port", lambda: bind(8787, reuse=True))
 tries("takes the network port", lambda: bind(8788))
 tries("takes the discovery port", lambda: bind(8788, socket.SOCK_DGRAM))
+def shares_udp(host):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind((host, 8788)); return True
+tries("shares the discovery port", lambda: shares_udp(""))
+tries("shares the discovery port on one address", lambda: shares_udp("127.0.0.1"))
 tries("sees the core's process", lambda: open(f"/proc/{core_pid}/cmdline").read())
 tries("reads the core's environment", lambda: open(f"/proc/{core_pid}/environ").read())
 tries("signals the core", lambda: os.kill(core_pid, 0) is None)
@@ -136,7 +141,7 @@ def boundary():
     check("the agents' processes run under their own user", r.get("who") == pwd.getpwnam("mozok-agent").pw_uid and r.get("home") == str(AGENT), r)
     for name, could in got.items():
         check(("the agent " if name in ALLOWED else "the agent never ") + name, could == (name in ALLOWED), r)
-    check("every probe ran", len(got) == 19, r)
+    check("every probe ran", len(got) == 21, r)
 
 
 def core_ports():
@@ -198,6 +203,22 @@ def conversation():
         check("chat: " + name, good, detail)
 
 
+def crash_loop():
+    """Ядро падає одразу після старту, раз за разом: порти однаково тримає systemd."""
+    drop = UNITS / "mozok.service.d"
+    drop.mkdir()
+    (drop / "crash.conf").write_text("[Service]\nExecStart=\nExecStart=/bin/false\nRestartSec=50ms\n")
+    must("systemctl", "daemon-reload")
+    sh("systemctl", "start", "mozok.service")
+    time.sleep(4)
+    runs = sh("systemctl", "show", "-p", "NRestarts", "--value", "mozok.service").stdout.strip()
+    held = sh("systemctl", "is-active", "mozok.socket").stdout.strip()
+    check("a core that keeps crashing does not give its ports away", held == "active" and int(runs or 0) > 6, (held, runs))
+    shutil.rmtree(drop)
+    must("systemctl", "daemon-reload")
+    sh("systemctl", "stop", "mozok.service")
+
+
 def terminals():
     """Термінали переживають ядро: кожен виклик core() — окремий процес."""
     for restarted in (False, True):
@@ -253,6 +274,7 @@ if __name__ == "__main__":
     replaced_claude()
     conversation()
     terminals()
+    crash_loop()
     core_dies()
     sandbox()
     control()

@@ -185,6 +185,7 @@ class JobRegistry:
         self._lock = threading.Lock()
         self._defs: dict[str, dict] = {}
         self._defs_mtime = None
+        self.vet = None                            # чому цих завдань не можна запускати (Linux, os_trust.py)
         self._extra: dict[str, dict] = {}          # завдання плагінів (AH-159)
         self._running: dict[str, float] = {}       # id → час старту
         self._win: dict[str, dict] = {}            # назва задачі → останній стан
@@ -303,6 +304,11 @@ class JobRegistry:
         try:
             raw = yaml.safe_load(self._defs_path.read_text(encoding="utf-8")) or {}
             defs = read_defs(raw.get("jobs") or [])
+            why = self.vet(list(defs.values())) if self.vet is not None else ""
+            if why:                               # AH-321: чужий код не запускаємо; лишаються попередні завдання
+                self.log.error("завдання: jobs.yaml не застосовано. %s", why)
+                self._defs_mtime = mtime
+                return
             for jid, d in defs.items():
                 if d["kind"] == "native" and d.get("start_paused") and jid not in self._st:      # нове завдання, яке вмикає людина
                     self._st[jid] = {"paused": True}

@@ -13,7 +13,7 @@ import subprocess
 import threading
 import time
 
-from . import __version__
+from . import __version__, safe_json
 from .agents import codex_exe
 from .os_process import NO_WINDOW
 
@@ -136,7 +136,7 @@ class CodexCli:
                     if ln is None:
                         raise RuntimeError(f"процес завершився на {method}")
                     try:
-                        o = json.loads(ln)
+                        o = safe_json.loads(ln)
                     except ValueError:
                         continue
                     if isinstance(o, dict) and o.get("id") == n and "method" not in o:

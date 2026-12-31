@@ -68,7 +68,12 @@ class ChatSend:
             if inline:
                 blocks.append({"type": "image", "source": {"type": "base64", "media_type": kind, "data": base64.b64encode(raw).decode()}})
             else:
-                paths.append(str(path) if self.reg.place is None else self.reg.place.attach(self.meta["id"], path.name, raw))
+                try:
+                    paths.append(str(path) if self.reg.place is None else self.reg.place.attach(self.meta["id"], path.name, raw))
+                except OSError as e:
+                    for p in [path, *(self.files_dir / one["file"] for one in shown)]:      # повідомлення не піде — і вкладень його немає
+                        p.unlink(missing_ok=True)
+                    raise ChatError(f"Вкладення не передано агентові: {e}") from e
             shown.append({"name": name, "bytes": len(raw), "image": inline, "path": str(path), "file": path.name,
                           "thumb": path.suffix.lower() in IMAGE_EXT})
         return blocks, shown, paths

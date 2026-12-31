@@ -19,6 +19,8 @@ from .. import agent_guard, agent_roles, paths
 CHATS, FILES, KIT = paths.STATE / "agent_chats", paths.STATE / "agent_chat_files", paths.STATE / "agent_kit" / "mozok"
 TERMINALS = paths.STATE / "agents"
 UNDO = paths.STATE / agent_guard.UNDO_DIR
+MAX_STATE = 256 * 1024
+_guarded = False
 _NAME = re.compile(r"[\w][\w .()-]{0,160}\Z")
 
 
@@ -50,14 +52,19 @@ def guard(chat: str, errand_root: str = "", role: str = "") -> None:
     from ..agents import guard_settings
     if role and not agent_roles.known(role):
         raise ValueError("невідома роль")
+    guard_works()
     guard_settings(CHATS, errand_root or None, undo_dir=str(UNDO / _name(chat)), chat=_name(chat), role=role)
 
 
 def guard_works() -> None:
-    from ..agents import guard_selftest
-    problem = guard_selftest()
-    if problem:
-        raise ValueError(problem)
+    """Без запобіжника сесія не стартує. Перевіряємо раз на життя помічника."""
+    global _guarded
+    if not _guarded:
+        from ..agents import guard_selftest
+        problem = guard_selftest()
+        if problem:
+            raise ValueError("запобіжник ключів не працює: " + problem)
+        _guarded = True
 
 
 def attach(chat: str, name: str, data: str) -> None:
@@ -111,6 +118,7 @@ def programs() -> dict:
 def terminal(tab: str, session: str) -> bool:
     """Перед запуском Claude Code в терміналі: його налаштування зі збирачем стану й запобіжником. Відповідь — чи така розмова вже є."""
     from ..agents import claude_session_args, renew_state, status_settings
+    guard_works()
     renew_state(TERMINALS / f"{_name(tab)}.json")
     status_settings(_name(tab), directory=TERMINALS)
     return claude_session_args(str(uuid.UUID(session)), "")[1]
@@ -120,8 +128,10 @@ def terminal_states(tabs: list) -> dict:
     out = {}
     for key in ["_limits", *map(_name, tabs)]:
         try:
-            out[key] = json.loads((TERMINALS / f"{key}.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            path = TERMINALS / f"{key}.json"
+            if path.stat().st_size <= MAX_STATE:
+                out[key] = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError):
             pass
     return out
 
@@ -137,11 +147,13 @@ DO = {f.__name__: f for f in (private, token, guard, guard_works, attach, drop, 
 
 
 def answer(line: str) -> dict:
+    n = None
     try:
         ask = json.loads(line)
-        return {"ok": DO[ask.pop("do")](**ask)}
+        n = ask.pop("id", None)
+        return {"id": n, "ok": DO[ask.pop("do")](**ask)}
     except Exception as e:                    # noqa: BLE001 — помічник відповідає на все й не вмирає від одного прохання
-        return {"error": f"{type(e).__name__}: {e}"[:300]}
+        return {"id": n, "error": f"{type(e).__name__}: {e}"[:300]}
 
 
 def main() -> None:
@@ -149,7 +161,7 @@ def main() -> None:
     paths.ensure()
     (pathlib.Path.home() / "work").mkdir(exist_ok=True)
     for line in sys.stdin:
-        print(json.dumps(answer(line), ensure_ascii=False), flush=True)
+        print(json.dumps(answer(line)), flush=True)      # лише ASCII: половина емоджі у файлі агента не має нас зупинити
 
 
 if __name__ == "__main__":

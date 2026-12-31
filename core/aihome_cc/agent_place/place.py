@@ -10,15 +10,19 @@ from __future__ import annotations
 import base64
 import json
 import os
+import secrets
 import sys
 import threading
 import time
 
+from .. import safe_json
 from .launch import AgentLauncher, AgentsDown, RemoteProcess
 
 SOCKET_ENV, HOME_ENV = "MOZOK_AGENT_SOCKET", "MOZOK_AGENT_HOME"
-ANSWER = 20.0                        # с на одне прохання до помічника
-FRESH = 30.0                         # с, доки віримо, що claude і codex стоять, де стояли
+ANSWER = 15.0                        # с на одне прохання до помічника, разом із чергою
+DOWN = 5.0                           # с після мовчання, коли не питаємо знову
+FRESH = 5.0                          # с, доки віримо, що claude і codex стоять, де стояли
+SILENT = "Служба агентів не відповідає."
 
 
 def separate() -> bool:
@@ -42,6 +46,42 @@ def work_folder() -> str:
     return os.environ.get(HOME_ENV, "/var/lib/mozok-agent") + "/work" if separate() else ""
 
 
+def _words(v) -> str:
+    """Чужий текст помилки для показу: коротко й без керівних знаків."""
+    return "".join(ch for ch in v[:300] if ch.isprintable()) if isinstance(v, str) else ""
+
+
+class Recent:
+    """Останнє відоме від служби — для сторінок. Сторінка не чекає на той бік: бере, що є, а оновлює окремий потік.
+    Лише перший, хто спитав, коли ще не відомо нічого, чекає FIRST секунд."""
+    FIRST = 3.0
+
+    def __init__(self, ask, fresh: float, log):
+        self._ask, self._fresh, self._log = ask, fresh, log
+        self._lock, self._known = threading.Lock(), threading.Event()
+        self._at, self._busy, self._got = -1e9, False, None
+
+    def get(self):
+        with self._lock:
+            start = not self._busy and time.monotonic() - self._at > self._fresh
+            self._busy = self._busy or start
+        if start:
+            threading.Thread(target=self._refresh, daemon=True, name="agent-place-look").start()
+        self._known.wait(self.FIRST)
+        return self._got
+
+    def _refresh(self) -> None:
+        try:
+            self._got = self._ask()
+        except Exception as e:                # noqa: BLE001 — чого не знаємо, того немає
+            self._got = None
+            self._log.info("служба агентів: %s", e)
+        finally:
+            with self._lock:
+                self._at, self._busy = time.monotonic(), False
+            self._known.set()
+
+
 class PlaceError(OSError):
     """Помічник служби агентів відмовив."""
 
@@ -52,8 +92,8 @@ class Place:
         self.home = home or os.environ.get(HOME_ENV) or "/var/lib/mozok-agent"
         self.state, self.work = self.home + "/mozok/state", self.home + "/work"
         self._python, self._lock, self._helper = python, threading.Lock(), None
-        self._answers = None
-        self._seen: tuple[float, dict] = (-1e9, {})
+        self._down_until = -1e9
+        self._seen = Recent(lambda: self.ask("programs"), FRESH, log)
         self._kit: dict | None = None
         self._token = ""
 
@@ -84,10 +124,23 @@ class Place:
     # ---- процеси ----
     def spawn(self, argv: list[str], cwd: str = "") -> RemoteProcess:
         """Як ChatRegistry._spawn. claude і codex за назвою шукає служба: шлях до них ядру не потрібен."""
-        return self.launcher.popen(argv, cwd, {"PYTHONIOENCODING": "utf-8"})
+        return self._start(argv, cwd)
+
+    def _start(self, argv: list[str], cwd: str) -> RemoteProcess:
+        self._up()
+        try:
+            return self.launcher.popen(argv, cwd, {"PYTHONIOENCODING": "utf-8"})
+        except AgentsDown:
+            self._down_until = time.monotonic() + DOWN
+            raise
 
     def run(self, argv: list[str], data: str, timeout: float, cwd: str = "/") -> tuple[int, str, str]:
-        return self.launcher.run(argv, data, timeout, cwd, {"PYTHONIOENCODING": "utf-8"})
+        p = self._start(argv, cwd)
+        try:
+            out, err = p.communicate(data, timeout)
+        finally:
+            p.abandon()
+        return p.returncode, out, err
 
     def claude(self) -> str | None:
         return "claude" if self._programs().get("claude") is True else None
@@ -96,48 +149,58 @@ class Place:
         return "codex" if self._programs().get("codex") is True else None
 
     def _programs(self) -> dict:
-        at, got = self._seen
-        if time.monotonic() - at > FRESH:
-            try:
-                got = self.ask("programs")
-            except OSError as e:
-                self.log.warning("служба агентів: %s", e)
-                got = {}
-            got = got if isinstance(got, dict) else {}
-            # нічого не знайшли чи служба мовчить — питаємо частіше, але не щоразу: сторінка не має чекати на мертву службу
-            self._seen = (time.monotonic() - (0 if got.get("claude") else FRESH - 5), got)
-        return got
+        got = self._seen.get()
+        return got if isinstance(got, dict) else {}
 
     # ---- прохання до помічника ----
     def ask(self, do: str, **args):
-        """Одне прохання. OSError — служби немає або вона відмовила."""
-        line = json.dumps({"do": do, **args}, ensure_ascii=False)
-        with self._lock:
-            for again in (False, True):
-                fresh = self._helper is None or self._helper.poll() is not None
-                if fresh:
-                    self._helper = self.launcher.popen([self._python, "-X", "utf8", "-m", "aihome_cc.agent_place.helper"], str(_code()), {"PYTHONIOENCODING": "utf-8"})
-                    self._answers = iter(self._helper.stdout)
-                    threading.Thread(target=lambda p: [None for _ in p.stderr], args=(self._helper,), daemon=True).start()
-                p, stopper = self._helper, None
-                try:
-                    stopper = threading.Timer(ANSWER, p.kill)      # не відповів — зупинити: читання тоді закінчиться
-                    stopper.start()
-                    p.stdin.write(line + "\n")
-                    p.stdin.flush()
-                    got = json.loads(next(self._answers))
-                    break
-                except (OSError, ValueError, StopIteration) as e:
-                    p.close()
-                    self._helper = None
-                    if fresh or again:        # щойно запущений не відповів: справа не в ньому
-                        raise AgentsDown("Служба агентів не відповідає.") from e
-                finally:
-                    if stopper is not None:
-                        stopper.cancel()
-        if not isinstance(got, dict) or "ok" not in got:
-            raise PlaceError(str(got.get("error") if isinstance(got, dict) else "")[:300] or "Служба агентів відмовила.")
+        """Одне прохання. OSError — служби немає або вона відмовила. Довше за ANSWER не чекає ніхто, хоч би скільки їх
+        стояло в черзі; після мовчання ще DOWN секунд усім відповідаємо «ні» одразу."""
+        until = time.monotonic() + ANSWER
+        self._up()
+        if not self._lock.acquire(timeout=ANSWER):
+            raise AgentsDown(SILENT)
+        try:
+            self._up()                       # поки чекали, службу вже могли визнати мертвою
+            got = self._exchange(do, args, until)
+        except AgentsDown:
+            self._down_until = time.monotonic() + DOWN
+            raise
+        finally:
+            self._lock.release()
+        if "ok" not in got:
+            raise PlaceError(_words(got.get("error")) or "Служба агентів відмовила.")
         return got["ok"]
+
+    def _up(self) -> None:
+        if time.monotonic() < self._down_until:
+            raise AgentsDown(SILENT)
+
+    def _exchange(self, do: str, args: dict, until: float) -> dict:
+        for again in (False, True):
+            fresh = self._helper is None or self._helper.poll() is not None
+            if fresh:
+                self._helper = None
+                self._helper = self.launcher.popen([self._python, "-X", "utf8", "-m", "aihome_cc.agent_place.helper"], str(_code()), {"PYTHONIOENCODING": "utf-8"})
+                threading.Thread(target=lambda p: [None for _ in p.stderr], args=(self._helper,), daemon=True).start()
+            p, mark = self._helper, secrets.token_hex(8)
+            stopper = threading.Timer(max(0.1, until - time.monotonic()), p.abandon)      # не відповів — читання тоді закінчиться
+            stopper.daemon = True
+            stopper.start()
+            try:
+                p.stdin.write(json.dumps({"do": do, "id": mark, **args}) + "\n", until - time.monotonic())
+                got = safe_json.loads(next(p.stdout))
+                if not isinstance(got, dict) or got.get("id") != mark:      # відповідь на щось інше: далі вони йшли б зі зсувом
+                    raise ValueError("не та відповідь")
+                return got
+            except Exception as e:           # noqa: BLE001 — що б звідти не прийшло, для нас це мовчання
+                p.kill()
+                self._helper = None
+                if fresh or again or time.monotonic() >= until:      # щойно запущений не відповів: справа не в ньому
+                    raise AgentsDown(SILENT) from e
+            finally:
+                stopper.cancel()
+        raise AgentsDown(SILENT)
 
     def yes(self, do: str, **args) -> bool:
         """Питання «так чи ні»: без відповіді — ні."""

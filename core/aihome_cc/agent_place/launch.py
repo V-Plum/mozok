@@ -12,50 +12,24 @@ import subprocess
 import threading
 import time
 
-from . import wire
+from . import pipes, wire
 
 CONNECT = 10.0                       # с на з'єднання й запуск
-MAX_LINE = 100 * 2 ** 20             # символів в одному рядку: повідомлення з десятьма знімками має пройти
-MAX_OUTPUT = 16 * 2 ** 20            # символів відповіді одного разового запуску
+GRACE = 3.0                          # с, за які служба має зупинити процес, коли її просять
+MAX_OUTPUT = 16 * 2 ** 20            # байтів відповіді одного разового запуску
 
 
 class AgentsDown(OSError):
     """Службу агентів не знайдено або вона не відповіла."""
 
 
-class _Lines:
-    """Вивід процесу рядками. Рядок без кінця не має з'їсти пам'ять ядра: далі межі читання припиняється."""
-
-    def __init__(self, f, too_long):
-        self._f, self._too_long = f, too_long
-
-    def __iter__(self):
-        while True:
-            try:
-                line = self._f.readline(MAX_LINE)
-            except (OSError, ValueError):     # канал закрито з нашого боку
-                return
-            if not line:
-                return
-            if len(line) >= MAX_LINE and not line.endswith("\n"):
-                self._too_long()
-                return
-            yield line
-
-    def read(self, n: int = -1) -> str:
-        return self._f.read(n)
-
-    def close(self) -> None:
-        self._f.close()
-
-
 class RemoteProcess:
     def __init__(self, sock: socket.socket, pid: int, fds: list[int], args: list[str]):
         self.args, self.pid, self.returncode = args, pid, None
         self._sock, self._ended, self._lock = sock, threading.Event(), threading.Lock()
-        text = dict(encoding="utf-8", errors="replace")
-        self.stdin = os.fdopen(fds[0], "w", buffering=1, **text)
-        self.stdout, self.stderr = (_Lines(os.fdopen(fd, "r", **text), self.kill) for fd in fds[1:])
+        self._end, self._killed = pipes.End(), False
+        self.stdin = pipes.Writer(fds[0], self._end)
+        self.stdout, self.stderr = (pipes.Reader(fd, self._end, self.kill) for fd in fds[1:])
         threading.Thread(target=self._wait_exit, daemon=True, name=f"agent-{pid}").start()
 
     def _wait_exit(self) -> None:
@@ -69,6 +43,7 @@ class RemoteProcess:
         with self._lock:
             self.returncode = code
             self._sock.close()
+        self._end.set()
         self._ended.set()
 
     def poll(self) -> int | None:
@@ -79,53 +54,54 @@ class RemoteProcess:
             raise subprocess.TimeoutExpired(self.args, timeout)
         return self.returncode
 
-    def kill(self) -> None:
+    def _shutdown(self, how: int) -> None:
         with self._lock:
             if self.returncode is None:
                 try:
-                    self._sock.shutdown(socket.SHUT_WR)
+                    self._sock.shutdown(how)
                 except OSError:
                     pass
 
+    def kill(self) -> None:
+        """Попросити службу зупинити процес. Не чекає; не зупинила за GRACE — для ядра процесу однаково більше немає."""
+        self._shutdown(socket.SHUT_WR)
+        with self._lock:
+            first, self._killed = not self._killed and self.returncode is None, True
+        if first:
+            t = threading.Timer(GRACE, self.abandon)
+            t.daemon = True
+            t.start()
+
     terminate = kill
 
-    def close(self) -> None:
-        """Зупинити й закрити канали — після разового запуску."""
-        self.kill()
-        for f in (self.stdin, self.stdout, self.stderr):
-            try:
-                f.close()
-            except (OSError, ValueError):
-                pass
+    def abandon(self) -> None:
+        """Більше не чекати ні на що: з'єднання розірвано (служба, жива, зупинить процес), канали для нас закінчились."""
+        self._shutdown(socket.SHUT_RDWR)
+        self._end.set(dropped=True)
 
-    def communicate(self, data: str = "", timeout: float | None = None) -> tuple[str, str]:
+    def communicate(self, data: str = "", timeout: float = 60.0) -> tuple[str, str]:
         """Як у Popen, але з межею виводу. Не встиг — процес зупинено, TimeoutExpired."""
-        end = None if timeout is None else time.monotonic() + timeout
+        end = time.monotonic() + timeout
         out: list[str] = ["", ""]
 
         def feed():
             try:
-                self.stdin.write(data or "")
-                self.stdin.close()
-            except (OSError, ValueError):
+                self.stdin.write(data or "", timeout)
+            except OSError:
                 pass
+            self.stdin.close()
 
         def read(k: int, f):
-            try:
-                out[k] = f.read(MAX_OUTPUT)
-                if f.read(1):
-                    self.kill()
-            except (OSError, ValueError):
-                pass
+            out[k] = f.read(MAX_OUTPUT)
         jobs = [threading.Thread(target=feed, daemon=True)] + [
             threading.Thread(target=read, args=(k, f), daemon=True) for k, f in enumerate((self.stdout, self.stderr))]
         for t in jobs:
             t.start()
-        for t in [*jobs[1:], self._ended]:
-            left = None if end is None else max(0.0, end - time.monotonic())
-            t.wait(left) if t is self._ended else t.join(left)
+        for t in jobs[1:]:
+            t.join(max(0.0, end - time.monotonic()))
+        self._ended.wait(max(0.0, end - time.monotonic()))
         if not self._ended.is_set() or any(t.is_alive() for t in jobs[1:]):
-            self.kill()
+            self.abandon()
             raise subprocess.TimeoutExpired(self.args, timeout)
         return out[0], out[1]
 
@@ -141,12 +117,13 @@ class AgentLauncher:
             raise ValueError("Ця змінна оточення не для агентів: " + ", ".join(sorted(set(extra) - wire.ENV_ALLOWED)))
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         fds: list[int] = []
+        until = time.monotonic() + CONNECT
         try:
             sock.settimeout(CONNECT)
             try:
                 sock.connect(self.path)
                 wire.send(sock, {"argv": list(argv), "cwd": cwd, "env": extra})
-                got, fds = wire.receive(sock, 3)
+                got, fds = wire.receive(sock, 3, until)
             except OSError as e:
                 raise AgentsDown("Служба агентів не відповідає.") from e
             if got.get("error"):
@@ -170,5 +147,5 @@ class AgentLauncher:
         try:
             out, err = p.communicate(data, timeout)
         finally:
-            p.close()
+            p.abandon()
         return p.returncode, out, err

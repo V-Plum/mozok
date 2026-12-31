@@ -4,6 +4,8 @@ Description=Mozok core
 Requires=mozok.socket
 Wants=network-online.target mozok-agent.socket
 After=network-online.target mozok.socket mozok-agent.socket
+# Without a limit on restarts: at the limit systemd would close the sockets as well, and the ports would be anyone's.
+StartLimitIntervalSec=0
 
 [Service]
 User=mozok

@@ -7,7 +7,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocketDisconnect
 
-from .. import i18n, state as state_mod
+from .. import i18n, safe_json, state as state_mod
 from ..actions import ActionError
 from ..facade import ServiceFacade
 from .http_base import AGENT_ROWS, LOCAL_ONLY, ORIGINS, OWNER_ONLY, PING_SEC, PUSH_SEC, _Json, _num
@@ -280,8 +280,7 @@ def routes(facade: ServiceFacade, g) -> list:
                 key = json.dumps(st, sort_keys=True, ensure_ascii=False)
                 if key != last:
                     last = key
-                    await ws.send_text(json.dumps({"type": "state", "state": dict(st, at=at)},
-                                                  ensure_ascii=False))
+                    await ws.send_text(safe_json.dumps({"type": "state", "state": dict(st, at=at)}).decode())
                     sent = clock()
                 elif clock() - sent >= PING_SEC:
                     await ws.send_text('{"type": "ping"}')

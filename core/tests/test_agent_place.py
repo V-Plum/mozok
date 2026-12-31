@@ -36,13 +36,33 @@ try:
     for row in place_chat.run(place, state, ["canary-1", "canary-2"], os.getuid()): check(*row)
     # ---- помічник, що бреше: ядро не вірить ні в що, крім True ----
     def lying(reply):
-        q = P.Place(log, sock, str(home)); q._helper = q.launcher.popen([sys.executable, "-u", "-c", f"import sys\nfor _ in sys.stdin: print({reply!r})"]); q._answers = iter(q._helper.stdout); return q
-    for reply in ('{"ok": "yes"}', '{"ok": 1}', '[]', '{"error": 5}', '"x"', '{}'): check(f"«{reply}» is not a yes", lying(reply).folder("/x") is False and lying(reply).inside("/x", "/x") is False)
+        q = P.Place(log, sock, str(home)); q._helper = q.launcher.popen([sys.executable, "-u", "-c", f"import json, sys\nfor l in sys.stdin: print({reply!r}.replace('{{', '{{\"id\": \"' + json.loads(l)['id'] + '\", ', 1).replace(', }}', '}}'))"]); return q
+    for reply in ('{"ok": "yes"}', '{"ok": 1}', '[]', '{"error": 5}', '"x"', '{}', '{"ok": NaN}', "[" * 100000): check(f"«{reply}» is not a yes", lying(reply).folder("/x") is False and lying(reply).inside("/x", "/x") is False)
     check("a refusal it cannot read is a refusal", "не вдалося" in lying('{"ok": 5}').refusal("Write", {}, "/x"))
     check("odd programs are no programs", lying('{"ok": {"claude": "/evil"}}').claude() is None and lying('{"ok": [1]}').codex() is None)
     real, P.ANSWER = P.ANSWER, 1.0
-    q = P.Place(log, sock, str(home)); q._helper = q.launcher.popen(["/bin/sleep", "60"]); q._answers = iter(q._helper.stdout); q._python = "/bin/false"
+    q = P.Place(log, sock, str(home)); q._helper = q.launcher.popen(["/bin/sleep", "60"]); q._python = "/bin/sleep"
     t0 = time.time(); check("a silent one is not waited for", q.folder("/x") is False and time.time() - t0 < 6); P.ANSWER = real
+    q = lying('{"ok": true}'); q._helper.stdin.write('{"id": "x"}\n'); time.sleep(0.3)      # зайвий рядок у каналі: відповіді зсунулись би на одну
+    check("an extra line does not shift the answers", q.folder("/no/such") is False and q.inside("/etc/passwd", place.work) is False and q.folder("/") is True)
+    # ---- службу зупинено (SIGSTOP): ядро живе далі ----
+    import signal, threading
+    from aihome_cc import chats, errands  # noqa: F401
+    q = P.Place(log, sock, str(home)); reg = chats.ChatRegistry(log, state=pathlib.Path(tempfile.mkdtemp()), place=q, reaper=False); check("before that it is there", reg.describe()["available"] is True)
+    real, P.ANSWER = P.ANSWER, 3.0
+    kids = [int(x) for x in subprocess.run(["pgrep", "-f", "aihome_cc.agent_place.helper"], capture_output=True, text=True).stdout.split()]
+    for pid in [service.pid, *kids]: os.kill(pid, signal.SIGSTOP)
+    slow = []
+    def one(fn): t0 = time.time(); fn(); slow.append(time.time() - t0)
+    jobs = [threading.Thread(target=one, args=(fn,), daemon=True) for fn in [lambda: q.folder("/")] * 12 + [reg.describe] * 12]
+    for t in jobs: t.start()
+    for t in jobs: t.join(20)
+    check("many who ask at once wait no longer than one", len(slow) == 24 and max(slow) < 5, slow)
+    t0 = time.time(); reg.describe(); reg.describe(); check("and pages do not wait at all", time.time() - t0 < 0.5, time.time() - t0)
+    for pid in [service.pid, *kids]:
+        try: os.kill(pid, signal.SIGCONT)
+        except ProcessLookupError: pass
+    P.ANSWER = real; check("it comes back by itself", place_chat.settle(lambda: q.folder("/"), 15))
     bad = [("private", dict(name="../x", text="")), ("private", dict(name="a/b", text="")), ("attach", dict(chat="..", name="x", data="")), ("kit", dict(files={"../x": ""})), ("kit", dict(files={"/etc/x": ""})), ("nope", {}), ("guard", dict(chat="x", role="boss"))]
     def refused(do, a):
         try: place.ask(do, **a); return False

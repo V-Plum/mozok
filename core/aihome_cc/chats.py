@@ -116,7 +116,7 @@ class Chat(ChatProcess, ChatStream, ChatSend, ChatAsk):
             try:                          # під замком: у файлі події йдуть у тому ж порядку, що й номери
                 with self.file.open("a", encoding="utf-8") as f:
                     f.write(json.dumps(ev, ensure_ascii=False) + "\n")
-            except OSError as e:
+            except (OSError, ValueError) as e:
                 self.reg.log.debug("розмова %s: подію не записано: %s", self.meta["id"], e)
         return ev
 
@@ -252,7 +252,7 @@ class ChatRegistry:
         except OSError as e:
             problem = str(e)
         if problem:
-            self.log.warning("запобіжник ключів для агентів не працює (%s): сесії йдуть без нього", problem)
+            self.log.warning("запобіжник ключів для агентів не працює (%s): %s", problem, "сесії йдуть без нього" if self.place is None else "сесії не стартують")
 
     def rule_changed(self, chat, tool: str, on: bool, by: str = "ui") -> None:
         if self.on_rule is not None:

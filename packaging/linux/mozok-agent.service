@@ -5,6 +5,8 @@ Description=Mozok agents
 Requires=mozok-agent.socket
 After=mozok-agent.socket network-online.target
 Wants=network-online.target
+# Without a limit on restarts: at the limit systemd would close the sockets as well, and the ports would be anyone's.
+StartLimitIntervalSec=0
 
 [Service]
 User=mozok-agent
@@ -15,6 +17,10 @@ Environment=MOZOK_CORE_USER=mozok
 Environment=MOZOK_DATA=/var/lib/mozok-agent/mozok
 Restart=on-failure
 RestartSec=2
+# A runaway agent must not take the computer and the core with it.
+MemoryMax=75%
+TasksMax=4096
+OOMScoreAdjust=500
 
 StateDirectory=mozok-agent
 StateDirectoryMode=0700

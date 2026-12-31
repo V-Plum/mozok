@@ -7,6 +7,7 @@ import json
 import os
 import socket
 import struct
+import time
 
 VERSION = 1
 MAX_MESSAGE = 4 * 2 ** 20            # командний рядок і відповіді; дані розмови йдуть каналами, не сюди
@@ -32,10 +33,12 @@ def send(sock: socket.socket, message: dict, fds: list[int] | None = None) -> No
     sock.sendall(raw)
 
 
-def receive(sock: socket.socket, max_fds: int = 0) -> tuple[dict, list[int]]:
-    """(повідомлення, відкриті файли). Зайвих файлів не лишається: їх закрито ще до помилки."""
+def receive(sock: socket.socket, max_fds: int = 0, until: float | None = None) -> tuple[dict, list[int]]:
+    """(повідомлення, відкриті файли). Зайвих файлів не лишається: їх закрито ще до помилки.
+    until (time.monotonic) — межа на все повідомлення: інакше його можна було б надсилати по байту без кінця."""
     fds: list[int] = []
     try:
+        _limit(sock, until)
         if max_fds:
             head, fds, flags, _ = socket.recv_fds(sock, 4, max_fds)
             fds = list(fds)
@@ -47,10 +50,10 @@ def receive(sock: socket.socket, max_fds: int = 0) -> tuple[dict, list[int]]:
             head = sock.recv(4)
         if not head:
             raise WireError("З'єднання зі службою агентів закрито.")
-        size = struct.unpack("!I", head + _exact(sock, 4 - len(head)))[0]
+        size = struct.unpack("!I", head + _exact(sock, 4 - len(head), until))[0]
         if size > MAX_MESSAGE:
             raise WireError("Повідомлення служби агентів завелике.")
-        message = json.loads(_exact(sock, size))
+        message = json.loads(_exact(sock, size, until))
         if not isinstance(message, dict):
             raise WireError("Повідомлення служби агентів не розібрано.")
         return message, fds
@@ -62,9 +65,18 @@ def receive(sock: socket.socket, max_fds: int = 0) -> tuple[dict, list[int]]:
         raise
 
 
-def _exact(sock: socket.socket, n: int) -> bytes:
+def _limit(sock: socket.socket, until: float | None) -> None:
+    if until is not None:
+        left = until - time.monotonic()
+        if left <= 0:
+            raise WireError("Служба агентів не відповіла вчасно.")
+        sock.settimeout(left)
+
+
+def _exact(sock: socket.socket, n: int, until: float | None = None) -> bytes:
     out = bytearray()
     while len(out) < n:
+        _limit(sock, until)
         part = sock.recv(min(n - len(out), 65536))
         if not part:
             raise WireError("З'єднання зі службою агентів обірвалось.")

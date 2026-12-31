@@ -1,8 +1,9 @@
 """Спільні сталі, тексти відмов і відповідь JSON для всіх розділів API."""
 from __future__ import annotations
-import json
 
 from starlette.responses import JSONResponse
+
+from .. import safe_json
 
 # Походження сторінки застосунку (Tauri на Windows / macOS+Linux) і сервера розробки.
 ORIGINS = ["http://tauri.localhost", "tauri://localhost", "http://127.0.0.1:1420",
@@ -56,7 +57,7 @@ class _Json(JSONResponse):
         super().__init__(content, *a, **k)
 
     def render(self, content) -> bytes:
-        return json.dumps(content, ensure_ascii=False).encode("utf-8")
+        return safe_json.dumps(content)
 
 
 OPEN_READ_DAYS = 7          # скільки старі споживачі ще читають стан без токена після оновлення ядра (AH-255)

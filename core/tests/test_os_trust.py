@@ -3,7 +3,7 @@ import os, pathlib, tempfile
 import _env  # noqa: F401 — ізольована тека даних
 if os.name == "nt":
     print("0 ok, 0 fail (лише Linux)"); raise SystemExit(0)
-from aihome_cc import os_trust as O
+from aihome_cc import i18n, os_trust as O
 
 ok = fail = 0
 def check(name, cond, detail=""):
@@ -13,19 +13,43 @@ def check(name, cond, detail=""):
         fail += 1; print("FAIL", name, detail)
 os.umask(0o022)
 tmp = pathlib.Path(tempfile.mkdtemp()); house = tmp / "house"; (house / "sub").mkdir(parents=True); f = house / "sub/run.py"; f.write_text("x")
-check("own folder is fine, /tmp above it too", O.problem(house) == "", O.problem(house))
-f.chmod(0o666); check("a file anyone may write", O.problem(house) == str(f)); f.chmod(0o644)
-(house / "sub").chmod(0o777); check("a folder anyone may write", O.problem(house) == str(house / "sub")); (house / "sub").chmod(0o1777)
-check("a sticky one still lets others add files", O.problem(house) == str(house / "sub")); (house / "sub").chmod(0o755)
-tmp.chmod(0o777); check("a folder above", O.problem(house) == str(tmp)); check("above a named program", O.refusal([], [str(f)]) != ""); tmp.chmod(0o700)
-out = pathlib.Path(tempfile.mkdtemp()); (out / "x.py").write_text("x"); (house / "link").symlink_to(out / "x.py")
-check("a link to a good place", O.problem(house) == ""); (out / "x.py").chmod(0o666); check("a link to a bad place", O.problem(house) == str(out / "x.py"))
-(house / "link").unlink(); (house / "gone").symlink_to("/no/such"); check("a dangling link runs nothing", O.problem(house) == "")
-(tmp / "alias").symlink_to(house); check("a folder reached by a link", O.problem(tmp / "alias") == ""); check("no such folder is not trusted", O.problem(tmp / "none") != "")
-check("programs named in jobs", O.programs([{"command": ["python", "/a/b.py", 5], "cwd": "/a"}, {"native": {"command": "/c/d"}}, {"native": None}]) == ["/a/b.py", "/a", "/c/d"])
-check("a good system is allowed", O.refusal([house, None, tmp / "none"], ["/bin/sh", "/no/such"]) == "")
-from aihome_cc import i18n
-os.chmod(house, 0o777); text = O.refusal([house]); os.chmod(house, 0o755)
-check("the reason names the place and has English", str(house) in text and i18n.tr(text, "en").startswith("Mozok runs code"), text)
+out = pathlib.Path(tempfile.mkdtemp()); (out / "lib").mkdir(); lib = out / "lib/x.py"; lib.write_text("x")
+def why(*places, defs=()): return O.refusal(places or (house,), defs)
+def bad(place, mode, *a, **k):
+    """Чи помічено саме це місце, коли його права такі; потім права повернуто."""
+    was = place.stat().st_mode & 0o7777; place.chmod(mode)
+    try: return f"({place})" in why(*a, **k)
+    finally: place.chmod(was)
+check("own folder is fine, /tmp above it too", why() == "", why())
+check("a file anyone may write", bad(f, 0o666)); check("a folder anyone may write", bad(house / "sub", 0o777)); check("a sticky one still lets others add files", bad(house / "sub", 0o1777))
+check("a folder above", bad(tmp, 0o777)); check("nothing is left wrong by the probes", why() == "", why())
+# ---- посилання ----
+(house / "link").symlink_to(out / "lib"); check("a link to a good folder", why() == "", why())
+check("what is inside the linked folder", bad(lib, 0o666)); check("and the folder above it", bad(out, 0o777))
+(out / "hop").symlink_to(out / "lib"); (house / "link").unlink(); (house / "link").symlink_to(out / "hop"); check("every hop of a chain", bad(out, 0o777) and why() == "")
+(house / "link").unlink(); (house / "gone").symlink_to("/no/such"); check("a dangling link runs nothing", why() == "")
+(house / "gone").unlink(); (house / "gone").symlink_to(out / "not-yet"); check("a link to what others may create", bad(out, 0o777) and why() == ""); (house / "gone").unlink()
+(house / "loop").symlink_to(house / "loop"); (house / "up").symlink_to(house); check("loops end", why() == ""); (house / "loop").unlink()
+(tmp / "alias").symlink_to(house); check("a folder reached by a link", why(tmp / "alias") == "" and bad(f, 0o666, tmp / "alias"))
+check("no such place: nobody can make it", why(tmp / "none", None) == "")
+if os.getuid():
+    out.chmod(0); (house / "x").symlink_to(out / "lib"); said = why(); out.chmod(0o700); (house / "x").unlink()
+    check("what cannot be read is not trusted, and it is said so", "не читається" in said and i18n.tr(said, "en").endswith("cannot be read."), said)
+real, O.MAX_FILES = O.MAX_FILES, 2; said = why(); O.MAX_FILES = real
+check("too many files is its own reason", "забагато файлів" in said and "too many files" in i18n.tr(said, "en"), said)
+said = ""; f.chmod(0o666); said = why(); f.chmod(0o644); check("the reason has English", i18n.tr(said, "en").startswith("Mozok runs code from a folder another user can change (" + str(f)), said)
+# ---- завдання ----
+job = [{"command": ["python", "run.py"], "cwd": str(house / "sub")}]; near = house / "sub/near.py"; near.write_text("x")
+check("a job's folder with everything a script may import", bad(near, 0o666, None, defs=job) and why(None, defs=job) == "")
+job = [{"native": {"command": ["/usr/bin/env", str(f), 5]}}]; check("the folder of a script named by its path", bad(near, 0o666, None, defs=job) and why(None, defs=job) == "", why(None, defs=job))
+check("odd jobs do no harm", why(None, defs=[{"command": None}, {"native": None}, {"command": [], "cwd": 5}, {"command": "/bin/sh"}]) == "")
+# ---- нові завдання на ходу ----
+import logging
+from aihome_cc import jobs as J
+log = logging.getLogger("t"); log.disabled = True
+defs = tmp / "jobs.yaml"; text = "jobs:\n  - {id: %s, title: A, kind: native, manual: true, command: [/bin/true]}\n"; defs.write_text(text % "one")
+reg = J.JobRegistry(log, defs=defs, state=tmp / "jobs.json", logs=tmp / "logs"); reg.vet = lambda d: "ні" if any(x.get("id") == "two" for x in d) else ""
+defs.write_text(text % "two"); os.utime(defs, (1, 1)); reg.reload(); check("jobs others could change are not taken", [d["id"] for d in reg.definitions()] == ["one"], reg.definitions())
+defs.write_text(text % "three"); os.utime(defs, (2, 2)); reg.reload(); check("good ones are", [d["id"] for d in reg.definitions()] == ["three"], reg.definitions())
 print(f"{ok} ok, {fail} fail")
 raise SystemExit(1 if fail else 0)

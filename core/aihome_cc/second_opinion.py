@@ -18,6 +18,7 @@ import tempfile
 import threading
 import time
 
+from . import safe_json
 from .agent_cli import claude_exe
 from .os_process import run_bounded
 
@@ -75,12 +76,12 @@ def run_cli(args: list[str], data: str, place=None) -> str:
 def parse(out: str) -> dict:
     """Думка з відповіді CLI. Усе, що не схоже на думку, — помилка, а не «заперечень немає»."""
     from .tg_approve import visible
-    res = json.loads(out)
+    res = safe_json.loads(out)
     if not isinstance(res, dict) or res.get("is_error"):
         raise ValueError(f"CLI повернув помилку: {_cut(res.get('result') if isinstance(res, dict) else '', 200)}")
     got = res.get("structured_output")
     if not isinstance(got, dict):
-        got = json.loads(res.get("result") or "")
+        got = safe_json.loads(res.get("result") or "")
     if not isinstance(got, dict) or got.get("verdict") not in VERDICTS or not all(isinstance(got.get(k), str) and got[k].strip() for k in ("uk", "en")):
         raise ValueError("неочікувана відповідь")
     return {"verdict": got["verdict"], **{k: _cut(visible(got[k]), MAX_TEXT) for k in ("uk", "en")}}

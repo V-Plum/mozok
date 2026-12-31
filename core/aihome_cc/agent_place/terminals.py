@@ -11,14 +11,19 @@ import http.client
 import json
 import re
 import socket
+import threading
 import time
 
-from .. import ptyhost
+from .. import ptyhost, safe_json
 from ..agents import JARVIS_ID, AgentError, AgentRegistry
+from .place import Recent
 
 MAX_REPLY = 1_000_000
 MAX_FRAME = 8_000_000                # хвіст виводу після під'єднання: 400 тисяч символів, кожен до шести байтів у JSON
-FRESH, RETRY = 1.0, 15.0             # с: доки віримо станам сесій; коли питати знову після мовчання
+FRESH = 1.0                          # с, доки віримо станам сесій
+DOWN = 3.0                           # с після мовчання хоста, коли не питаємо знову
+# Claude Code і bun встановлюються в домівку користувача агентів, а системний профіль оболонки про це не знає.
+PROGRAMS = 'export PATH="$HOME/.local/bin:$HOME/.bun/bin:$PATH"; '
 _ID = re.compile(r"[A-Za-z0-9_]{1,40}\Z")
 
 
@@ -67,6 +72,9 @@ def clean_limits(raw) -> dict | None:
     return {"limits": rows, "updated": _num(raw.get("updated"))} if rows else None
 
 
+SILENT = "Хост терміналів не відповідає."
+
+
 class _Unix(http.client.HTTPConnection):
     def __init__(self, path: str, timeout: float):
         super().__init__("localhost", timeout=timeout)
@@ -77,6 +85,12 @@ class _Unix(http.client.HTTPConnection):
         self.sock.settimeout(self.timeout)
         self.sock.connect(self._path)
 
+    def cut(self) -> None:
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except (OSError, AttributeError):            # ще не під'єднався (там своя межа) або вже закрито
+            pass
+
 
 class PlaceRegistry(AgentRegistry):
     """Реєстр терміналів, чий хост — у службі агентів."""
@@ -86,7 +100,8 @@ class PlaceRegistry(AgentRegistry):
         super().__init__(log, spawn_host=False, **({"tabs_path": tabs_path} if tabs_path else {}))
         self.place, self.port, self.url = place, None, "mozok-agent"
         self.make_ready = make_ready                 # токен і скіли на боці агентів — перед запуском
-        self._states: tuple[float, dict] = (-1e9, {})
+        self._states = Recent(self._look, FRESH, log)
+        self._down_until = -1e9
         self._odd_version = False
 
     # ---- хост ----
@@ -94,18 +109,25 @@ class PlaceRegistry(AgentRegistry):
         return ""                                    # сокет пускає лише ядро; підпис власника агентам не показуємо
 
     def _call(self, path: str, body: dict | None = None, timeout: float = 6.0, _again: bool = False):
+        if time.monotonic() < self._down_until:
+            raise AgentError(SILENT)
         conn = _Unix(self.place.host_socket, timeout)
+        stopper = threading.Timer(timeout, conn.cut)      # межа на всю відповідь, а не на кожен її байт
+        stopper.daemon = True
+        stopper.start()
         try:
             conn.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body).encode("utf-8"), {"Content-Type": "application/json"})
             r = conn.getresponse()
             raw = r.read(MAX_REPLY + 1)
-            got = json.loads(raw) if len(raw) <= MAX_REPLY else None
-        except (OSError, ValueError, RecursionError, http.client.HTTPException) as e:
-            raise AgentError("Хост терміналів не відповідає.") from e
+            got = safe_json.loads(raw) if len(raw) <= MAX_REPLY else None
+            if not isinstance(got, dict):
+                raise ValueError("не об'єкт")
+        except Exception as e:                       # noqa: BLE001 — що б звідти не прийшло, для нас це мовчання
+            self._down_until = time.monotonic() + DOWN
+            raise AgentError(SILENT) from e
         finally:
+            stopper.cancel()
             conn.close()
-        if not isinstance(got, dict):
-            raise AgentError("Хост терміналів не відповідає.")
         if r.status != 200:
             raise AgentError(_text(got.get("error"), 300) or str(r.status))
         if path == "/info":
@@ -116,7 +138,7 @@ class PlaceRegistry(AgentRegistry):
         if path == "/sessions":
             made = clean_session(got)
             if made is None or made["id"] != body["id"]:
-                raise AgentError("Хост терміналів не відповідає.")
+                raise AgentError(SILENT)
             return made
         return {}
 
@@ -134,6 +156,9 @@ class PlaceRegistry(AgentRegistry):
         return await websockets.unix_connect(self.place.host_socket, f"ws://localhost/sessions/{sid}/io", max_size=MAX_FRAME, open_timeout=5)
 
     # ---- що запускати ----
+    def providers(self) -> list[dict]:
+        return [dict(p, title="Термінал") if p["id"] == "shell" else p for p in super().providers()]
+
     def _programs(self) -> tuple[str | None, str | None]:
         return self.place.claude(), self.place.codex()
 
@@ -142,11 +167,11 @@ class PlaceRegistry(AgentRegistry):
 
     def _argv(self, tab: dict, restore: bool) -> list[str]:
         if tab["provider"] == "shell":
-            return ["/bin/bash", "-l"]               # у користувача агентів оболонки для входу немає
+            return ["/bin/bash", "-lc", PROGRAMS + "exec /bin/bash -i"]      # у користувача агентів оболонки для входу немає
         if tab["provider"] == "custom":
             if not (tab.get("command") or "").strip():
                 raise AgentError("Вкажіть команду.")
-            return ["/bin/bash", "-lc", tab["command"]]
+            return ["/bin/bash", "-lc", PROGRAMS + tab["command"]]
         try:
             self.make_ready()
             if tab["provider"] == "codex":
@@ -167,16 +192,11 @@ class PlaceRegistry(AgentRegistry):
 
     # ---- стан сесій ----
     def _read_state(self, key: str) -> dict | None:
-        at, got = self._states
-        if time.monotonic() - at > FRESH:
-            try:
-                raw, late = _dict(self.place.ask("terminal_states", tabs=[t["id"] for t in self._tabs])), 0.0
-            except OSError as e:
-                self.log.warning("служба агентів, стан терміналів: %s", e)
-                raw, late = {}, RETRY
-            got = {k: clean_limits(v) if k == "_limits" else clean_state(v) for k, v in raw.items()}
-            self._states = (time.monotonic() + late, got)
-        return got.get(key)
+        return (self._states.get() or {}).get(key)
+
+    def _look(self) -> dict:
+        raw = _dict(self.place.ask("terminal_states", tabs=[t["id"] for t in list(self._tabs)]))
+        return {k: clean_limits(v) if k == "_limits" else clean_state(v) for k, v in raw.items()}
 
     def _renew_state(self, tid: str) -> None:
         pass                                         # це робить прохання terminal перед запуском

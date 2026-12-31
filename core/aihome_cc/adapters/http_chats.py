@@ -6,7 +6,7 @@ import threading
 from starlette.concurrency import run_in_threadpool
 from starlette.routing import Route
 
-from .. import chat_rules, chat_text, chats as chats_mod, i18n
+from .. import chat_rules, chat_text, chats as chats_mod, i18n, safe_json
 from ..facade import ServiceFacade
 from .http_base import _Json, _num
 
@@ -73,7 +73,7 @@ def routes(facade: ServiceFacade, g) -> list:
         return _Json(await run_in_threadpool(mentions.search, r.query_params.get("q") or "", cwd or ""))
 
     async def chats_get(_r):
-        return _Json(facade.chats.describe())
+        return _Json(await _in_chat_pool(facade.chats.describe))
 
     async def chats_new(r):
         from ..agents import AgentError
@@ -89,7 +89,7 @@ def routes(facade: ServiceFacade, g) -> list:
         except AgentError as e:
             return _chat_err(e)
         facade.journal.add(r.state.actor, "chats.open", True, f"Відкрито розмову «{chat.meta['title']}»")
-        return _Json(dict(facade.chats.describe(), opened=chat.meta["id"]))
+        return _Json(dict(await _in_chat_pool(facade.chats.describe), opened=chat.meta["id"]))
 
     about_lock = threading.Lock()
 
@@ -132,7 +132,7 @@ def routes(facade: ServiceFacade, g) -> list:
             return _chat_err(e)
         if new:
             facade.journal.add(r.state.actor, "chats.about", True, f"Відкрито розмову «{chat.meta['title']}»")
-        return _Json(dict(facade.chats.describe(), opened=chat.meta["id"]))
+        return _Json(dict(await _in_chat_pool(facade.chats.describe), opened=chat.meta["id"]))
 
     async def chats_search(r):
         """Пошук у словах людини й агента в усіх розмовах (AH-228)."""
@@ -200,14 +200,14 @@ def routes(facade: ServiceFacade, g) -> list:
             elif "branch" in body:                              # AH-225: нова розмова з переказом цієї до обраного повідомлення
                 new = await run_in_threadpool(reg.branch, cid, int(_num(body.get("branch"), 0)))
                 facade.journal.add(who, "chats.branch", True, f"Розмова «{chat.meta['title']}»: відгалужено нову розмову")
-                return _Json(dict(reg.describe(), opened=new.meta["id"]))
+                return _Json(dict(await _in_chat_pool(reg.describe), opened=new.meta["id"]))
             elif body.get("forget"):
                 if chat.forget(str(body["forget"]), who):
                     facade.journal.add(who, "chats.rule", True, f"Розмова «{chat.meta['title']}»: знято правило для {chat_rules.short(str(body['forget']))}")
             elif body.get("close"):
                 title = await run_in_threadpool(reg.close, cid)
                 facade.journal.add(who, "chats.close", True, f"Закрито розмову «{title}»")
-                return _Json(reg.describe())
+                return _Json(await _in_chat_pool(reg.describe))
             elif isinstance(body.get("options"), dict):
                 o = body["options"]
                 changed = await run_in_threadpool(reg.set_options, cid, o.get("title"), o.get("model"), o.get("effort"), o.get("mode"), o.get("budget"))
@@ -241,8 +241,10 @@ def routes(facade: ServiceFacade, g) -> list:
         if chat is None:
             return _Json({"error": "unauthorized"}, status_code=401)
         try:
-            body = await r.json()
+            body = safe_json.loads(await r.body())      # пише агент (AH-321)
         except ValueError:
+            body = {}
+        if not isinstance(body, dict):
             body = {}
         return _Json(await _in_chat_pool(chat.ask, str(body.get("tool") or ""), body.get("input"), body.get("tool_id")))
 

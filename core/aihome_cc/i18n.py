@@ -1178,6 +1178,11 @@ def _adapt_text(body: str) -> str:
 
 _PATTERNS = [
     (re.compile(r"^Було → стане:\n(.*)$", re.S), _adapt_text, ()),
+    (re.compile(r"^Вкладення не передано агентові: (.+)$"), "The attachment did not reach the agent: {0}", (0,)),
+    (re.compile(r"^Mozok не може перевірити, хто змінює код, який він запускає: у теці забагато файлів \((.+)\)\.$"),
+     "Mozok cannot check who changes the code it runs: too many files in the folder ({0}).", ()),
+    (re.compile(r"^Mozok не може перевірити, хто змінює код, який він запускає: не читається (.+)\.$"),
+     "Mozok cannot check who changes the code it runs: {0} cannot be read.", ()),
     (re.compile(r"^Mozok запускає код із теки, яку може змінити інший користувач \((.+)\)\. Виправте її права: власник — root або mozok, запис лише йому\.$"),
      "Mozok runs code from a folder another user can change ({0}). Fix its permissions: owned by root or mozok, writable only by the owner.", ()),
     (re.compile(r"^((?:[+-] )?(?:«.*»: )?[a-z_]+\.[a-z0-9_]+ (?:вище за|нижче за|дорівнює|недоступно).*|(?:споживання|мережа|сонце|батарея дому, рівень|батарея дому, потужність|авто, рівень|авто, заряджання|авто, назва|погода|порядок|сховано, доки немає проблем): .* → .*)$"), _adapt_line, ()),

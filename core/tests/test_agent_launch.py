@@ -21,7 +21,7 @@ if os.name == "nt":
     print("0 ok, 0 fail (лише Linux)"); raise SystemExit(0)
 
 from aihome_cc import os_process
-from aihome_cc.agent_place import launch, launcher, wire
+from aihome_cc.agent_place import launch, launcher, pipes, wire
 tmp = pathlib.Path(tempfile.mkdtemp()); path = str(tmp / "launch.sock")
 fake = tmp / "claude"; fake.write_text("#!/bin/sh\necho \"claude $1\"\n"); fake.chmod(0o755)
 os.environ["CORE_SECRET_CANARY"] = "x"; os.environ["LISTEN_FDS"] = "1"
@@ -63,14 +63,41 @@ p = A.popen([PY, "-c", tree]); child = int(next(iter(p.stdout))); p.kill()
 check("kill stops it with its children", p.wait(8) == -9 and settle(lambda: not os_process.alive(child)))
 p = A.popen([PY, "-c", tree]); child = int(next(iter(p.stdout))); p._sock.shutdown(socket.SHUT_RDWR)
 check("the core is gone: so is the process", settle(lambda: not os_process.alive(child) and not os_process.alive(p.pid)))
+away = "import subprocess, sys, time\nc = subprocess.Popen(['/bin/sleep', '60'], start_new_session=True)\nprint(c.pid, flush=True)\ntime.sleep(60)"
+p = A.popen([PY, "-c", away]); child = int(next(p.stdout)); p.kill(); check("a child that left for a group of its own is stopped too", p.wait(8) == -9 and settle(lambda: not os_process.alive(child)))
 t0 = time.time(); e = err(A.run, [PY, "-c", tree], "", 1.0); check("a time limit holds", "timed out" in e and time.time() - t0 < 5)
 real, launch.MAX_OUTPUT = launch.MAX_OUTPUT, 1000
 r = A.run([PY, "-c", "import time\nwhile True: print('x' * 100, flush=True)"], "", 10); check("endless output is cut", len(r[1]) == 1000 and r[0] != 0); launch.MAX_OUTPUT = real
-real, launch.MAX_LINE = launch.MAX_LINE, 1000
-p = A.popen([PY, "-c", "import time\nprint('x' * 5000, flush=True); time.sleep(60)"]); check("an endless line ends the process, not the core", list(p.stdout) == [] and p.wait(8) == -9); launch.MAX_LINE = real
+real, pipes.MAX_LINE = pipes.MAX_LINE, 1000
+p = A.popen([PY, "-c", "import time\nprint('x' * 5000, flush=True); time.sleep(60)"]); check("an endless line ends the process, not the core", list(p.stdout) == [] and p.wait(8) == -9); pipes.MAX_LINE = real
 fds = len(os.listdir("/proc/self/fd"))
 for _ in range(20): A.run(["/bin/true"], "", 10)
 check("nothing is left open", settle(lambda: len(os.listdir("/proc/self/fd")) <= fds + 2))
+
+# ---- служба, що замовкла: канали відкриті, на прохання не зважає (SIGSTOP, ворожий код) ----
+launch.GRACE = 1.0
+def silent(first=b"", drip=False):
+    where = str(tmp / f"s{time.time_ns()}.sock"); s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.bind(where); s.listen(1); kept = []
+    def one():
+        c, _ = s.accept(); wire.receive(c); kept.append(c)
+        if drip:
+            try:
+                while True: c.sendall(b"\0" if len(kept) < 2 else b"x"); kept.append(0); time.sleep(0.3)
+            except OSError: return
+        ins, outs, errs = os.pipe(), os.pipe(), os.pipe(); os.write(outs[1], first); wire.send(c, {"pid": 4}, [ins[1], outs[0], errs[0]]); kept.extend((ins, outs, errs))
+    threading.Thread(target=one, daemon=True).start()
+    return launch.AgentLauncher(where), kept
+def timed(fn):
+    t0, got = time.time(), []
+    t = threading.Thread(target=lambda: got.append(err(fn) or "ok"), daemon=True); t.start(); t.join(12)
+    return time.time() - t0, got[0] if got else "висить"
+took, how = timed(lambda: silent()[0].run(["/bin/true"], "x", 1.0)); check("a run ends by its time limit", took < 3 and "timed out" in how) or print(took, how)
+L, kept = silent(b"one\ntwo"); p = L.popen(["/bin/true"]); got = []
+reader = threading.Thread(target=lambda: got.extend(p.stdout), daemon=True); reader.start(); time.sleep(0.3); t0 = time.time(); p.kill(); quick = time.time() - t0; reader.join(5)
+check("kill does not wait, and the reader is let go", quick < 0.5 and not reader.is_alive() and got[:1] == ["one\n"] and p.wait(3) == -9) or print(quick, got)
+L, kept = silent(); p = L.popen(["/bin/true"]); took, how = timed(lambda: p.stdin.write("x" * 3_000_000, 1.0)); check("nobody reads the input: the writer is let go", took < 3 and "не забирає" in how) or print(took, how)
+real, launch.CONNECT = launch.CONNECT, 1.5; took, how = timed(lambda: silent(drip=True)[0].popen(["/bin/true"])); launch.CONNECT = real; check("a reply byte by byte is cut", took < 3 and "не відповідає" in how) or print(took, how)
+launch.GRACE = 3.0
 
 # ---- чужий і ворожий ----
 serve(os.getuid() + 1, str(tmp / "other.sock")); check("another user is not served", isinstance(err(launch.AgentLauncher(str(tmp / "other.sock")).popen, ["/bin/true"]), str) and any("чужий" in x for x in said))

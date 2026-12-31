@@ -23,7 +23,10 @@ def received() -> list[socket.socket]:
         if os.name != "nt" and pid == str(os.getpid()) and count.isdigit():
             for fd in range(FIRST, FIRST + int(count)):
                 os.set_inheritable(fd, False)
-                _held.append(socket.socket(fileno=fd))
+                s = socket.socket(fileno=fd)
+                if s.type == socket.SOCK_DGRAM:      # systemd дозволяє повторне зайняття, а для UDP це означає «порт спільний із ким завгодно»
+                    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
+                _held.append(s)
     return _held
 
 

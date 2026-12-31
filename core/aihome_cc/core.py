@@ -107,7 +107,8 @@ class AppCore:
         self.facade.agents_why = agent_place.refusal(bool(OWNER_KEY))          # AH-321: на Linux — лише окремим користувачем
         if not self.facade.agents_why and agent_place.separate():              # ...і лише коли він не може підмінити код, який запускає ядро
             from . import os_trust
-            self.facade.agents_why = os_trust.refusal((paths.CODE, sys.prefix, paths.HOUSE, paths.DATA), os_trust.programs(self.facade.jobs.definitions()))
+            self.facade.agents_why = os_trust.refusal((paths.CODE, sys.prefix, paths.HOUSE, paths.DATA), self.facade.jobs.definitions())
+            self.facade.jobs.vet = lambda defs: os_trust.refusal((), defs)      # нові завдання — з тією самою перевіркою
         self.facade.agents_on = bool(self.config.get("agents.enabled", True)) and not self.facade.agents_why
         if self.facade.agents_why:
             self.log.warning("агентів вимкнено: %s", self.facade.agents_why)

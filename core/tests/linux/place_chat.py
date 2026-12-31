@@ -73,7 +73,15 @@ def run(place, state: pathlib.Path, secrets: list[str], agent_uid: int) -> list:
     place._helper.kill(); place._helper.wait(5)
     check("no answer means no", "лише у своїй теці" in c.ask("Write", {"file_path": place.work + "/ok.txt", "content": "x"}, "t4")["message"])
     place.launcher.path = kept
-    check("the helper comes back by itself", settle(lambda: place.folder(place.work), 5))
+    check("the helper comes back by itself", settle(lambda: place.folder(place.work), 12))
+    c.pending.update({f"x{k}": {"done": False} for k in range(12)})
+    check("cards of one chat have a limit", "Забагато" in c.ask("Write", {"file_path": place.work + "/ok.txt", "content": "x"}, "t5")["message"])
+    for k in range(12):
+        c.pending.pop(f"x{k}")
+    kept_attach, place.attach = place.attach, lambda *_: (_ for _ in ()).throw(OSError("ні"))
+    before = c.files_bytes()
+    check("an attachment that did not get there is a plain refusal", "Вкладення не передано" in (no(c.send, "ще", "ui", files=[{"name": "a.txt", "type": "text/plain", "data": "eA=="}]) or "") and c.files_bytes() == before)
+    place.attach = kept_attach
     check("undoing is honest about not being here", "ще недоступне" in (no(c.undo_plan, 1) or ""))
     code, reply, _ = place.run(second_opinion.argv("claude", "sonnet"), "дані", 20)
     got = second_opinion.parse(reply)

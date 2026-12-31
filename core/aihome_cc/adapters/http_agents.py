@@ -7,7 +7,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route, WebSocketRoute
 
-from .. import agent_log, agent_memory, agent_roles
+from .. import agent_log, agent_memory, agent_roles, safe_json
 from ..actions import ORIGIN
 from ..agent_gateway import ASKED_IN
 from ..facade import ServiceFacade
@@ -346,7 +346,7 @@ def tool_routes(facade: ServiceFacade, g) -> list:
         if not agent_authed(r):
             return _Json({"error": "unauthorized"}, status_code=401)
         try:
-            body = await r.json()
+            body = safe_json.loads(await r.body())
         except ValueError:
             body = {}
         if not isinstance(body, dict):
@@ -365,7 +365,7 @@ def tool_routes(facade: ServiceFacade, g) -> list:
         if not agent_authed(r):
             return _Json({"error": "unauthorized"}, status_code=401)
         try:
-            msg = await r.json()
+            msg = safe_json.loads(await r.body())
         except ValueError:
             return _Json({"error": "bad json"}, status_code=400)
         name = urllib.parse.unquote(r.headers.get("x-mozok-client", ""))
@@ -401,7 +401,7 @@ def mcp_routes(facade: ServiceFacade, g) -> list:
         if r.method != "POST":                   # потоків і сеансів немає: лише запит → відповідь
             return PlainTextResponse("", status_code=405, headers={"Allow": "POST"})
         try:
-            body = json.loads(await r.body())
+            body = safe_json.loads(await r.body())
         except ValueError:
             return _Json({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}, status_code=400)
         actor = "mcp:" + link["name"]

@@ -9,17 +9,20 @@
 """
 from __future__ import annotations
 import os
+import secrets
 import select
 import signal
 import socket
 import struct
 import subprocess
 import threading
+import time
 
 from .. import agent_cli
 from . import wire
 
 MAX_PROCESSES = 48
+RUN = "MOZOK_RUN"                    # мітка запуску в оточенні: за нею знаходимо нащадків, що відійшли у власну групу
 HELLO = 10.0                         # с, за які під'єднаний має сказати, чого хоче
 PROGRAMS = {"claude": agent_cli.claude_exe, "codex": agent_cli.codex_exe}      # де вони стоять, знає лише ця сторона
 
@@ -52,6 +55,23 @@ def prepared(ask: dict, programs: dict, home: str) -> tuple[list[str], str, dict
     if not isinstance(cwd, str) or not os.path.isabs(cwd) or not os.path.isdir(cwd):
         raise ValueError(f"Теки {str(cwd)[:200]} немає або агентам вона недоступна.")
     return argv, cwd, base_env(ask.get("env"))
+
+
+def kill_marked(mark: str) -> int:
+    """Зупинити процеси з цією міткою в оточенні. Скільки знайшлось."""
+    needle, found = f"{RUN}={mark}".encode(), 0
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{name}/environ", "rb") as f:
+                if needle not in f.read().split(b"\0"):
+                    continue
+            os.kill(int(name), signal.SIGKILL)
+            found += 1
+        except OSError:                       # скінчився або не наш
+            continue
+    return found
 
 
 class Launcher:
@@ -87,7 +107,7 @@ class Launcher:
 
     def _run(self, conn: socket.socket, ask: dict) -> None:
         try:
-            proc = self._start(ask)
+            proc, mark = self._start(ask)
         except (OSError, ValueError, TypeError) as e:
             wire.send(conn, {"error": str(e)[:500] or type(e).__name__})
             return
@@ -100,13 +120,14 @@ class Launcher:
                     f.close()
             self._watch(conn, proc)
         finally:
-            self._sweep(proc)
+            self._sweep(proc, mark)
         wire.send(conn, {"exit": proc.returncode})
 
-    def _start(self, ask: dict) -> subprocess.Popen:
+    def _start(self, ask: dict) -> tuple[subprocess.Popen, str]:
         argv, cwd, env = prepared(ask, self.programs, self.home)
+        env[RUN] = secrets.token_hex(12)
         return subprocess.Popen(argv, cwd=cwd, env=env, bufsize=0, start_new_session=True,
-                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE), env[RUN]
 
     @staticmethod
     def _watch(conn: socket.socket, proc: subprocess.Popen) -> None:
@@ -119,10 +140,14 @@ class Launcher:
             os.close(done)
 
     @staticmethod
-    def _sweep(proc: subprocess.Popen) -> None:
-        """Зупинити всю групу. Завершений процес ще не забрано (wait — після), тож його номер нікому іншому не дістався."""
+    def _sweep(proc: subprocess.Popen, mark: str) -> None:
+        """Зупинити всю групу й нащадків, що від неї відійшли (CLI запускає команди оболонки окремо). Завершений процес ще не забрано (wait — після), тож його номер нікому іншому не дістався."""
         try:
             os.killpg(proc.pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
             pass
         proc.wait()
+        for _ in range(20):                   # поки когось знаходимо: він міг устигнути запустити ще когось
+            if not kill_marked(mark):
+                break
+            time.sleep(0.02)
