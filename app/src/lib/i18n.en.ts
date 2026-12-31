@@ -2004,4 +2004,5 @@ export const EN: Record<string, string> = {
   "Запит завеликий для картки: частину тут не видно. Прочитайте його повністю в розмові й дозвольте там.": "This request is too large for the card: part of it is not shown here. Read it in full in the conversation and allow it there.",
   "Перенесення скасовано. Mozok перезапускається й повертає все, як було.": "The move is cancelled. Mozok is restarting and putting everything back as it was.",
   "Агент побачив зображення": "The agent saw a picture",
+  "Агент ще зайнятий, звернення в черзі…": "The agent is still busy, your request is in the queue…",
 };

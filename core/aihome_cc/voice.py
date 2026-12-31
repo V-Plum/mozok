@@ -14,16 +14,20 @@ import secrets
 import threading
 import time
 
-from . import paths, speech
+from . import i18n, paths, speech
 from .agents import JARVIS_ID, AgentError
 from .speech import SpeechError
 
 MAX_AUDIO = 4 * 2**20                # 4 МБ ≈ 2 хв запису 16 кГц моно
 MAX_SEC = 90
 KEEP_SEC, KEEP = 600, 20
+MAX_LINE = 4                         # звернень одночасно: одне в роботі, решта чекає своєї черги
+STALE_SEC = 600                      # сесія помічника стільки не подавала ознак роботи: хід перервано без події
+ASKS = ("permission_prompt", "elicitation_dialog")      # у терміналі відкрито питання: Enter відповів би на нього
 _SERVICE = "Mozok"
 _STATE = paths.STATE / "agents"      # тут хук сесії лишає останню відповідь (agent_status.py)
 CHAT_TITLE = "Голос"
+QUEUED = "Агент ще зайнятий. Ваше звернення в черзі: відповідь буде в розмові «Голос»."
 DEFAULT = {"enabled": False, "target": "helper", "language": "uk-UA", "reply_chars": 500, "timeout": 120,
            "words": [], "stt": {"provider": "ha", "engine": ""}, "tts": {"provider": "ha", "engine": "", "voice": ""}}
 # Агентові: звідки це й якою має бути відповідь. Одним рядком — у термінал сесії переноси рядків не йдуть.
@@ -75,7 +79,7 @@ class Voice:
         self.facade, self.log, self._kr, self._state, self._now, self._sleep = facade, log, keyring_fn, state, now, sleep
         self._cv = threading.Condition()
         self._turns: dict[str, Turn] = {}
-        self._busy = threading.Lock()            # одне звернення за раз: агент відповідає по черзі
+        self._line: list[str] = []               # черга звернень (AH-241): агентові — по одному, у порядку надходження
 
     # ---- налаштування ----
     def conf(self) -> dict:
@@ -213,10 +217,12 @@ class Voice:
             text = " ".join(str(text or "").split())
             if not text or len(text) > 2000:
                 raise VoiceError("Порожнє або задовге звернення.")
-        if not self._busy.acquire(blocking=False):
-            raise VoiceError("Ще триває попереднє звернення.")
         t = Turn(device, actor, speak and c["tts"]["provider"] != "none")
         with self._cv:
+            if say is None:                      # перевірка голосу агента не стосується й черги не займає
+                if len(self._line) >= MAX_LINE:
+                    raise VoiceError("Забагато звернень у черзі: зачекайте на відповідь.")
+                self._line.append(t.id)
             now = self._now()
             for k in [k for k, v in self._turns.items() if now - v.at > KEEP_SEC] + list(self._turns)[:-KEEP]:
                 self._turns.pop(k, None)
@@ -243,7 +249,12 @@ class Voice:
                         raise VoiceError("Не розчув. Спробуйте ще раз.")
                 self._set(t, heard=text, state="thinking")
                 target = c["target"] if c["target"] == "chat" or self.facade.agents.helper_name() else "chat"
-                reply = (self._ask_helper if target == "helper" else self._ask_chat)(t, text, c["timeout"])
+                mine = self._my_turn(t, c["timeout"])
+                if target == "helper" and not mine:
+                    raise VoiceError(f"{self.facade.agents.helper_name()} ще зайнятий. Повторіть звернення пізніше.")
+                reply = self._ask_helper(t, text, c["timeout"]) if target == "helper" else self._ask_chat(t, text, c["timeout"], mine)
+                if reply is None:                # звернення не загублено, але чекати вголос далі нема чого
+                    reply = i18n.tr(QUEUED, "uk" if c["language"].lower().startswith("uk") else "en")
                 short = spoken(reply, c["reply_chars"])
                 self._set(t, reply=short or "Готово.", cut=len(short) < len(spoken(reply, 10**6)), state="speaking" if t.speak else "done")
                 self.facade.journal.add(t.actor, "voice.turn", True, f"Голосове звернення з «{t.device}»", {"chars": len(text)})
@@ -259,7 +270,26 @@ class Voice:
             self.log.warning("голос: звернення не вдалося: %r", e)
             self._failed(t, "Не вдалося обробити звернення.", say is None)
         finally:
-            self._busy.release()
+            with self._cv:
+                if t.id in self._line:
+                    self._line.remove(t.id)
+                self._cv.notify_all()
+
+    def _my_turn(self, t: Turn, timeout: float) -> bool:
+        """Дочекатися кінця попередніх звернень. False — за відведений час черга не дійшла."""
+        end = time.monotonic() + timeout
+        with self._cv:
+            while self._line[0] != t.id:
+                if t.state != "queued":
+                    t.state = "queued"
+                    self._cv.notify_all()
+                if time.monotonic() >= end:
+                    return False
+                self._cv.wait(timeout=max(0.05, end - time.monotonic()))
+            if t.state == "queued":
+                t.state = "thinking"
+                self._cv.notify_all()
+            return True
 
     def _failed(self, t: Turn, why: str, asked: bool) -> None:
         """У журналі — і невдале звернення, яке Mozok узяв: хто й звідки питав, має бути видно."""
@@ -278,11 +308,36 @@ class Voice:
             raise VoiceError(f"«{provider.title}» не має що запропонувати для цієї мови.")
         return rows[0]["id"]
 
+    def _helper_free(self, t: Turn, timeout: float) -> None:
+        """Дочекатися, доки помічник закінчить свій хід. Набране посеред ходу дістало б чужу відповідь: хук Stop
+        каже лише, що хід скінчився, а не на що саме відповів агент."""
+        name, end = self.facade.agents.helper_name(), self._now() + timeout
+        while True:
+            try:
+                st = json.loads((self._state / f"{JARVIS_ID}.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                st = {}
+            st = st if isinstance(st, dict) else {}
+            att = st.get("attention")
+            if isinstance(att, dict) and att.get("type") in ASKS:
+                raise VoiceError(f"{name} чекає на вашу відповідь у своїй сесії. Голосом її не дати.")
+            seen = st.get("updated")
+            if not st.get("working") or not isinstance(seen, (int, float)) or self._now() - seen > STALE_SEC:
+                break
+            if self._now() >= end:
+                raise VoiceError(f"{name} ще зайнятий. Повторіть звернення пізніше.")
+            if t.state != "queued":
+                self._set(t, state="queued")
+            self._sleep(0.3)
+        if t.state == "queued":
+            self._set(t, state="thinking")
+
     def _ask_helper(self, t: Turn, text: str, timeout: float) -> str:
         """Помічник живе в терміналі: набираємо звернення, а відповідь бере хук сесії, коли хід завершено."""
         ag = self.facade.agents
         if not ag.jarvis_alive():
             raise VoiceError(f"{ag.helper_name()} зараз не запущений.")
+        self._helper_free(t, timeout)
         mark = self._state / f"{JARVIS_ID}.voice.json"
         mark.parent.mkdir(parents=True, exist_ok=True)
         mark.write_text(json.dumps({"id": t.id, "at": self._now()}), encoding="utf-8")
@@ -306,7 +361,9 @@ class Voice:
         finally:
             mark.unlink(missing_ok=True)
 
-    def _ask_chat(self, t: Turn, text: str, timeout: float) -> str:
+    def _ask_chat(self, t: Turn, text: str, timeout: float, wait: bool = True) -> str | None:
+        """Відповідь розмови «Голос». Агент у ході — звернення стає в чергу самої розмови, як набраний текст (AH-200).
+        None — агент за відведений час його не взяв (або wait=False): воно лишається в черзі, відповідь буде в розмові."""
         reg = self.facade.chats
         cid = (self.facade.config.get("voice", {}) or {}).get("chat")
         chat = reg.chats.get(cid) if cid else None
@@ -314,15 +371,30 @@ class Voice:
             chat = reg.create(CHAT_TITLE)
             self.facade.config.set("voice.chat", chat.meta["id"])
         with chat.lock:
-            if chat.busy:
-                raise VoiceError("Агент ще зайнятий попереднім запитом.")
             start = chat.seq
-        chat.send(f"{text}\n\n{NOTE.format(device=t.device)}", "voice:" + t.device)
-        end, rev, reply = time.monotonic() + timeout, -1, ""
+        said = f"{text}\n\n{NOTE.format(device=t.device)}"
+        chat.send(said, "voice:" + t.device)
+        mine = next((e for e in chat.wait(start, -1, 0)["events"] if e["kind"] == "user" and e.get("text") == said), {})
+        start = mine.get("seq", start)           # усе до нашого повідомлення — не нам
+        queued = bool(mine.get("queued"))
+        if queued:
+            if not wait:
+                return None
+            self._set(t, state="queued")
+        end, rev = time.monotonic() + timeout, -1
         while time.monotonic() < end:
             v = chat.wait(start, rev, 1.0)
             rev = v["rev"]
+            if queued:
+                got = self._taken(chat, start, v["events"])
+                if got is None:
+                    continue
+                start, queued, end = got, False, time.monotonic() + timeout      # час на відповідь — відколи агент узяв звернення
+                self._set(t, state="thinking")
+            reply = ""
             for e in v["events"]:
+                if e["seq"] <= start:
+                    continue
                 if e["kind"] == "text" and not e.get("parent"):
                     reply = e["text"]
                 elif e["kind"] == "error":
@@ -333,7 +405,23 @@ class Voice:
                     return reply
             if v["pending"]:
                 raise VoiceError("Агент просить дозволу: відповідь чекає у вікні Mozok, у розмові «Голос».")
+        if queued:
+            return None
         raise VoiceError(f"Агент не відповів за {int(timeout)} с. Відповідь буде в розмові «Голос».")
+
+    @staticmethod
+    def _taken(chat, mine: int, events: list[dict]) -> int | None:
+        """Коли агент узяв повідомлення mine з черги: номер події, після якої починається відповідь; None — ще ні."""
+        for e in events:
+            if e["kind"] == "taken" and e.get("of") == mine:
+                return e["seq"]
+            if e["kind"] == "dropped" and mine in (e.get("of") or []):
+                raise VoiceError("Агента зупинено раніше, ніж він узяв звернення. Повторіть його.")
+            if e["kind"] == "result" and not chat.replays:      # старий CLI не каже, що взяв: чуже скінчилось — далі наше
+                return e["seq"]
+            if e["kind"] == "error" and not chat.busy:
+                raise VoiceError(str(e.get("text") or "Агент не відповів."))
+        return None
 
     def turn(self, tid: str, state: str | None = None, wait: float = 0) -> dict:
         """Стан звернення; з wait — чекати, доки він зміниться з `state`."""

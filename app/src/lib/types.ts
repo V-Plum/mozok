@@ -827,7 +827,7 @@ export interface VoiceInfo {
   stt: { provider: string; engine: string; providers: VoiceProvider[] };
   tts: { provider: string; engine: string; voice?: string; providers: VoiceProvider[] };
 }
-export interface VoiceTurn { id: string; state: "hearing" | "thinking" | "speaking" | "done" | "failed"; heard: string; reply: string; error: string; audio: boolean; cut: boolean }
+export interface VoiceTurn { id: string; state: "hearing" | "queued" | "thinking" | "speaking" | "done" | "failed"; heard: string; reply: string; error: string; audio: boolean; cut: boolean }
 /** Налаштування голосу на цьому комп'ютері: їх тримає оболонка, не сервер. */
 export interface VoiceLocal {
   settings: { hotkey: { enabled: boolean; keys: string; mode: "hold" | "toggle" }; wake: { enabled: boolean; phrase: string; sensitivity: number }; mic: string; sounds: boolean };

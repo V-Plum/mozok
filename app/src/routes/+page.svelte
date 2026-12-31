@@ -1086,7 +1086,7 @@
         {:else if voice.phase === "listening"}{t("Слухаю…")}
         {:else}
           {#if voice.heard}<span class="muted block">«{voice.heard}»</span>{/if}
-          {voice.phase === "thinking" ? t("Думаю…") : voice.reply}
+          {voice.phase === "thinking" ? (voice.queued ? t("Агент ще зайнятий, звернення в черзі…") : t("Думаю…")) : voice.reply}
         {/if}
       </span>
       {#if voice.phase === "speaking"}<button class="x" aria-label={t("Зупинити")} onclick={stopAudio}>×</button>{/if}

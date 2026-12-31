@@ -105,7 +105,7 @@
   $effect(() => {
     if (voice.phase === "idle" && voice.at && inShell) void voiceLocal().then((v) => (local = v)).catch(() => {});
   });
-  const phase = $derived(({ idle: "", listening: t("Слухаю…"), thinking: t("Думаю…"), speaking: t("Відповідаю…") })[voice.phase]);
+  const phase = $derived(({ idle: "", listening: t("Слухаю…"), thinking: voice.queued ? t("Агент ще зайнятий, звернення в черзі…") : t("Думаю…"), speaking: t("Відповідаю…") })[voice.phase]);
 </script>
 
 <svelte:window onkeydowncapture={catchKeys} />

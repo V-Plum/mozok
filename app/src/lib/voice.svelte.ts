@@ -9,6 +9,7 @@ export type VoicePhase = "idle" | "listening" | "thinking" | "speaking";
 export const voice = $state({
   phase: "idle" as VoicePhase,
   heard: "", // що розпізнано в останньому зверненні
+  queued: false, // агент ще зайнятий: звернення чекає своєї черги
   reply: "",
   error: "",
   at: 0, // коли змінилось востаннє: смужка у вікні гасне сама
@@ -28,7 +29,7 @@ const REASONS: Record<string, (name: string) => string> = {
 };
 
 function set(phase: VoicePhase, more: Partial<typeof voice> = {}): void {
-  Object.assign(voice, more, { phase, at: Date.now() });
+  Object.assign(voice, { queued: false }, more, { phase, at: Date.now() });
 }
 
 async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -61,11 +62,12 @@ export function stopAudio(): void {
 /** Веде звернення до кінця: чекає розпізнавання, відповіді агента й озвучення. */
 export async function follow(first: VoiceTurn, mine = ++turnNo): Promise<VoiceTurn> {
   let turn = first;
-  const until = Date.now() + 5 * 60_000;
+  const until = Date.now() + 8 * 60_000 // разом із чергою;
   while (turn.state !== "done" && turn.state !== "failed") {
     if (mine !== turnNo) return turn;
     if (Date.now() > until) throw new ApiError(504, t("Відповіді немає надто довго."));
-    if (turn.heard !== voice.heard) set("thinking", { heard: turn.heard });
+    const queued = turn.state === "queued";
+    if (turn.heard !== voice.heard || queued !== voice.queued) set("thinking", { heard: turn.heard, queued });
     turn = await voiceWait(turn.id, turn.state);
   }
   if (mine !== turnNo) return turn;
