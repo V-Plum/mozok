@@ -66,6 +66,11 @@ def core_dir() -> None:
     if not (web / "index.html").is_file():
         sys.exit("Спершу збірка сторінок: bun run build")
     shutil.copytree(web, dst / "web")
+    # Скомпільоване — одразу в інсталятор: інакше Python допише __pycache__ під час роботи, деінсталятор про ці
+    # файли не знатиме, і після видалення програми лишиться тека. Саме checked-hash: після повернення на
+    # попередню версію її .py не збіжаться з новішим .pyc, і Python візьме .py. -s — без шляху машини збірки.
+    subprocess.run([str(OUT / "python" / "python.exe"), "-m", "compileall", "-q", "-f", "--invalidation-mode", "checked-hash",
+                    "-s", str(OUT), str(dst)], check=True)
     print("core: скопійовано")
 
 

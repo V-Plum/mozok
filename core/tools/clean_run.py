@@ -207,7 +207,11 @@ def run(out: pathlib.Path) -> None:
 
         step("видалення")
         subprocess.run([str(APP / "uninstall.exe"), "/S"], check=True, timeout=120)
-        until("теки програми немає", lambda: not (APP / "mozok.exe").exists() and not (APP / "core").exists(), 60)
+        try:
+            until("теки програми немає", lambda: not APP.exists(), 60)
+        except Failed as e:
+            left = [str(p.relative_to(APP)) for p in APP.rglob("*") if p.is_file()]
+            raise Failed(f"{e}; лишилось файлів: {len(left)}: {left[:20]}") from None
         if not (DATA / "config.yaml").is_file():
             raise Failed("видалення програми стерло дані користувача")
         step("усе гаразд")
