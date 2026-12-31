@@ -192,7 +192,7 @@ def build(facade) -> dict:
         # запити агентів, що чекають рішення власника (AH-164)
         "approvals": approvals,
         "inbox": box,
-        "badges": badges(facade, groups, box, wants),      # AH-273: що варто побачити в кожному розділі
+        "badges": badges(facade, groups, box, wants, bool(reach)),      # AH-273: що варто побачити в кожному розділі
         "at": time.time(),
     }
 
@@ -202,12 +202,13 @@ BADGE_PAGE = {"jobs": "jobs", "backups": "backups", "network": "network", "data"
 _LEVELS = ("info", "warn", "crit")
 
 
-def badges(facade, groups: list, box: list, restart_wanted=()) -> dict:
+def badges(facade, groups: list, box: list, restart_wanted=(), reach: bool = True) -> dict:
     """Бейджі розділів (AH-273): {розділ: {"n": скільки подій, "level": info|warn|crit}}.
 
     Число — скільки в розділі такого, що власникові варто побачити; рівень — найважча з цих подій: «crit» — щось
     не працює, «warn» — потребує уваги чи рішення, «info» — просто нове. Розділ без подій у відповідь не входить.
-    Усе береться з уже порахованого огляду й кешів: до Home Assistant заради бейджа ніхто не ходить."""
+    Усе береться з уже порахованого огляду й кешів. Перелік оновлень, коли він застарів, перечитується у фоні (не
+    частіше, ніж раз на хвилину) і лише поки Home Assistant досяжний (reach): до недосяжного заради бейджа не стукаємо."""
     seen: dict[str, list[str]] = {}
 
     def note(page: str, level: str, n: int = 1) -> None:
@@ -218,24 +219,29 @@ def badges(facade, groups: list, box: list, restart_wanted=()) -> dict:
         for it in g["items"]:
             if it["state"] in ("warn", "crit") and not it.get("paused"):
                 note("overview", it["state"])
-                if g["id"] in BADGE_PAGE:
-                    note(BADGE_PAGE[g["id"]], it["state"])
+                home = "agents" if str(it["id"]).startswith("errand:") else BADGE_PAGE.get(g["id"])      # доручення живуть в «Агентах»
+                if home:
+                    note(home, it["state"])
                 if str(it["id"]).startswith("plugin:"):
                     note("settings", it["state"])
     for i in box:                                  # «Вхідні»: чекає на людину — увага; агент закінчив — просто нове
         if i["kind"] in ("ask", "approval"):
             note("inbox", "warn")
-            note("agents", "warn")
-        elif i["kind"] in ("done", "failed"):
-            note("inbox", "warn" if i["kind"] == "failed" else "info")
+            if i["kind"] == "ask":                 # запит дозволу в розмові відповідають у самій розмові; схвалення — у «Вхідних»
+                note("agents", "warn")
+        elif i["kind"] in ("done", "failed"):      # хід, зупинений межею витрат, теж чекає на рішення
+            note("inbox", "warn" if i["kind"] == "failed" or i.get("budget") else "info")
     try:
-        ups = facade.updates.waiting() if getattr(facade, "updates", None) else None
+        ups = facade.updates.waiting(warm=reach) if getattr(facade, "updates", None) else None
     except Exception:                              # noqa: BLE001 — бейдж не має зірвати огляд
         ups = None
     note("updates", "warn", ups or 0)
     note("updates", "warn", 1 if restart_wanted else 0)          # HA чекає перезапуску після оновлень (AH-267)
     protect = getattr(facade, "protect", None)
     try:
+        checks = getattr(facade, "checks", None)
+        if checks is not None and not checks.enabled("protect"):     # перевірку поставлено на паузу — бейдж теж мовчить
+            protect = None
         for key, _text in (protect.known_problems() if protect is not None else []):
             note("settings", "crit" if key == "protect:list" else "warn")
     except Exception:                              # noqa: BLE001

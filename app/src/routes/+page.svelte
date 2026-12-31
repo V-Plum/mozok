@@ -151,8 +151,8 @@
       id === "inbox" && needs ? t("чекає на вас: {n}", { n: needs })
       : id === "inbox" ? t("непрочитаного: {n}", { n: b.n })
       : id === "updates" ? t("чекає оновлень чи перезапуску: {n}", { n: b.n })
-      : b.level === "crit" ? t("не працює або зламано: {n}", { n: b.n })
-      : b.level === "warn" ? t("потребує уваги: {n}", { n: b.n })
+      : b.level === "crit" ? t("варто побачити: {n}, серед них є проблема", { n: b.n })
+      : b.level === "warn" ? t("варто побачити: {n}", { n: b.n })
       : t("нового: {n}", { n: b.n });
     return { ...b, title };
   }
@@ -461,10 +461,10 @@
       </button>
     </div>
     {#each pages as p (p.id)}
-      <button class={["nav", { active: page === p.id }]} onclick={() => (page = p.id)} title={p.title()}>
+      <button class={["nav", { active: page === p.id }]} onclick={() => (page = p.id)} title={p.title()} aria-label={marks[p.id] ? `${p.title()}: ${marks[p.id]!.title}` : undefined}>
         <Icon name={p.id} />
         <span>{p.title()}</span>
-        {#if marks[p.id]}<i class={["count", "num", marks[p.id]!.level]} title={marks[p.id]!.title} aria-label={marks[p.id]!.title}>{marks[p.id]!.n > 99 ? "99+" : marks[p.id]!.n}</i>{/if}
+        {#if marks[p.id]}<i class={["count", "num", marks[p.id]!.level]} title={marks[p.id]!.title} aria-hidden="true">{marks[p.id]!.n > 99 ? "99+" : marks[p.id]!.n}</i>{/if}
       </button>
     {/each}
     <div class="grow"></div>
@@ -921,7 +921,7 @@
   .count { margin-left: auto; font-style: normal; font-size: 11px; font-weight: 700; padding: 0 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
   .count.warn { background: var(--warn); color: #1b1300; }
   .count.crit { background: oklch(0.55 0.2 22); color: #fff; } /* сталий темніший червоний: білі цифри читаються в обох темах */
-  .nav.active .count.info { background: rgb(255 255 255 / 0.25); color: inherit; }
+  .nav.active .count.info { background: #fff; color: var(--accent); }
   .nav.active .count.warn, .nav.active .count.crit { box-shadow: 0 0 0 1.5px rgb(255 255 255 / 0.7); }
   .slim .nav { position: relative; }
   .slim .count { position: absolute; top: 2px; right: 8px; padding: 0 5px; }
@@ -1064,7 +1064,8 @@
     }
     .brand, nav .grow, .nav span { display: none; }
     .nav { flex: 1; justify-content: center; min-height: 44px; padding: 0; position: relative; }
-    .count { position: absolute; top: 4px; left: calc(50% + 6px); padding: 0 5px; margin: 0; }
+    /* десять значків на ширину телефона: числу тісно, тож бейдж — кольорова крапка */
+    .count, .slim .count { position: absolute; top: 7px; right: auto; left: calc(50% + 7px); width: 9px; height: 9px; min-width: 0; padding: 0; margin: 0; font-size: 0; }
     .bar { padding: var(--s4) var(--s4) var(--s1); flex-wrap: wrap; }
     section { padding: var(--s3) var(--s3) var(--s5); scrollbar-gutter: auto; }
     .hero { flex-wrap: wrap; padding: var(--s5) var(--s4); gap: var(--s3); }

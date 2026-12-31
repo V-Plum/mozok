@@ -130,16 +130,22 @@ G = [{"id": "ha", "items": [it("ha:reachable", "crit"), it("ha:x", "ok")]},
 BOX = [{"id": "a", "kind": "approval"}, {"id": "b", "kind": "ask"}, {"id": "c", "kind": "done"}, {"id": "d", "kind": "alert"}]
 class Ups:
     n = 2
-    def waiting(self): return self.n
+    warm = None
+    def waiting(self, warm=True): Ups.warm = warm; return self.n
 class Prot:
     rows = []
     def known_problems(self): return self.rows
 fb = types.SimpleNamespace(updates=Ups(), protect=Prot())
 b = st.badges(fb, G, BOX)
 check("badges: the overview counts every live problem and takes the worst colour", b["overview"] == {"n": 5, "level": "crit"})
-check("badges: a section gets its own group's problems; paused and healthy rows do not count", b["backups"] == {"n": 1, "level": "warn"} and b["jobs"] == {"n": 2, "level": "crit"})
+check("badges: a section gets its own group's problems; paused and healthy rows do not count", b["backups"] == {"n": 1, "level": "warn"} and b["jobs"] == {"n": 1, "level": "warn"})
 check("badges: a section with nothing to see is simply absent", "network" not in b and "data" not in b and "journal" not in b)
-check("badges: the inbox is amber while something waits for the owner", b["inbox"] == {"n": 3, "level": "warn"} and b["agents"] == {"n": 2, "level": "warn"})
+check("badges: the inbox is amber while something waits for the owner", b["inbox"] == {"n": 3, "level": "warn"})
+check("badges: a failed errand and a permission prompt in a conversation show on Agents; an approval is answered in the Inbox", b["agents"] == {"n": 2, "level": "crit"}
+      and st.badges(fb, [], [{"id": "a", "kind": "approval"}]).keys() == {"inbox", "updates"})
+check("badges: a turn stopped by the spending limit waits for a decision", st.badges(fb, [], [{"id": "c", "kind": "done", "budget": {"limit": 1}}])["inbox"]["level"] == "warn")
+check("badges: the list of updates is refreshed in the background only while Home Assistant answers", Ups.warm is True
+      and st.badges(fb, [], [], (), False)["updates"]["n"] == 2 and Ups.warm is False)
 check("badges: a finished turn alone is just news", st.badges(fb, [], [{"id": "c", "kind": "done"}])["inbox"] == {"n": 1, "level": "info"}
       and "agents" not in st.badges(fb, [], [{"id": "c", "kind": "done"}]))
 check("badges: a failed turn asks for attention", st.badges(fb, [], [{"id": "c", "kind": "failed"}])["inbox"]["level"] == "warn")
@@ -148,10 +154,13 @@ check("badges: Home Assistant waiting for a restart counts as one more", st.badg
 check("badges: a broken plugin shows on Settings", b["settings"] == {"n": 1, "level": "warn"})
 Prot.rows = [("protect:list", ""), ("protect:new", "")]
 check("badges: a tampered protected list is the red one on Settings", st.badges(fb, [], [])["settings"] == {"n": 2, "level": "crit"})
+fb.checks = types.SimpleNamespace(enabled=lambda cid: False)
+check("badges: a paused protect check keeps its badge quiet too", "settings" not in st.badges(fb, [], []))
+del fb.checks
 Prot.rows = []; Ups.n = None
 check("badges: updates not read yet: no badge, not a zero", "updates" not in st.badges(fb, [], []))
 def boom(): raise RuntimeError("x")
-fb.updates.waiting = boom; fb.protect.known_problems = boom
+fb.updates.waiting = lambda warm=True: boom(); fb.protect.known_problems = boom
 check("badges: a failing source never breaks the overview", st.badges(fb, G, BOX)["overview"]["n"] == 5)
 check("badges: a core without those parts still answers", st.badges(types.SimpleNamespace(), [], []) == {})
 f.tel = {"watchdog": {"ha_reachable": False}}; f.uptime = 5000
