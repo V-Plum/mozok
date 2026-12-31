@@ -33,7 +33,11 @@ _STATE = paths.STATE / "telegram.json"
 
 
 class TelegramError(Exception):
-    """Текст показується користувачеві як є; секретів не містить."""
+    """Текст показується користувачеві як є; секретів не містить. code — код відповіді Telegram (409 — бота слухає хтось інший)."""
+
+    def __init__(self, text: str = "", code: int = 0):
+        super().__init__(text)
+        self.code = code
 
 
 def _keyring():
@@ -157,8 +161,8 @@ class TelegramSettings:
             except Exception:
                 desc = ""
             if e.code in (401, 404):
-                raise TelegramError("Telegram не прийняв токен бота.")
-            raise TelegramError(f"Telegram відповів помилкою {e.code}" + (f": {desc}" if desc else "."))
+                raise TelegramError("Telegram не прийняв токен бота.", e.code)
+            raise TelegramError(f"Telegram відповів помилкою {e.code}" + (f": {desc}" if desc else "."), e.code)
         except Exception as e:      # мережа; текст помилки без адреси (в адресі токен)
             raise TelegramError(f"Немає зв'язку з Telegram ({type(e).__name__}).")
 

@@ -47,6 +47,7 @@ from ..home import link
 from .. import agent_log, agent_memory, agent_roles, chat_text, chats as chats_mod, discovery, i18n
 from .. import state as state_mod
 from ..actions import ORIGIN, ActionError
+from ..agent_gateway import ASKED_IN
 from ..facade import ServiceFacade
 from .. import web_push, web_tls
 from ..web_access import WebAccessError, is_private
@@ -77,7 +78,7 @@ NO_AGENTS = "Цей пристрій не має права на розмови 
 class _FromChat:
     """Шлюз для розмови Mozok: той самий, але знає, з якої розмови виклик (журнал і підсумок дій, AH-238), а виклики
     доручення позначає як «без власника поруч» (AH-244)."""
-    ASKED: dict[str, str] = {}             # запит на дозвіл → розмова, що його створила; після перезапуску ядра посилання просто немає
+    ASKED = ASKED_IN                       # спільний зі схваленням із Telegram (AH-170)
 
     def __init__(self, gateway, chat: str, errand: bool = False, role: str = ""):
         self._g, self._chat, self._errand, self.role = gateway, chat, errand, role      # role читає mcp_http.handle для списку інструментів
@@ -1500,6 +1501,24 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             return _Json({"error": str(e)}, status_code=409)
         return _Json(await run_in_threadpool(approvals_for, r, rec))
 
+    async def approval_tg_get(_r):
+        tg = getattr(facade, "tg_approve", None)
+        return _Json(await run_in_threadpool(tg.describe) if tg is not None else {})
+
+    async def approval_tg_set(r):
+        """Бот для схвалень (AH-170): токен, код, затримка. Лише з вікна: хто тут власник, вирішує людина за комп'ютером."""
+        from ..telegram import TelegramError
+        if facade.tg_approve is None:
+            return deny(i18n.tr(AGENTS_OFF, lang_of(r)), "agents_off")
+        try:
+            body = await r.json()
+        except ValueError:
+            body = {}
+        try:
+            return _Json(await run_in_threadpool(facade.tg_approve.set, body if isinstance(body, dict) else {}, r.state.actor, lang_of(r)))
+        except TelegramError as e:
+            return _Json({"error": str(e)}, status_code=400)
+
     async def approval_rule_post(r):
         """Відкликати сталий дозвіл: {revoke: "<key>"}. Дати його можна лише рішенням щодо запиту."""
         try:
@@ -2278,6 +2297,8 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         WebSocketRoute("/api/v1/agents/{session_id}/io", agent_io),
         Route("/api/v1/approvals", v1(approvals_get), methods=["GET"]),
         Route("/api/v1/approvals/rules", v1(approval_rule_post, "agents"), methods=["POST"]),      # сталий дозвіл агентам — це вже про агентів
+        Route("/api/v1/approvals/telegram", v1(approval_tg_get, "local"), methods=["GET"]),
+        Route("/api/v1/approvals/telegram", v1(approval_tg_set, "local"), methods=["POST"]),
         Route("/api/v1/approvals/{approval_id}", v1(approval_post, "act"), methods=["POST"]),
         Route("/api/v1/mcp", v1(mcp_get, "agents-read"), methods=["GET"]),
         Route("/api/v1/mcp", v1(mcp_post, "agents"), methods=["POST"]),

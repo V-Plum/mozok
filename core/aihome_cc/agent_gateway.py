@@ -44,6 +44,9 @@ MAX_PENDING = 12
 MAX_TEXT = 4000
 
 
+ASKED_IN: dict[str, str] = {}      # запит на дозвіл → розмова, що його створила; після перезапуску ядра посилання просто немає
+
+
 class GatewayError(Exception):
     """Відмова з текстом для агента (і людини)."""
 
@@ -810,6 +813,8 @@ class AgentGateway:
             self.facade.journal.add(actor, "mcp.request", True, f"Запит на схвалення: {title} — {target}")
             self._notify(rec)                # запит уже діє, і власник може вирішити одразу: наслідки лише доповнюють його (AH-232)
             rec = self.approvals.describe(rec["id"], self._effects(tool, clean)) or rec
+            if getattr(self.facade, "tg_approve", None) is not None:
+                self.facade.tg_approve.wake()
         return dict(self._public(rec), status="approval_required",
                     hint="Власник має дозволити це в Mozok. Стан — approval_status або approval_wait з цим approval_id. "
                          "Не повторюйте запит і не шукайте обхідних шляхів.")
@@ -849,7 +854,8 @@ class AgentGateway:
     def _notify(self, rec: dict) -> None:
         """За налаштуванням approvals.telegram — коротке повідомлення в Telegram (типово вимкнено)."""
         try:
-            if self.facade.config.get("approvals.telegram", False):
+            buttons = getattr(self.facade, "tg_approve", None)      # AH-170: той самий запит уже йде з кнопками
+            if self.facade.config.get("approvals.telegram", False) and not (buttons is not None and buttons.on):
                 self.facade.telegram.send(f"Mozok: {rec['actor']} просить дозволу — {rec['title']}: {rec['target']}. "
                                           "Відкрийте Mozok, щоб дозволити або відхилити.")
         except Exception as e:           # noqa: BLE001 — сповіщення не має ламати запит

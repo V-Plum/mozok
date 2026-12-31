@@ -34,6 +34,7 @@ class ServiceFacade:
         self.actions = None                   # ActionRegistry — ставить ядро
         self.journal = None                   # Journal — ставить ядро
         self.telegram = None                  # TelegramSettings — ставить ядро
+        self.tg_approve = None                # TgApprove (AH-170): схвалення в приватному чаті; None — агентів вимкнено
         self.checks = None                    # CheckRegistry — ставить ядро
         self.jobs = None                      # JobRegistry — ставить ядро
         self.web = None                       # WebAccess — ставить ядро

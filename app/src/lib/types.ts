@@ -237,6 +237,11 @@ export interface ActionDef {
   target: string;
   running: boolean;
 }
+/** Схвалення з Telegram (AH-170); порожній об'єкт — агентів вимкнено. */
+export interface TgApproveInfo {
+  configured?: boolean; enabled?: boolean; bot?: string | null; owner?: string | null; delay?: number; error?: string;
+  pair?: { bot: string; code: string; found: string | null } | null;
+}
 export interface TelegramInfo {
   configured: boolean;
   source: "app" | "legacy" | "none";

@@ -641,6 +641,11 @@ export async function telegram(): Promise<TelegramInfo> {
   return call<TelegramInfo>("/api/v1/notifications/telegram");
 }
 
+/** Схвалення запитів агентів у приватному чаті Telegram (AH-170). Порожнє тіло — перевірити, чи прийшов код. */
+export async function tgApprove(body?: { token?: string; save?: boolean; cancel?: boolean; remove?: boolean; test?: boolean; enabled?: boolean; delay?: number }): Promise<import("./types").TgApproveInfo> {
+  return call("/api/v1/approvals/telegram", body);
+}
+
 /** Зміна налаштувань Telegram. Помилка — з текстом для людини (його дає ядро). */
 export async function saveTelegram(
   body: { token?: string; chat_id?: string; route?: string; reset?: boolean },

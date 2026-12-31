@@ -221,6 +221,10 @@ class AppCore:
         self.facade.device_health = self.radio.devices = device_health.DeviceHealth(self.facade, self.log)
         device_health.register(self.facade.checks, self.facade.device_health)
         self.engines.append(self.facade.device_health)
+        if self.facade.agents_on:                                                # AH-170: запити агентів — у приватний чат власника
+            from .tg_approve import TgApprove
+            self.facade.tg_approve = TgApprove(self.facade, self.log, seal=self.seal)
+            self.engines.append(self.facade.tg_approve)
         self.facade.plugins = Plugins(self.facade, self.log, seal=self.seal)          # AH-159: останніми — їм потрібен увесь фасад
         self.facade.plugins.load_all()
         self.engines += self.facade.plugins.engines

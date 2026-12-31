@@ -24,6 +24,7 @@
   import Agents from "$lib/pages/Agents.svelte";
   import AgentLinks from "$lib/pages/AgentLinks.svelte";
   import AgentRules from "$lib/pages/AgentRules.svelte";
+  import TgApprove from "$lib/pages/TgApprove.svelte";
   import Skills from "$lib/pages/Skills.svelte";
   import Approvals from "$lib/pages/Approvals.svelte";
   import Backups from "$lib/pages/Backups.svelte";
@@ -868,6 +869,7 @@
             <p class="muted">{t("Дозволи на дії самого Mozok — у розділі «Агенти» → «Дозволи».")}</p>
           </article>
           {/if}
+          {#if !isWeb}<TgApprove {toast} />{/if}
           {#if !isWeb || isClient}
           <article class="card glass-2 rise form" style:--i={1}>
             <h3>{t("Запуск і вікно")}</h3>
