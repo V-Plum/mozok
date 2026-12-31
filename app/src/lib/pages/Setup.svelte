@@ -30,6 +30,7 @@
   const settled = (s: SetupStep | undefined) => !!s && (s.state === "done" || s.state === "skipped" || s.state === "na");
   const step = (id: Id) => data?.steps.find((s) => s.id === id);
   const ready = $derived(data ? data.steps.filter(settled).length : 0);
+  const withAgent = $derived(core.features?.agents !== false); // агентів вимкнено в ядрі: провести по кроках нема кому
   const agentReady = $derived(step("agent")?.state === "done");
 
   let seenFocus: string | null = null;
@@ -190,6 +191,8 @@
 {#snippet body(s: SetupStep)}
   {#if isWeb}
     <p class="muted">{t("Кроки виконують у вікні Mozok на сервері; тут видно лише їхній стан.")}</p>
+  {:else if s.id === "agent" && !withAgent}
+    <p class="muted">{t("Агентів вимкнено в config.yaml ядра (agents → enabled: false). Решта Mozok працює й без них.")}</p>
   {:else if s.id === "agent"}
     {#if !s.installed}
       <p>{t("Встановіть Claude Code: відкриється термінал з офіційною командою Anthropic. Потрібна підписка Claude.")}</p>
@@ -295,8 +298,8 @@
 {#if !data}
   <p class="muted empty">{core.online ? t("Завантажую…") : t("Ядро не відповідає")}</p>
 {:else}
-  <div class="narrow"><Seg bind:value={side} label={t("Майстер")} options={[["steps", t("Кроки")], ["agent", t("Агент")]]} /></div>
-  <div class="wiz">
+  {#if withAgent}<div class="narrow"><Seg bind:value={side} label={t("Майстер")} options={[["steps", t("Кроки")], ["agent", t("Агент")]]} /></div>{/if}
+  <div class={["wiz", { alone: !withAgent }]}>
     <div class={["steps", { away: side !== "steps" }]}>
       <div class="top glass-2 rise">
         <div class="it">
@@ -350,6 +353,7 @@
         </article>
       {/each}
     </div>
+    {#if withAgent}
     <div class={["agent", { away: side !== "agent" }]}>
       {#if data.chat && !isWeb}
         {#key data.chat}<Chats {toast} lock={data.chat} />{/key}
@@ -362,6 +366,7 @@
         </div>
       {/if}
     </div>
+    {/if}
   </div>
 {/if}
 
@@ -373,6 +378,7 @@
   .empty { padding: var(--s6); text-align: center; }
   .narrow { display: none; }
   .wiz { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s4); }
+  .alone { grid-template-columns: minmax(0, 1fr); }
   /* Рядки — за вмістом: інакше картки з overflow: hidden стискаються й ховають форму. Поле з боків — щоб не різати тіні. */
   .steps { overflow-y: auto; min-height: 0; display: grid; grid-auto-rows: max-content; gap: var(--s3); align-content: start; margin: 0 -12px; padding: 0 12px var(--s3); }
   .agent { min-height: 0; display: flex; flex-direction: column; }

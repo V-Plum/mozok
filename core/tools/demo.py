@@ -185,11 +185,19 @@ def run_core() -> None:
     if os.environ.get("MOZOK_DEMO_AGENT"):
         stand_in_agent(pathlib.Path(os.environ["MOZOK_DATA"]))
     made_up_machine(bool(os.environ.get("MOZOK_DEMO_AGENT")))
+    import demo_router
+    demo_router.install()
     from aihome_cc.__main__ import main
     main([])
 
 
-def config_text(port: int) -> str:
+def router_record(lang: str) -> str:
+    """Вигаданий роутер (demo_router.py) уже під'єднано."""
+    name = "Demo network" if lang == "en" else "Демо-мережа"
+    return f'{{id: demo, type: demo, url: "https://192.168.1.1", user: "", pin: ca, name: "{name}", model: Demo, version: "1.0"}}'
+
+
+def config_text(port: int, lang: str = "uk") -> str:
     return f"""# Демо-режим Mozok: одноразова тека, вигаданий дім.
 http:
   enabled: true
@@ -207,6 +215,9 @@ engines:
     enabled: false
 mqtt:
   enabled: false
+network:
+  routers:
+    - {router_record(lang)}
 vitals:
   weather: weather.home
   power:
@@ -264,7 +275,7 @@ def start(port: int = 8797, lang: str = "uk", data: pathlib.Path | None = None, 
             raise SystemExit(f"Порт {p} уже зайнятий: оберіть інший (--port).")
     (data / "state").mkdir(parents=True, exist_ok=True)
     (data / MARK).write_text("Mozok demo data: safe to delete.\n", encoding="utf-8")
-    (data / "config.yaml").write_text(config_text(port), encoding="utf-8")
+    (data / "config.yaml").write_text(config_text(port, lang), encoding="utf-8")
     if seed:
         seed(data, lang)
     server = demo_home.serve(home_port, lang)

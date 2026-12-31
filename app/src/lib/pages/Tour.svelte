@@ -46,7 +46,8 @@
   function end() {
     try { localStorage.setItem(SEEN, "1"); } catch {}
     onclose();
-    if (before instanceof HTMLElement && before.isConnected) before.focus();
+    // Кнопка, що відкрила картку, зазвичай зникла разом зі своєю сторінкою: тоді — на розділ, який відкрито
+    void tick().then(() => (before instanceof HTMLElement && before !== document.body && before.isConnected ? before : document.querySelector<HTMLElement>("nav [aria-current]"))?.focus());
   }
   onMount(() => go(0));
 </script>

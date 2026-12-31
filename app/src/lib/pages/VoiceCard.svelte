@@ -10,7 +10,8 @@
   import Seg from "$lib/ui/Seg.svelte";
   import { follow, listenNow, stopAudio, voice, voiceLocal, voiceLocalSet } from "$lib/voice.svelte";
 
-  let { toast }: { toast: (ok: boolean, text: string) => void } = $props();
+  // agents = false: говорити нема з ким, але клавіші й активатор цього комп'ютера ще можуть бути ввімкнені — звідси їх вимикають
+  let { toast, agents = true }: { toast: (ok: boolean, text: string) => void; agents?: boolean } = $props();
 
   let info = $state<VoiceInfo | null>(null);
   let local = $state<VoiceLocal | null>(null);
@@ -109,9 +110,12 @@
 
 <svelte:window onkeydowncapture={catchKeys} />
 
-{#if info}
+{#if info && (agents || (inShell && set && (set.hotkey.enabled || set.wake.enabled)))}
   <article class="card glass-2 rise form">
     <h3>{t("Голос")}</h3>
+    {#if !agents}
+      <p class="muted">{t("Агентів вимкнено, тож відповідати на голос нема кому. Цей комп'ютер ще слухає: вимкніть клавішу й активатор нижче.")}</p>
+    {:else}
     <div class="field">
       <span>{t("Голосові звернення")}
         <span class="muted block">{t("Сказати агентові й почути відповідь — з цього чи іншого комп'ютера, де відкрито Mozok.")}</span></span>
@@ -182,6 +186,7 @@
       </label>
       <p class="muted">{t("Голос не підтверджує, хто говорить: замки, ворота й сигналізацію голосом не керують, а дозволи агентам дають лише у вікні.")}</p>
     {/if}
+    {/if}
 
     {#if inShell && local && set}
       <h4>{t("На цьому комп'ютері")}</h4>
@@ -242,7 +247,7 @@
         <Seg value={set.sounds} label={t("Сигнали")} options={[[true, t("Увімкнено")], [false, t("Вимкнено")]]}
              onchange={(v) => saveLocal((s) => { s.sounds = v; })} />
       </div>
-      {#if info.enabled && !noMic}
+      {#if agents && info.enabled && !noMic}
         <div class="field"><span class="muted">{phase || voice.error || t("Спробувати без клавіш: скажіть коротке запитання й зробіть паузу.")}</span>
           <span class="picks">
             {#if voice.phase === "speaking"}<Button onclick={stopAudio}>{t("Зупинити")}</Button>

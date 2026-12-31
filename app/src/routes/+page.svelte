@@ -828,11 +828,11 @@
           <HomeLink {toast} />
           <Protect {toast} />
           <RouterLink {toast} />
-          {#if core.features?.agents !== false}<VoiceCard {toast} />{/if}
+          <VoiceCard {toast} agents={core.features?.agents !== false} />
           {#if !isWeb}
             <article class="card glass-2 rise form">
               <h3>{t("Майстер налаштування")}</h3>
-              <div class="field"><span>{t("Перевірить кожен крок і доведе до кінця те, що лишилось, разом з агентом.")}</span>
+              <div class="field"><span>{core.features?.agents !== false ? t("Перевірить кожен крок і доведе до кінця те, що лишилось, разом з агентом.") : t("Перевірить кожен крок і покаже, що лишилось.")}</span>
                 <Button onclick={openWizard}>{t("Відкрити майстер")}</Button></div>
               <div class="field"><span>{t("Коротко про розділи: що де видно й що ще можна ввімкнути.")}</span>
                 <Button onclick={() => (tour = true)}>{t("Перші кроки")}</Button></div>

@@ -1771,4 +1771,7 @@ export const EN: Record<string, string> = {
   "Він записує зміни станів у домі, щоб бачити звички: коли встають, де буває світло без людей.": "It records state changes in the home to see habits: when people get up, where the light is on with nobody there.",
   "Збирає події окрема програма behavior/collector.py у теці дому; у цьому домі її немає, а до складу Mozok вона поки не входить.": "Events are collected by a separate program, behavior/collector.py in the home folder; this home does not have it, and it is not part of Mozok yet.",
   "Увімкнути: у config.yaml ядра engines → collector → enabled: true, далі перезапустити ядро.": "To turn it on: in the core’s config.yaml set engines → collector → enabled: true, then restart the core.",
+  "Перевірить кожен крок і покаже, що лишилось.": "Checks every step and shows what is left.",
+  "Агентів вимкнено в config.yaml ядра (agents → enabled: false). Решта Mozok працює й без них.": "Agents are turned off in the core’s config.yaml (agents → enabled: false). The rest of Mozok works without them.",
+  "Агентів вимкнено, тож відповідати на голос нема кому. Цей комп'ютер ще слухає: вимкніть клавішу й активатор нижче.": "Agents are turned off, so there is nobody to answer by voice. This computer is still listening: turn off the hotkey and the wake word below.",
 };

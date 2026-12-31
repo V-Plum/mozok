@@ -11,8 +11,10 @@ from __future__ import annotations
 import argparse
 import asyncio
 import datetime
+import itertools
 import json
 import math
+import re
 import time
 
 from starlette.applications import Starlette
@@ -30,6 +32,14 @@ AREAS = [("living", "Вітальня", "Living room"), ("kitchen", "Кухня"
 
 def _now(delta: float = 0) -> str:
     return datetime.datetime.fromtimestamp(time.time() + delta, datetime.timezone.utc).isoformat()
+
+
+_LATIN = dict(zip("абвгґдеєжзиіїйклмнопрстуфхцчшщьюя", "a b v g g d e ie zh z i i i i k l m n o p r s t u f kh ts ch sh shch  iu ia".split(" ")))
+
+
+def _slug(name: str) -> str:
+    """Приблизно так Home Assistant робить з назви entity_id."""
+    return re.sub(r"[^a-z0-9]+", "_", "".join(_LATIN.get(c, c) for c in name.lower())).strip("_")
 
 
 class Home:
@@ -78,8 +88,10 @@ class Home:
         name, s = str(cfg.get("alias") or key), self.automation_state(key)
         if s:
             s["attributes"]["friendly_name"], s["last_updated"] = name, _now()
-        else:
-            self.add(f"automation.{key}", "on", name, last_triggered=None, mode=cfg.get("mode", "single"), id=key, ago=0)
+        else:                                        # як у Home Assistant: сутність зветься за назвою, а id лишається в атрибуті
+            slug = _slug(name) or key
+            eid = next(e for e in (f"automation.{slug}" + (f"_{n}" if n > 1 else "") for n in itertools.count(1)) if e not in self.states)
+            self.add(eid, "on", name, last_triggered=None, mode=cfg.get("mode", "single"), id=key, ago=0)
 
     def drop_automation(self, key: str) -> bool:
         self.calls.append({"t": time.time(), "automation_removed": key})
@@ -95,9 +107,14 @@ class Home:
         at = s and s["attributes"].get("last_triggered")
         if not at or not cfg:
             return []
-        steps = ["trigger/0", *[f"action/{i}" for i in range(len(cfg.get("actions") or []))]]
+
+        def rows(*names) -> list:                    # HA приймає і один об'єкт замість переліку, і старі назви полів
+            v = next((cfg[n] for n in names if cfg.get(n)), [])
+            return v if isinstance(v, list) else [v]
+        steps = ["trigger/0", *[f"action/{i}" for i in range(len(rows("actions", "action")))]]
+        first = next(iter(rows("triggers", "trigger")), None)
         return [{"run_id": f"demo-{key}", "domain": "automation", "item_id": key, "state": "stopped", "script_execution": "finished", "last_step": steps[-1], "error": None,
-                 "trigger": str(((cfg.get("triggers") or [{}])[0] or {}).get("trigger") or ""), "timestamp": {"start": at, "finish": at},
+                 "trigger": str(first.get("trigger") or first.get("platform") or "") if isinstance(first, dict) else "", "timestamp": {"start": at, "finish": at},
                  "trace": {p: [{"path": p, "timestamp": at, "result": {}}] for p in steps}, "config": cfg}]
 
     def add(self, entity_id: str, state: str, name: str, area: str | None = None, device: str | None = None, ago: float = 600, **attrs) -> None:
@@ -240,7 +257,13 @@ class Home:
         """Відповідь на команду WebSocket: (успіх, результат, подія | None)."""
         kind = cmd.get("type", "")
         if kind == "auth/current_user":
-            return True, {"id": "demo", "name": "Demo", "is_owner": True, "is_admin": True, "credentials": [], "mfa_modules": []}, None
+            return True, {"id": "demo", "name": "Demo", "is_owner": True, "is_admin": True, "credentials": [], "mfa_modules": [{"id": "totp", "name": "Authenticator app", "enabled": True}]}, None
+        if kind == "config/auth/list":
+            return True, [{"id": "demo", "name": "Demo", "username": "demo", "is_owner": True, "is_active": True, "local_only": True, "system_generated": False, "group_ids": ["system-admin"],
+                           "credentials": [{"type": "homeassistant"}]}], None
+        if kind == "auth/refresh_tokens":
+            return True, [{"id": "demo-token", "type": "long_lived_access_token", "client_name": "Mozok", "client_id": None, "client_icon": None, "created_at": _now(-20 * 86400), "last_used_at": _now(-60),
+                           "last_used_ip": None, "is_current": True, "expire_at": None, "auth_provider_type": "homeassistant"}], None
         if kind == "system_health/info":
             return True, None, {"type": "initial", "data": {"homeassistant": {"info": {"version": VERSION, "installation_type": "Home Assistant OS", "dev": False, "hassio": True,
                                                                                          "docker": True, "user": "root", "virtualenv": False, "python_version": "3.14.2",

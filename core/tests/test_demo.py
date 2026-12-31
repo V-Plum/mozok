@@ -70,11 +70,14 @@ try:
     run = hm.ws_call(url, demo_home.TOKEN, {"type": "trace/list", "domain": "automation", "item_id": "leak_alarm"})[0]
     one = hm.ws_call(url, demo_home.TOKEN, {"type": "trace/get", "domain": "automation", "item_id": "leak_alarm", "run_id": run[0]["run_id"]})[0]
     check("its runs can be listed and opened", len(run) == 1 and "trace" not in run[0] and list(one["trace"]) == ["trigger/0", "action/0", "action/1"])
-    api("POST", "/api/config/automation/config/new_one", {"alias": "New", "triggers": [], "actions": []})
-    new = home.states.get("automation.new_one")
-    api("DELETE", "/api/config/automation/config/new_one")
-    check("an automation can be written and removed, in the made-up home only", new and new["attributes"]["friendly_name"] == "New" and "automation.new_one" not in home.states
-          and refused("GET", "/api/config/automation/config/new_one") == 404)
+    api("POST", "/api/config/automation/config/1364734554758", {"alias": "Porch", "triggers": [], "actions": []})
+    new = home.states.get("automation.porch")
+    api("DELETE", "/api/config/automation/config/1364734554758")
+    check("an automation can be written and removed, in the made-up home only", new and new["attributes"]["id"] == "1364734554758" and "automation.porch" not in home.states
+          and refused("GET", "/api/config/automation/config/1364734554758") == 404)
+    api("POST", "/api/config/automation/config/night_mode", {**home.automations["night_mode"], "triggers": {"trigger": "time", "at": "23:00:00"}, "actions": {"action": "light.turn_off"}})
+    lone = hm.ws_call(url, demo_home.TOKEN, {"type": "trace/list", "domain": "automation", "item_id": "night_mode"})[0]
+    check("a trigger and an action written without a list still give a run", lone[0]["trigger"] == "time" and lone[0]["last_step"] == "action/0")
     api("POST", "/api/config/config_entries/entry/entry_tv/reload", {})
     check("reloading the integration that is not working brings it back; an unknown one is refused",
           all(e["state"] == "loaded" for e in api("GET", "/api/config/config_entries/entry")) and refused("POST", "/api/config/config_entries/entry/nope/reload", {}) == 404)
@@ -94,6 +97,38 @@ try:
     home.down_until = 0
 finally:
     server.should_exit = True
+
+# ---- вигаданий роутер: ядро працює з ним як зі справжнім ----
+import logging, types
+import demo_router
+from aihome_cc import network as nw, routers
+os.environ["MOZOK_DEMO_LANG"] = "en"
+rec = yaml.safe_load(demo.config_text(8797, "en"))["network"]["routers"][0]
+quiet = logging.getLogger("demo-router-test"); quiet.addHandler(logging.NullHandler()); quiet.propagate = False
+clock = [time.time()]
+class Conf:
+    def get(self, k, d=None): return [rec] if k == "network.routers" else d
+class Boxed(demo_router.DemoRouter):
+    def __init__(self, *a_, **kw): super().__init__(*a_, now=lambda: clock[0], **kw)
+fac = types.SimpleNamespace(config=Conf(), journal=types.SimpleNamespace(add=lambda *a_, **k_: None), run_engine_now=lambda n_: None)
+state_dir = pathlib.Path(__import__("tempfile").mkdtemp())
+net = nw.Network(fac, quiet, state=state_dir / "network.json", now=lambda: clock[0], types={"demo": Boxed})
+check("the made-up router keeps the contract of a real one", routers.check(demo_router.DemoRouter) == [] and rec["type"] == "demo")
+net.tick(); shown = net.describe()
+row = shown["routers"][0]
+check("the network page has devices, clients and a working internet; the garage sensor is the one that drops, for its weak signal",
+      row["error"] == "" and len(row["devices"]) == 4 and len(row["clients"]) == 10 and row["wan"][0]["up"] and [(x["name"], x["drops"], bool(x["reason"])) for x in shown["trouble"]] == [("Garage sensor", 4, True)])
+check("every address is from the ranges for examples", all(c["id"].startswith("00:00:5e:00:53:") for c in row["clients"] + row["devices"]) and row["wan"][0]["ip"].startswith("203.0.113."))
+r_ = net._router(rec)
+was = r_.radio_set(demo_router.AP2, "2.4", {"min_signal": None, "channel": 6})
+r_.client_pin(demo_router.SENSOR, demo_router.AP1); clock[0] += 60
+now_ = net._refresh(rec, 0)["data"]
+check("changes work in the made-up network", was["channel"] == 11 and next(d for d in now_["devices"] if d["id"] == demo_router.AP2)["radios"][0]["channel"] == 6
+      and next(c for c in now_["clients"] if c["id"] == demo_router.SENSOR)["device"] == demo_router.AP1)
+r_.device_restart(demo_router.AP2)
+off_ = next(d for d in net._refresh(rec, 0)["data"]["devices"] if d["id"] == demo_router.AP2)["state"]; clock[0] += 60
+back_ = next(d for d in net._refresh(rec, 0)["data"]["devices"] if d["id"] == demo_router.AP2)
+check("a restarted access point goes away and comes back", off_ == "offline" and back_["state"] == "online" and back_["uptime"] < 60)
 
 # ---- демо нічого справжнього не чіпає ----
 cfg = yaml.safe_load(demo.config_text(8797))
@@ -172,6 +207,8 @@ try:
     check("a relative data folder is resolved once, by the launcher", data == (t0 / "rel-demo").resolve() and (data / "state" / "api_token").is_file() and not (data / "rel-demo").exists())
     st, homeinfo = api("GET", "/api/v1/home")
     check("the demo core sees the made-up home and says it has no agents", st == 200 and homeinfo["name"] == "Demo home" and homeinfo["features"]["agents"] is False)
+    st, lan = api("GET", "/api/v1/network")
+    check("the network page shows the made-up router, and no real kind of router can be connected", st == 200 and len(lan["routers"][0]["devices"]) == 4 and [x["id"] for x in lan["types"]] == ["demo"] and homeinfo["features"]["network"] is True)
     codes = [api("POST", "/api/v1/chats", {"create": {"title": "x"}}), api("POST", "/api/v1/updates/review", {"id": "update.zigbee2mqtt_update"}),
              api("GET", "/api/v1/mcp"), api("POST", "/api/v1/agents", {"open": {}}), api("POST", "/api/v1/errands", {"create": {}})]
     check("everything that would start Claude Code or the terminal host is refused", all(c == 403 and b.get("code") == "agents_off" for c, b in codes))
