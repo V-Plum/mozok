@@ -40,6 +40,7 @@ _SERVICE, _ACCOUNT = "Mozok", "approvals-bot-token"
 _STATE = paths.STATE / "tg_approve.json"
 _OPEN = paths.STATE / "tg_approve_open.json"
 CHANGED = "Налаштування схвалень у Telegram змінено не через Mozok: вони не діють. Під'єднайте бота заново."
+AGAIN = 60                       # с між спробами, доки сховище паролів мовчить
 NO_VAULT = "Сховище облікових даних Windows недоступне: схвалення в Telegram поки не діють."
 REFUSED = "Telegram не прийняв одне з повідомлень. Цей запит можна вирішити лише у вікні Mozok."
 SAME = "Цього бота вже під'єднано. Щоб змінити власника, спершу від'єднайте його."
@@ -91,32 +92,44 @@ class TgApprove(Engine):
         self._turn = threading.Lock()        # один прохід за раз: перевірка бота не має з'їсти натискання
         self.pair = Pairing(api=api, now=now)
         self.error, self._retry, self._fails = "", 0.0, 0
-        self.changed = ""                    # чому збережені налаштування не діють
+        self.changed: str                    # чому збережені налаштування не діють
         self.told: set[str] = set()          # про ці запити вже сказано звичайним сповіщенням
         self._offset = 0
         self._open: dict[str, dict] = {}     # запит → {message, chat, shown, body, key, allow}; ключі — лише в пам'яті
         self._gaveup: set[str] = set()       # Telegram не прийняв саме це повідомлення: вдруге не шлемо
-        self._conf = self._load()
+        self._conf, self.changed = self._load()
+        self._again = now() + AGAIN          # сховище мовчало на старті: коли спитати ще раз
         self._stale = self._load_open()      # повідомлення минулого запуску: їхні кнопки вже мертві
 
     # ---- налаштування ----
-    def _load(self) -> dict:
+    def _load(self) -> tuple[dict, str]:
+        """(налаштування, чому збережені не діють)."""
         try:
             raw = json.loads(self._file.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            if self.seal is not None and self.seal.missing(SEAL):
-                self.changed = CHANGED
-            return {}
+            return {}, CHANGED if self.seal is not None and self.seal.missing(SEAL) else ""
         except (OSError, ValueError):
             raw = None
         if not isinstance(raw, dict):         # зіпсований файл — не те саме, що «ще не під'єднували»
-            self.changed = CHANGED
-            return {}
+            return {}, CHANGED
         st = self.seal.check(SEAL, self._payload(raw)) if self.seal is not None else "ok"
         if st != "ok" and (raw or st == "bad"):
-            self.changed = NO_VAULT if st == "off" else CHANGED
-            return {}
-        return raw
+            return {}, NO_VAULT if st == "off" else CHANGED
+        return raw, ""
+
+    def _wait_vault(self) -> None:
+        """Сховище паролів на старті не відповіло (AH-310): налаштування цілі, лише не перевірені. Раз на хвилину питаємо
+        знову; зіпсованої печатки це не стосується — з нею вирішує людина."""
+        if self.changed != NO_VAULT or self._now() < self._again or not self._turn.acquire(blocking=False):
+            return
+        try:
+            if self.changed == NO_VAULT:         # поки чекали черги, людина могла під'єднати бота наново
+                self._again = self._now() + AGAIN
+                self._conf, self.changed = self._load()
+                if not self.changed:
+                    self.log.info("схвалення в Telegram: сховище паролів відповіло, налаштування знову діють")
+        finally:
+            self._turn.release()
 
     @staticmethod
     def _payload(conf: dict) -> bytes:
@@ -360,6 +373,7 @@ class TgApprove(Engine):
 
     def tick(self) -> dict:
         self.pair.public()                    # код, якого не дочекались, разом із токеном із пам'яті зникає
+        self._wait_vault()
         work = self.on or self._stale and self._conf.get("chat")      # вимкнено без зв'язку: погасити кнопки ще треба
         if not work or self._closing() or self._now() < self._retry or not self._turn.acquire(blocking=False):
             return {}

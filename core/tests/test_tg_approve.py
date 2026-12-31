@@ -166,6 +166,23 @@ check("agents cannot write either file", all(agent_guard.blocked({"file_path": s
 
 # ---- англійською ----
 e._conf = {"lang": "en", "chat": "1"}; text, _ = e.render(dict(ap.get(c), title="Відхилити", target="x", summary="", effects=[]))
+# ---- сховище паролів мовчало на старті ядра (AH-310) ----
+class Lazy:
+    """Печатка, що відповідає не одразу."""
+    def __init__(self): self.say, self.asked = "off", 0
+    def check(self, name, payload): self.asked += 1; return self.say
+    def missing(self, name): return False
+home, lazy = pathlib.Path(tempfile.mkdtemp()), Lazy(); (home / "tg.json").write_text(json.dumps({"enabled": True, "chat": OWNER, "name": "Власник", "bot": "@b", "delay": 0, "lang": "uk"}), encoding="utf-8")
+late = lambda: ta.TgApprove(fac, logging.getLogger("t"), seal=lazy, state=home / "tg.json", opened=home / "open.json", api=tg, kr=lambda: ring, now=lambda: now[0], spawn=lambda fn, *a: None)      # noqa: E731
+ring.d.setdefault(("Mozok", "approvals-bot-token"), TOKEN); e = late(); e.tick(); e.tick()
+check("the vault is silent at the start: not in force, and it is not asked at every pass", not e.on and e.describe()["error"] == ta.NO_VAULT and lazy.asked == 1)
+now[0] += ta.AGAIN; e.tick(); check("…asked again in a minute", lazy.asked == 2 and not e.on); lazy.say = "ok"; e.tick(); check("…not sooner", not e.on)
+rid = ask(77, wait=0); now[0] += ta.AGAIN; n0 = len(tg.of("sendMessage")); e.tick()
+check("the vault answers: approvals work without a restart, the waiting request goes out", e.on and e.describe()["error"] == "" and len(tg.of("sendMessage")) > n0 and lazy.asked == 3)
+now[0] += 600; e.tick(); check("…and nobody asks it any more", lazy.asked == 3); ap.decide(rid, False, "ui")
+lazy.say = "bad"; e = late(); lazy.say = "ok"; now[0] += 600; e.tick(); check("a broken seal is not read again: a person decides", not e.on and e.describe()["error"] == ta.CHANGED)
+lazy.say = "off"; e = late(); lazy.say = "bad"; now[0] += ta.AGAIN; e.tick(); check("the vault answers that the file was changed", not e.on and e.describe()["error"] == ta.CHANGED)
+
 src = pathlib.Path(ta.__file__).read_text(encoding="utf-8"); own = [*ta.OUTCOME.values(), ta.CHANGED, ta.BUSY, ta.TAKEN, ta.NO_VAULT, ta.REFUSED, ta.SAME, ta.LEFT, ta.DEAD, g.DECIDE_FAILED, *re.findall(r'(?:_tr|\btr|TelegramError|_strip)\("([^"]+)"', src), *re.findall(r'return "([^"]+)"', src), *(x[3] for x in jr)]
 left = [x for x in own if re.search("[а-яіїєґ]", re.sub("«.*?»|“.*?”", "", i18n.tr(x, "en")), re.I)]; check("everything has an English form", not left and not re.search("[а-яіїєґ]", text.replace("Помічник", ""), re.I) or print(left, text))
 print(f"{ok} ok, {fail} fail")
