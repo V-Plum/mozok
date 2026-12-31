@@ -144,6 +144,9 @@ def apply_hook(st: dict, d: dict, now: float) -> None:
         if ev == "Stop":                     # субагент, якого вже немає серед фонових, — завершився
             alive = {str(t.get("id")) for t in d["background_tasks"] if isinstance(t, dict)}
             subs = {k: v for k, v in subs.items() if k in alive}
+            for t in d["background_tasks"]:      # старт пропущено чи номер там інший: однаково працює і може питати дозволу
+                if isinstance(t, dict) and t.get("type") == "subagent":
+                    subs.setdefault(str(t.get("id")), {"type": "", "started": now})
     st["subagents"] = subs
     st["event"] = ev
     st["updated"] = now

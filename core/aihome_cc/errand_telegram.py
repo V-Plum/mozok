@@ -199,7 +199,9 @@ class Digest:
                 else:
                     self.errors.pop(eid, None)
             elif got:                                       # добу пробували чи мовчали
-                self._lost(title, self.errors.setdefault(eid, LATE))
+                if eid not in self._again:                  # давня помилка іншого підсумку тут ні до чого
+                    self.errors[eid] = LATE
+                self._lost(title, self.errors.get(eid, LATE))
             self._again.pop(eid, None)
             with self.errands._lock:
                 if r in self.errands._items:

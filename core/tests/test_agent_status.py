@@ -121,6 +121,8 @@ L = d["limits"]["items"]
 check("describe: limits ordered", [i["id"] for i in L] == ["five_hour", "seven_day", "seven_day_fable"]
       and L[0]["used"] == 45 and L[0]["expired"] is False and L[2]["expired"] is True)
 live = reg._status("t1", True)
+z = {}; st.apply_hook(z, {"hook_event_name": "SubagentStart", "agent_id": "a1"}, 1.0); st.apply_hook(z, {"hook_event_name": "Stop", "background_tasks": [{"id": "t9", "type": "subagent"}]}, 2.0)
+check("a background subagent listed under another number is still one that works", set(z["subagents"]) == {"t9"})
 check("live status", live["working"] is True and live["mode"] == "acceptEdits" and live["tasks"] == 0)
 (st_dir / "t1.json").write_text(json.dumps({"model": {"id": "claude-sonnet-5-6", "name": "Sonnet 5.6"}, "effort": "low", "turns": 0}), encoding="utf-8")
 fresh = reg._status("t1", True, reg._tabs[0])
