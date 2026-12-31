@@ -76,12 +76,17 @@ class Config:
     def set(self, dotted: str, value) -> None:
         """Точкова зміна + persist. Валідацію робить фасад ПЕРЕД викликом."""
         with self._lock:
+            before = copy.deepcopy(self._data)
             node = self._data
             parts = dotted.split(".")
             for part in parts[:-1]:
                 node = node.setdefault(part, {})
             node[parts[-1]] = value
-            self._save_locked()
+            try:
+                self._save_locked()
+            except Exception:            # на диск не лягло — і в пам'яті не міняємо, інакше його допише наступна зміна
+                self._data = before
+                raise
 
     def _save_locked(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)

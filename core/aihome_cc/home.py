@@ -45,8 +45,10 @@ class TokenRefused(HomeError):
 
 REFUSED = "Home Assistant більше не приймає вхід Mozok. Увійдіть знову в налаштуваннях Home Assistant."
 BLOCKED = "Home Assistant не пускає Mozok: він заблокував цей комп'ютер або користувача. Перевірте список заблокованих адрес (ip_bans.yaml) і самого користувача."
+PROXY = "Home Assistant відхилив запит Mozok ще до перевірки входу. Найчастіше це налаштування проксі: перевірте trusted_proxies у розділі http його конфігурації."
 GONE = 5                            # стільки секунд після невдалого зв'язку не пробуємо знову: інакше запити стоять у черзі
 HOLD = 300                          # після відмови не стукаємо частіше: це був би потік невдалих входів у журналі HA
+HOLD_OUT = 24 * 3600                # відкликаний вхід сам не оживе, тож про нього питаємо раз на добу
 
 
 def _keyring():
@@ -94,6 +96,8 @@ class Link:
         self._access: tuple[str, str, float] | None = None      # (токен оновлення, токен доступу, до якого часу)
         self._refused: tuple[str, float, str] | None = None     # (токен оновлення, до якого часу не питати, пояснення)
         self._down: tuple[float, Exception] | None = None       # щойно не було зв'язку
+        self._denied = ""                                       # чим скінчилась остання перевірка входу
+        self._gen = 0                                           # росте з кожною зміною входу
         self._kept = ""                                         # токен доступу, якому відмовили й одразу після оновлення: справа в правах
         self._states: tuple[float, list[dict]] | None = None
 
@@ -118,13 +122,15 @@ class Link:
         with self._lock:
             if self._tok and time.time() - self._tok[0] < 60:
                 return self._tok[1:]
+            gen = self._gen
         try:
             kr = self._kr()
             t, o = kr.get_password(self._service, _ACCOUNT) or None, _login(kr.get_password(self._service, _LOGIN))
         except Exception:                   # noqa: BLE001 — сховища немає: лишаються файли
             t = o = None
         with self._lock:
-            self._tok = (time.time(), t, o)
+            if gen == self._gen:            # поки читали, вхід могли змінити: старого не запам'ятовуємо
+                self._tok = (time.time(), t, o)
         return t, o
 
     def token(self, timeout: float = 10) -> str | None:
@@ -151,27 +157,29 @@ class Link:
             raise TimeoutError("Home Assistant не відповідає")
         try:
             now = time.time()
-            if self._access and self._access[0] == o["refresh"] and now < self._access[2]:
-                return self._access[1]
-            if self._refused and self._refused[0] == o["refresh"] and now < self._refused[1]:
-                raise TokenRefused(self._refused[2])
-            if self._down and 0 <= now - self._down[0] < GONE:
-                raise self._down[1]
+            have, no, down = self._access, self._refused, self._down        # _reset може обнулити їх будь-якої миті
+            if have and have[0] == o["refresh"] and now < have[2]:
+                return have[1]
+            if no and no[0] == o["refresh"] and now < no[1]:
+                raise TokenRefused(no[2])
+            if down and 0 <= now - down[0] < GONE:
+                raise down[1]
             try:
                 d = token_request(o["url"], {"grant_type": "refresh_token", "refresh_token": o["refresh"], "client_id": o["client"]}, timeout=timeout)
             except urllib.error.HTTPError as e:
                 if e.code not in (400, 401, 403):
                     self._down = (time.time(), e)
                     raise
-                why = REFUSED if e.code != 403 and "invalid_grant" in e.read(2000).decode("utf-8", "replace") else BLOCKED
-                self._refused = (o["refresh"], now + HOLD, why)
+                out = e.code == 400 and "invalid_grant" in e.read(2000).decode("utf-8", "replace")
+                why = REFUSED if out else PROXY if e.code == 400 else BLOCKED
+                self._refused = (o["refresh"], now + (HOLD_OUT if out else HOLD), why)
                 raise TokenRefused(why) from None
             except (OSError, http.client.HTTPException) as e:
                 self._down = (time.time(), e)
                 raise
             self._refused = self._down = None
             self._access = (o["refresh"], d["access_token"], now + max(30, d["expires_in"] - 60))
-            return self._access[1]
+            return d["access_token"]
         finally:
             self._ref_lock.release()
 
@@ -196,11 +204,23 @@ class Link:
                 if attempt:
                     self._kept = tok
                     raise
-                if self._access and self._access[1] == tok:
+                have = self._access
+                if have and have[1] == tok:
                     self._access = None
 
     def request(self, method: str, path: str, body=None, timeout: float = 20):
-        return self._with_token(lambda url, tok: request(url, tok, method, path, body, timeout), timeout)
+        if path != "/api/":
+            return self._with_token(lambda url, tok: request(url, tok, method, path, body, timeout), timeout)
+        try:                                # сюди пускають кожного, хто ввійшов: відмова тут — про вхід, а не про права
+            out = self._with_token(lambda url, tok: request(url, tok, method, path, body, timeout), timeout)
+        except TokenRefused as e:
+            self._denied = str(e)
+            raise
+        except urllib.error.HTTPError as e:
+            self._denied = {401: REFUSED, 403: BLOCKED}.get(e.code, self._denied)
+            raise
+        self._denied = ""
+        return out
 
     def states(self, max_age: float = 20) -> list[dict]:
         with self._lock:
@@ -231,9 +251,9 @@ class Link:
         self._save(url, info, token=token)
         return info
 
-    def fixed(self) -> bool:
-        """Адресу чи токен задано змінними середовища: сховище тоді нічого не вирішує."""
-        return any(os.environ.get(k) for k in ("HA_URL", "HA_TOKEN", "AIHOME_HA_CREDENTIALS"))
+    def fixed(self, url: str) -> bool:
+        """Іншу адресу чи токен задано змінними середовища: сховище тоді нічого не вирішує."""
+        return bool(os.environ.get("HA_TOKEN") or os.environ.get("AIHOME_HA_CREDENTIALS") or os.environ.get("HA_URL", url).rstrip("/") != url)
 
     def connect_login(self, url: str, client: str, code: str, verifier: str = "", still=lambda: True) -> dict:
         """Завершити вхід через браузер: код → токени. Зберігається лише токен оновлення; still — чи цей вхід ще потрібен."""
@@ -293,8 +313,9 @@ class Link:
     def _reset(self) -> None:
         with self._lock:
             self._tok = self._states = None
+            self._gen += 1
         self._access = self._refused = self._down = None
-        self._kept = ""
+        self._kept = self._denied = ""
 
     def refresh(self) -> dict:
         """Оновити відоме про установку (версія, вид) — після оновлень Home Assistant чи переїзду."""
@@ -323,11 +344,11 @@ class Link:
     def describe(self) -> dict:
         c, o = self._conf(), self._browser()
         kind = c.get("kind")
-        refused = self._refused
+        no = self._refused
         return {"configured": self.configured(), "url": self.url(), "kind": kind, "kind_title": KIND_TITLES.get(kind, ""),
                 "name": c.get("name") or "", "version": c.get("version") or "", "admin": c.get("admin"),
                 "own_token": any(self._vault()), "login": bool(o),
-                "refused": refused[2] if o and refused and refused[0] == o["refresh"] else "", "supervisor": self.supervisor(), "token_page": self.url() + "/profile/security" if self.url() else ""}
+                "refused": no[2] if o and no and no[0] == o["refresh"] else self._denied, "supervisor": self.supervisor(), "token_page": self.url() + "/profile/security" if self.url() else ""}
 
     def supervisor(self) -> bool:
         """Чи є додатки й керування хостом. Вид ще невідомий — вважаємо, що є: дії самі скажуть, якщо ні."""
