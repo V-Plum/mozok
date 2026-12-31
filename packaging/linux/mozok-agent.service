@@ -32,9 +32,7 @@ ProtectKernelLogs=yes
 ProtectClock=yes
 RestrictSUIDSGID=yes
 CapabilityBoundingSet=
-# An agent must not take the core's place on its ports while the core restarts.
-SocketBindDeny=8787
-SocketBindDeny=8788
+# The core's ports are held by mozok.socket. SocketBindDeny= would say it here, but Ubuntu's systemd is built without it.
 # No RestrictNamespaces: the CLIs build their own sandbox out of namespaces.
 
 [Install]

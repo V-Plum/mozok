@@ -8,9 +8,8 @@ import os
 import socket
 import sys
 
+from .. import systemd_sockets
 from .launcher import Launcher
-
-FIRST_FD = 3                         # перший файл, який передає systemd
 
 
 def log(text: str) -> None:
@@ -19,14 +18,7 @@ def log(text: str) -> None:
 
 def sockets() -> dict[str, socket.socket]:
     """{назва файла сокета: сокет} від systemd."""
-    if os.environ.get("LISTEN_PID") != str(os.getpid()):
-        return {}
-    out = {}
-    for fd in range(FIRST_FD, FIRST_FD + int(os.environ.get("LISTEN_FDS") or 0)):
-        os.set_inheritable(fd, False)
-        s = socket.socket(fileno=fd)
-        out[os.path.basename(s.getsockname())] = s
-    return out
+    return {os.path.basename(s.getsockname()): s for s in systemd_sockets.received() if s.family == socket.AF_UNIX}
 
 
 def main() -> int:

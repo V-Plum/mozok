@@ -1,0 +1,36 @@
+# The Mozok core. Never root, and never the user agents run under (AH-321). Installation and updates: AH-318.
+[Unit]
+Description=Mozok core
+Requires=mozok.socket
+Wants=network-online.target mozok-agent.socket
+After=network-online.target mozok.socket mozok-agent.socket
+
+[Service]
+User=mozok
+Group=mozok
+WorkingDirectory=/opt/mozok/core
+ExecStart=/opt/mozok/venv/bin/python -X utf8 -m aihome_cc
+Environment=MOZOK_DATA=/var/lib/mozok
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Restart=on-failure
+RestartSec=2
+
+StateDirectory=mozok
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

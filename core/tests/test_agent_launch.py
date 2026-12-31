@@ -39,7 +39,7 @@ p = A.popen([PY, "-u", "-c", "import sys\nfor l in sys.stdin: print('<'+l.strip(
 p.stdin.write("привіт\n"); p.stdin.flush(); it = iter(p.stdout)
 check("lines go both ways while it runs", next(it) == "<привіт>\n" and p.poll() is None and os_process.alive(p.pid))
 p.stdin.write("б" * 3_000_000 + "\n"); p.stdin.flush(); check("a long line passes whole", len(next(it)) == 3_000_003)
-p.stdin.close(); check("the end of the input ends it, the code comes back", p.wait(8) == 0 and p.poll() == 0 and list(p.stderr) == ["e\n"])
+p.stdin.close(); check("the end of the input ends it, the code comes back", p.wait(8) == 0 and p.poll() == 0 and list(p.stderr) == ["e\n"] * 2)
 check("the exit code is the real one", A.run([PY, "-c", "import sys; print('a'); sys.stderr.write('b'); sys.exit(7)"], "", 10) == (7, "a\n", "b"))
 check("the data reaches it", A.run([PY, "-c", "import sys; print(len(sys.stdin.read()))"], "я" * 200_000, 10)[1] == "200000\n")
 

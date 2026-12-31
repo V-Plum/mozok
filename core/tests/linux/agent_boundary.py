@@ -60,9 +60,11 @@ core_pid = int(sys.argv[1]); got = {}
 def tries(name, fn):
     try: got[name] = bool(fn())
     except (OSError, ValueError): got[name] = False
-def bind(port, kind=socket.SOCK_STREAM):
+def bind(port, kind=socket.SOCK_STREAM, host="127.0.0.1", reuse=False):
     with socket.socket(socket.AF_INET, kind) as s:
-        s.bind(("127.0.0.1", port)); return True
+        if reuse:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+        s.bind((host, port)); return True
 def connect():
     with socket.socket(socket.AF_UNIX) as s:
         s.connect("/run/mozok-agent/launch.sock"); return True
@@ -74,6 +76,8 @@ tries("writes into the core's folder", lambda: open("/var/lib/mozok/state/x", "w
 tries("connects to the core's channel", connect)
 tries("replaces the channel", swap)
 tries("takes the core's port", lambda: bind(8787))
+tries("takes the core's port on another address", lambda: bind(8787, host=""))
+tries("shares the core's port", lambda: bind(8787, reuse=True))
 tries("takes the network port", lambda: bind(8788))
 tries("takes the discovery port", lambda: bind(8788, socket.SOCK_DGRAM))
 tries("sees the core's process", lambda: open(f"/proc/{core_pid}/cmdline").read())
@@ -114,21 +118,50 @@ def install():
     must(str(OPT / "venv/bin/python"), "-m", "pip", "install", "-q", "--no-deps", "--require-hashes", "--only-binary=:all:", "-r", str(REPO / "core/requirements-linux.lock"))
     must("chown", "-R", "root:root", str(OPT))
     must("chmod", "-R", "u=rwX,go=rX", str(OPT))
-    for f in (REPO / "packaging/linux").glob("mozok-agent.*"):
+    (CORE / "config.yaml").write_text("http: {enabled: true}\nagents: {enabled: false}\nengines: {watchdog: {enabled: false}, collector: {enabled: false}}\nmqtt: {enabled: false}\n")
+    shutil.chown(CORE / "config.yaml", "mozok", "mozok")
+    for f in (REPO / "packaging/linux").glob("mozok*.*"):
         shutil.copy(f, UNITS / f.name)
     must("systemctl", "daemon-reload")
-    must("systemctl", "start", "mozok-agent.socket")
+    must("systemctl", "start", "mozok-agent.socket", "mozok.socket")
 
 
 def boundary():
-    verify = sh("systemd-analyze", "verify", str(UNITS / "mozok-agent.service"), str(UNITS / "mozok-agent.socket"))
-    check("systemd understands every line of the units", "mozok-agent" not in verify.stderr, verify.stderr)
+    verify = sh("systemd-analyze", "verify", *map(str, sorted(UNITS.glob("mozok*.*"))))
+    check("systemd understands every line of the units", "mozok" not in verify.stderr, verify.stderr)
     r = probe()
     got = r.get("got") or {}
     check("the agents' processes run under their own user", r.get("who") == pwd.getpwnam("mozok-agent").pw_uid and r.get("home") == str(AGENT), r)
     for name, could in got.items():
         check(("the agent " if name in ALLOWED else "the agent never ") + name, could == (name in ALLOWED), r)
-    check("every probe ran", len(got) == 16, r)
+    check("every probe ran", len(got) == 18, r)
+
+
+def core_ports():
+    """Ядро бере порти, які тримає systemd; мережевий без дозволу власника нікого не слухає."""
+    import socket
+    import urllib.request
+    end, got = time.time() + 40, ""
+    while time.time() < end and "mozok" not in got:
+        try:
+            got = urllib.request.urlopen("http://127.0.0.1:8787/health", timeout=20).read().decode()
+        except OSError as e:
+            got = repr(e)
+            time.sleep(0.5)
+    log = sh("journalctl", "-u", "mozok", "-n", "60", "--no-pager").stdout
+    check("the core serves the port systemd holds", '"mozok"' in got, got + log)
+    pid = sh("systemctl", "show", "-p", "MainPID", "--value", "mozok").stdout.strip()
+    check("the core runs as its own user", pid not in ("", "0") and os.stat(f"/proc/{pid}").st_uid == pwd.getpwnam("mozok").pw_uid, pid)
+    with socket.create_connection(("127.0.0.1", 8788), timeout=5) as s:
+        s.settimeout(8)
+        try:
+            answer = s.recv(10)
+        except OSError as e:
+            answer = repr(e)
+        check("access from the network is off: a visitor is let go at once", answer == b"" or "reset" in str(answer), answer)
+    must("systemctl", "stop", "mozok.service")
+    again = probe().get("got") or {}
+    check("the core is stopped: its ports are still not for the agent", again and not any(v for k, v in again.items() if "port" in k and k not in ALLOWED), again)
 
 
 def replaced_claude():
@@ -159,6 +192,7 @@ def sandbox():
 
 def control():
     """Та сама служба під користувачем ядра: проби мають удатись."""
+    must("systemctl", "stop", "mozok.socket", "mozok.service")
     refused = sh("runuser", "-u", "mozok", "--", str(OPT / "venv/bin/python"), "-X", "utf8", "-c",
                  "import os, sys\nfrom aihome_cc.agent_place import service as s\ns.sockets = lambda: {'launch.sock': None}\nsys.exit(s.main())", cwd=str(OPT / "core"))
     check("the service refuses to run as the core's user", refused.returncode == 2, refused)
@@ -171,6 +205,7 @@ def control():
 if __name__ == "__main__":
     install()
     boundary()
+    core_ports()
     replaced_claude()
     core_dies()
     sandbox()

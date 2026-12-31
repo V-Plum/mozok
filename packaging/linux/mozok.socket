@@ -1,0 +1,15 @@
+# The core's ports. systemd holds them at all times, so nobody on this machine (an agent included) can take the core's
+# place while it restarts or while access from the network is off (AH-321).
+[Unit]
+Description=Mozok: ports of the core
+
+[Socket]
+# this machine
+ListenStream=127.0.0.1:8787
+# the home network: the core answers here only when access from the network is on
+ListenStream=0.0.0.0:8788
+# search for the server from the Mozok app
+ListenDatagram=0.0.0.0:8788
+
+[Install]
+WantedBy=sockets.target

@@ -39,6 +39,7 @@ from starlette.staticfiles import StaticFiles
 
 from .. import OWNER_KEY, owner as owner_mod, paths
 from .. import discovery
+from ..systemd_sockets import Parked, held, tcp_ports
 from .. import state as state_mod
 from ..facade import ServiceFacade
 from .. import ha_link, web_push, web_tls
@@ -145,6 +146,7 @@ class HttpApi:
         server = task = finder = None
         port = None
         failed = None      # (порт, час) останньої невдалої спроби зайняти порт
+        parked = Parked()  # порт, який тримає systemd, поки доступу з мережі немає
         clock, tls_at, maker = asyncio.get_running_loop().time, 0.0, None
 
         async def close():
@@ -188,11 +190,17 @@ class HttpApi:
                     await close()
                     if want is not None and not (failed and failed[0] == want
                                                  and asyncio.get_running_loop().time() - failed[1] < 30):
+                        await parked.only(tcp_ports() - {self.port, want[0]})
+                        socks = held(want[0])
                         try:
                             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
                             if os.name != "nt":      # інакше порт, який щойно закрили, Linux тримає ще хвилину; у Windows ця позначка пустила б на порт і чужу програму
                                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                            sock.bind(("0.0.0.0", want[0]))
+                            if socks:
+                                sock.close()
+                            else:
+                                sock.bind(("0.0.0.0", want[0]))
+                                socks = [sock]
                         except OSError as e:
                             sock.close()
                             failed = (want, asyncio.get_running_loop().time())
@@ -206,7 +214,7 @@ class HttpApi:
                                 app, log_config=None, access_log=False, lifespan="off",
                                 http=web_tls.doorman(tls) if tls is not None else "auto",
                                 ws="websockets-sansio", server_header=False, proxy_headers=False))
-                            task = asyncio.create_task(server.serve(sockets=[sock]))
+                            task = asyncio.create_task(server.serve(sockets=socks))
                             port = want
                             web.listening = True
                             self.log.info("доступ із мережі: %s://<адреса цього ПК>:%s (інтерфейс: %s)",
@@ -215,12 +223,15 @@ class HttpApi:
                                 finder = await discovery.start(want[0], tls=lambda: web.tls is not None and web.tls.context is not None)
                             except OSError as e:      # без пошуку клієнт під'єднується за адресою
                                 self.log.warning("пошук у мережі не працює: %r", e)
+                if task is None:
+                    await parked.only(tcp_ports() - {self.port})
                 try:
                     await asyncio.wait_for(stop.wait(), timeout=1.0)
                 except asyncio.TimeoutError:
                     pass
         finally:
             await close()
+            await parked.only(set())
 
     async def serve(self, stop: asyncio.Event):
         open_read = self.open_read
@@ -237,7 +248,7 @@ class HttpApi:
             lifespan="off", ws="websockets-sansio"))
         self.log.info("HTTP-адаптер на http://%s:%s (v0 читання + /api/v1 з токеном, WebSocket)",
                       self.host, self.port)
-        task = asyncio.create_task(server.serve())
+        task = asyncio.create_task(server.serve(sockets=held(self.port) or None))
         stopper = asyncio.create_task(stop.wait())
         try:
             await asyncio.wait({task, stopper}, return_when=asyncio.FIRST_COMPLETED)
