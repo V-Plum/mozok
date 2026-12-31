@@ -244,6 +244,7 @@ c.stop("Хід перервано власником."); th.join(2)
 check("interrupt kills the process and denies what was waiting", p3.code == -9 and got3.get("allow") is False and not c.busy and c.events[-1] == {**c.events[-1], "kind": "note"})
 
 # перезапуск ядра: розмови й події на місці, завислий запит позначено
+settle(lambda: not any(t.name == f"chat-{cid[:8]}" for t in threading.enumerate()))      # читач убитого процесу ще може дописати подію
 c.emit("ask", req="zz", tool_id="t7", name="Bash", input={})
 reg2 = ch.ChatRegistry(log, state=tmp, exe=lambda: "claude.exe", spawn=spawn, reaper=False)
 c2 = reg2.get(cid)

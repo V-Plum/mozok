@@ -169,7 +169,7 @@ class Chat:
                 self.events.append(json.loads(ln))
             except ValueError:
                 continue
-        self.seq = self.events[-1]["seq"] if self.events else 0
+        self.seq = max((e.get("seq") or 0 for e in self.events), default=0)
         for e in self.events:             # запит дозволу без відповіді з минулого запуску вже ніхто не чекає
             if e["kind"] == "ask" and not any(a["kind"] == "answer" and a.get("req") == e.get("req") for a in self.events):
                 e["stale"] = True
@@ -183,11 +183,11 @@ class Chat:
             del self.events[:-KEEP_EVENTS]
             self.rev += 1
             self.lock.notify_all()
-        try:
-            with self.file.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(ev, ensure_ascii=False) + "\n")
-        except OSError as e:
-            self.reg.log.debug("розмова %s: подію не записано: %s", self.meta["id"], e)
+            try:                          # під замком: у файлі події йдуть у тому ж порядку, що й номери
+                with self.file.open("a", encoding="utf-8") as f:
+                    f.write(json.dumps(ev, ensure_ascii=False) + "\n")
+            except OSError as e:
+                self.reg.log.debug("розмова %s: подію не записано: %s", self.meta["id"], e)
         return ev
 
     def touch(self):
