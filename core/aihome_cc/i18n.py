@@ -675,6 +675,7 @@ EN = {
     "чому пристрій відпадає від Wi-Fi і що можна змінити": "why a device drops off Wi-Fi and what can be changed",
     "Роутер і точки доступу": "Router and access points",
     "Мережа працює": "The network is up",
+    'Стан мережі прочитати не вдалося: нові пристрої й відкриті порти не перевірено.': 'The state of the network could not be read: new devices and open ports were not checked.',
     "Адресу цього комп'ютера в мережі визначити не вдалося: чи веде якась переадресація саме на Mozok, не перевірено.": "This computer's address in the network could not be found out: whether any forward leads to Mozok was not checked.",
     'Відкриті порти не перевірено: збій перевірки.': 'Open ports were not checked: the check failed.',
     "Home Assistant не під'єднано: вхід, токени й сертифікат не перевірено.": 'Home Assistant is not connected: sign-in, tokens and the certificate were not checked.',
@@ -818,6 +819,8 @@ EN = {
 
 # Шаблони з числами й часом; групи, позначені T, перекладаються рекурсивно.
 _PATTERNS = [
+    (re.compile('^поза полем зору: (\\d+)$', re.S), 'out of sight: {0}', ()),
+    (re.compile("^Безпека: роутер від'єднано понад (\\d+) год тому — його знахідок прибрано: (\\d+); під'єднаний знову почне з нового відліку$", re.S), 'Security: the router was disconnected over {0} h ago — its findings removed: {1}; connected again, it starts from a new baseline', ()),
     (re.compile('^Нових пристроїв більше, ніж Mozok показує \\((\\d+)\\): решту видно в роутері\\.$', re.S), 'There are more new devices than Mozok shows ({0}): the rest can be seen in the router.', ()),
     (re.compile('^Роутер «(.+)» не показав жодного клієнта: відліку знайомих пристроїв іще немає\\.$', re.S), 'The router “{0}” showed no clients: there is no baseline of known devices yet.', ()),
     (re.compile('^Роутер «(.+)» ще не відповів: нові пристрої й відкриті порти на ньому не перевірено\\.$', re.S), 'The router “{0}” has not answered yet: new devices and open ports on it were not checked.', ()),

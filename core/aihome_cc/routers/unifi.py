@@ -113,9 +113,10 @@ class UniFi(Router):
         try:
             rows = self._api("/rest/portforward")
         except RouterError:
-            return before
-        if not isinstance(rows, list):
-            return before
+            rows = None
+        if not isinstance(rows, list):   # давній перелік за свіжий не видаємо: за годину невдач — «не знаю»
+            return before if before is not None and self._now() - getattr(self, "_fw_at", 0) < 3600 else None
+        self._fw_at = self._now()
         return [{"name": str(x.get("name") or ""), "port": str(x.get("dst_port") or ""), "to_ip": str(x.get("fwd") or ""),
                  "to_port": str(x.get("fwd_port") or x.get("dst_port") or ""), "proto": str(x.get("proto") or ""), "enabled": bool(x.get("enabled", True))}
                 for x in rows if isinstance(x, dict)]

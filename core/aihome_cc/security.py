@@ -29,6 +29,7 @@ MAX_NEW = 200
 MANY_NEW = 3                      # більше нових одразу — одне сповіщення, а не по одному на пристрій
 RETRY_SEC = 300                   # Home Assistant не відповів — питаємо знову невдовзі, а не за годину
 STATE_VERSION = 2
+GONE_SEC = 6 * 3600               # роутера немає в налаштуваннях стільки — лише тоді його знахідки й відлік прибираються
 _STATE = paths.STATE / "security.json"
 
 
@@ -85,13 +86,6 @@ def _resolve(host: str) -> list[str]:
         return []
 
 
-def _safe(fn) -> bool:
-    try:
-        return bool(fn())
-    except Exception:                    # noqa: BLE001
-        return False
-
-
 def _days(sec: float) -> int:
     return int(sec // 86400)
 
@@ -129,7 +123,7 @@ class Security(Engine):
         self.confirmed: dict[str, str] = {}
         self.findings: list[dict] = []
         self.gaps: list[str] = []
-        self._slow: tuple[float, list[dict], list[str], bool] | None = None      # (коли, знахідки, прогалини, чи вдалось)
+        self._slow: tuple | None = None           # (коли, знахідки, прогалини, чи вдалось, межі)
         self._at: float | None = None
         try:
             raw = json.loads(self._file.read_text(encoding="utf-8"))
@@ -141,6 +135,8 @@ class Security(Engine):
         self._new: dict[str, dict] = {str(k): v for k, v in (raw.get("new") or {}).items()
                                       if isinstance(v, dict) and isinstance(v.get("at"), (int, float))}
         self._over = False                        # нових більше, ніж уміщається
+        self._absent: dict[str, float] = {}       # роутер зник із налаштувань: відколи (разовий збій читання — не привід стирати)
+        self.limits: list[str] = []               # чого Mozok не бачить за самою будовою дому — не «перевірку пропущено»
         self._base: dict[str, float] = {str(k): float(v) for k, v in (raw.get("base") or {}).items() if isinstance(v, (int, float))}
 
     def _save(self) -> None:
@@ -153,18 +149,19 @@ class Security(Engine):
             self.log.warning("безпека: стан не записався: %r", e)
 
     # ---- мережа: нові пристрої й переадресація портів ----
-    def _routers(self, gaps: list[str]) -> tuple[list[tuple[dict, dict, bool]], set[str] | None]:
+    def _routers(self, gaps: list[str], limits: list[str]) -> tuple[list[tuple[dict, dict, bool]], set[str] | None]:
         """[(запис роутера, дані знімка, чи свіжі)] і id усіх під'єднаних роутерів (None — мережі немає).
         Лише з пам'яті мережевого рушія: сам роутера не питає. Роутер без даних чи з давніми — прогалина вголос."""
         net = getattr(self.facade, "network", None)
         try:
-            pairs = net.cached() if net is not None and net.configured() else None
-        except Exception as e:           # noqa: BLE001
+            pairs = net.cached() if net is not None and net.configured() else []
+        except Exception as e:           # noqa: BLE001 — не знаємо, що з роутерами: нічого не стираємо
             self.log.info("безпека: мережу не прочитано: %r", e)
-            pairs = None
+            gaps.append("Стан мережі прочитати не вдалося: нові пристрої й відкриті порти не перевірено.")
+            return [], None
         if not pairs:
-            gaps.append("Роутер не під'єднано: нові пристрої в мережі й відкриті порти Mozok не бачить.")
-            return [], (set() if pairs is not None or net is None or not _safe(net.configured) else None)
+            limits.append("Роутер не під'єднано: нові пристрої в мережі й відкриті порти Mozok не бачить.")
+            return [], set()
         out = []
         for rec, s in pairs:
             name = _clip(rec.get("name") or rec.get("id"))
@@ -193,8 +190,8 @@ class Security(Engine):
                     continue
                 for c in seen + [k for k in data.get("known") or [] if isinstance(k, dict) and k.get("id")]:
                     m = str(c["id"])
-                    self._known.setdefault(m, now)
-                    self._new.pop(m, None)                    # знайомий іншому роутерові — не новий
+                    if m not in self._new:                    # уже помічений новим лишається знахідкою: відлік її не знімає
+                        self._known.setdefault(m, now)
                 self._base[rid] = now
                 changed = True
                 continue
@@ -216,22 +213,30 @@ class Security(Engine):
                     row.update(info, last=now)
                     changed = True
         for m, row in list(self._new.items()):
-            if live is not None and row.get("router") not in live:        # роутер від'єднали: його знахідки не висять далі
-                del self._new[m]
-                changed = True
-            elif now - row["at"] >= SETTLE_DAYS * 86400:
+            if now - row["at"] >= SETTLE_DAYS * 86400:
                 self._known[m] = row["at"]
                 del self._new[m]
                 changed = True
                 self.facade.journal.add("ядро", "security.settled", True,
                                         f"Безпека: пристрій «{row.get('name') or m}» у мережі вже {SETTLE_DAYS} днів, його ніхто не позначив — далі він вважається знайомим")
-        if live is not None:
-            for rid in [r for r in self._base if r not in live]:           # під'єднають знову — відлік почнеться заново
-                del self._base[rid]
-                changed = True
+        if live is not None:             # роутер прибрали з налаштувань надовго — його знахідки й відлік не висять далі
+            mine = set(self._base) | {str(r.get("router")) for r in self._new.values()}
+            for rid in list(self._absent):
+                if rid in live or rid not in mine:
+                    del self._absent[rid]
+            for rid in mine - live:
+                if now - self._absent.setdefault(rid, now) >= GONE_SEC:
+                    dropped = [m for m, r in self._new.items() if str(r.get("router")) == rid]
+                    for m in dropped:
+                        del self._new[m]
+                    self._base.pop(rid, None)
+                    del self._absent[rid]
+                    changed = True
+                    self.facade.journal.add("ядро", "security.router_gone", True,
+                                            f"Безпека: роутер від'єднано понад {GONE_SEC // 3600} год тому — його знахідок прибрано: {len(dropped)}; під'єднаний знову почне з нового відліку")
         return changed
 
-    def _exposure(self, rows: list[tuple[dict, dict, bool]], add, gaps: list[str]) -> None:
+    def _exposure(self, rows: list[tuple[dict, dict, bool]], add, gaps: list[str], limits: list[str]) -> None:
         mine = self._addresses()
         web = getattr(self.facade, "web", None)
         try:
@@ -256,7 +261,7 @@ class Security(Engine):
             rid, name = str(rec.get("id")), _clip(rec.get("name") or rec.get("id"))
             fw = data.get("forwards")
             if not isinstance(fw, list):
-                gaps.append(f"Роутер «{name}» не показує переадресацію портів: чи відкрито щось в інтернет, Mozok не знає.")
+                limits.append(f"Роутер «{name}» не показує переадресацію портів: чи відкрито щось в інтернет, Mozok не знає.")
                 continue
             live = [f for f in fw if isinstance(f, dict) and f.get("enabled", True)]
             for f in live:
@@ -274,17 +279,18 @@ class Security(Engine):
                 + (f" · +{len(live) - 4}" if len(live) > 4 else ""))
 
     # ---- Home Assistant: вхід, токени, сертифікат ----
-    def _home(self, now: float) -> tuple[list[dict], list[str], bool]:
-        """(знахідки, прогалини, чи все вдалося спитати)."""
+    def _home(self, now: float) -> tuple[list[dict], list[str], list[str], bool]:
+        """(знахідки, прогалини, межі, чи все вдалося спитати)."""
         out: list[dict] = []
         gaps: list[str] = []
+        limits: list[str] = []
 
         def add(id, state, title, detail=""):
             out.append({"id": id, "state": state, "title": title, "detail": detail})
         home = getattr(self.facade, "home", None)
         if home is None or not home.configured():
-            gaps.append("Home Assistant не під'єднано: вхід, токени й сертифікат не перевірено.")
-            return out, gaps, True
+            limits.append("Home Assistant не під'єднано: вхід, токени й сертифікат не перевірено.")
+            return out, gaps, limits, False          # під'єднають — побачимо за кілька хвилин, а не за годину
         try:
             url = urllib.parse.urlsplit(home.url())
             host, port = url.hostname, url.port or 443
@@ -293,8 +299,10 @@ class Security(Engine):
         if url is not None and url.scheme == "https" and host:
             days, why = self._cert(host, port)
             if days is None:
-                gaps.append("Сертифікат Home Assistant цей комп'ютер не визнає (власний або виданий на іншу адресу): термін його дії не перевірено."
-                            if why == "не визнано" else "Сертифікат Home Assistant перевірити не вдалося: немає відповіді.")
+                if why == "не визнано":
+                    limits.append("Сертифікат Home Assistant цей комп'ютер не визнає (власний або виданий на іншу адресу): термін його дії не перевірено.")
+                else:
+                    gaps.append("Сертифікат Home Assistant перевірити не вдалося: немає відповіді.")
             elif days < 0:
                 add("sec:cert:ha", "warn", "Сертифікат Home Assistant більше не діє", "з'єднання з ним браузери й застосунки вважатимуть небезпечним")
             elif days < CERT_WARN_DAYS:
@@ -308,16 +316,16 @@ class Security(Engine):
         except Exception as e:           # noqa: BLE001
             self.log.info("безпека: Home Assistant не відповів: %r", e)
             gaps.append("Home Assistant не відповів: вхід і токени не перевірено.")
-            return out, gaps, False
+            return out, gaps, limits, False
         if not isinstance(me, dict) or not me:
             gaps.append("Home Assistant не відповів: вхід і токени не перевірено.")
-            return out, gaps, False
+            return out, gaps, limits, False
         who = _clip(me.get("name") or "?")
         if not any(isinstance(m, dict) and m.get("enabled") for m in me.get("mfa_modules") or []):
             add("sec:mfa:self", "note", f"Користувач Home Assistant «{who}», під яким працює Mozok, без двофакторного входу",
                 "для окремого службового користувача з входом лише з домашньої мережі це прийнятно")
         if not isinstance(users, list):
-            gaps.append("Перелік користувачів Home Assistant недоступний: токен Mozok не має прав адміністратора.")
+            limits.append("Перелік користувачів Home Assistant недоступний: токен Mozok не має прав адміністратора.")
         else:
             people = [u for u in users if isinstance(u, dict) and u.get("is_active") and not u.get("system_generated")]
             far = [_clip(u.get("name") or u.get("username") or "?", 30) for u in people
@@ -345,8 +353,8 @@ class Security(Engine):
                     f"користувач «{who}». Непотрібний токен краще видалити в профілі Home Assistant: він діє роками")
             else:
                 add("sec:tokens", "ok", f"Довгі токени Home Assistant користувача «{who}»: {len(long)}", "усіма користувались останнім часом" if long else "")
-        gaps.append("Токени інших користувачів Home Assistant Mozok не бачить: кожен бачить лише свої, у своєму профілі.")
-        return out, gaps, True
+        limits.append("Токени інших користувачів Home Assistant Mozok не бачить: кожен бачить лише свої, у своєму профілі.")
+        return out, gaps, limits, True
 
     # ---- один прохід ----
     def tick(self) -> dict:
@@ -357,18 +365,19 @@ class Security(Engine):
         now = self._now()
         found: list[dict] = []
         gaps: list[str] = []
+        limits: list[str] = []
 
         def add(id, state, title, detail=""):
             if not any(f["id"] == id for f in found):       # однакові правила на роутері — один рядок
                 found.append({"id": id, "state": state, "title": title, "detail": detail})
-        rows, live = self._routers(gaps)
+        rows, live = self._routers(gaps, limits)
         with self._lock:
             if self._devices(rows, live, now):
                 self._save()
             checked = any(str(rec.get("id")) in self._base for rec, _d, _f in rows)
             over = self._over
         try:
-            self._exposure(rows, add, gaps)
+            self._exposure(rows, add, gaps, limits)
         except Exception as e:           # noqa: BLE001 — одна невдала перевірка не має зупинити решту
             self.log.warning("безпека: перевірка відкритих портів: %r", e)
             gaps.append("Відкриті порти не перевірено: збій перевірки.")
@@ -380,14 +389,15 @@ class Security(Engine):
         slow = self._slow
         if slow is None or now - slow[0] >= (SLOW_EVERY if slow[3] else RETRY_SEC):
             try:
-                h, g, good = self._home(now)
+                h, g, lim, good = self._home(now)
             except Exception as e:       # noqa: BLE001
                 self.log.warning("безпека: перевірка Home Assistant: %r", e)
-                h, g, good = [], ["Home Assistant не перевірено: збій перевірки."], False
-            self._slow = slow = (now, h, g, good)
+                h, g, lim, good = [], ["Home Assistant не перевірено: збій перевірки."], [], False
+            self._slow = slow = (now, h, g, good, lim)
         for f in slow[1]:
             add(f["id"], f["state"], f["title"], f["detail"])
         gaps += slow[2]
+        limits += slow[4]
         with self._lock:                 # нові пристрої — з пам'яті в мить публікації: щойно позначений «знаю» не повертається
             fresh_rows = self._new_rows()
             if checked and not fresh_rows:
@@ -396,6 +406,7 @@ class Security(Engine):
             problems = self._problems(found)
             changed = set(problems) != set(self.confirmed)
             self.confirmed, self.findings, self.gaps, self._at = problems, found, list(dict.fromkeys(gaps)), now
+            self.limits = list(dict.fromkeys(limits))
         if changed:
             self.log.info("безпека: %s", "; ".join(problems.values()) or "зауважень немає")
             self.facade.run_engine_now("watchdog")
@@ -409,15 +420,21 @@ class Security(Engine):
             out.append({"id": "sec:new:" + m, "state": "warn", "title": f"Новий пристрій у мережі: «{row.get('name') or m}»", "detail": where})
         return out
 
-    @staticmethod
-    def _problems(found: list[dict]) -> dict[str, str]:
-        """Що йде вартовому. Кілька нових пристроїв одразу — одне сповіщення, а не шквал."""
-        new = [f for f in found if f["id"].startswith("sec:new:")]
+    def _problems(self, found: list[dict]) -> dict[str, str]:
+        """Що йде вартовому. Пристрої, що з'явились одним проходом, якщо їх багато, — одне сповіщення на всю групу;
+        ключ пристрою чи групи потім не міняється, тож кожен, хто прийшов пізніше, — нове сповіщення."""
         out = {f["id"]: f["title"] for f in found if f["state"] == "warn" and not f["id"].startswith("sec:new:")}
-        if len(new) > MANY_NEW:
-            out["sec:new:many"] = f"Нових пристроїв у мережі: {len(new)}"
-        else:
-            out.update({f["id"]: f["title"] for f in new})
+        groups: dict[float, list[str]] = {}
+        for m, row in self._new.items():
+            groups.setdefault(row["at"], []).append(m)
+        for at, macs in groups.items():
+            if row_many := (len(macs) > MANY_NEW or self._new[macs[0]].get("many")):
+                for m in macs:
+                    self._new[m]["many"] = True               # група лишається групою, навіть коли частину вже позначено
+            if row_many:
+                out[f"sec:new:batch:{int(at)}"] = f"Нових пристроїв у мережі: {len(macs)}"
+            else:
+                out.update({"sec:new:" + m: f"Новий пристрій у мережі: «{self._new[m].get('name') or m}»" for m in macs})
         return out
 
     # ---- для інтерфейсу, огляду й агента ----
@@ -426,7 +443,7 @@ class Security(Engine):
             order = {"warn": 0, "note": 1, "ok": 2}
             rows = sorted(self.findings, key=lambda f: order.get(f["state"], 3))
             return {"findings": [{**f, **({"device": f["id"][8:]} if f["id"].startswith("sec:new:") else {})} for f in rows],
-                    "gaps": [{"title": g} for g in self.gaps], "at": self._at, "new": len(self._new), "settle_days": SETTLE_DAYS}
+                    "gaps": [{"title": g} for g in self.gaps + self.limits], "at": self._at, "new": len(self._new), "settle_days": SETTLE_DAYS}
 
     def rows(self) -> list[dict]:
         """Рядки огляду: проблеми, примітки одним рядком і чесне «не перевірено» — замість зеленого «зауважень немає»."""
@@ -435,10 +452,11 @@ class Security(Engine):
                 return [{"id": "sec:state", "state": "unknown", "title": "Безпека дому: ще не перевірено", "detail": ""}]
             out = [{"id": k, "state": "warn", "title": v, "detail": "Безпека дому"} for k, v in self.confirmed.items()]
             notes = sum(1 for f in self.findings if f["state"] == "note")
-            if self.gaps:
+            if self.gaps:                # лише перевірки, що не вдались; чого Mozok не бачить за будовою дому — у картці
                 out.append({"id": "sec:gaps", "state": "unknown", "title": f"Безпека дому: перевірено не все ({len(self.gaps)})", "detail": self.gaps[0]})
             if not out:
-                out.append({"id": "sec:state", "state": "ok", "title": "Зауважень щодо безпеки немає", "detail": f"приміток: {notes}" if notes else ""})
+                out.append({"id": "sec:state", "state": "ok", "title": "Зауважень щодо безпеки немає",
+                            "detail": " · ".join(x for x in (f"приміток: {notes}" if notes else "", f"поза полем зору: {len(self.limits)}" if self.limits else "") if x)})
             return out
 
     def know(self, device: str, actor: str) -> dict:
@@ -455,8 +473,8 @@ class Security(Engine):
             self._save()
             # одразу з пам'яті, без запитів до роутера й Home Assistant: відповідь не чекає на мережу
             rest = [f for f in self.findings if not f["id"].startswith("sec:new:") and f["id"] != "sec:devices"]
-            self.findings = (self._new_rows() or [{"id": "sec:devices", "state": "ok", "title": "Нових пристроїв у мережі немає",
-                                                   "detail": f"знайомих: {len(self._known)}"}]) + rest
+            self.findings = (self._new_rows() or ([{"id": "sec:devices", "state": "ok", "title": "Нових пристроїв у мережі немає",
+                                                    "detail": f"знайомих: {len(self._known)}"}] if self._base else [])) + rest
             problems = self._problems(self.findings)
             changed, self.confirmed = set(problems) != set(self.confirmed), problems
         self.facade.journal.add(actor, "security.known", True, "Безпека: пристрої позначено знайомими — " + ", ".join(f"«{n}»" for n in names[:8])
@@ -484,6 +502,8 @@ def register(reg, sec: Security) -> None:
     from .checks import Check
 
     def run(_wd, _mem, _auth):
+        if sec._at is None:              # до першого проходу — «не знаю»: виняток лишає вартовому попередні проблеми,
+            raise RuntimeError("безпеку дому ще не перевірено")     # а порожній перелік він прийняв би за «все минуло»
         return list(sec.confirmed.items())
     reg.register(Check("security", "Безпека дому", GROUP, ("sec:",), "Зауважень щодо безпеки немає", run,
                        "Нові пристрої в мережі, порти, відкриті в інтернет, сертифікат і вхід у Home Assistant, довгі токени. "

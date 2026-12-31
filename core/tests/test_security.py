@@ -82,7 +82,7 @@ check("an unmarked device becomes known by itself after two weeks, with a journa
 f.network.rows = [router([client("dd:00:00:00:%02x:%02x" % (i // 256, i % 256), f"n{i}") for i in range(s.MAX_NEW + 50)], [])]; T[0] += 300; sec.tick()
 check("a flood of addresses does not bloat the state", sec.describe()["new"] == s.MAX_NEW)
 check("…the rest is said as a gap, and the watchdog gets one alert, not two hundred", any("більше, ніж Mozok показує" in g["title"] for g in sec.describe()["gaps"])
-      and list(sec.confirmed) == ["sec:new:many"])
+      and len(sec.confirmed) == 1 and list(sec.confirmed)[0].startswith("sec:new:batch:"))
 keep(sec)
 out = sec.know("all", "ui")
 check("«I know them all» clears every one shown, at once and without asking the router", out["new"] == 0 and sec.confirmed == {})
@@ -93,8 +93,45 @@ keep(sec)
 T[0] += 300; f.network.rows = [router([client("aa:00:00:00:00:01"), client("aa:00:00:00:00:02")], [])]; sec.tick()
 check("…the first full list becomes it: the whole house is not announced as new", ids(sec, "warn") == [] and "sec:devices" in ids(sec, "ok"))
 T[0] += 300; f.network.rows = [router([client("aa:00:00:00:00:01"), client("ff:00:00:00:00:01", "X")], [])]; sec.tick()
+def boom(): raise RuntimeError("config hiccup")
+real = f.network.configured; f.network.configured = boom; T[0] += 300; sec.tick(); f.network.configured = real
+check("one failed read of the network settings wipes nothing and is said as a gap", ids(sec, "warn") == ["sec:new:ff:00:00:00:00:01"] and "r1" in sec._base
+      and any("прочитати не вдалося" in g["title"] for g in sec.describe()["gaps"]))
+keep(sec)
 T[0] += 300; f.network.rows = []; f.network.on = False; sec.tick()
-check("no router any more: its findings do not hang on", ids(sec, "warn") == [])
+check("a router missing from the settings for a moment keeps its findings and baseline", ids(sec, "warn") == ["sec:new:ff:00:00:00:00:01"] and "r1" in sec._base)
+T[0] += s.GONE_SEC + 1; sec.tick()
+check("…gone for hours: its findings are dropped, with a journal line", ids(sec, "warn") == [] and "r1" not in sec._base and f.journal.rows[-1][1] == "security.router_gone")
+keep(sec)
+# п'ятий пристрій теж сповіщає; ключі не міняються, коли частину позначено
+sec, f, d = make(); f.network.rows = [router([client("aa:00:00:00:00:01")], [])]; sec.tick(); keys = []
+for i in range(2, 8):
+    T[0] += 300; f.network.rows = [router([client("aa:00:00:00:00:%02x" % k) for k in range(1, i + 1)], [])]; sec.tick(); keys.append(set(sec.confirmed))
+check("every later arrival is a new alert key, and earlier keys never change", all(keys[i] < keys[i + 1] for i in range(len(keys) - 1)) and len(keys[-1]) == 6 and len(f.woke) == 6)
+sec.know("aa:00:00:00:00:03", "ui")
+check("…marking one removes only its key", set(sec.confirmed) == keys[-1] - {"sec:new:aa:00:00:00:00:03"})
+T[0] += 300; f.network.rows = [router([client("aa:00:00:00:00:%02x" % k) for k in range(1, 8)] + [client("cc:00:00:00:00:%02x" % k) for k in range(5)], [])]; sec.tick()
+batch = [k for k in sec.confirmed if k.startswith("sec:new:batch:")]
+check("five at once are one alert for the group", len(batch) == 1 and sec.confirmed[batch[0]].endswith(": 5"))
+sec.know("cc:00:00:00:00:00", "ui"); sec.know("cc:00:00:00:00:01", "ui"); sec.know("cc:00:00:00:00:02", "ui")
+check("…and the group keeps its key while it shrinks: old devices are not announced again", [k for k in sec.confirmed if k.startswith("sec:new:batch:")] == batch and sec.confirmed[batch[0]].endswith(": 2"))
+keep(sec)
+# переадресація UniFi: поля й давність
+from aihome_cc.routers.unifi import UniFi
+from aihome_cc.routers.base import RouterError
+u = object.__new__(UniFi); u._now = lambda: T[0]; answer = [[{"name": "Web", "dst_port": "443", "fwd": "192.168.1.20", "fwd_port": "8123", "proto": "tcp_udp", "enabled": True}, "junk"]]
+def api(path, *a, **k):
+    if isinstance(answer[0], Exception): raise answer[0]
+    return answer[0]
+u._api = api
+first = u._forwards(None)
+check("UniFi forwards are mapped to the contract", first == [{"name": "Web", "port": "443", "to_ip": "192.168.1.20", "to_port": "8123", "proto": "tcp_udp", "enabled": True}])
+answer[0] = RouterError("x"); T[0] += 600
+check("one failed read keeps the previous list", u._forwards(first) == first)
+T[0] += 3600
+check("…an hour of failures is «do not know», not a stale list shown as current", u._forwards(first) is None)
+u2 = object.__new__(UniFi); u2._now = lambda: T[0]; u2._api = api
+check("…and a router that never answered is «do not know» at once", u2._forwards(None) is None)
 sec, f, d = make(); f.network.rows = [({"id": "r1", "name": "Main"}, None)]; sec.tick()
 check("a router with no snapshot yet is a gap, not «nothing new»", any("ще не відповів" in g["title"] for g in sec.describe()["gaps"]) and "sec:devices" not in ids(sec))
 keep(sec)
@@ -245,7 +282,16 @@ check("registered as a check of the network group, with the sec: prefix", c.grou
       and c.rows is not None and [r["state"] for r in c.rows()][0] == "warn")
 ROWS = c.rows()
 sec.know("all", "ui"); ROWS += c.rows(); JOURNAL.extend(f.journal.rows)
-check("the overview row is green only when nothing is wrong and nothing was skipped", [r["state"] for r in c.rows()] == ["unknown"] and "перевірено не все" in c.rows()[0]["title"])
+check("the overview row is green when nothing is wrong and no check failed; what Mozok cannot see by design does not turn it grey",
+      [r["state"] for r in c.rows()] == ["ok"] and sec.limits and "поза полем зору" in c.rows()[0]["detail"])
+f.network.error = "Роутер не відповідає."; T[0] += 300; sec.tick(); ROWS += c.rows()
+check("…a check that failed does", [r["state"] for r in c.rows()] == ["unknown"] and "перевірено не все" in c.rows()[0]["title"])
+keep(sec)
+fresh = s.Security(f, logging.getLogger("t"), state=d / "none.json", now=lambda: T[0], addresses=lambda: [], cert=lambda h, p: (None, ""), resolve=lambda h: [])
+reg2 = CheckRegistry(pathlib.Path(tempfile.mkdtemp()) / "checks.json"); s.register(reg2, fresh)
+try: reg2.get("security").run(None, {}, True); raised = False
+except RuntimeError: raised = True
+check("before the first pass the check says «do not know» (raises), so the watchdog does not take silence for «all gone»", raised)
 keep(sec)
 ALL += ROWS
 texts = {x["title"] for x in ALL} | {x["detail"] for x in ALL if x.get("detail")} | {r[3] for r in JOURNAL}
