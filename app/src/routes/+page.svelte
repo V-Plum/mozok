@@ -1194,7 +1194,7 @@
   .soon { padding: var(--s6); display: grid; gap: var(--s2); justify-items: start; color: var(--text); }
   .soon :global(svg) { color: var(--accent); margin-bottom: var(--s2); }
 
-  .toasts { position: fixed; right: var(--s5); bottom: var(--s5); display: grid; gap: var(--s2); z-index: 20; max-width: 420px; }
+  .toasts { position: fixed; right: var(--s5); bottom: var(--s5); display: grid; gap: var(--s2); z-index: 36; max-width: 420px; }
   .toast { display: flex; align-items: center; gap: var(--s3); padding: var(--s3) var(--s4); border-radius: var(--r-m); }
   .x { border: 0; background: none; color: var(--muted); font-size: 16px; padding: 0 var(--s1); }
   .voice .block { display: block; font-size: var(--f-xs); }
@@ -1247,6 +1247,6 @@
     .hero :global(.btn) { flex: 1 1 100%; }
     input[type="text"], input[type="password"] { width: 100%; min-height: 40px; }
     .menu { width: min(260px, calc(100vw - 2 * var(--s3))); }
-    .toasts { left: var(--s3); right: var(--s3); bottom: calc(80px + env(safe-area-inset-bottom)); max-width: none; z-index: 28; }
+    .toasts { left: var(--s3); right: var(--s3); bottom: calc(80px + env(safe-area-inset-bottom)); max-width: none; }
   }
 </style>

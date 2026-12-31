@@ -44,7 +44,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from .. import OWNER_KEY, home as home_mod, owner as owner_mod, paths
 from ..home import link
-from .. import chats as chats_mod, discovery, i18n
+from .. import chat_text, chats as chats_mod, discovery, i18n
 from .. import state as state_mod
 from ..actions import ActionError
 from ..facade import ServiceFacade
@@ -1123,6 +1123,20 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             facade.journal.add(r.state.actor, "chats.about", True, f"Відкрито розмову «{chat.meta['title']}»")
         return _Json(dict(facade.chats.describe(), opened=chat.meta["id"]))
 
+    async def chats_search(r):
+        """Пошук у словах людини й агента в усіх розмовах (AH-228)."""
+        return _Json({"found": await run_in_threadpool(chat_text.search, list(facade.chats.chats.values()), r.query_params.get("q") or "")})
+
+    async def chat_export(r):
+        """Розмова як Markdown; секрети приховано ще тут, тож до сторінки вони не доходять (AH-228)."""
+        from ..agents import AgentError
+        try:
+            chat = facade.chats.get(r.path_params["chat_id"])
+        except AgentError as e:
+            return _Json({"error": str(e)}, status_code=404)
+        lang = lang_of(r)
+        return _Json(await run_in_threadpool(lambda: chat_text.to_markdown(chat, chat_text.known_secrets(facade), lang)))
+
     async def chat_view(r):
         from ..agents import AgentError
         try:
@@ -2008,6 +2022,8 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         Route("/api/v1/mentions", v1(mentions_get, "agents"), methods=["GET"]),      # підказка потрібна лише тому, хто може писати агентові
         Route("/api/v1/chats", v1(chats_new, "agents"), methods=["POST"]),
         Route("/api/v1/chats/about", v1(chats_about, "agents"), methods=["POST"]),
+        Route("/api/v1/chats/search", v1(chats_search, "agents-read"), methods=["GET"]),
+        Route("/api/v1/chats/{chat_id}/export", v1(chat_export, "agents-read"), methods=["GET"]),
         Route("/api/v1/chats/{chat_id}", v1(chat_view, "agents-read"), methods=["GET"]),
         Route("/api/v1/chats/{chat_id}", v1(chat_post, "agents"), methods=["POST"]),
         Route("/api/v1/chats/{chat_id}/files/{name}", v1(chat_file, "agents-read"), methods=["GET"]),

@@ -653,6 +653,10 @@ export interface ChatMeta {
   created: number; last: number | null; alive: boolean; busy: boolean; waiting: number; unread?: boolean;
   allow?: string[]; allow_until?: Record<string, number>; budget?: ChatBudget; budget_blind?: boolean; files_bytes?: number; // AH-176: правила «завжди дозволяти», обсяг вкладень
 }
+export interface ChatFound {
+  chat: string; title: string; in_title: boolean; more: number;
+  hits: { seq: number; t: number; who: "user" | "agent"; before: string; match: string; after: string }[];
+}
 export interface ChatEvent {
   seq: number; t: number;
   kind: "user" | "text" | "tool" | "tool_result" | "ask" | "answer" | "auto" | "result" | "error" | "note" | "thought" | "taken" | "dropped" | "snapshot" | "compact" | "undo" | "branch";

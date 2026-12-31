@@ -4,13 +4,13 @@
   // сюди приходять готові події: текст, виклики інструментів, запити дозволів, підсумок ходу.
   import { onMount, tick } from "svelte";
   import { slide } from "svelte/transition";
-  import { chatFile, chatNew, chatPost, chats as loadChats, chatView, core, isWeb, mentions, ui, why } from "$lib/core.svelte";
+  import { chatExport, chatFile, chatNew, chatPost, chats as loadChats, chatsSearch, chatView, core, isWeb, mentions, ui, why } from "$lib/core.svelte";
   import { locale, t } from "$lib/i18n.svelte";
   import { prefs } from "$lib/prefs.svelte";
   import { phone, touch } from "$lib/phone.svelte";
   import { questionsOf } from "$lib/types";
   import { budgetText, budgetWhy } from "$lib/budget";
-  import type { ActionDef, AgentLimit, AgentQuestion, ChatEvent, ChatMeta, ChatsInfo, ChatView, MentionItem, UndoPlan } from "$lib/types";
+  import type { ActionDef, AgentLimit, AgentQuestion, ChatEvent, ChatFound, ChatMeta, ChatsInfo, ChatView, MentionItem, UndoPlan } from "$lib/types";
   import Button from "$lib/ui/Button.svelte";
   import Dialog from "$lib/ui/Dialog.svelte";
   import Diff from "$lib/ui/Diff.svelte";
@@ -310,10 +310,57 @@
       feed!.scrollTo({ top: feed!.scrollTop + box.top - view.top - view.height / 2, behavior: prefs.motion ? "smooth" : "instant" });
     }
   }
-  function find(on: boolean) {
+  function find(on: boolean, focus = true) {
     finding = on;
-    if (on) tick().then(() => { findBox?.focus(); findBox?.select(); });
-    else { q = ""; hit = 0; }
+    if (on && focus) tick().then(() => { findBox?.focus(); findBox?.select(); });
+    else if (!on) { q = ""; hit = 0; }
+  }
+  // Пошук у всіх розмовах (AH-228): шукає ядро, результат відкриває розмову з уже підсвіченим запитом.
+  let look = $state("");
+  let found = $state<ChatFound[] | null>(null);
+  let asked = 0;
+  $effect(() => {
+    const text = look.trim();
+    const mine = ++asked;
+    if (text.length < 2) { found = null; return; }
+    const timer = setTimeout(() => chatsSearch(text).then((r) => { if (mine === asked) found = r; }).catch((e) => { if (mine === asked) { found = []; toast(false, why(e, t("Ядро не відповіло."))); } }), 220);
+    return () => clearTimeout(timer);
+  });
+  let wanted: { chat: string; q: string; seq: number } | null = null;   // куди стати, коли стрічка завантажиться
+  function goTo(chat: string, match = "", seq = 0) {
+    adding = false; sheet = "";
+    wanted = match ? { chat, q: match, seq } : null;
+    if (active !== chat) active = chat;
+    else if (match) land();
+  }
+  function land() {
+    const w = wanted;
+    if (!w || w.chat !== active) return;
+    wanted = null;
+    find(true, false);
+    lastQ = q = w.q;                        // не перший збіг у стрічці, а саме знайдена репліка
+    tick().then(() => {
+      scan();
+      const at = ranges.findIndex((r) => r.startContainer.parentElement?.closest<HTMLElement>("[data-seq]")?.dataset.seq === String(w.seq));
+      hit = Math.max(0, at);
+      if (at >= 0) step(0);
+      else { stick = false; (feed?.querySelector(`[data-seq="${w.seq}"]`) ?? null)?.scrollIntoView({ block: "center" }); }   // збіг розірвано форматуванням: стаємо на саму репліку
+    });
+  }
+  // Експорт (AH-228): спершу показуємо, що саме піде назовні.
+  let exported = $state<{ name: string; text: string; messages: number; hidden: number } | null>(null);
+  let exporting = $state(false);
+  async function exportChat() {
+    if (!active || exporting) return;
+    exporting = true;
+    try { exported = await chatExport(active); } catch (e) { toast(false, why(e, t("Ядро не відповіло."))); } finally { exporting = false; }
+  }
+  function saveExport() {
+    if (!exported) return;
+    const url = URL.createObjectURL(new Blob([exported.text], { type: "text/markdown;charset=utf-8" }));
+    const a = Object.assign(document.createElement("a"), { href: url, download: exported.name });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
   }
   let lastQ = "";
   $effect(() => {                           // збіги перераховуються, коли змінився запит чи сама стрічка
@@ -436,6 +483,7 @@
     dropThumbs(); renaming = false; rulesOpen = false; budgetOpen = false; zoom = null;
     try {
       apply(await chatView(id, 0), true);
+      if (wanted?.chat === id) tick().then(land);
     } catch {
       return;
     }
@@ -689,6 +737,25 @@
   </button>
 {/snippet}
 
+{#snippet lookup()}
+  <input class="look" type="search" bind:value={look} placeholder={t("Пошук у розмовах")} aria-label={t("Пошук у розмовах")} spellcheck="false" autocomplete="off"
+         onkeydown={(e) => { if (e.key === "Escape" && look) { e.stopPropagation(); look = ""; } }} />
+{/snippet}
+
+{#snippet results()}
+  <div class="found" aria-live="polite">
+    {#each found ?? [] as f (f.chat)}
+      <button class="chat" title={f.title} onclick={() => goTo(f.chat)}><span class="name"><b>{f.title}</b></span></button>
+      {#each f.hits as h (h.seq)}
+        <button class="piece" onclick={() => goTo(f.chat, h.match, h.seq)}><span class="muted">{h.who === "user" ? t("Ви") : t("Агент")} · {new Date(h.t * 1000).toLocaleDateString(locale(), { day: "numeric", month: "short" })}</span><span>{h.before}<mark>{h.match}</mark>{h.after}</span></button>
+      {/each}
+      {#if f.more}<p class="muted">{t("і ще збігів: {n}", { n: f.more })}</p>{/if}
+    {:else}
+      <p class="muted">{t("Нічого не знайдено. Шукаю у ваших словах і відповідях агента в усіх відкритих розмовах.")}</p>
+    {/each}
+  </div>
+{/snippet}
+
 {#snippet titleBox()}
   <input class="title" {@attach grab} bind:value={newTitle} maxlength="60" spellcheck="false" aria-label={t("Назва розмови")}
          onblur={rename} onkeydown={(e) => { if (e.key === "Enter") rename(); else if (e.key === "Escape") renaming = false; }} />
@@ -820,11 +887,14 @@
       <button class="chat fold" onclick={() => (slim = !slim)} title={slim ? t("Показати список розмов") : t("Згорнути список розмов")} aria-expanded={!slim}>
         <span class={["arrow", { back: !slim }]}>›</span><span class="name muted">{t("Розмови")}</span>
       </button>
-      {#each info.chats as c (c.id)}
-        {@render chatRow(c)}
-      {/each}
-      {#if canAct}
-        {@render newChat()}
+      {#if !slim}{@render lookup()}{/if}
+      {#if found && !slim}{@render results()}{:else}
+        {#each info.chats as c (c.id)}
+          {@render chatRow(c)}
+        {/each}
+        {#if canAct}
+          {@render newChat()}
+        {/if}
       {/if}
     </aside>{/if}
 
@@ -880,6 +950,7 @@
             <span class="muted selectable">{current.cwd}{view?.info.model ? " · " + view.info.model : ""}</span>
           </div>
           <button class={["icon", { on: finding }]} title={t("Пошук у розмові (Ctrl+F)")} aria-label={t("Пошук у розмові (Ctrl+F)")} onclick={() => find(!finding)}>⌕</button>
+          {#if !lock}<button class="icon" disabled={exporting || !events.length} title={t("Зберегти розмову як Markdown; паролі й ключі буде приховано")} aria-label={t("Експорт розмови")} onclick={exportChat}>⇩</button>{/if}
           {@render context()}
           {#if canAct && !lock}
             <button class={["icon", { on: budgetOpen || !!budgetText(current.budget) }]} title={budgetText(current.budget) ? t("Бюджет ходу: {b}", { b: budgetText(current.budget) }) : t("Бюджет ходу: межі часу, кроків і ліміту підписки")}
@@ -955,7 +1026,7 @@
             {#if b.kind === "user"}
               <!-- Довідка від ядра (AH-212) — окреме поле події, не слова людини; текст — дослівно те, що отримав агент. -->
               {#if b.ev.context}<details class="snap"><summary class="muted">{t("Агент отримав довідку від Mozok")}</summary><pre class="selectable">{b.ev.context}</pre></details>{/if}
-              <div class="msg user">
+              <div class="msg user" data-seq={b.ev.seq}>
                 {#if b.ev.files?.length}
                   <div class="files">
                     {#each b.ev.files as f (f.path)}
@@ -976,7 +1047,7 @@
                 {/if}</div>
             {:else if b.kind === "text"}
               <!-- eslint-disable-next-line svelte/no-at-html-tags -->
-              <div class="msg agent selectable">{@html md(b.ev.text ?? "")}</div>
+              <div class="msg agent selectable" data-seq={b.ev.seq}>{@html md(b.ev.text ?? "")}</div>
             {:else if b.kind === "thought"}
               {#if b.ev.text}
                 <details class="thought muted"><summary>{b.ev.ms ? t("Думав {n}", { n: took(b.ev.ms) }) : t("Думав")}</summary><div class="selectable">{b.ev.text}</div></details>
@@ -989,7 +1060,7 @@
               <div class={["turn", "muted", "num", { bad: !b.ev.ok }]}><span></span>{b.ev.budget ? t("зупинено за бюджетом") + ": " + budgetWhy(b.ev.budget) : b.ev.stopped ? t("зупинено") : b.ev.ok ? t("готово") : t("хід завершився з помилкою")} · {took(b.ev.ms)}{b.ev.out_tokens ? " · " + t("{n} токенів відповіді", { n: num(b.ev.out_tokens) }) : ""} · {hhmm(b.ev.t)}<span></span></div>
               {#if !b.ev.ok && b.ev.text}<div class="msg err selectable">{b.ev.text}</div>{/if}
             {:else if b.kind === "error"}
-              <div class="msg err selectable">{b.ev.text}</div>
+              <div class="msg err selectable" data-seq={b.ev.seq}>{b.ev.text}</div>
             {:else if b.kind === "undo"}
               <div class="compact" role="note">
                 <b>{t("Правки файлів скасовано")}</b>
@@ -1115,17 +1186,30 @@
   <div class="zoom" onclick={() => (zoom = null)}><img src={zoom} alt="" /></div>
 {/if}
 
+{#if exported}
+  <Sheet title={t("Експорт розмови")} onclose={() => (exported = null)}>
+    <div class="export">
+      <p class="muted">{t("Повідомлень: {n}. Приховано місць, схожих на паролі й ключі: {h}. Вивід інструментів не включено. Перегляньте текст, перш ніж ділитися: автоматична перевірка може щось пропустити.", { n: exported.messages, h: exported.hidden })}</p>
+      <textarea readonly value={exported.text} aria-label={t("Текст експорту")} spellcheck="false"></textarea>
+      <div class="row"><Button kind="accent" onclick={saveExport}>{t("Зберегти файл")}</Button><Button onclick={() => copyText(exported!.text).then(() => toast(true, t("Скопійовано."))).catch(() => toast(false, t("Не вдалося скопіювати.")))}>{t("Копіювати")}</Button></div>
+    </div>
+  </Sheet>
+{/if}
 {#if sheet === "list" && info}
   <Sheet title={t("Розмови")} onclose={() => (sheet = "")}>
     <div class="list">
-      {#each info.chats as c (c.id)}{@render chatRow(c)}{/each}
-      {#if canAct}{@render newChat()}{/if}
+      {@render lookup()}
+      {#if found}{@render results()}{:else}
+        {#each info.chats as c (c.id)}{@render chatRow(c)}{/each}
+        {#if canAct}{@render newChat()}{/if}
+      {/if}
     </div>
   </Sheet>
 {:else if sheet === "options" && current && info}
   <Sheet title={current.title} onclose={() => (sheet = "")}>
     <div class="list">
       <button class="chat" onclick={() => { sheet = ""; find(true); }}><span class="plus">⌕</span><span class="name">{t("Шукати в розмові")}</span></button>
+      <button class="chat" disabled={exporting || !events.length} onclick={() => { sheet = ""; exportChat(); }}><span class="plus">⇩</span><span class="name">{t("Експорт розмови")}</span></button>
       {#if canAct}
         <button class="chat" onclick={() => { sheet = ""; newTitle = current.title; renaming = true; }}><span class="plus">✎</span><span class="name">{t("Перейменувати розмову")}</span></button>
         <button class="chat" onclick={() => { sheet = ""; if (!budgetOpen) openBudget(); }}><span class="plus">◔</span><span class="name">{t("Бюджет ходу")}</span><small class="num">{budgetText(current.budget) || t("без межі")}</small></button>
@@ -1382,6 +1466,18 @@
   .list .chat { min-height: 48px; padding: 0 var(--s3); font-size: var(--f-m); color: var(--text); gap: var(--s3); }
   .list .chat.new { color: var(--accent); }
   .list .chat small { color: var(--muted); font-size: var(--f-xs); max-width: 45%; text-align: right; }
+  .look { width: 100%; min-height: 34px; padding: 0 var(--s3); margin-bottom: var(--s1); border: 0; border-radius: var(--r-s); background: var(--hover); box-shadow: inset 0 0 0 1px var(--line); font-size: var(--f-s); }
+  .list .look { min-height: 44px; }
+  .found { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .found p { font-size: var(--f-xs); padding: var(--s1) var(--s3); margin: 0; }
+  .piece { display: grid; gap: 2px; padding: var(--s2) var(--s3); border: 0; border-radius: var(--r-s); background: none; text-align: left; font-size: var(--f-xs); line-height: 1.4; overflow-wrap: anywhere; }
+  .piece:hover { background: var(--hover); }
+  .piece .muted { font-size: 11px; }
+  .piece mark { background: color-mix(in oklch, var(--warn) 35%, transparent); color: inherit; border-radius: 3px; }
+  .export { display: grid; gap: var(--s3); padding: 0 var(--s2); }
+  .export p { font-size: var(--f-s); margin: 0; }
+  .export textarea { width: 100%; height: min(48vh, 420px); max-height: none; resize: none; font: 12px/1.5 ui-monospace, Consolas, monospace; border-radius: var(--r-s); padding: var(--s3); border: 0; background: var(--hover); user-select: text; -webkit-user-select: text; }
+  .export .row { display: flex; gap: var(--s2); }
   .list .bye { color: var(--crit); }
   .opts { display: grid; gap: var(--s2); padding: var(--s3); }
   .opts label { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); font-size: var(--f-m); }

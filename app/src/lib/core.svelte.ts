@@ -445,6 +445,14 @@ export async function chatView(id: string, after: number, rev?: number, wait = 0
 export async function chatPost(id: string, body: Record<string, unknown>): Promise<ChatView & ChatsInfo> {
   return call<ChatView & ChatsInfo>(`/api/v1/chats/${id}`, body);
 }
+/** Пошук у словах людини й агента в усіх розмовах (AH-228). */
+export async function chatsSearch(q: string): Promise<import("./types").ChatFound[]> {
+  return (await call<{ found: import("./types").ChatFound[] }>("/api/v1/chats/search?q=" + encodeURIComponent(q))).found;
+}
+/** Розмова як Markdown; секрети приховує ядро. */
+export async function chatExport(id: string): Promise<{ name: string; text: string; messages: number; hidden: number }> {
+  return call(`/api/v1/chats/${id}/export`);
+}
 /** Вкладене зображення розмови (AH-176) — для мініатюри; посилання живе, поки його не відкличуть. */
 export async function chatFile(id: string, name: string): Promise<string> {
   const r = await send(`/api/v1/chats/${id}/files/${encodeURIComponent(name)}`, { type: null });

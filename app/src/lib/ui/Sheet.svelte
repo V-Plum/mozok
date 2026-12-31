@@ -29,9 +29,9 @@
 </div>
 
 <style>
-  .scrim { position: fixed; inset: 0; z-index: 24; background: var(--scrim); }
+  .scrim { position: fixed; inset: 0; z-index: 32; background: var(--scrim); }
   .sheet {
-    position: fixed; z-index: 25; left: var(--s2); right: var(--s2); bottom: calc(var(--s2) + env(safe-area-inset-bottom)); max-width: 560px; margin: 0 auto;
+    position: fixed; z-index: 33; left: var(--s2); right: var(--s2); bottom: calc(var(--s2) + env(safe-area-inset-bottom)); max-width: 560px; margin: 0 auto;
     max-height: calc(100dvh - 72px); display: flex; flex-direction: column; border-radius: var(--r-l); outline: none; background: rgb(var(--surface) / 0.98);
   }
   .top { display: flex; align-items: center; justify-content: space-between; padding: var(--s3) var(--s3) var(--s1) var(--s5); }

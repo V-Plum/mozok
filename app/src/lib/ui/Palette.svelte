@@ -107,9 +107,9 @@
 </div>
 
 <style>
-  .scrim { position: fixed; inset: 0; z-index: 26; background: var(--scrim); }
+  .scrim { position: fixed; inset: 0; z-index: 34; background: var(--scrim); }
   .pal {
-    position: fixed; z-index: 27; top: 12vh; left: 0; right: 0; margin: 0 auto; width: min(620px, calc(100vw - 32px)); max-height: 70dvh;
+    position: fixed; z-index: 35; top: 12vh; left: 0; right: 0; margin: 0 auto; width: min(620px, calc(100vw - 32px)); max-height: 70dvh;
     display: flex; flex-direction: column; border-radius: var(--r-l); overflow: hidden; background: rgb(var(--surface) / 0.98);
   }
   input { border: 0; outline: none; background: none; padding: var(--s4) var(--s5); font-size: var(--f-m); border-bottom: 1px solid var(--line); user-select: text; -webkit-user-select: text; }
