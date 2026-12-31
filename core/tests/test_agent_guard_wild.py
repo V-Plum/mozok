@@ -75,6 +75,14 @@ NOTE = "git add a && git commit -m \"$(cat <<'EOF'\n%s\nEOF\n)\""
 each("a commit message with a list", [NOTE % "Title\n\n* one: it's \"quoted\" $x `y`\n* two", (NOTE % "* one") + " && git status", "gh pr create --title x --body \"$(cat <<'EOF'\n* one\nEOF\n)\""], False, "")
 each("…but nothing hides in it", [NOTE % f"x\nEOF\n)\"; {MORE} *; echo \"$(cat <<'EOF'\n* y", (NOTE % "* one") + f"; {MORE} *", (NOTE % "* one") + " *", f"{MORE} -m \"$(cat <<'EOF'\n*\nEOF\n)\"", (NOTE % "* one").replace("'EOF'", "EOF"),
                                   NOTE % f"* {(STATE / TOKEN).as_posix()}"], True, "")
+INNER = "git commit -m 'a -m \"$(cat <<'EOF'\n'; %s; echo '\nEOF\n)\" '"
+for where, what in (("cfg", f"{MORE} *"), ("", f"{MORE} cfg/*"), ("src", f"{MORE} ../cfg/*")):
+    each("a message inside other quotes is not a message", [INNER % what], True, where)
+each("…also after going to a folder", ["cd src && " + INNER % f"{MORE} ../cfg/*"], True, "")
+each("find gives the files of the folder to a program", [f"find . -type f -exec {MORE} {{}} \\;", f"find . -type f -exec {MORE} {{}} + | head -50", "find . -type f -exec grep -h x {} +"], True, "")
+each("…and in the folder of a key", [f"find . -type f -exec {MORE} {{}} +"], True, "cfg")
+each("a pattern with quotes inside, objects that know their parent", ["grep -h 'x \"d ../cfg/* b\" c' a.py", "grep -rh 'x \"d ../cfg b\" c' *", "gci * | Select-Object -ExpandProperty Directory | gci -Recurse -File | gc", "git push --receive-pack='sh x' *"], True)
+each("two messages and a push", [(NOTE % "* one") + " && " + (NOTE % "* two") + " && git push"], False, "")
 check("no working folder at all, or one that is not there", g.blocked({"command": f"{MORE} *"}, str(STATE), "", "Bash") and refused(f"{MORE} *", "nowhere"))
 check("listing the state folder itself", refused("ls *", "data/state") and refused("cd data/state && ls *", ""))
 

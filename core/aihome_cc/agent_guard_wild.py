@@ -27,11 +27,11 @@ _ROOTED = re.compile(r"(?<![\w.*?\]\-/\\])[/\\]|^-\w*[/\\]")              # ск
 _AWAY = re.compile(r"\.\.|[$%`~]|::|^:|\b[a-z]:(?=[\w/\\.*?]|$)|\benv:|(?:^|[/\\])\.[^/\\]*[*?\[]", re.I)      # угору, змінні, диски, корінь git, «.*»
 # Програми, що не виконують команд, переданих текстом (тому без sed, awk, less, npm, npx, bun, xargs). python і node складають шлях самі — див. вище.
 _READERS = frozenset("""ls dir echo cat more head tail wc sort uniq cut tr jq du stat file tree sha256sum grep egrep fgrep rg findstr find diff type gc
-                     get-content select-string get-childitem gci select-object sort-object measure-object copy-item remove-item cp mv rm mkdir touch
+                     get-content select-string get-childitem gci sort-object measure-object copy-item remove-item cp mv rm mkdir touch
                      git gh python python3 py node pytest ruff black""".split())
-_GIT = frozenset("add status diff log show grep commit ls-files rm mv".split())       # без «-c» і псевдонімів: вони виконують команди
+_GIT = frozenset("add status diff log show grep commit ls-files rm mv push".split())       # без «-c» і псевдонімів: вони виконують команди
 _EXEC = frozenset("cat grep wc head tail ls".split())                                 # що може запускати find
-_RUNS = {"rg": re.compile(r"--(?:pre|hostname)"), "sort": re.compile(r"--co"), "git": re.compile(r"-\w*O|--op|--ext|--textconv")}   # прапорці, що запускають програму
+_RUNS = {"rg": re.compile(r"--(?:pre|hostname)"), "sort": re.compile(r"--co"), "git": re.compile(r"-\w*O|--op|--ex|--rec|--textconv")}   # прапорці, що запускають програму
 _SEARCH = {"grep": "rnRiIEFGPwxlLcoshHvqa", "egrep": "rnRiIwxlLcoshHvqa", "fgrep": "rnRiIwxlLcoshHvqa", "rg": "niIFPwxlcoNHvqsS"}    # прапорці без значення
 _TEXT = re.compile(r"""(?<=[ \t])(-m|--message|--body)[ \t]"\$\(cat <<'(\w+)'\n([^\r]*?)\n\2\n[ \t]*\)"(?=[ \t]|$|[;&|])""")
 _START = re.compile(r"""^[ \t]*cd[ \t]+(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([\w./:~-]+))[ \t]*&&(?!&)""", re.I)
@@ -68,14 +68,15 @@ def _plain(command: str) -> str:
     Лише якщо вся решта команди — git і gh."""
     if "<<'" not in command or len(command) > 60000 or command.count("<<") > 4:
         return command
-    found = []
-
-    def one(m):
-        found.append(m[2] not in m[3].split("\n"))         # рядок-кінцівка всередині закінчив би текст раніше
-        return f"{m[1]} text"
-    out = _TEXT.sub(one, command)
+    out = command
+    while m := _TEXT.search(out):
+        # Усе перед текстом має читатись само: інакше ми всередині чужих лапок, і «текст» — насправді команди.
+        # Рядок-кінцівка всередині закінчив би його раніше.
+        if not _parse(out[:m.start()]) or m[2] in m[3].split("\n"):
+            return command
+        out = f"{out[:m.start()]}{m[1]} text{out[m.end():]}"
     got = _parse(out)
-    return out if found and all(found) and got and all(p[0].text in ("git", "gh") for p in got[0]) else command
+    return out if got and all(p[0].text in ("git", "gh") for p in got[0]) else command
 
 
 def starts_in(command: str) -> tuple[str, str]:
@@ -97,7 +98,7 @@ def _pattern(words: list[Word]) -> int:
     simple = re.compile(rf"-[{flags}]+|--(?:include|exclude|exclude-dir)=.*")
     first = next((i for i, w in enumerate(words) if i and (w.quoted or not w.text.startswith("-"))), 0)
     known = all(simple.fullmatch(w.text) for w in words[1:] if w.text.startswith("-"))      # «-e», «-f», «--files» міняють роль слова
-    return first if first and known and words[first].quoted and not words[first].text.startswith("-") else 0
+    return first if first and known and words[first].quoted and not words[first].text.startswith("-") and '"' not in words[first].text else 0      # PowerShell 5.1 ділить слово за внутрішніми лапками
 
 
 def _safe(words: list[Word]) -> bool:
@@ -141,9 +142,9 @@ def names_only(command: str) -> bool:
     return bool(got) and "|" not in got[1] and all(_names(p) for p in got[0])
 
 
-def text_only(command: str) -> bool:
-    """Коміт чи PR, де зірочка була лише в тексті повідомлення."""
-    return not _WILD.search(command) and stays(command)
+def text_only(command: str, rest: str) -> bool:
+    """Коміт чи PR, де зірочка була лише в тексті повідомлення: rest — команда, у якій _plain той текст замінив."""
+    return not command.endswith(rest) and not re.search(r"[*?\[{]", rest) and stays(rest)
 
 
 class Look:
