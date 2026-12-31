@@ -21,7 +21,7 @@
   let busy = $state<string | null>(null);
   let ask = $state<{ def: ActionDef; run: () => void } | null>(null);
   let editing = $state<string | null>(null);      // id доручення у формі; "new" — нове
-  const blank = () => ({ title: "", prompt: "", every: "daily" as "daily" | (typeof DAYS)[number], at: "07:00", cwd: "", model: "", effort: "", role: "", minutes: "20" as string | number | null, steps: "60" as string | number | null, limit: "" as string | number | null });
+  const blank = () => ({ title: "", prompt: "", every: "daily" as "daily" | (typeof DAYS)[number], at: "07:00", cwd: "", model: "", effort: "", role: "", minutes: "20" as string | number | null, steps: "60" as string | number | null, telegram: false, limit: "" as string | number | null });
   let form = $state(blank());
   const canAct = $derived(!isWeb || core.web.level === "full"); // розмови й термінал агентів — лише повний рівень (AH-257)
 
@@ -43,7 +43,7 @@
   function edit(e?: Errand) {
     if (!e) { form = blank(); form.minutes = String(info?.default_budget.minutes ?? 20); form.steps = String(info?.default_budget.steps ?? 60); editing = "new"; return; }
     const [day, at] = e.weekly ? e.weekly.split(" ") : ["daily", e.daily ?? "07:00"];
-    form = { title: e.title, prompt: e.prompt, every: day as typeof form.every, at, cwd: e.cwd, model: e.model, effort: e.effort ?? "", role: e.role ?? "",
+    form = { title: e.title, prompt: e.prompt, every: day as typeof form.every, at, cwd: e.cwd, model: e.model, effort: e.effort ?? "", role: e.role ?? "", telegram: e.telegram === true,
              minutes: String(e.budget.minutes ?? ""), steps: String(e.budget.steps ?? ""), limit: String(e.budget.limit ?? "") };
     editing = e.id;
   }
@@ -62,7 +62,7 @@
   }
   async function save() {
     const schedule = form.every === "daily" ? { daily: form.at } : { weekly: form.every + " " + form.at };
-    const r = await act("save", { save: { ...(editing !== "new" ? { id: editing } : {}), title: form.title, prompt: form.prompt, ...schedule, cwd: form.cwd, model: form.model, effort: form.effort, role: form.role,
+    const r = await act("save", { save: { ...(editing !== "new" ? { id: editing } : {}), title: form.title, prompt: form.prompt, ...schedule, cwd: form.cwd, model: form.model, effort: form.effort, role: form.role, telegram: form.telegram,
                                          budget: { minutes: num(form.minutes), steps: num(form.steps), limit: num(form.limit) } } }, t("Доручення збережено."));
     if (r) editing = null;
   }
@@ -119,6 +119,10 @@
           <label><span class="muted">{t("Ліміт підписки до, %")}</span><input type="number" min="0" max="100" step="1" bind:value={form.limit} placeholder="—" /></label>
         </div>
         <p class={["muted", "hint", { warn: !(num(form.minutes) || num(form.steps)) }]}>{t("Потрібна межа часу або кроків. Перевищив — хід м'яко зупиняється, а у «Вхідних» з'являється запис.")}</p>
+        {#if info.telegram !== undefined}
+          <label class="check"><input type="checkbox" bind:checked={form.telegram} disabled={!!info.telegram && !form.telegram} /><span>{t("Надіслати підсумок у мій Telegram")}</span></label>
+          <p class="muted hint">{info.telegram || t("Початок відповіді агента прийде в ваш особистий чат і пройде через сервери Telegram.")}</p>
+        {/if}
         <div class="row">
           <Button kind="accent" busy={busy === "save"} disabled={bad || busy !== null} onclick={save}>{t("Зберегти")}</Button>
           <Button kind="ghost" onclick={() => (editing = null)}>{t("Скасувати")}</Button>
@@ -143,6 +147,7 @@
         <p class="muted meta num">
           {#if !e.paused && e.next}{t("наступний запуск: {t}", { t: stamp(e.next) })} · {/if}{t("останній: {t}", { t: last(e) })} · {t("бюджет: {b}", { b: budgetText(e.budget) })}{e.model ? " · " + (MODEL[e.model] ?? e.model) : ""}{e.role ? " · " + (info.roles?.find((r) => r.id === e.role)?.title ?? t("невідома")) : ""}{e.by ? " · " + t("створив: {who}", { who: e.by }) : ""}
         </p>
+        {#if e.telegram}<p class={["muted", "meta", { warn: !!e.telegram_error }]}>{e.telegram_error ? t("Підсумок не дійшов у Telegram: {why}", { why: e.telegram_error }) : t("Підсумок — ще й у Telegram")}</p>{/if}
         {#if e.allow?.length}
           <p class="muted meta allow">{t("Без запиту в кожному запуску:")}
             {#each e.allow as tool (tool)}
@@ -175,6 +180,8 @@
   .chip button { border: 0; background: none; color: var(--muted); font: inherit; padding: 0 var(--s1); cursor: pointer; border-radius: 999px; min-width: 24px; min-height: 24px; }
   .chip button:hover:not(:disabled) { color: var(--text); background: var(--line); }
   .hint { margin: 0; font-size: var(--fs-s, 12px); }
+  .form label.check { display: flex; align-items: center; gap: var(--s2); }
+  .meta.warn { color: var(--warn); }
   .hint.warn { color: var(--warn); }
   .wrap { display: grid; gap: var(--s4); max-width: 920px; }
   .card { border-radius: var(--r-m); padding: var(--s4); display: grid; gap: var(--s3); }

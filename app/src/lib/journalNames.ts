@@ -64,6 +64,7 @@ const NAMES: Record<string, () => string> = {
   "errand.run": () => t("Запуск доручення"),
   "errand.allow": () => t("Дозвіл доручення"),
   "errand.allow.unsigned": () => t("Дозволи доручень не підтверджено"),
+  "errand.telegram": () => t("Підсумок доручення в Telegram"),
   "errand.policy": () => t("Довіра до доручень"),
   "agents.skills": () => t("Скіли агентів"),
   "backups.settings": () => t("Налаштування копій"),

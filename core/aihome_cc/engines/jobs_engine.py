@@ -26,6 +26,7 @@ class JobsEngine(Engine):
         if getattr(self.facade, "errands", None) is not None and getattr(self.facade, "agents_on", True):      # AH-203: доручення агентам за розкладом
             try:
                 self.facade.errands.tick()
+                self.facade.errands.digest.tick()
             except Exception as e:      # noqa: BLE001
                 self.log.warning("доручення: %r", e)
         jobs = reg.list()

@@ -728,12 +728,14 @@ export interface Errand {
   role?: string;
   id: string; title: string; prompt: string; daily?: string | null; weekly?: string | null; cwd: string; model: string; effort: string;
   budget: ChatBudget; next?: number | null; paused: boolean; running: boolean; chat: string | null; by?: string | null; allow?: string[];
+  telegram?: boolean; telegram_error?: string; // AH-243
   last?: { at: number; ok: boolean | null; note: string; chat?: string } | null;
 }
 export interface ErrandsInfo {
   items: Errand[]; max: number; models: string[]; efforts: string[]; default_cwd: string;
   budget_max: Required<ChatBudget>; default_budget: ChatBudget; max_prompt: number; keep: number; opened?: string | null;
   allow_policy?: "errand" | "run"; roles?: AgentRole[];
+  telegram?: string; // чому підсумок не можна надіслати в Telegram; порожньо — особистий чат є
 }
 /** Підказка згадки через @ (AH-226): id — те, що піде агентові; name і where — чужий текст, без перекладу. */
 export interface MentionItem { kind: "entity" | "automation" | "file"; id: string; name: string; where: string }

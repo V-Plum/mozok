@@ -33,7 +33,7 @@ import threading
 import time
 import uuid
 
-from . import agent_roles, paths
+from . import agent_roles, errand_telegram, paths
 from .agents import DEFAULT_CWD, EFFORTS, MODELS, AgentError, _pick
 from .chats import MAX_CHATS, ChatError, budget_of
 from .jobs import _DAYS, _DAYS_UK, _next_run, _weekly
@@ -110,6 +110,8 @@ def clean(raw: dict, exists=os.path.isdir) -> dict:
         if budget.get(key, 0) > top:
             raise ErrandError(f"Бюджет доручення: {key} — не більше {top}.")
     out["budget"] = budget
+    if raw.get("telegram") is True:            # AH-243: підсумок ще й в особистий чат власника
+        out["telegram"] = True
     return out
 
 
@@ -151,6 +153,7 @@ class Errands:
         self._unchecked: bytes | None = None   # сховище на старті мовчало: цей вміст звіримо перед першою печаткою
         self._sealed: bytes | None = None      # останній вміст, відомий сховищу паролів
         self.notes: list[tuple[str, bool, str]] = []      # рядки журналу; забирає ядро
+        self.digest = errand_telegram.Digest(self)        # AH-243: підсумок у Telegram
         raw, text = [], None
         for attempt in range(3):
             try:
@@ -429,12 +432,14 @@ class Errands:
             for r in self._items:
                 live = self._chats(r)
                 rows.append({**{k: r.get(k) for k in ("id", "title", "prompt", "daily", "weekly", "cwd", "model", "effort", "budget", "next", "last", "by")},
+                             "telegram": r.get("telegram") is True, "telegram_error": self.digest.errors.get(r["id"], "") if r.get("telegram") else "",
                              "paused": bool(r.get("paused")), "role": agent_roles.role_of(r), "allow": list(r.get("allow") or []),
                              "running": r["id"] in self._starting or any(c.busy for c in live),
                              "chat": live[-1].meta["id"] if live else None})
         return {"items": rows, "max": MAX_ERRANDS, "models": list(MODELS), "efforts": list(EFFORTS), "default_cwd": DEFAULT_CWD,
                 "budget_max": dict(ERRAND_BUDGET), "default_budget": dict(DEFAULT_BUDGET), "max_prompt": MAX_PROMPT, "keep": KEEP_CHATS,
-                "allow_policy": self.policy(), "roles": agent_roles.describe()}
+                "allow_policy": self.policy(), "roles": agent_roles.describe(),
+                "telegram": "" if self.digest.target() else errand_telegram.NO_CHAT}      # порожньо — особистий чат є
 
     def problems(self) -> list[dict]:
         """Доручення, чий останній запуск не відбувся: рядки для стану системи (звідти — у «Вхідні»). Не довше доби."""
@@ -452,6 +457,9 @@ class Errands:
             with self._lock:
                 role = agent_roles.role_of(self._get(str(raw["id"])))
             raw = {**raw, "role": role} if role else raw
+        if isinstance(raw, dict) and raw.get("id") and "telegram" not in raw:
+            with self._lock:
+                raw = {**raw, "telegram": self._get(str(raw["id"])).get("telegram") is True}
         new = clean(raw)
         with self._change():
             eid = str(raw.get("id") or "") if isinstance(raw, dict) else ""
@@ -464,6 +472,8 @@ class Errands:
                 if reset:
                     r.pop("allow", None)
                 r.pop("daily", None); r.pop("weekly", None); r.pop("role", None)
+                if not r.pop("telegram", None) and new.get("telegram"):
+                    self.digest.seen(r)
                 r.update(new, edited_by=by)
             else:
                 if len(self._items) >= MAX_ERRANDS:

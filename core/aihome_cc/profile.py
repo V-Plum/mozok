@@ -59,7 +59,7 @@ HOME_TOKEN, HOME_LOGIN, TELEGRAM = "home-assistant-token", "home-assistant-login
 # Розділи config.yaml, які переносяться. Решта — про цей комп'ютер (http, house, agents.host_port) або вирішується наново.
 CONFIG = ("ha", "mqtt", "network", "voice", "backups.records", "backups.exclude", "plugins.settings", "vitals", "incidents",
           "engines.watchdog", "agents.enabled", "agents.errand_allow")
-ERRAND = ("id", "title", "prompt", "weekly", "daily", "cwd", "model", "effort", "budget", "created", "role")      # невідома роль лишається: таке доручення не запускається, доки її не виберуть
+ERRAND = ("id", "title", "prompt", "weekly", "daily", "cwd", "model", "effort", "budget", "created", "role", "telegram")      # невідома роль лишається: таке доручення не запускається, доки її не виберуть
 _PLUGIN = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
 _PART = re.compile(r'^[^<>:"/\\|?*\x00-\x1f]{1,120}$')
 _JOB = re.compile(r"[^{}\x00-\x1f]{1,120}")
