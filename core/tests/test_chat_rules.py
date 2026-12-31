@@ -8,7 +8,7 @@ import threading
 import time
 
 import _env  # noqa: F401 — ізольована тека даних
-from aihome_cc import chat_rules as cr, chats as ch
+from aihome_cc import chat_base, chat_rules as cr, chats as ch
 
 ok = fail = 0
 
@@ -27,6 +27,8 @@ check("anything else does: folder, no sandbox", len({R("Bash", d) for d in ({"co
                                                                          {"command": "ls", "dangerouslyDisableSandbox": True})}) == 4)
 check("a command cannot pretend to be a rule of another folder", R("Bash", {"command": 'x {"cwd": "C:/a"}: ls'}) != R("Bash", {"command": "ls", "cwd": "C:/a"}))
 check("no command seen or too long: no standing rule", all(R("Bash", d) is None for d in ({}, None, {"command": ""}, {"command": ["ls"]}, {"command": "x" * cr.MAX_RULE})))
+check("typing into a running program is never allowed for good: only the program is seen", R("CodexInput", {"command": "python"}) is None)
+check("odd white space and text no file can hold", R("Bash", {"command": "ls\u00a0"}) != R("Bash", {"command": "ls"}) and R("Bash", {"command": "ls \ud800"}) is None)
 check("other tools are as before", R("Edit", {"file_path": "a"}) == "Edit" and R("mcp__x__run", {"command": "ls"}) == "mcp__x__run" and R("", {}) is None)
 check("old rules for a whole command line are dropped", cr.narrow(["Bash", "Edit", "Bash: ls", "PowerShell", 5, ""]) == ["Edit", "Bash: ls"] and cr.narrow(None) == [])
 check("the journal gets one short line", cr.short("Bash: ls") == "Bash: ls" and cr.short("Bash: a\nb") == "Bash: a…" and len(cr.short("Bash: " + "x" * 999)) == 161)
@@ -69,6 +71,12 @@ check("another tool is still allowed as a whole", ask("Edit", {"file_path": "a"}
 check("for an hour covers every command of the tool", ask("PowerShell", {"command": "a"}, minutes=60)[2] == "PowerShell" and ask("PowerShell", {"command": "b" * 9000})[:2] == (False, True))
 check("the rule survives a restart", registry().get(c.meta["id"]).public()["allow"] == ["Bash: ls -la", "Edit"])
 check("removing it makes the agent ask again", c.forget("Bash: ls -la") and ask("Bash", LS, allow=False)[0])
+
+c.meta["allow"] = [f"T{i}" for i in range(chat_base.MAX_RULES)]
+over = ask("Bash", {"command": "one more"}, always=True)
+check("a full list: the card says so instead of promising", over[:3] == (True, True, None) and over[3][0].get("exact") is False)
+c.meta["allow"] = ["Edit"]
+reg.save()
 
 file = tmp / "agent_chats.json"
 rows = json.loads(file.read_text(encoding="utf-8"))

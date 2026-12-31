@@ -2,7 +2,7 @@
 підставний app-server відповідає рядками, вигляд яких знято з живого codex-cli 0.180 (знеособлено)."""
 import base64, io, json, logging, os, pathlib, queue, subprocess, sys, tempfile, threading, time
 import _env  # noqa: F401 — ізольована тека даних
-from aihome_cc import agent_guard as G, chat_codex as X, chats as ch, codex_cli as C, codex_guard as CG, difftext, paths
+from aihome_cc import agent_guard as G, chat_codex as X, chat_rules as CR, chats as ch, codex_cli as C, codex_guard as CG, difftext, paths
 
 ok = fail = 0
 def check(name, cond):
@@ -342,7 +342,10 @@ check("запити без очікування не накопичуються"
 # ---- картка каже все ----
 x.send("три", "ui"); settle(lambda: x._turn_id); c, s = x, sv
 card, got = asks(32, CMD, (False, "", "ui"), itemId="w1", kind="writeStdin", command="python")
-check("ввід у запущену програму — окремий дозвіл", card["name"] == X.INPUT_TOOL)
+check("ввід у запущену програму — окремий дозвіл, і лише разовий чи на час", card["name"] == X.INPUT_TOOL and card["exact"] is False)
+card, got = asks(132, CMD, (False, "", "ui"), itemId="w2", command=PS); rule = CR.rule_of(card["name"], {k: v for k, v in card["input"].items()})
+x.meta["allow"] = [rule]; card, got = asks(133, CMD, (False, "", "ui"), itemId="w2", command=PS, approvalId="ap1")
+check("повтор команди поза пісочницею сталий дозвіл на неї не покриває", card["input"].get("retry") is True); x.meta["allow"] = []
 s.item("started", type="fileChange", id="f8", status="inProgress", changes=[{"path": f"n{k}.txt", "kind": {"type": "add"}, "diff": "x\n" * 20} for k in range(30)])
 card, got = asks(33, FC, (False, "", "ui"), itemId="f8")
 check("усі файли названо, решту правки видно поруч", len(card["input"]["files"]) == 30 and card["diff"]["more"] > 0 and "*** n29.txt" in card["input"]["patch"])

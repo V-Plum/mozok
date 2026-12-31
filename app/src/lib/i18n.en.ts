@@ -793,7 +793,7 @@ export const EN: Record<string, string> = {
   "працює": "running",
   "перервано": "interrupted",
   "помилка": "failed",
-  "Дозволено без запиту: для цього інструмента в розмові є правило «завжди дозволяти».": "Allowed without asking: this conversation has an “always allow” rule for this tool.",
+  "Дозволено без запиту: для цього інструмента чи цієї команди в розмові є правило «завжди дозволяти».": "Allowed without asking: this conversation has an “always allow” rule for this tool or this command.",
   "за правилом": "by rule",
   "Завжди дозволяти {tool}": "Always allow {tool}",
   "Увага: правила й хуки, які посилаються на теку проєкту ({v}), працюють лише з робочою текою {dir}. В іншій теці вони можуть блокувати дії агента або не спрацювати.": "Note: rules and hooks that refer to the project folder ({v}) work only when the working folder is {dir}. In another folder they may block the agent's actions or not run at all.",
@@ -1764,7 +1764,7 @@ export const EN: Record<string, string> = {
   "«Завжди дозволяти» в розмові доручення діє": "“Always allow” in an errand chat holds",
   "У всіх запусках доручення": "In every run of the errand",
   "Лише в цьому запуску": "In this run only",
-  "Дозвіл, який ви дали в розмові доручення, запам'ятовується в самому дорученні: наступні запуски за розкладом про це не питають. Для командного рядка це дозвіл на саму команду, а не на будь-яку. Дозволи видно на картці доручення, там же їх можна зняти; зміна задачі чи теки доручення скидає їх. Перемикання на «Лише в цьому запуску» теж скидає всі запам'ятані дозволи.": "A permission for a tool that you gave in an errand chat is remembered in the errand itself: later scheduled runs do not ask about it. The permissions are shown on the errand card and can be removed there; changing the errand's task or folder resets them. Switching to “In this run only” also resets every remembered permission.",
+  "Дозвіл, який ви дали в розмові доручення, запам'ятовується в самому дорученні: наступні запуски за розкладом про це не питають. Для командного рядка це дозвіл на саму команду, а не на будь-яку. Дозволи видно на картці доручення, там же їх можна зняти; зміна задачі чи теки доручення скидає їх. Перемикання на «Лише в цьому запуску» теж скидає всі запам'ятані дозволи.": "A permission you gave in an errand chat is remembered in the errand itself: later scheduled runs do not ask about it. For a command line it covers that exact command, not any command. The permissions are shown on the errand card and can be removed there; changing the errand's task or folder resets them. Switching to “In this run only” also resets every remembered permission.",
   "Кожен запуск доручення починає без дозволів: агент чекатиме на вас щоразу, коли йому потрібна команда чи правка.": "Every run of an errand starts without permissions: the agent will wait for you each time it needs a command or an edit.",
   "Дозволи на дії самого Mozok — у розділі «Агенти» → «Дозволи».": "Permissions for Mozok's own actions are in Agents → Permissions.",
   "Дозвіл доручення": "Errand permission",
@@ -2016,4 +2016,5 @@ export const EN: Record<string, string> = {
   "Дозволити зараз і годину не питати про жодну команду цього інструмента в цій розмові. Потім агент знову питатиме.": "Allow now and do not ask about any command of this tool in this chat for an hour. After that the agent will ask again.",
   "Завжди дозволяти цю команду": "Always allow this command",
   "Будь-які команди на годину": "Any commands for an hour",
+  "Назавжди не дозволити: команда задовга, її не видно повністю або перелік дозволів повний.": "Cannot be allowed for good: the command is too long, not fully visible, or the list of permissions is full.",
 };
