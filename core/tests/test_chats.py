@@ -77,7 +77,7 @@ check("init marks the session started", c.meta["started"] and c.info["commands"]
 p.stdout.put({"type": "assistant", "message": {"content": [{"type": "text", "text": "Привіт!"}, {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls " + "x" * 900}}],
                                                "usage": {"input_tokens": 10, "cache_read_input_tokens": 500, "cache_creation_input_tokens": 90}}})
 check("text and tool events", settle(lambda: [e["kind"] for e in c.events] == ["user", "text", "tool"]) and c.partial == "" and c.events[2]["input"]["command"].endswith("(+303)"))
-check("context tokens from usage", c.info["context_tokens"] == 600)
+check("context tokens from usage", settle(lambda: c.info.get("context_tokens") == 600))
 
 got = {}
 th = threading.Thread(target=lambda: got.update(c.ask("Bash", {"command": "ls"}, "t1"))); th.start()
