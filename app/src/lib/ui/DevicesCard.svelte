@@ -78,7 +78,7 @@
       <div class="it"><span class="selectable">{b.name}</span><span class="muted num selectable">{about(b)}</span></div>
       {#if canAct}
         {#if b.charge !== undefined}
-          <label class="charge"><input type="checkbox" checked={b.charge} disabled={busy === b.id} aria-label={t("Потрібно зарядити: {name}", { name: b.name })} onchange={(e) => recharge(e.currentTarget, b)} />
+          <label class="charge"><input type="checkbox" checked={b.charge} aria-label={t("Потрібно зарядити: {name}", { name: b.name })} onchange={(e) => recharge(e.currentTarget, b)} />
             <span>{t("Потрібно зарядити")}</span></label>
         {/if}
         {#if !b.charge}
@@ -143,7 +143,7 @@
 {/if}
 
 <style>
-  .card { display: grid; gap: var(--s3); padding: var(--s5); border-radius: var(--r-l); }
+  .card { container-type: inline-size; display: grid; gap: var(--s3); padding: var(--s5); border-radius: var(--r-l); }
   h3 { margin: 0; font-size: var(--f-m); font-weight: 600; }
   h4 { margin: var(--s2) 0 0; font-size: var(--f-s); font-weight: 600; color: var(--muted); }
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s2); }
@@ -159,5 +159,5 @@
   .note { font-size: var(--f-xs); }
   .more { justify-self: start; min-height: 32px; padding: var(--s1) var(--s3); margin-left: calc(-1 * var(--s3)); border: 0; border-radius: 999px; background: none; color: var(--muted); font: inherit; font-size: var(--f-xs); }
   .more:hover { background: var(--hover); color: var(--text); }
-  @media (max-width: 760px) { .row { flex-wrap: wrap; justify-content: flex-end; } .row .it { flex: 1 1 calc(100% - 40px); } .kind { flex: 1 1 15em; } }
+  @container (max-width: 760px) { .row { flex-wrap: wrap; justify-content: flex-end; } .row .it { flex: 1 1 calc(100% - 40px); } .kind { flex: 1 1 15em; } }
 </style>
