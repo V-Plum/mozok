@@ -423,11 +423,12 @@ class Backups:
         except Exception as e:           # noqa: BLE001 — підсумок має дійти до людини
             ok, text = False, f"Не вдалося перевірити: {e}"
         st = dict(st, state="done" if ok else "failed", ok=ok, result=text, finished=self._now())
-        self._write_check(st, tid)
-        self._checking = False
+        # Стан «завершено» пишеться останнім: хто побачив його, той уже бачить і запис у журналі, і може почати нову перевірку.
         journal = getattr(self.facade, "journal", None)
         if journal is not None:
             journal.add("ядро" if st["by"] == "ui" else st["by"], CHECK_ACTION, ok, f"Перевірка сховища restic: {text}")
+        self._checking = False
+        self._write_check(st, tid)
         self.log.info("перевірка сховища restic: %s", text)
         return st
 
