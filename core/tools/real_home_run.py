@@ -150,7 +150,7 @@ mqtt: {{enabled: false}}
         """Агент просить, людина дозволяє; повертає підсумок."""
         r = self.agent(tool, **args)
         need(r.get("status") == "approval_required", f"{tool} мав чекати на дозвіл", r)
-        d = self.api("POST", "/approvals/" + r["approval_id"], {"approve": True})
+        d = self.api("POST", "/approvals/" + r["approval_id"], {"approve": True})["decided"]
         need(d.get("state") == "done", f"{tool}: дозволено, але не вийшло", d)
         return d["result"]
 
@@ -185,7 +185,7 @@ def writing(home: Home, core: Core) -> None:
     need(r.get("status") == "approval_required", "запис мав чекати на дозвіл", r)
     need(home.ws({"type": "config/entity_registry/list"}) is not None and not any(e["platform"] == "automation" and e.get("original_name") == "A drives B"
          for e in home.ws({"type": "config/entity_registry/list"})), "автоматизація з'явилась без дозволу")
-    d = core.api("POST", "/approvals/" + r["approval_id"], {"approve": True})
+    d = core.api("POST", "/approvals/" + r["approval_id"], {"approve": True})["decided"]
     need(d.get("state") == "done", "дозволено, але не записалось", d)
     cid = next(str(s["attributes"]["id"]) for s in home.api("GET", "/api/states") if s["entity_id"].startswith("automation.") and s["attributes"].get("friendly_name") == "A drives B")
     need(works(home, True), "автоматизація записана, але не працює")
