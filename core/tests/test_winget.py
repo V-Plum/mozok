@@ -39,6 +39,7 @@ inst = docs[w.ID + ".installer.yaml"]
 check("сума — інсталятора, а не іншого файлу", inst["Installers"][0]["InstallerSha256"] == "AB" * 32)
 check("адреса — саме цієї версії", inst["Installers"][0]["InstallerUrl"].endswith(f"/v1.2.3/{N}"))
 check("кожен файл про ту саму версію", all(d["PackageVersion"] == "1.2.3" and d["PackageIdentifier"] == w.ID for d in docs.values()))
+check("після оновлення Mozok запускається знову", inst["InstallerSwitches"] == {"Custom": "/R"})
 check("види файлів", sorted(d["ManifestType"] for d in docs.values()) == ["defaultLocale", "installer", "locale", "version"])
 check("чернетка — ні", refused(lambda r: r.update(draft=True)))
 check("попередній випуск — ні", refused(lambda r: r.update(prerelease=True)))

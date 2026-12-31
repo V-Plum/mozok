@@ -5,12 +5,12 @@
 #   scripts\signing.ps1 -Setup                in CI: takes the certificate from MOZOK_CODESIGN_P12 (base64) and
 #                                             MOZOK_CODESIGN_P12_PASS and writes the Tauri config that signs with it
 #   scripts\signing.ps1 -Setup -Throwaway     the same with a certificate made on the spot (to test the packaging)
-#   scripts\signing.ps1 -Check <files>        every file is signed with the certificate of the last -Setup
+#   scripts\signing.ps1 -Install <setup.exe>  in CI: installs it silently and checks all three signed files
 #
 # No certificate: nothing is signed, the build goes on as before. Nothing secret is printed.
 # A self-signed certificate does not stop the SmartScreen warning: it only lets people see that two installers
 # come from the same hands and that a file was not changed on the way.
-param([switch]$New, [switch]$Upload, [string]$Keys, [switch]$Setup, [switch]$Throwaway, [string[]]$Check)
+param([switch]$New, [switch]$Upload, [string]$Keys, [switch]$Setup, [switch]$Throwaway, [string]$Install, [string[]]$Check)
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
 $conf = Join-Path $root "app\src-tauri\target\signing.conf.json"
@@ -31,7 +31,10 @@ if ($New) {
     try {
         Export-PfxCertificate -Cert $cert -FilePath $p12 -Password (ConvertTo-SecureString $pass -AsPlainText -Force) | Out-Null
         [IO.File]::WriteAllText("$p12.pass", $pass)
-    } finally { Remove-Item "Cert:\CurrentUser\My\$($cert.Thumbprint)" -DeleteKey }
+    } finally {
+        Remove-Item "Cert:\CurrentUser\My\$($cert.Thumbprint)" -DeleteKey
+        Remove-Item "Cert:\CurrentUser\CA\$($cert.Thumbprint)" -ErrorAction SilentlyContinue      # Windows leaves a public copy there
+    }
     "Certificate: $p12"
     "SHA-1 thumbprint (public, goes to the README): $($cert.Thumbprint)"
 }
@@ -43,6 +46,8 @@ if ($Upload) {
     [IO.File]::ReadAllText("$p12.pass") | gh secret set MOZOK_CODESIGN_P12_PASS --repo V-Plum/mozok
     if ($LASTEXITCODE) { throw "gh did not take the password" }
 }
+
+if (($Setup -or $Install) -and -not $env:GITHUB_ACTIONS) { throw "only for CI: it leaves a certificate or an installed Mozok on the machine" }
 
 if ($Setup) {
     if (Test-Path $conf) { Remove-Item $conf }
@@ -68,6 +73,17 @@ if ($Setup) {
         "::warning::No code signing certificate: the exe and the installer will not be signed"
     }
     if ($env:GITHUB_OUTPUT) { [IO.File]::AppendAllText($env:GITHUB_OUTPUT, "args=$arg`n") }
+}
+
+if ($Install) {
+    $file = @(Get-ChildItem $Install -File)
+    if ($file.Count -ne 1) { throw "expected one installer, found $($file.Count): $Install" }
+    $p = Start-Process $file[0].FullName -ArgumentList /S -PassThru
+    if (-not $p.WaitForExit(300000)) { throw "the installer is still running after 5 minutes" }
+    if ($p.ExitCode) { throw "the installer failed: $($p.ExitCode)" }
+    # uninstall.exe too: NSIS ignores a failure to sign it, so a green build proves nothing about it
+    $dir = Join-Path $env:LOCALAPPDATA "Mozok"
+    if (Test-Path $conf) { $Check = $file[0].FullName, (Join-Path $dir "mozok.exe"), (Join-Path $dir "uninstall.exe") }
 }
 
 if ($Check) {
