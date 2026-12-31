@@ -192,6 +192,7 @@ class JobRegistry:
         self._st: dict = {}
         self._blind = False                        # jobs.json є, але зайнятий: чия пауза, невідомо — нічого не запускаємо й не пишемо
         self._lost: float | None = None            # коли виявилось, що стан зіпсований і копії немає: завдання, про які нічого не відомо, — на паузу
+        self._defs_read = False                    # jobs.yaml прочитано хоч раз
         self._held_ids: set[str] = set()           # уже поставлені так на паузу: зняту людиною паузу не повертаємо
         self._told: list[tuple[bool | None, str]] = []
         self._copy = jobs_state.Copy(state, now)
@@ -234,6 +235,10 @@ class JobRegistry:
             self._spare()
         self._hold_unknown(self._defs)
         return True
+
+    def _unseen(self) -> bool:
+        """Стан утрачено, а jobs.yaml є, але ще не прочитаний: чиї паузи ставити, невідомо."""
+        return self._lost is not None and not self._defs_read and self._defs_path.exists()
 
     def _spare(self) -> None:
         try:
@@ -299,6 +304,9 @@ class JobRegistry:
             self._defs, self._defs_mtime = {**{k: v for k, v in self._extra.items() if k not in defs}, **defs}, mtime
             self._win_at = 0.0
             with self._lock:
+                if self._lost is not None and not self._defs_read:      # лише тепер видно, що ставити на паузу
+                    self._lost = self._now()
+                self._defs_read = True
                 self._hold_unknown(defs)
             self.log.info("завдання: прочитано %d із %s", len(defs), self._defs_path.name)
         except Exception as e:      # зіпсований файл не має зупиняти вже відомі завдання
@@ -340,6 +348,8 @@ class JobRegistry:
     def _save(self) -> None:
         if self._blind and not self._load():             # на диску — паузи, яких ми не бачили: не затираємо
             raise OSError("jobs.json is busy")
+        if self._unseen():                               # справний файл без цих завдань означав би, що пауз у них немає
+            raise OSError("jobs.yaml is not read yet")
         jobs_state.write(self._state_path, json.dumps(self._st, ensure_ascii=False))
         self._spare()
 
@@ -359,7 +369,7 @@ class JobRegistry:
     def flush(self) -> None:
         """Записати стан зараз (ядро завершується)."""
         with self._lock:
-            if not self._blind:
+            if not self._blind and not self._unseen():
                 self._save()
 
     # ---- дві подоби одного завдання (AH-177) ----
@@ -640,7 +650,7 @@ class JobRegistry:
             self._schtasks("/change", "/tn", d["task"], "/disable" if paused else "/enable")
             if (self._st.get(jid) or {}).get("lost"):    # людина подивилась і вирішила: далі веде Windows
                 with self._lock:
-                    self._st[jid].pop("lost")
+                    self._st[jid].pop("lost", None)      # могло зникнути, поки працював schtasks
                     self._st[jid].pop("paused", None)
                     self._save()
             self.refresh_windows(force=True)

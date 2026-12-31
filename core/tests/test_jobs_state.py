@@ -111,6 +111,11 @@ for what in ("запис не вдався", "jobs.yaml зник"):
     if away.exists(): away.rename(DEFS)
     r = reg(p); check(f"{what}: наступний старт теж нічого не запускає", {"d", "w", "svc"} <= paused(r) and r.due(LATER) == [])
 
+# jobs.yaml теж не читається: доки не видно, що ставити на паузу, справного файла без пауз не пишемо
+p = place(); p.write_bytes(b"{"); good = DEFS.read_bytes(); DEFS.write_bytes(b"jobs: [{"); t = [time.time()]; r = reg(p, now=lambda: t[0]); r.flush()
+check("зіпсований лишається, доки не прочитано jobs.yaml", p.read_bytes() == b"{" and not S.last(p).exists()); DEFS.write_bytes(good); r._defs_mtime = None; t[0] += J.STARTUP_GRACE * 3; r.reload()
+check("прочитали — все на паузі, хоч і згодом", {"d", "w", "svc", "dual"} <= paused(r) == paused(reg(p)) and r.due(LATER) == [])
+
 # копія відстає не більш, ніж треба
 p = place(); r = reg(p); at = time.mktime(time.strptime("2026-06-01 04:03", "%Y-%m-%d %H:%M")); r._st["d"] = {"next": at - 180, "last_ok": at - 86400}; r._copy.stale(); r.flush(); p.write_bytes(b"{")
 r = reg(p, now=lambda: at); check("старий «наступний запуск» із копії не повторює завдання", "d" not in r.due(at) and r._st["d"]["last_ok"] == at - 86400)
@@ -124,6 +129,8 @@ p = place(); p.write_bytes(b"{"); r = reg(p); r.set_paused("d", True); p.write_b
 for st, left in (("Ready", False), ("Disabled", True)):
     p = place(); p.write_bytes(b"{"); r = reg(p); r._win = {"T": {"name": "T", "missing": False, "state": st}}; r._settle(); row = {j["id"]: j for j in r.list()}["dual"]
     check(f"задача Windows {st}", bool(r._st["dual"].get("lost")) is left and bool(r._st["dual"].get("paused")) is left and ("Планувальник" in row["result"]) is left)
+r2 = J.JobRegistry(log, DEFS, p, p.parent / "logs"); hid, J._hidden = J._hidden, lambda *a, **k: types.SimpleNamespace(returncode=0, stdout=json.dumps([{"name": "T", "missing": False, "state": "Ready"}]).encode(), stderr=b"")
+r2.refresh_windows(force=True); J._hidden = hid; check("опитування Планувальника саме це помічає й записує", "lost" not in r2._st["dual"] and "lost" not in json.loads(p.read_text())["dual"])
 r.set_mode("dual", "native"); check("вибрали ядро — переглянуто", "lost" not in r._st["dual"])
 
 # зіпсований, а копія зайнята: чекаємо, нічого не затираючи; зберегти його ніде — не чекаємо
