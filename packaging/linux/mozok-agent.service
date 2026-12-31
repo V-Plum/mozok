@@ -41,5 +41,5 @@ CapabilityBoundingSet=
 # The core's ports are held by mozok.socket. SocketBindDeny= would say it here, but Ubuntu's systemd is built without it.
 # No RestrictNamespaces: the CLIs build their own sandbox out of namespaces.
 
-[Install]
-WantedBy=multi-user.target
+# No [Install]: the core's first call starts it through the socket. Until the core has run, the discovery port (UDP) can
+# still be shared, so agents must not be here earlier than the core.

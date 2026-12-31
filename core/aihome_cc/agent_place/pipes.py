@@ -59,6 +59,16 @@ class Reader(_End):
         super().__init__(fd, end)
         self._buf, self._left, self._too_long = bytearray(), LEFT, too_long
 
+    def _shut(self) -> None:
+        super()._shut()
+        self._too_long = None                 # воно тримає процес, а процес — нас: без цього канали чекали б на збирач сміття
+
+    def _endless(self) -> None:
+        if self._too_long is not None:
+            self._too_long()
+        self._buf.clear()
+        self._shut()
+
     def _more(self) -> bool:
         """Дочитати, що є. False — кінець."""
         while self._fd >= 0 and not self._end.dropped:
@@ -95,15 +105,16 @@ class Reader(_End):
             while (at := self._buf.find(b"\n", seen)) < 0:
                 seen = len(self._buf)
                 if seen >= MAX_LINE:
-                    self._buf.clear()
-                    self._shut()
-                    self._too_long()
+                    self._endless()
                     raise StopIteration
                 if not self._more():
                     if not self._buf:
                         raise StopIteration
                     at = len(self._buf) - 1
                     break
+            if at > MAX_LINE:
+                self._endless()
+                raise StopIteration
             line = self._text(self._buf[:at + 1])
             del self._buf[:at + 1]
             return line
@@ -113,10 +124,10 @@ class Reader(_End):
         with self._lock:
             while len(self._buf) <= limit and self._more():
                 pass
+            out = self._text(self._buf[:limit])
             if len(self._buf) > limit:
-                self._too_long()
-                self._shut()
-            return self._text(self._buf[:limit])
+                self._endless()
+            return out
 
 
 class Writer(_End):

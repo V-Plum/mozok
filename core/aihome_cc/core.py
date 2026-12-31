@@ -73,7 +73,7 @@ class AppCore:
         load_token()                          # файл потрібен хосту терміналів ще до старту HTTP
         self.log = setup_log(paths.LOGS, self.config.get("core.log_level", "INFO"))
         # AH-261: порт зайнятий — виходимо, ще нічого не запустивши (другий екземпляр не має вдруге ганяти вартового й завдання).
-        if self.config.get("http.enabled") and not systemd_sockets.held(self.config.get("http.port", 8787)):      # порт, який systemd тримає для нас, вільний лише для нас
+        if not systemd_sockets.held(self.config.get("http.port", 8787)) and self.config.get("http.enabled"):      # порт, який systemd тримає для нас, вільний лише для нас
             holder = startup.who_holds(self.config.get("http.host", "127.0.0.1"), self.config.get("http.port", 8787))
             if holder != "free":
                 self.log.error("порт %s уже тримає %s — це ядро не запускається", self.config.get("http.port", 8787),

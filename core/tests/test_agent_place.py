@@ -36,8 +36,8 @@ try:
     for row in place_chat.run(place, state, ["canary-1", "canary-2"], os.getuid()): check(*row)
     # ---- помічник, що бреше: ядро не вірить ні в що, крім True ----
     def lying(reply):
-        q = P.Place(log, sock, str(home)); q._helper = q.launcher.popen([sys.executable, "-u", "-c", f"import json, sys\nfor l in sys.stdin: print({reply!r}.replace('{{', '{{\"id\": \"' + json.loads(l)['id'] + '\", ', 1).replace(', }}', '}}'))"]); return q
-    for reply in ('{"ok": "yes"}', '{"ok": 1}', '[]', '{"error": 5}', '"x"', '{}', '{"ok": NaN}', "[" * 100000): check(f"«{reply}» is not a yes", lying(reply).folder("/x") is False and lying(reply).inside("/x", "/x") is False)
+        q = P.Place(log, sock, str(home)); q._helper = q.launcher.popen([sys.executable, "-u", "-c", f"import json, sys\nfor l in sys.stdin: print({reply!r}.replace('{{', '{{\"id\": \"' + json.loads(l)['id'] + '\", ', 1).replace(', }}', '}}'))"]); q._python = "/bin/false"; return q
+    for reply in ('{"ok": "yes"}', '{"ok": 1}', '[]', '{"error": 5}', '"x"', '{}', '{"ok": NaN}', "[" * 100000): check(f"«{reply[:20]}» is not a yes", lying(reply).folder("/x") is False and lying(reply).inside("/x", "/x") is False)
     check("a refusal it cannot read is a refusal", "не вдалося" in lying('{"ok": 5}').refusal("Write", {}, "/x"))
     check("odd programs are no programs", lying('{"ok": {"claude": "/evil"}}').claude() is None and lying('{"ok": [1]}').codex() is None)
     real, P.ANSWER = P.ANSWER, 1.0

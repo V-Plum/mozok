@@ -269,8 +269,8 @@ def control():
 
 if __name__ == "__main__":
     install()
+    core_ports()                               # спершу ядро: лише воно, отримавши порти, робить UDP неподільним
     boundary()
-    core_ports()
     replaced_claude()
     conversation()
     terminals()
