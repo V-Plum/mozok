@@ -32,7 +32,7 @@ def sock(name):
 a, b = sock('launch.sock'), sock('host.sock')
 threading.Thread(target=service.terminals, args=(b,), daemon=True).start()
 Launcher(os.getuid()).serve(a)"""
-env = {k: v for k, v in os.environ.items() if not k.startswith("MOZOK_")} | {"HOME": str(home), "MOZOK_DATA": str(home / "mozok"), "PYTHONPATH": str(_env.CORE)}
+env = {k: v for k, v in os.environ.items() if not k.startswith("MOZOK_") and k != "CORE_SECRET"} | {"HOME": str(home), "MOZOK_DATA": str(home / "mozok"), "PYTHONPATH": str(_env.CORE)}
 service = subprocess.Popen([sys.executable, "-X", "utf8", "-c", serve, str(tmp)], env=env)
 log = logging.getLogger("t"); log.disabled = True
 state = tmp / "core"; state.mkdir()
