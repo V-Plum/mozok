@@ -311,7 +311,7 @@
           </div>
         {/if}
       </div>
-      {#if data.fresh && !isWeb}<Profile {toast} bring />{/if}
+      {#if (data.fresh || data.moving) && !isWeb}<Profile {toast} bring moving={data.moving} />{/if}
       {#if pre}
         <article class={["step", "pre", "glass-2", "rise", pre.state, { on: checksShown }]}>
           <button class="head" aria-expanded={checksShown} onclick={() => (checksOpen = !checksShown)}>

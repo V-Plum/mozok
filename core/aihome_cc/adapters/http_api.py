@@ -1707,12 +1707,14 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             return _Json({"error": str(e)}, status_code=400)
 
     async def profile_post(r):
-        """Перенесення на інший комп'ютер (AH-218): export — файл під паролем; open — що у файлі; import — прийняти його."""
+        """Перенесення на інший комп'ютер (AH-218): export — файл під паролем; open — що у файлі; import — прийняти його
+        ("rules": true — разом зі сталими дозволами агентам); cancel — передумали до перезапуску."""
         from ..profile import ProfileError
         b, what = await _body(r), r.path_params["what"]
         p = facade.profile
         fn = {"export": lambda: p.export(b.get("password"), r.state.actor), "open": lambda: p.preview(b.get("data"), b.get("password")),
-              "import": lambda: p.bring(b.get("data"), b.get("password"), r.state.actor)}.get(what)
+              "import": lambda: p.bring(b.get("data"), b.get("password"), r.state.actor, b.get("rules") is True),
+              "cancel": lambda: p.cancel(r.state.actor)}.get(what)
         if fn is None:
             return _Json({"error": "not found"}, status_code=404)
         try:
