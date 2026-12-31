@@ -99,6 +99,7 @@ check("restore done into a new folder under the restore root", rs["state"] == "d
 ra = calls[-1]
 check("restore args: snapshot, target, include, never AIHome itself", ra[:2] == ["restore", "aaaa1111:/C/AIHome"] and ra[ra.index("--include") + 1] == "/docs"
       and not str(tgt).lower().startswith(r"c:\aihome" + "\\"))
+next((t.join(10) for t in __import__("threading").enumerate() if t.name == "restore"), None)
 check("restore journaled twice", sum(x[1] == "backups.restore" for x in journal) == 2)
 check("describe shows restore", bk.describe()["restore"]["state"] == "done")
 
@@ -132,6 +133,7 @@ bk._run = slow; bk._now = lambda: NOW + 3
 bk.start_restore("bbbb2222", "docs")
 check("second restore refused while one runs", refused(bk.start_restore, "bbbb2222", "docs", part="вже виконується"))
 gate.set()
+next((t.join(10) for t in threading.enumerate() if t.name == "restore"), None)      # його рядок журналу не має з'явитись посеред наступних перевірок
 
 # ---- архіви на Home Assistant (AH-171): лише перелік ----
 from aihome_cc.actions import ActionRegistry, Journal
@@ -169,7 +171,7 @@ check("describe: flags and no check yet", d2["targets"][0]["has_archives"] and n
 def wait_check(bkx):
     for _ in range(200):
         st = bkx.check_state()
-        if st and st["state"] != "running" and not any(t.name == "restic-check" for t in threading.enumerate()): return st    # журнал пишеться після стану
+        if st and st["state"] != "running": return st
         time.sleep(0.01)
     raise AssertionError("перевірка не завершилась")
 act = next(a for a in reg.list() if a["id"] == b.CHECK_ACTION)
