@@ -68,6 +68,12 @@ check("a title of nothing but such characters falls back to a plain name", ab.bu
 te, ce, ae = ab.build(f, "alert", "ha:z2m", "en")
 check("English interface: the frame, the labels and the ask are English", te.startswith("About: ") and "not the owner's words" in ce and "CRITICAL:" in ce and ae.startswith("The owner pressed") and "Власник" not in ae)
 check("the same event gives the same key", ab.key("alert", "ha:z2m") == "alert:ha:z2m" and len(ab.key("journal", "9" * 500)) <= 120)
+t, c0, a = ab.build(f, "automation", "  Вночі світло в коридорі\nна 10 % {x}  ")
+check("a new automation: the owner's words are the request, there is no briefing", t.startswith("Нова автоматизація: Вночі світло") and len(t) <= 60 and "\n" not in t and not set(t) & set('"&|^%!`<>') and c0 == ""
+      and "Вночі світло в коридорі\nна 10 % {x}" in a and "mozok_ha_config_check" in a)
+check("…in English too", ab.build(f, "automation", "hall light", "en")[0] == "New automation: hall light")
+check("an empty or endless wish is refused", refused("automation", "  ") and refused("automation", "x" * (ab.MAX_WISH + 1)) and refused("automation", None))
+check("different wishes with the same beginning are different chats", ab.key("automation", "а" * 300) != ab.key("automation", "а" * 301) and ab.key("automation", "а") == ab.key("automation", "а"))
 
 print(f"{ok} ok, {fail} fail")
 sys.exit(1 if fail else 0)

@@ -1165,7 +1165,8 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         """Підсумок дій агентів за день і тиждень (AH-238)."""
         def build():
             asked = facade.gateway.approvals.recent(100) if getattr(facade, "gateway", None) else []
-            return agent_log.build(facade.journal.tail(6000)[::-1], list(facade.chats.chats.values()) if facade.chats else [], requests=asked)
+            rows = facade.journal.tail(6000)[::-1]      # спершу рядки: саме це читання журнал і скорочує
+            return agent_log.build(rows, list(facade.chats.chats.values()) if facade.chats else [], requests=asked, journal_since=facade.journal.since())
         return _Json(await run_in_threadpool(build))
 
     async def memory_get(r):
@@ -1798,6 +1799,33 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         sec = getattr(facade, "security", None)
         return _Json(await run_in_threadpool(sec.describe) if sec else {"findings": [], "gaps": [], "at": None, "new": 0, "settle_days": 0})
 
+    async def ha_changes_get(r):
+        """Зміни автоматизацій, скриптів і сцен (AH-205); ?id= — одна зміна з текстом і тим, що зробить повернення."""
+        from ..ha_changes import ChangesError
+        if level_of(r) == "view":                       # тексти автоматизацій — не для пристрою «лише перегляд»
+            return deny(i18n.tr(VIEW_ONLY, lang_of(r)), "view_only")
+        log = getattr(facade, "ha_changes", None)
+        if log is None:
+            return _Json({"items": [], "more": 0, "since": None, "at": None, "ready": False, "error": ""})
+        try:
+            if r.query_params.get("id"):
+                got = await run_in_threadpool(log.detail, r.query_params["id"])
+                return JSONResponse(dict(got, why=i18n.tr(got["why"], lang_of(r))))      # самі тексти автоматизацій не перекладаємо
+            return _Json(await run_in_threadpool(log.describe, (r.query_params.get("q") or "")[:80]))
+        except ChangesError as e:
+            return _Json({"error": str(e)}, status_code=404)
+
+    async def ha_changes_restore(r):
+        """{"id", "base"}: повернути текст, яким він був до цієї зміни. Рішення людини; агентам недоступне."""
+        from ..ha_changes import ChangesError
+        from ..ha_tools import HaToolError
+        b = await _body(r)
+        try:
+            text = await run_in_threadpool(facade.ha_changes.restore, str(b.get("id") or ""), str(b.get("base") or ""), r.state.actor)
+        except (ChangesError, HaToolError) as e:
+            return _Json({"error": str(e)}, status_code=409)
+        return _Json(dict(await run_in_threadpool(facade.ha_changes.describe), result=text))
+
     async def security_known(r):
         """«Знаю цей пристрій»: {"device": mac | "all"}. Нічого не блокує й не дозволяє — лише прибирає знахідку."""
         from ..security import SecurityError
@@ -2226,6 +2254,8 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         Route("/api/v1/network/restart", v1(network_restart, "local"), methods=["POST"]),
         Route("/api/v1/network/ignore", v1(network_ignore, "act"), methods=["POST"]),
         Route("/api/v1/security", v1(security_get), methods=["GET"]),
+        Route("/api/v1/ha/changes", v1(ha_changes_get), methods=["GET"]),
+        Route("/api/v1/ha/changes/restore", v1(ha_changes_restore, "act"), methods=["POST"]),
         Route("/api/v1/security/known", v1(security_known, "act"), methods=["POST"]),
         Route("/api/v1/voice", v1(voice_get), methods=["GET"]),
         Route("/api/v1/voice", v1(voice_set, "act"), methods=["POST"]),

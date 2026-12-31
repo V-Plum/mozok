@@ -13,9 +13,12 @@ description: How to write, change, test and repair Home Assistant automations, s
 3. **Check every condition on live data**: `mozok_ha_template` for templates, `mozok_ha_history` for how the trigger
    entity really behaves (does the sensor flicker? how long are the gaps?).
 4. **Agree on behaviour** when it is a matter of taste: hours, brightness, delay, what happens on manual control.
-5. **Save** with `mozok_ha_config_save`. Mozok validates, shows the person the change, keeps the old version, writes, and
+5. **Check the draft** with `mozok_ha_config_check`: Mozok's limits, Home Assistant's own validation, the change against the
+   current text, and how often the triggers would have fired in the last 3 days. Nothing is written and the person is not
+   asked. A trigger that fires 200 times a day or never is a draft to fix, not to save.
+6. **Save** with `mozok_ha_config_save`. Mozok validates, shows the person the change, keeps the old version, writes, and
    checks that it loaded. If it did not load, Mozok puts the old version back and tells you.
-6. **Confirm from evidence**: the next real run in `mozok_ha_trace`. Do not trigger the automation to test it unless the
+7. **Confirm from evidence**: the next real run in `mozok_ha_trace`. Do not trigger the automation to test it unless the
    person agreed: tests turn on lights and send messages in a home where people live.
 
 ## Shape
@@ -61,6 +64,12 @@ Use the current keys: `triggers`, `conditions`, `actions`, and `trigger:` / `act
 - If `mozok_ha_config_get` does not know an id from `mozok_ha_configs`, the item lives in a YAML package. Mozok cannot change
   it. Show the person the text and the place to paste it.
 - Conditions that call `states()` get text. Write `states('sensor.example') | float(0)`.
+
+## What changed
+
+`mozok_ha_changes` lists every change of automations, scripts and scenes with the time and the author (empty: outside
+Mozok) and shows one as a diff. Look there first when something "worked yesterday". The person can put the old text back
+in the Mozok window, page Journal.
 
 ## When it did not run
 

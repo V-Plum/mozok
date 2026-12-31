@@ -97,6 +97,10 @@ class Journal:
             if len(lines) > _JOURNAL_KEEP * 2:      # не дати файлу рости без меж
                 lines = lines[-_JOURNAL_KEEP:]
                 self.path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                try:                                 # з якого часу журнал повний (AH-294): за кількістю рядків цього не видно
+                    self.path.with_suffix(".trim").write_text(str(json.loads(lines[0])["ts"]), encoding="utf-8")
+                except (OSError, ValueError, KeyError, TypeError):
+                    pass
         out = []
         for line in lines[-limit:]:
             try:
@@ -104,6 +108,14 @@ class Journal:
             except ValueError:
                 continue
         return out[::-1]
+
+
+    def since(self) -> float | None:
+        """Коли зроблено найстаріший рядок, що лишився після скорочення; None — журнал ще не скорочували."""
+        try:
+            return float(self.path.with_suffix(".trim").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
 
 
 class ActionRegistry:

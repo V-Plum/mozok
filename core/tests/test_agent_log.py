@@ -70,10 +70,16 @@ got = al.build(again, [], NOW)["week"][0]
 check("the owner's later restart does not rewrite the agent's result", (got["n"], got["failed"], got["items"][0]["result"]) == (1, 0, "повернувся"))
 check("nothing yet", all(not x["groups"] for x in al.build([], [], NOW)["days"]))
 # AH-298: історія обірвана — сказати
+check("a journal that no longer reaches back seven days says so; one never shortened or shortened earlier does not",
+      [al.build([], [], NOW, journal_since=x)["cut"] for x in (NOW - 3600, None, NOW - 9 * 86400)] == [True, False, False])
 from aihome_cc import actions
-full = [{"ts": NOW - 3600 + i / 10, "actor": "ui", "action": "a", "ok": True, "result": "r"} for i in range(actions._JOURNAL_KEEP)]
-check("a journal that no longer reaches back seven days says so; a short or a long enough one does not", al.build(full, [], NOW)["cut"] is True and al.build(full[:50], [], NOW)["cut"] is False
-      and al.build([dict(full[0], ts=NOW - 9 * 86400)] + full, [], NOW)["cut"] is False)
+import json, pathlib, tempfile
+jp = pathlib.Path(tempfile.mkdtemp()) / "journal.jsonl"; j = actions.Journal(jp)
+line = lambda i: json.dumps({"ts": 1000.0 + i, "actor": "ui", "action": "a", "ok": True, "result": "r"})      # noqa: E731
+jp.write_text("\n".join(line(i) for i in range(actions._JOURNAL_KEEP + 500)) + "\n", encoding="utf-8"); j.tail(1)
+long = j.since()
+jp.write_text("\n".join(line(i) for i in range(2 * actions._JOURNAL_KEEP + 1)) + "\n", encoding="utf-8"); j.tail(1)
+check("the journal remembers where it was shortened, and only then", long is None and j.since() == 1000.0 + actions._JOURNAL_KEEP + 1)
 from aihome_cc import chats as _ch
 check("the chat limit is the same number in both places", al.KEEP_EVENTS == _ch.KEEP_EVENTS)
 

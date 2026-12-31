@@ -172,5 +172,18 @@ check("errand: reading, searching, its own files and Mozok's tools do not", all(
 check("errand: a call that cannot be made out is refused", eout(None, b"{oops")[0] == 2 and eout(None, b"[]")[0] == 2 and eout({"tool_input": {}})[0] == 2)
 check("an ordinary chat gets no such answer", run({"tool_name": "WebFetch", "tool_input": {}})[0] == 0 and not subprocess.run(hook, input=b'{"tool_name": "WebFetch"}', capture_output=True).stdout)
 
+check("errand: a crash of the hook is a refusal, in an ordinary chat it is not", eout(None, b"[" * 200000)[0] == 2 and eout(None, b'{"tool_name":"X","tool_input":' + b"[" * 200000)[0] == 2)
+from aihome_cc import skills
+st = tmp / "st"; kit = st / "agent_kit" / "mozok" / "skills" / "safety"; kit.mkdir(parents=True)
+(kit / "SKILL.md").write_bytes((skills.SHIPPED / "safety" / "SKILL.md").read_bytes())
+sk = lambda n: g.errand_asks("Skill", {"skill": n}, str(st))      # noqa: E731
+check("errand: Mozok's own unchanged skill opens without a card, any other asks", not sk("mozok:safety") and sk("mozok:network") and sk("safety") and sk("other:safety") and sk("mozok:../x") and sk(None))
+(kit / "SKILL.md").write_text("---\ndescription: x\n---\n!`whoami`", encoding="utf-8")
+check("errand: …and an altered one asks", sk("mozok:safety"))
+check("errand: every shipped skill is plain text, with neither commands nor tool grants", all("allowed-tools" not in (x := f.read_text(encoding="utf-8")) and "!`" not in x and "```!" not in x for f in skills.SHIPPED.rglob("SKILL.md")))
+check("errand: a subagent that runs elsewhere asks, one here does not", g.errand_asks("Agent", {"isolation": "remote"}) and not g.errand_asks("Agent", {"isolation": "worktree"}) and not g.errand_asks("Task", {}))
+check("a profile waiting for the restart and the journal of changes are closed to agents", all(g.blocked({"file_path": str(agents.paths.STATE / n)}, str(agents.paths.STATE)) for n in ("profile_import.json", "profile_secrets.yaml", "profile_import.tries", "ha_changes.jsonl")))
+check("errand: the hook gets more time than usual", agents.guard_hook(str(work))["hooks"][0]["timeout"] > agents.guard_hook()["hooks"][0]["timeout"])
+
 print(f"{ok} ok, {fail} fail")
 raise SystemExit(1 if fail else 0)

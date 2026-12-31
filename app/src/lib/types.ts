@@ -810,3 +810,8 @@ export type AgentLogGroup = {
   items: { t: number; ok: boolean | null; who: string; title?: string; target?: string; result?: string; text?: string; note?: string; chat?: string; request?: { summary: string; state: string; at: number | null } }[];
 };
 export type AgentLogInfo = { days: { day: string; groups: AgentLogGroup[] }[]; week: AgentLogGroup[]; chats: Record<string, string>; cut?: boolean };
+
+/** Журнал змін автоматизацій, скриптів і сцен (AH-205). after_ts — коли востаннє бачили попередній текст. */
+export type HaChangeRow = { id: string; ts: number; after_ts: number | null; what: "created" | "changed" | "deleted"; who: string; kind: string; entity: string; name: string };
+export type HaChangesInfo = { items: HaChangeRow[]; more: number; since: number | null; at: number | null; ready: boolean; error: string };
+export type HaChangeDetail = { id: string; lines: string[]; more: number; why: string; undo: { base: string; delete: boolean; later: boolean; lines: string[]; more: number } | null };

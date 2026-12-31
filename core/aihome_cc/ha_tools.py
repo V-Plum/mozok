@@ -22,7 +22,7 @@ import urllib.parse
 
 import yaml
 
-from . import paths
+from . import ha_replay, paths
 from .home import HomeError, link
 
 BACKUPS = paths.STATE / "ha_backups"
@@ -66,6 +66,13 @@ MCP_TOOLS: dict[str, dict] = {
                  "params": {"kind": "string", "id": "string", "run_id": "string?"}},
     "ha_log": {"read": True, "description": "Помилки й попередження з журналу Home Assistant, найновіші першими; search — фільтр за текстом чи інтеграцією.",
                "params": {"search": "string?", "limit": "integer?"}},
+    "ha_config_check": {"read": True, "description": "Перевірити чернетку автоматизації, скрипта чи сцени, нічого не записуючи й не турбуючи власника: межі Mozok, "
+                                                     "перевірка Home Assistant, застереження, зміни відносно чинного тексту і скільки разів тригери спрацювали б за останні 3 доби. "
+                                                     "Параметри — як у ha_config_save.",
+                        "params": {"kind": "string", "config": "object", "id": "string?"}},
+    "ha_changes": {"read": True, "description": "Журнал змін автоматизацій, скриптів і сцен: коли, що, хто (порожньо — поза Mozok). id — одна зміна з рядками «−/+». "
+                                                "Повертає попередній текст лише власник у вікні.",
+                   "params": {"search": "string?", "id": "string?"}},
     "ha_config_save": {"description": "Створити або змінити автоматизацію, скрипт чи сцену. config — повний текст об'єктом (alias, triggers, conditions, actions, mode). "
                                       "Без id створюється нова. Mozok перевіряє текст, показує власнику зміни, зберігає стару версію, записує й перевіряє, що "
                                       "завантажилось; якщо ні — повертає попередню.",
@@ -78,6 +85,10 @@ MCP_TOOLS: dict[str, dict] = {
 
 class HaToolError(Exception):
     """Відмова з текстом для агента."""
+
+
+class NotLoaded(HaToolError):
+    """Home Assistant не завантажив записаний текст; попередній уже повернуто."""
 
 
 def _no(text: str):
@@ -375,7 +386,42 @@ _READ = {"ha_states": _read_states, "ha_entity": _read_entity, "ha_history": _re
          "ha_services": _read_services, "ha_configs": _read_configs, "ha_config_get": _read_config, "ha_trace": _read_trace, "ha_log": _read_log}
 
 
+def _read_check(facade, args: dict) -> dict:
+    clean, _risk, title, target, summary = mcp_plan(facade, "ha_config_save", args)
+    return {"ok": True, "what": f"{title} — {target}", "changes": summary, "note": "Нічого не записано. Щоб записати, викличте ha_config_save з тим самим текстом."}
+
+
+def _read_changes(facade, args: dict) -> dict:
+    from .ha_changes import ChangesError
+    log = getattr(facade, "ha_changes", None)
+    if log is None:
+        _no("Журнал змін ще не працює.")
+    rid = _s(args, "id", True)
+    try:
+        return {k: v for k, v in log.detail(rid).items() if k != "undo"} if rid else log.describe(_s(args, "search", True), 40)
+    except ChangesError as e:
+        raise HaToolError(str(e)) from None
+
+
+def _fires(cfg: dict) -> str:
+    """Рядок для запиту: скільки разів тригери спрацювали б. Не порахувалось — порожньо: зміні це не заважає."""
+    try:
+        r = ha_replay.replay(link.request, cfg.get("triggers", cfg.get("trigger")), time.time())
+    except Exception:                            # noqa: BLE001
+        return ""
+    if not r["counted"]:
+        return ""
+    text = f"За останні {r['days']} доби тригери спрацювали б разів: {r['times']} (умови не враховано)"
+    if r["last"]:
+        text += "; востаннє " + ", ".join(time.strftime("%d.%m %H:%M", time.localtime(t)) for t in r["last"][-3:])
+    return text + "." + (f" Не пораховано: {', '.join(r['skipped'])}." if r["skipped"] else "")
+
+
 def mcp_read(facade, tool: str, args: dict):
+    if tool == "ha_config_check":
+        return _read_check(facade, args)
+    if tool == "ha_changes":
+        return _read_changes(facade, args)
     return _READ[tool](args)
 
 
@@ -774,6 +820,35 @@ def _services(node) -> list[str]:
     return ([own.strip().lower()] if isinstance(own, str) else []) + [s for v in node.values() for s in _services(v)]
 
 
+def _time_ok(cfg: dict) -> None:
+    where = _bad_time(cfg)
+    if where:
+        _no(f"{where}: час має бути рядком «11:00:00». Без лапок YAML читає його як число секунд, і автоматизація не завантажиться.")
+
+
+def _ha_accepts(triggers, conditions, actions) -> None:
+    cmd = {"type": "validate_config", "actions": actions}
+    if triggers:
+        cmd["triggers"] = triggers
+    if conditions:
+        cmd["conditions"] = conditions
+    res = _ws(cmd)[0]
+    if isinstance(res, dict):
+        bad = [f"{k}: {v.get('error')}" for k, v in res.items() if isinstance(v, dict) and v.get("valid") is False]
+        if bad:
+            _no("Home Assistant не приймає цей текст. " + "; ".join(bad))
+
+
+def validate(kind: str, cfg: dict) -> None:
+    """Чи прийме Home Assistant текст, який повертає власник (AH-205). Меж для агентів тут немає: діє людина."""
+    if kind == "scene" or "use_blueprint" in cfg:
+        return
+    auto = kind == "automation"
+    _time_ok(cfg)
+    _ha_accepts(cfg.get("triggers", cfg.get("trigger")) if auto else None, cfg.get("conditions", cfg.get("condition")) if auto else None,
+                cfg.get("actions", cfg.get("action")) if auto else cfg.get("sequence"))
+
+
 def _check_config(facade, kind: str, cfg: dict, old: dict | None = None) -> list[str]:
     """Перевірити текст до того, як турбувати власника. Повертає застереження для нього. old — чинний текст."""
     notes, prot = [], _protected(facade)
@@ -812,24 +887,13 @@ def _check_config(facade, kind: str, cfg: dict, old: dict | None = None) -> list
         _no("Немає дій: поле " + ("actions." if kind == "automation" else "sequence."))
     if kind == "automation" and not triggers:
         _no("Немає тригерів: поле triggers.")
-    where = _bad_time(cfg)
-    if where:
-        _no(f"{where}: час має бути рядком «11:00:00». Без лапок YAML читає його як число секунд, і автоматизація не завантажиться.")
+    _time_ok(cfg)
     follow = Follow(prot, old)
     scan(actions, prot, notes, frozenset(_services(old or {})), follow)
     if follow.tolerated and _vars(cfg) != _vars(old or {}):
         _no("У тексті є дія, ціль якої обчислює шаблон (її написала людина), а змінні змінено: не видно, чого вона тепер торкнеться. "
             "Змінні в такому тексті міняє людина в Home Assistant.")
-    cmd = {"type": "validate_config", "actions": actions}
-    if triggers:
-        cmd["triggers"] = triggers
-    if conditions:
-        cmd["conditions"] = conditions
-    res = _ws(cmd)[0]
-    if isinstance(res, dict):
-        bad = [f"{k}: {v.get('error')}" for k, v in res.items() if isinstance(v, dict) and v.get("valid") is False]
-        if bad:
-            _no("Home Assistant не приймає цей текст. " + "; ".join(bad))
+    _ha_accepts(triggers, conditions, actions)
     known = {s["entity_id"] for s in _states()} | set(_registry())
     domains = {e.split(".")[0] for e in known}
     lost = sorted({e for part in (triggers, conditions, actions) for e in _entity_fields(part) if e.split(".")[0] in domains and e not in known})
@@ -906,6 +970,10 @@ def mcp_plan(facade, tool: str, args: dict) -> tuple[dict, str, str, str, str]:
     else:
         diff = list(difflib.unified_diff(_dump(was).splitlines(), _dump(cfg).splitlines(), lineterm="", n=2))[2:]
         body = "\n".join(x for x in diff if not x.startswith("@@"))
+    same = was is not None and was.get("triggers", was.get("trigger")) == cfg.get("triggers", cfg.get("trigger"))
+    fires = "" if kind != "automation" or same or "use_blueprint" in cfg else _fires(cfg)
+    if fires:
+        warn += f"ⓘ {fires}\n"
     return ({"kind": kind, "id": cid, "config": cfg, "base": _hash(old)}, "confirm",
             f"{'Змінити' if was is not None else 'Створити'}: {KINDS[kind]}", _title(cfg), (warn + "\n" if warn else "") + body)
 
@@ -1047,6 +1115,38 @@ def _loaded(kind: str, cid: str, wait: float, sleep=time.sleep) -> str | None:
         sleep(1)
 
 
+def _path(kind: str, cid: str) -> str:
+    return f"/api/config/{kind}/config/{urllib.parse.quote(cid, safe='')}"
+
+
+def put(kind: str, cid: str, cfg: dict, old: dict | None, wait: float = 12) -> str:
+    """Записати текст: копія старого, запис, перевірка, що завантажився; ні — повернути, як було, і HaToolError."""
+    if old is not None:
+        _save_backup(kind, cid, old)
+    _api("POST", _path(kind, cid), {k: v for k, v in cfg.items() if k != "id"})
+    eid = _loaded(kind, cid, wait)
+    if eid is None:
+        if old is not None:
+            _api("POST", _path(kind, cid), {k: v for k, v in old.items() if k != "id"})
+        else:
+            _api("DELETE", _path(kind, cid))
+        raise NotLoaded("Home Assistant записав текст, але не завантажив його. Попередній стан повернуто. Причина — у ha_log.")
+    return eid
+
+
+def remove(kind: str, cid: str, old: dict) -> str:
+    """Видалити, лишивши копію; повертає її версію."""
+    ver = _save_backup(kind, cid, old)
+    _api("DELETE", _path(kind, cid))
+    return ver
+
+
+def _signed(facade, kind: str, cid: str, actor: str, fn, gone: bool = False):
+    """Запис із підписом у журналі змін Home Assistant (AH-205); без журналу — просто запис."""
+    log = getattr(facade, "ha_changes", None)
+    return log.around(kind, cid, actor, fn, gone) if log is not None else fn()
+
+
 def mcp_execute(facade, tool: str, args: dict, actor: str, wait: float = 12) -> str:
     if tool == "ha_call":
         clean = _plan_call(facade, {"service": args["service"], "entities": ",".join(args["entities"]), "data": args["data"]})[0]
@@ -1059,13 +1159,11 @@ def mcp_execute(facade, tool: str, args: dict, actor: str, wait: float = 12) -> 
         return text
     kind, cid = args["kind"], args["id"]
     _object_guard(facade, kind, cid)             # ще раз: власник міг закрити це, поки запит чекав
-    path = f"/api/config/{kind}/config/{urllib.parse.quote(cid, safe='')}"
     old = _config(kind, cid)
     if _hash(old) != args["base"]:
         _no("Поки запит чекав, текст змінили. Прочитайте його знову й повторіть зміну.")
     if tool == "ha_config_delete":
-        ver = _save_backup(kind, cid, old)
-        _api("DELETE", path)
+        ver = _signed(facade, kind, cid, actor, lambda: remove(kind, cid, old), True)
         text = f"Видалено: {KINDS[kind]} «{_title(old)}». Копія — версія {ver}."
         facade.journal.add(actor, "ha.config.delete", True, text, {"kind": kind, "id": cid})
         return text
@@ -1073,17 +1171,12 @@ def mcp_execute(facade, tool: str, args: dict, actor: str, wait: float = 12) -> 
     _check_config(facade, kind, cfg, old)        # межі й перевірка ще раз: за цей час могли змінитись і вони
     off = False
     if old is not None:
-        _save_backup(kind, cid, old)
         off = any(s["state"] == "off" and str((s.get("attributes") or {}).get("id") or "") == cid for s in _states())
-    _api("POST", path, cfg)
-    eid = _loaded(kind, cid, wait)
-    if eid is None:
-        if old is not None:
-            _api("POST", path, {k: v for k, v in old.items() if k != "id"})
-        else:
-            _api("DELETE", path)
+    try:
+        eid = _signed(facade, kind, cid, actor, lambda: put(kind, cid, cfg, old, wait))
+    except NotLoaded:
         facade.journal.add(actor, "ha.config.save", False, f"{KINDS[kind]} «{_title(cfg)}» не завантажилась; попередній стан повернуто", {"kind": kind, "id": cid})
-        _no("Home Assistant записав текст, але не завантажив його. Попередній стан повернуто. Причина — у ha_log.")
+        raise
     text = f"Збережено й завантажено: {KINDS[kind]} «{_title(cfg)}» ({eid}, id {cid})." + (" Вона вимкнена, як і була." if off else "")
     facade.journal.add(actor, "ha.config.save", True, text, {"kind": kind, "id": cid})
     return text

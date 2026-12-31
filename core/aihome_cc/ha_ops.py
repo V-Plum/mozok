@@ -679,12 +679,13 @@ class HaOps:
                 return None
             since = run.get("sent_at") or act.get("at") or run["started"]
             quiet_at = (steps.get("quiet") or {}).get("at") if (steps.get("quiet") or {}).get("state") == "done" else None
+            external = bool(run.get("external"))
             title, target, note = run.get("title"), run.get("target"), settle.get("note") if settle.get("state") == "running" else ""
         # Не довше за вікно тиші вартового (воно почалось на кроці «тиша»): огляд і сповіщення мають казати те саме.
         if self._now() > (quiet_at if quiet_at is not None else since) + QUIET[kind] * 60:
             return None
         whole = kind in ("core", "os", "host")
-        return {"kind": kind, "since": since, "run": f"{title} — {target}",
+        return {"kind": kind, "since": since, "external": external, "run": f"{title} — {target}",
                 "title": "Home Assistant перезапускається" if whole else "Триває обслуговування Home Assistant",
                 "detail": note or "Пов'язані з цим проблеми покажу, коли все запуститься."}
 

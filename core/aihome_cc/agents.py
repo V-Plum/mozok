@@ -93,7 +93,7 @@ def guard_hook(errand_root: str | None = None, undo_dir: str | None = None) -> d
         command += " --errand " + base64.urlsafe_b64encode(str(errand_root).encode("utf-8")).decode("ascii")
     if undo_dir:                        # AH-225: куди класти копії файлів перед правками
         command += " --undo " + base64.urlsafe_b64encode(str(undo_dir).encode("utf-8")).decode("ascii")
-    return {"matcher": "*", "hooks": [{"type": "command", "timeout": 5, "command": command}]}
+    return {"matcher": "*", "hooks": [{"type": "command", "timeout": 30 if errand_root else 5, "command": command}]}      # не встиг — CLI вважає це згодою: дорученню часу більше
 
 
 def guard_selftest() -> str | None:
@@ -111,7 +111,7 @@ def guard_selftest() -> str | None:
 
 # Інструменти CLI, що виконують команди оболонки. Правило «питати» у файлі налаштувань доручення переважає правило
 # «дозволяти» з налаштувань користувача (перевірено наживо: core/tools/errand_ask_live.py, Claude Code 2.1.358).
-ERRAND_ASK = ("Bash", "PowerShell", "Monitor", "WebFetch", "WebSearch", "Skill")      # другий рубіж; перший — хук: він питає про все, чого немає в agent_guard.ERRAND_SAFE
+ERRAND_ASK = ("Bash", "PowerShell", "Monitor", "WebFetch", "WebSearch")      # другий рубіж на випадок, коли хук не встиг; перший — хук: він питає про все, крім agent_guard.ERRAND_SAFE
 
 
 def guard_settings(directory: pathlib.Path | None = None, errand_root: str | None = None, undo_dir: str | None = None, chat: str = "") -> str:

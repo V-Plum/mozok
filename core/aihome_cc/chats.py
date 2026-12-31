@@ -570,7 +570,7 @@ class Chat:
                     text = result_text(c.get("content"))
                     if c.get("is_error") and self.errand_run and agent_guard.ERRAND_MARK in text:
                         # відмовив хук доручення (до запиту дозволу справа не дійшла): власник має це побачити
-                        self.emit("note", text="Дорученню відмовлено: воно хотіло правити файл поза своєю текою або звернутись до Mozok повз свої інструменти.")
+                        self.emit("note", text="Mozok не виконав виклик доручення. Причина — у відповіді інструмента нижче.")
                     self.emit("tool_result", tool_id=c.get("tool_use_id"), ok=not c.get("is_error"),
                               text=text[:TEXT_CAP], more=max(0, len(text) - TEXT_CAP),
                               **({"parent": m["parent_tool_use_id"]} if m.get("parent_tool_use_id") else {}))

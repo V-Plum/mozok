@@ -381,6 +381,16 @@ export async function networkIgnore(client: string, ignore: boolean, comment = "
 export async function security(): Promise<import("./types").SecurityInfo> {
   return call("/api/v1/security");
 }
+/** Зміни автоматизацій, скриптів і сцен Home Assistant (AH-205). */
+export async function haChanges(): Promise<import("./types").HaChangesInfo> {
+  return call("/api/v1/ha/changes");
+}
+export async function haChange(id: string): Promise<import("./types").HaChangeDetail> {
+  return call("/api/v1/ha/changes?id=" + encodeURIComponent(id));
+}
+export async function haRestore(id: string, base: string): Promise<import("./types").HaChangesInfo & { result: string }> {
+  return call("/api/v1/ha/changes/restore", { id, base });
+}
 export async function securityKnown(device: string): Promise<import("./types").SecurityInfo> {
   return call("/api/v1/security/known", { device });
 }
@@ -449,7 +459,7 @@ export async function chatNew(body: { title?: string; cwd?: string; model?: stri
   return call<ChatsInfo>("/api/v1/chats", body);
 }
 /** «Спитати агента про це» (AH-212): ядро відкриває розмову з довідкою й першим питанням. */
-export async function chatAbout(kind: "alert" | "journal" | "incident", id: string): Promise<ChatsInfo & { opened: string }> {
+export async function chatAbout(kind: "alert" | "journal" | "incident" | "automation", id: string): Promise<ChatsInfo & { opened: string }> {
   return call("/api/v1/chats/about", { kind, id });
 }
 /** Підказки згадок через @ (AH-226): сутності дому й файли робочої теки розмови. */

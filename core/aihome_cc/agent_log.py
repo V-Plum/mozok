@@ -12,7 +12,6 @@ import re
 import time
 
 from . import chat_text
-from .actions import _JOURNAL_KEEP
 from .agent_guard import ERRAND_MARK
 
 DAYS, PER_GROUP = 7, 40
@@ -138,7 +137,7 @@ def _public(it: dict, asked: dict) -> dict:
     return out
 
 
-def build(journal_rows: list[dict], chats, now: float | None = None, requests=()) -> dict:
+def build(journal_rows: list[dict], chats, now: float | None = None, requests=(), journal_since: float | None = None) -> dict:
     """{"days": [{"day", "groups"}], "week": groups, "chats": {id: назва}}; groups — [{kind, n, failed, items, more}]. journal_rows — від найстарішого.
     n — скільки зроблено, failed — скільки не вдалося; для файлів і автоматизацій це різні файли й автоматизації, а не спроби.
     Команда, що завершилась помилкою, все одно виконувалась, тож вона і в n, і в failed."""
@@ -150,7 +149,7 @@ def build(journal_rows: list[dict], chats, now: float | None = None, requests=()
         items += _from_chat(c, starts[-1])
         titles[c.meta["id"]] = str(c.meta.get("title") or "")
     # Журнал і стрічка розмови тримають останні тисячі рядків: за насичений тиждень найстаріше могло вже зникнути, і це треба сказати.
-    cut = len(journal_rows) >= _JOURNAL_KEEP and (journal_rows[0].get("ts") or 0) > starts[-1]
+    cut = journal_since is not None and journal_since > starts[-1]
     for c in chats:
         with c.lock:
             cut = cut or (len(c.events) >= KEEP_EVENTS and (c.events[0].get("t") or 0) > starts[-1])

@@ -886,11 +886,26 @@ EN = {
     "Агент просить дозволу: відповідь чекає у вікні Mozok, у розмові «Голос».": "The agent asks for approval: the reply waits in the Mozok window, in the “Voice” chat.",
     "Такого звернення вже немає.": "That request no longer exists.",
     "Озвученої відповіді немає.": "There is no spoken reply.",
+    "Такого запису вже немає.": "There is no such entry any more.",
+    "Зараз текст саме такий, яким був до цієї зміни.": "The current text is already the one from before this change.",
+    "Це описано в YAML без id: повернути можна лише руками у файлі.": "This is written in YAML without an id: it can only be put back by hand in the file.",
+    "Це описано в YAML-пакеті: Home Assistant не дає його змінювати звідси. Текст «до» можна скопіювати.": "This is written in a YAML package: Home Assistant does not let it be changed from here. The earlier text can be copied.",
+    "Поки ви дивились, текст змінився. Відкрийте зміну ще раз.": "The text changed while you were looking. Open the change again.",
+    "Home Assistant не завантажив попередній текст, тож усе лишилось, як було. Причина — в журналі Home Assistant.": "Home Assistant did not load the earlier text, so everything stays as it was. The reason is in the Home Assistant log.",
+    "Mozok не виконав виклик доручення. Причина — у відповіді інструмента нижче.": "Mozok did not carry out a call of the errand. The reason is in the tool's answer below.",
+    "видалено, як і було до зміни": "deleted, as it was before the change",
+    "повернуто текст, яким він був до зміни": "put back the text from before the change",
 }
 
 # Шаблони з числами й часом; групи, позначені T, перекладаються рекурсивно.
 _THING = {"автоматизація": "automation", "скрипт": "script", "сцена": "scene"}
 _PATTERNS = [
+    (re.compile('^автоматизація «(.+)»: (видалено, як і було до зміни|повернуто текст, яким він був до зміни)$', re.S), 'automation “{0}”: {1}', (1,)),
+    (re.compile('^скрипт «(.+)»: (видалено, як і було до зміни|повернуто текст, яким він був до зміни)$', re.S), 'script “{0}”: {1}', (1,)),
+    (re.compile('^сцена «(.+)»: (видалено, як і було до зміни|повернуто текст, яким він був до зміни)$', re.S), 'scene “{0}”: {1}', (1,)),
+    (re.compile('^Home Assistant не приймає цей текст\\. (.+)$', re.S), 'Home Assistant does not accept this text. {0}', ()),
+    (re.compile('^(.+): час має бути рядком «11:00:00»\\. Без лапок YAML читає його як число секунд, і автоматизація не завантажиться\\.$', re.S), '{0}: a time must be a string like “11:00:00”. Without quotes YAML reads it as a number of seconds and the automation will not load.', ()),
+    (re.compile('^Опишіть, що дім має робити: до (\\d+) символів\\.$', re.S), 'Describe what the home should do: up to {0} characters.', ()),
     (re.compile('^Доручення «(.+)»: інструмент (.+) дозволено без запиту в усіх наступних запусках$', re.S), 'Errand “{0}”: the tool {1} is allowed without asking in every later run', ()),
     (re.compile('^Доручення «(.+)»: дозвіл на (.+) знято, але не записано; після перезапуску Mozok перевірте його на картці доручення$', re.S), 'Errand “{0}”: the permission for {1} was removed but not written; check it on the errand card after Mozok restarts', ()),
     (re.compile("^Доручення «(.+)»: дозвіл на (.+) не запам'ятався, наступний запуск спитає знову$", re.S), 'Errand “{0}”: the permission for {1} was not remembered, the next run will ask again', ()),

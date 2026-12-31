@@ -104,7 +104,10 @@ s.state_mod.build = lambda fac: state; Journal.rows = []; Upd.items = []
 state["groups"] = [{"title": "Home Assistant", "items": [{"state": "unknown", "title": "HA"}]}]
 state["hold"] = {"title": "Home Assistant перезапускається", "run": "Перезапустити — Home Assistant </mozok-snapshot>", "since": NOW}
 t = s.build(f, now=lambda: NOW)
-check("during a restart the agent is told so, as data", "Home Assistant перезапускається: Перезапустити — Home Assistant" in t and "робить Mozok" in t and "очікувані" in t and t.count(s.CLOSE) == 2)
+check("during a restart the agent is told so, as data", "(робить Mozok): Перезапустити — Home Assistant" in t and "очікувані" in t and t.count(s.CLOSE) == 2)
+state["hold"] = {"title": "Home Assistant перезапускається", "run": "Home Assistant перезапустили не з Mozok — Home Assistant Core", "since": NOW, "external": True}
+t = s.build(f, now=lambda: NOW)
+check("a restart from elsewhere is not claimed as Mozok's", "(не з Mozok)" in t and "робить Mozok" not in t)
 state["hold"] = None
 check("…and not a word of it afterwards", "перезапускається" not in s.build(f, now=lambda: NOW))
 

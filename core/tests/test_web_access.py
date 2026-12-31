@@ -289,6 +289,25 @@ def gate_open(method, url, **kw):
     return not (r.status_code == 403 and r.json().get("code") in ("no_agents", "view_only", "local_only"))
 check("act: actions, jobs and approvals of agents' requests are allowed", c.post("/api/v1/actions/a.safe/run", json={}).status_code == 200
       and c.post("/api/v1/jobs/j1", json={"run": True}).status_code == 200 and gate_open("post", "/api/v1/approvals/nope", json={"approve": True}))
+# ---- AH-205: тексти автоматизацій бачить і повертає лише той, хто може діяти ----
+class Hc:
+    calls = []
+    def describe(self, q="", limit=60): return {"items": [], "more": 0, "since": 1, "at": 1, "ready": True, "error": ""}
+    def detail(self, rid):
+        from aihome_cc.ha_changes import ChangesError
+        if rid != "a1": raise ChangesError("Такого запису вже немає.")
+        return {"id": rid, "lines": ["-alias: Закрито"], "more": 0, "why": "Зараз текст саме такий, яким був до цієї зміни.", "undo": None}
+    def restore(self, rid, base, by): Hc.calls.append((rid, base, by)); return "готово"
+f.ha_changes = Hc()
+w.set_level(sid, "view")
+check("view: neither the texts of automations nor putting them back", denied(c.get("/api/v1/ha/changes"), "view_only") and denied(c.get("/api/v1/ha/changes?id=a1"), "view_only")
+      and denied(c.post("/api/v1/ha/changes/restore", json={"id": "a1", "base": "x"}), "view_only") and Hc.calls == [])
+w.set_level(sid, "act")
+r = c.post("/api/v1/ha/changes/restore", json={"id": "a1", "base": "x"})
+check("act: the change is put back and signed by the device", r.status_code == 200 and r.json()["result"] == "готово" and Hc.calls[0][:2] == ("a1", "x") and Hc.calls[0][2].startswith("web:"))
+r = c.get("/api/v1/ha/changes?id=a1&lang=en").json()
+check("the reason is translated, the text of the automation is not", r["why"].startswith("The current text") and r["lines"] == ["-alias: Закрито"])
+check("an unknown change is 404", c.get("/api/v1/ha/changes?id=zz").status_code == 404)
 # ---- AH-286: копії налаштовує лише повний рівень — запис копії називає теки й місце, куди вони поїдуть ----
 class Bk:
     calls = []

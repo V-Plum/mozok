@@ -497,6 +497,22 @@ check("…and one run under a standing permission, naming the permission", r["ac
 def own(self, jid): f298.journal.add("mcp:X", "jobs.run", False, "сам записав"); raise RuntimeError("зайнято")
 f298.jobs = type("J3", (Jobs,), {"run_now": own})(); n298 = len(f298.journal.tail(99)); tries("job_run", {"id": "j.conf"})
 check("a failure the action has already logged is not logged twice", len(f298.journal.tail(99)) == n298 + 1)
+n298 = len(f298.journal.tail(99))
+for _ in range(3): tries("action_run", {"id": "bad"})
+check("the same failure over and over is one row", len(f298.journal.tail(99)) == n298 + 1)
+gw298._last_fail = None; add298 = f298.journal.add
+def busy(*a, **k): raise OSError("журнал зайнятий")
+f298.journal.add = busy
+try: gw298._perform("action_run", {"id": "bad", "params": {}}, "mcp:X", "Т", "Ц"); seen298 = ""
+except Exception as e: seen298 = str(e)
+f298.journal.add = add298
+check("a busy journal does not hide why the action failed", seen298 == "не вийшло")
+class NoBegin(g.Approvals):
+    def begin(self, rid): raise g.GatewayError(g.BEGIN_FAILED)
+gw299 = g.AgentGateway(f298, logging.getLogger("t"), approvals=NoBegin(pathlib.Path(tempfile.mkdtemp()) / "a.json"), rules=g.Rules(pathlib.Path(tempfile.mkdtemp()) / "r.json"))
+f298.jobs = Jobs(); gw299.call("job_run", {"id": "j.conf"}, "mcp:X"); rid = gw299.approvals.pending()[0]["id"]; n298 = len(f298.journal.tail(99))
+out = gw299.decide(rid, True, "ui"); new = f298.journal.tail(99)[:len(f298.journal.tail(99)) - n298]
+check("an approved action that could not even start leaves one failure row", out["ok"] is False and [x["action"] for x in new] == ["failed.job_run", "mcp.approve"])
 
 print(f"{ok} ok, {fail} fail")
 sys.exit(1 if fail else 0)

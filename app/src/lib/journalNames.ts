@@ -56,6 +56,7 @@ const NAMES: Record<string, () => string> = {
   "errand.save": () => t("Доручення збережено"),
   "errand.remove": () => t("Доручення видалено"),
   "errand.pause": () => t("Пауза доручення"),
+  "ha.changes.restore": () => t("Повернення тексту в Home Assistant"),
   "errand.run": () => t("Запуск доручення"),
   "errand.allow": () => t("Дозвіл доручення"),
   "errand.allow.unsigned": () => t("Дозволи доручень не підтверджено"),

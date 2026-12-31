@@ -348,4 +348,28 @@ conf["ha.protected"].append("light.hall"); r = None
 p = gw.approvals.request("mcp:т", "ha_call", {"service": "light.turn_on", "entities": ["light.hall"], "data": {}}, "t", "t", "", "confirm")[0]
 r = gw.decide(p["id"], True, "ui"); check("захист, доданий після запиту, діє", r["ok"] is False and "захистив" in r["result"])
 
+
+# --- чернетка без запису (AH-233)
+import datetime
+now = datetime.datetime.now(datetime.timezone.utc); conf["ha.protected"].remove("light.hall")
+req = ha.request
+def hist(method, path, body=None, timeout=20):
+    if path.startswith("/api/history/"):
+        return [[{"entity_id": "binary_sensor.motion", "state": s, "last_changed": (now - datetime.timedelta(hours=t)).isoformat()} for t, s in ((9, "off"), (8, "on"), (7, "off"), (3, "on"))]]
+    return req(method, path, body, timeout)
+ha.request = hist; ha.calls.clear(); n_rows = len(rows)
+draft = {"alias": "Чернетка", "triggers": [{"trigger": "state", "entity_id": "binary_sensor.motion", "to": "on"}], "actions": [{"action": "light.turn_on", "target": {"entity_id": "light.room"}}]}
+r = R("ha_config_check", kind="automation", config=draft)
+check("a draft is checked: what it would create and how often it would have run", r["ok"] and "Створити" in r["what"] and "разів: 2 " in r["changes"] and "умови не враховано" in r["changes"])
+check("…and nothing is written, asked or journalled", all(m == "GET" for m, *_ in ha.calls) and len(rows) == n_rows and not gw.approvals.pending())
+check("a draft beyond Mozok's limits is refused the same way as a save", refused(h.mcp_read, fac, "ha_config_check", {"kind": "automation", "config": {**draft, "actions": [{"action": "lock.unlock"}]}}, part="замки"))
+P("ha_config_save", kind="automation", config=draft); check("the owner's request carries the same line", "ⓘ За останні 3 доби" in P("ha_config_save", kind="automation", config=draft)[4])
+one = ha.conf[("automation", "1")]
+check("a change that keeps the triggers has no such line", "ⓘ" not in P("ha_config_save", kind="automation", id="1", config={**one, "alias": "Інша назва"})[4])
+def nohist(method, path, *a, **k):
+    if path.startswith("/api/history/"): raise OSError("x")
+    return req(method, path, *a, **k)
+ha.request = nohist
+check("no history: the draft is still checked", R("ha_config_check", kind="automation", config=draft)["ok"]); ha.request = req
+
 print(f"{ok} ok, {fail} fail"); raise SystemExit(bool(fail))

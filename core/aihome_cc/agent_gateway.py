@@ -192,6 +192,8 @@ class Approvals:
         raise KeyError(rid)
 
 
+MAX_FAIL = 500                 # стільки тексту помилки йде в журнал
+FAIL_AGAIN = 600
 MAX_RULE_MINUTES = 24 * 60     # довший «тимчасовий» дозвіл — це вже сталий: його дають свідомо
 SEAL_RULES = "approval_rules"
 RULES_CHANGED = ("Сталі дозволи агентів змінено не через Mozok: жоден із них не діє, агенти знову питають про кожну дію. "
@@ -589,7 +591,9 @@ class AgentGateway:
         raise GatewayError(f"Інструмента «{tool}» немає.")
 
     # ---- виконання ----
-    def _perform(self, tool: str, args: dict, actor: str, title: str, target: str) -> str:
+    _last_fail: tuple | None = None
+
+    def _perform(self, tool: str, args: dict, actor: str, title: str, target: str, rid: str = "") -> str:
         """Виконати; невдачу, про яку сам виконавець у журнал не написав, записати (AH-238, AH-298): дія за сталим
         дозволом чи безпечна картки не має, і без цього рядка власник про її відмову не дізнався б."""
         origin, token = ORIGIN.get(), None
@@ -598,15 +602,28 @@ class AgentGateway:
             token = ORIGIN.set(origin)
         before = len(origin.get("rows") or [])
         try:
+            if rid:                      # «почато» — на диск до дії: після збою буде видно, що вона могла виконатись
+                self.approvals.begin(rid)
             return self._execute(tool, args, actor)
         except Exception as e:           # noqa: BLE001
             if not any(ok is False and not a.startswith("mcp.") for a, ok in (origin.get("rows") or [])[before:]):
-                err = str(e) or repr(e)
-                self.facade.journal.add(actor, "failed." + tool, False, f"{title} — {target}: {err}", {"title": title, "target": target, "error": err})
+                self._failed(actor, tool, title, target, (str(e) or repr(e))[:MAX_FAIL], rid or origin.get("approval"))
             raise
         finally:
             if token is not None:
                 ORIGIN.reset(token)
+
+    def _failed(self, actor: str, tool: str, title: str, target: str, err: str, asked) -> None:
+        """Рядок про невдачу. Агент, що повторює ту саму відмову по колу, не має витіснити з журналу решту: однакова
+        поспіль без картки — один рядок на FAIL_AGAIN секунд. Зайнятий журнал не ховає справжньої причини."""
+        same, now = (actor, tool, title, target, err), time.time()
+        if not asked and self._last_fail and self._last_fail[0] == same and 0 <= now - self._last_fail[1] < FAIL_AGAIN:
+            return
+        try:
+            self.facade.journal.add(actor, "failed." + tool, False, f"{title} — {target}: {err}", {"title": title, "target": target, "error": err})
+            self._last_fail = (same, now)
+        except Exception as e:           # noqa: BLE001
+            self.log.warning("невдача %s від %s у журнал не записалась: %r", tool, actor, e)
 
     def _execute(self, tool: str, args: dict, actor: str) -> str:
         f = self.facade
@@ -796,10 +813,9 @@ class AgentGateway:
             return rec
         self.facade.journal.add(by, "mcp.approve", True, f"Дозволено запит {rec['actor']}: {rec['title']} — {rec['target']}")
         try:
-            self.approvals.begin(rid)    # «почато» — на диск до дії: після збою буде видно, що вона могла виконатись
             # Виконується рівно те, що лежить у записі: параметри зафіксовано в момент запиту.
             # Клас ризику дій і завдань та захист пристроїв HA виконавець звіряє ще раз, уже на зараз (_execute).
-            ok, result = True, self._perform(rec["tool"], rec["args"], f"{rec['actor']} (дозволив {by})", rec["title"], rec["target"])
+            ok, result = True, self._perform(rec["tool"], rec["args"], f"{rec['actor']} (дозволив {by})", rec["title"], rec["target"], rid)
         except Exception as e:           # noqa: BLE001
             ok, result = False, str(e) or repr(e)
             self.log.warning("схвалення %s: виконання не вдалося: %s", rid, result)

@@ -822,7 +822,7 @@ check("an errand that got a foreign MCP server is stopped, with the reason in th
 plain.handle({"type": "system", "subtype": "init", "mcp_servers": [{"name": "plugin_x", "status": "connected"}]})
 check("an ordinary conversation may have any servers", len(stopped) == 1)
 ce.handle({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "h1", "is_error": True, "content": "PreToolUse:Edit hook error: " + ch.agent_guard.ERRAND_FILES.format(root="X")}]}})
-check("a refusal by the errand's hook leaves a note for the owner", any(e.get("kind") == "note" and "Дорученню відмовлено" in e.get("text", "") for e in ce.events))
+check("a refusal by the errand's hook leaves a note for the owner", any(e.get("kind") == "note" and "не виконав виклик доручення" in e.get("text", "") for e in ce.events))
 n_notes = sum(1 for e in plain.events if e.get("kind") == "note")
 plain.handle({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "h2", "is_error": True, "content": ch.agent_guard.ERRAND_FILES}]}})
 check("the same words in an ordinary conversation are just text", sum(1 for e in plain.events if e.get("kind") == "note") == n_notes)

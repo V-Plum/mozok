@@ -39,7 +39,7 @@ import sys
 import time
 
 # Файли теки стану: ключі, сеанси, а також схвалення й сталі дозволи (запис у них дорівнює схваленню).
-STATE_FILES = ("api_token", "agent_token", "agent_links", "web_sessions", "web_access", "ptyhost", "approvals", "approval_rules", "open_read_until", "ha_protected", "plugins", "shell_update", "security", "errands", "agent_chats")
+STATE_FILES = ("api_token", "agent_token", "agent_links", "web_sessions", "web_access", "ptyhost", "approvals", "approval_rules", "open_read_until", "ha_protected", "plugins", "shell_update", "security", "errands", "agent_chats", "ha_changes", "profile_import", "profile_secrets")
 # Імена, які означають ключ Mozok, де б вони не лежали.
 ANY_FILES = ("secrets.local.yaml", "mozok_updater.key")
 REASON = ("Mozok: цей файл містить ключі самого застосунку, агентам він недоступний. "
@@ -56,11 +56,14 @@ ERRAND_FILES = "Mozok: доручення править файли лише у 
 ERRAND_SETUP = ("Mozok: доручення не править налаштування агентів, редактора й git у своїй теці (.claude, .git, .vscode, .mcp.json): "
                 "такий файл може виконати команду без дозволу під час наступного запуску. Цю правку не виконано; якщо вона потрібна, напишіть про це у відповіді.")
 # Що доручення робить без запиту (AH-296): читання, пошук, власні списки справ, субагенти (кожен їхній виклик проходить
-# цей самий хук) і правки файлів — ті далі обмежує errand_refusal, а сам CLI ще й питає. Решта — оболонка, мережа, скіли,
-# чужі сервери MCP, інструменти, яких ще не існує, — стає запитом власникові, навіть якщо налаштування CLI їх дозволяють.
+# цей самий хук) і правки файлів — ті далі обмежує errand_refusal: лише своя тека. Чи питати про правку в ній, вирішує сам
+# CLI: власник, що дозволив правки у своїх налаштуваннях Claude Code, картки не побачить. Решта — оболонка, мережа, чужі
+# скіли й сервери MCP, інструменти, яких ще не існує, — стає запитом власникові, навіть якщо налаштування CLI їх дозволяють.
 ERRAND_SAFE = frozenset({"Read", "Grep", "Glob", "LS", "NotebookRead", "LSP", "ToolSearch", "TodoWrite", "TodoRead", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet",
                          "Agent", "Task", "TaskOutput", "BashOutput", "TaskStop", "KillShell", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode"}) | WRITERS
+ERRAND_UNREAD = ERRAND_MARK + "зробило виклик, який не вдалося перевірити. Його не виконано."
 ERRAND_ASKS = "Mozok: у дорученні цей інструмент потребує дозволу власника."
+KIT_SKILL = re.compile(r"^mozok:([a-z0-9][a-z0-9-]{0,63})$")
 ERRAND_SETUP_DIRS = (".claude", ".git", ".vscode", ".codex")
 ERRAND_SETUP_FILES = (".mcp.json",)
 ERRAND_DOOR = ("Mozok: доручення звертається до Mozok лише через свої інструменти mozok_*: "
@@ -100,7 +103,7 @@ def _resolve(text: str, cwd: str = "") -> str:
 
 
 def _samples(state: str) -> list[str]:
-    files = [f"{state}/{n}{ext}" for n in STATE_FILES for ext in ("", ".json", ".tmp")]
+    files = [f"{state}/{n}{ext}" for n in STATE_FILES for ext in ("", ".json", ".jsonl", ".yaml", ".tmp")]
     undo = f"{state}/{UNDO_DIR}"
     return files + [f"{state}/agent_chats", f"{state}/agent_chats/x.mcp.json", f"{state}/agent_chats/guard.settings.json",
                     f"{state}/agents/x.settings.json", undo, f"{undo}/x", f"{undo}/x/{UNDO_INDEX}", f"{undo}/x/0.bak"] + [f"{state}/{n}" for n in ANY_FILES]
@@ -233,6 +236,29 @@ def errand_refusal(tool: str, tool_input, root: str) -> str | None:
     return None
 
 
+def own_skill(name, state: str) -> bool:
+    """Скіл із постачання Mozok, не змінений: у ньому лише текст, тож питати нічого. Свою версію власник міг доповнити
+    командами чи дозволами — про неї, як і про чужі скіли, доручення питає."""
+    m = KIT_SKILL.match(name) if isinstance(name, str) else None
+    if not m or not state:
+        return False
+    try:
+        shipped = pathlib.Path(__file__).resolve().parents[1] / "agent_kit" / "skills" / m[1] / "SKILL.md"
+        return shipped.read_bytes() == (pathlib.Path(state) / "agent_kit" / "mozok" / "skills" / m[1] / "SKILL.md").read_bytes()
+    except OSError:
+        return False
+
+
+def errand_asks(tool: str, tool_input, state: str = "") -> bool:
+    """Чи питати власника про цей виклик доручення."""
+    data = tool_input if isinstance(tool_input, dict) else {}
+    if tool == "Skill":
+        return not own_skill(data.get("skill"), state)
+    if tool in ("Agent", "Task") and data.get("isolation") not in (None, "", "worktree"):
+        return True                      # субагент не на цьому комп'ютері: цей хук його викликів не побачить
+    return tool not in ERRAND_SAFE
+
+
 def keep_before(directory: str, tool: str, tool_input, cwd: str = "", now=time.time) -> None:
     """AH-225: копія файла перед правкою — щоб власник міг скасувати правки ходу. Будь-яка невдача тут мовчазна:
     правці це не заважає, просто в індексі буде «копії немає» або не буде рядка."""
@@ -313,12 +339,22 @@ def _b64_arg(argv: list, flag: str) -> str | None:
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     try:
+        return _main(argv)
+    except Exception:                    # noqa: BLE001 — збій хука CLI вважає згодою; у дорученні має бути відмова
+        if "--errand" not in argv:
+            raise
+        sys.stderr.buffer.write(ERRAND_UNREAD.encode("utf-8"))
+        return 2
+
+
+def _main(argv) -> int:
+    try:
         event = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace") or "{}")
     except ValueError:
         event = None
     tool = str(event.get("tool_name", "")) if isinstance(event, dict) else ""
     if not tool and "--errand" in argv:  # виклик доручення, якого не розібрати: власника поруч немає, тож ні
-        sys.stderr.buffer.write((ERRAND_MARK + "виклик інструмента не вдалося розібрати, його не виконано.").encode("utf-8"))
+        sys.stderr.buffer.write(ERRAND_UNREAD.encode("utf-8"))
         return 2
     if not isinstance(event, dict) or tool.startswith(OWN_TOOLS):
         return 0                       # незрозумілий вхід — не заважати роботі; хук не єдиний рубіж
@@ -340,7 +376,7 @@ def main(argv=None) -> int:
     undo = _b64_arg(argv, "--undo")
     if undo:                             # виклик дозволено: копія файла перед правкою (AH-225)
         keep_before(undo, tool, event.get("tool_input"), cwd)
-    if root is not None and tool not in ERRAND_SAFE:      # «спитати» від хука переважає «дозволяти» з налаштувань користувача
+    if root is not None and errand_asks(tool, event.get("tool_input"), argv[0]):      # «спитати» від хука переважає «дозволяти» з налаштувань користувача
         sys.stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": ERRAND_ASKS}}))
     return 0
 
