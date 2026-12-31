@@ -22,7 +22,7 @@
   let editing = $state<string | null>(null);      // id доручення у формі; "new" — нове
   const blank = () => ({ title: "", prompt: "", every: "daily" as "daily" | (typeof DAYS)[number], at: "07:00", cwd: "", model: "", effort: "", minutes: "20" as string | number | null, steps: "60" as string | number | null, limit: "" as string | number | null });
   let form = $state(blank());
-  const canAct = $derived(!isWeb || core.web.can_act);
+  const canAct = $derived(!isWeb || core.web.level === "full"); // розмови й термінал агентів — лише повний рівень (AH-257)
 
   async function load() {
     try { info = await errandsGet(); } catch { /* ядро перезапускається: наступне опитування підхопить */ }

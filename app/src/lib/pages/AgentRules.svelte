@@ -10,7 +10,7 @@
 
   let rules = $state<ApprovalRule[] | null>(null);
   let busy = $state<string | null>(null);
-  const canAct = $derived(!isWeb || core.web.can_act);
+  const canAct = $derived(!isWeb || core.web.level === "full"); // розмови й термінал агентів — лише повний рівень (AH-257)
 
   async function load() {
     try {

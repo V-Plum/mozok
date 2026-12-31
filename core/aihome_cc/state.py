@@ -243,6 +243,21 @@ def badges(facade, groups: list, box: list, restart_wanted=()) -> dict:
     return {page: {"n": len(levels), "level": max(levels, key=_LEVELS.index)} for page, levels in seen.items()}
 
 
+def trim(state: dict, level: str) -> dict:
+    """Стан для пристрою з мережі без повного рівня (AH-257): без розмов агентів.
+
+    Запити дозволу з розмов і завершені ходи несуть текст агента й назви розмов — це вже «розмови», яких пристрій
+    не бачить. Запити агентів на схвалення лишаються рівню «дії» (він їх і схвалює) і видні «перегляду» як стан."""
+    if level == "full":
+        return state
+    box = [i for i in state.get("inbox") or [] if i.get("kind") in ("approval", "alert")]
+    marks = {k: v for k, v in (state.get("badges") or {}).items() if k not in ("inbox", "agents")}
+    waits = sum(1 for i in box if i["kind"] == "approval")
+    if waits:
+        marks["inbox"] = {"n": waits, "level": "warn"}
+    return {**state, "inbox": box, "badges": marks}
+
+
 def inbox(facade, groups: list, approvals: list) -> list[dict]:
     """Вхідна скринька (AH-209): усе, що чекає на людину, одним списком — спершу те, що блокує агента.
 

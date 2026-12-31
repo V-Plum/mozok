@@ -6,9 +6,12 @@
   • Пристрій під'єднується одноразовим кодом, який показує вікно застосунку (6 цифр, 5 хвилин).
     У відповідь отримує власний ключ сеансу (cookie HttpOnly). Токен оболонки в мережу не йде.
   • У файлі лежить лише SHA-256 ключа сеансу: украдений файл не дає увійти.
-  • Під'єднаний пристрій має ПОВНИЙ контроль, як вікно застосунку: дії, налаштування, схвалення запитів агентів,
-    розмови й термінал агентів (тобто командний рядок цього комп'ютера). Код під'єднання = довіра до пристрою.
-    Власник може обмежити пристрій до «перегляду» (тоді зміни й термінал йому закриті) або відкликати його.
+  • Три рівні пристрою (AH-257, AH-207), обирає власник у вікні, коли видає код, і змінює там само:
+      «перегляд» (view)  — стан дому, журнал, копії, оновлення; без дій, без агентів і їхніх розмов;
+      «дії» (act)        — ще й дії, оновлення, паузи, схвалення запитів агентів; без розмов і терміналів;
+      «повний» (full)    — ще й розмови, доручення й термінал агентів, тобто командний рядок цього комп'ютера.
+    Нова установка пропонує «перегляд»; далі — рівень, який власник обрав минулого разу. Пристрої, під'єднані до цієї
+    зміни, лишаються з повним контролем (рішення власника 25.12.2026): «дії дозволено» означало саме його.
   • З'єднання — звичайний HTTP: лише для домашньої мережі, якій довіряють. В інтернет цей порт не виставляти.
 
 Файли: state/web_access.json (увімкнено, порт), state/web_sessions.json (сеанси).
@@ -37,6 +40,13 @@ IP_WINDOW = 600
 MAX_SESSIONS = 20
 IDLE_DAYS = 90            # сеанс, яким не користувались 90 діб, зникає сам
 SEEN_SAVE_SEC = 300       # як часто писати «останній раз бачили» на диск
+LEVELS = ("view", "act", "full")
+
+
+def level_of(s: dict) -> str:
+    """Рівень сеансу. Сеанс із часів двох рівнів: «дії дозволено» тоді означало повний контроль."""
+    lv = s.get("level")
+    return lv if lv in LEVELS else ("full" if s.get("can_act") else "view")
 
 
 class WebAccessError(Exception):
@@ -103,7 +113,10 @@ class WebAccess:
         self._sp, self._ssp, self._now = settings_path, sessions_path, clock
         self._lock = threading.RLock()
         s = _load(settings_path, {})
+        s = s if isinstance(s, dict) else {}
         self._enabled = bool(s.get("enabled", False))
+        # Рівень, який вікно пропонує для нового пристрою. Установка, де доступом уже користувались, лишається з «повним».
+        self._default = s.get("default_level") if s.get("default_level") in LEVELS else ("full" if s else "view")
         self._port = s.get("port") if isinstance(s.get("port"), int) else DEFAULT_PORT
         raw = _load(sessions_path, [])
         self._sessions: list[dict] = [x for x in raw if isinstance(x, dict) and x.get("hash")] \
@@ -135,15 +148,25 @@ class WebAccess:
                 self._enabled = bool(enabled)
                 if not self._enabled:
                     self._code = None
-            _save(self._sp, {"enabled": self._enabled, "port": self._port})
+            self._save_settings()
+
+    def _save_settings(self) -> None:
+        _save(self._sp, {"enabled": self._enabled, "port": self._port, "default_level": self._default})
 
     # ---- під'єднання ----
-    def new_code(self) -> dict:
+    def new_code(self, level: str | None = None) -> dict:
+        """Код під'єднання для одного пристрою з рівнем level (без нього — той, що пропонує вікно)."""
         with self._lock:
             if not self._enabled:
                 raise WebAccessError("Спершу ввімкніть доступ із мережі.")
-            self._code = {"code": f"{secrets.randbelow(10**6):06d}", "until": self._now() + CODE_TTL, "tries": 0}
-            return {"code": self._code["code"], "until": self._code["until"]}
+            if level is not None and level not in LEVELS:
+                raise WebAccessError("Рівень пристрою: view, act або full.")
+            level = level or self._default
+            if level != self._default:
+                self._default = level
+                self._save_settings()
+            self._code = {"code": f"{secrets.randbelow(10**6):06d}", "until": self._now() + CODE_TTL, "tries": 0, "level": level}
+            return {"code": self._code["code"], "until": self._code["until"], "level": level}
 
     def _blocked(self, ip: str) -> bool:
         now = self._now()
@@ -168,6 +191,7 @@ class WebAccess:
                         self._code = None
                 self.log.warning("доступ із мережі: хибний код під'єднання з %s", ip)
                 raise WebAccessError("Код не підходить або вже не діє. Отримайте новий у вікні застосунку.")
+            level = c.get("level") if c.get("level") in LEVELS else "view"
             self._code = None                       # код одноразовий
             self._prune()
             if len(self._sessions) >= MAX_SESSIONS:
@@ -175,10 +199,10 @@ class WebAccess:
             token = secrets.token_urlsafe(32)
             name = " ".join(str(name or "").split())[:40] or "Пристрій"
             sess = {"id": secrets.token_hex(6), "hash": _hash(token), "name": name, "created": now,
-                    "seen": now, "ip": ip, "agent": str(agent or "")[:200], "can_act": True}
+                    "seen": now, "ip": ip, "agent": str(agent or "")[:200], "level": level, "can_act": level != "view"}
             self._sessions.append(sess)
             _save(self._ssp, self._sessions)
-            self.log.info("доступ із мережі: під'єднано пристрій «%s» (%s)", name, ip)
+            self.log.info("доступ із мережі: під'єднано пристрій «%s» (%s), рівень %s", name, ip, level)
             return token, self._public(sess)
 
     # ---- сеанси ----
@@ -222,18 +246,26 @@ class WebAccess:
             self._sessions = [s for s in self._sessions if not hmac.compare_digest(s["hash"], h)]
             _save(self._ssp, self._sessions)
 
-    def set_can_act(self, sid: str, can_act: bool) -> str:
+    def set_level(self, sid: str, level: str) -> str:
+        if level not in LEVELS:
+            raise WebAccessError("Рівень пристрою: view, act або full.")
         with self._lock:
             for s in self._sessions:
                 if s["id"] == sid:
-                    s["can_act"] = bool(can_act)
+                    s["level"], s["can_act"] = level, level != "view"      # can_act — для старішого ядра, якщо до нього повернуться
                     _save(self._ssp, self._sessions)
                     return s["name"]
         raise KeyError(sid)
 
+    def set_can_act(self, sid: str, can_act: bool) -> str:
+        """Запит від вікна старішої версії: там «дії» означали повний контроль."""
+        return self.set_level(sid, "full" if can_act else "view")
+
     @staticmethod
     def _public(s: dict) -> dict:
-        return {k: s.get(k) for k in ("id", "name", "created", "seen", "ip", "agent", "can_act")}
+        lv = level_of(s)
+        return {**{k: s.get(k) for k in ("id", "name", "created", "seen", "ip", "agent")}, "level": lv,
+                "can_act": lv != "view", "agents": lv == "full"}
 
     def describe(self) -> dict:
         with self._lock:
@@ -244,7 +276,8 @@ class WebAccess:
                 "listening": self.listening, "error": self.listen_error,
                 "host": socket.gethostname(),
                 "urls": [f"http://{ip}:{self._port}" for ip in lan_addresses()],
-                "code": {"code": code["code"], "until": code["until"]} if code else None,
+                "code": {"code": code["code"], "until": code["until"], "level": code.get("level", "view")} if code else None,
+                "default_level": self._default,
                 "sessions": sorted((self._public(s) for s in self._sessions),
                                    key=lambda x: -x["seen"]),
             }

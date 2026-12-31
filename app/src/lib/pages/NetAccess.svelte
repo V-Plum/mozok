@@ -18,6 +18,16 @@
   let busy = $state(false);
   let now = $state(Date.now() / 1000);
   let ask = $state<{ def: ActionDef; run: () => void } | null>(null);
+  type Level = "view" | "act" | "full";
+  let pick = $state<Level | null>(null); // рівень для наступного коду; null — той, що пропонує ядро
+  const level = $derived<Level>(pick ?? info?.default_level ?? "view");
+  const levelOf = (s: WebSession): Level => s.level ?? (s.can_act ? "full" : "view");
+  const LEVELS = $derived<[Level, string][]>([["view", t("Перегляд")], ["act", t("Дії")], ["full", t("Повний")]]);
+  const ABOUT = $derived<Record<Level, string>>({
+    view: t("Бачить стан дому, журнал, копії й оновлення. Нічого не запускає; розмов і терміналів агентів не бачить."),
+    act: t("Ще й запускає дії, оновлення й завдання, ставить паузи, схвалює запити агентів. Розмов і терміналів агентів не бачить."),
+    full: t("Усе, що й вікно Mozok: розмови, доручення й термінал агентів — тобто командний рядок цього комп'ютера. Лише для ваших власних пристроїв."),
+  });
 
   const left = $derived(info?.code ? Math.max(0, Math.round(info.code.until - now)) : 0);
   // Адреси за IP і за ім'ям комп'ютера (ім'я працює, якщо домашня мережа його знає).
@@ -58,7 +68,7 @@
       ask = {
         def: { id: "web.enable", title: t("Увімкнути доступ із мережі"), risk: "confirm", running: false,
           target: t("порт {p}", { p: info.port }),
-          summary: t("Mozok стане видно пристроям домашньої мережі за адресою цього комп'ютера. Увійти зможе лише пристрій із кодом із цього вікна. Такий пристрій керує всім, зокрема терміналами агентів — це повний доступ до комп'ютера.") },
+          summary: t("Mozok стане видно пристроям домашньої мережі за адресою цього комп'ютера. Увійти зможе лише пристрій із кодом із цього вікна; що йому дозволено, ви обираєте, коли видаєте код. Повний рівень — це й термінал агентів, тобто повний доступ до комп'ютера.") },
         run: () => act(() => setWebAccess({ enabled: true })),
       };
     } else act(() => setWebAccess({ enabled: false }), t("Доступ із мережі вимкнено. Під'єднані пристрої втратили зв'язок."));
@@ -70,13 +80,15 @@
       run: () => act(() => webSession(s.id, { revoke: true }), t("Пристрій відкликано.")),
     };
   }
-  function allow(s: WebSession, on: boolean) {
-    if (on === s.can_act) return;
-    if (!on) return void act(() => webSession(s.id, { can_act: false }));
+  const RANK: Record<Level, number> = { view: 0, act: 1, full: 2 };
+  function allow(s: WebSession, to: Level) {
+    const was = levelOf(s);
+    if (to === was) return;
+    if (RANK[to] < RANK[was]) return void act(() => webSession(s.id, { level: to })); // звузити можна без запитань
     ask = {
-      def: { id: "web.allow", title: t("Дозволити дії"), risk: "confirm", running: false, target: s.name,
-        summary: t("З цього пристрою можна буде запускати дії й завдання, ставити паузи й вимикати сповіщення. Небезпечне й секрети лишаються тільки у вікні застосунку.") },
-      run: () => act(() => webSession(s.id, { can_act: true })),
+      def: { id: "web.allow", title: to === "full" ? t("Дати повний рівень") : t("Дозволити дії"), risk: to === "full" ? "dangerous" : "confirm", running: false, target: s.name,
+        summary: ABOUT[to] + " " + t("Небезпечні завдання, секрети й керування доступом лишаються тільки у вікні застосунку.") },
+      run: () => act(() => webSession(s.id, { level: to })),
     };
   }
 
@@ -99,14 +111,16 @@
     <h3>{t("Цей пристрій")}</h3>
     <div class="field">
       <span>{core.web.name}
-        <span class="muted">· {core.web.can_act ? t("перегляд і дії") : t("лише перегляд")}</span>
+        <span class="muted">· {core.web.level === "full" ? t("повний рівень") : core.web.can_act ? t("перегляд і дії") : t("лише перегляд")}</span>
       </span>
       <Button onclick={logout}>{t("Від'єднати")}</Button>
     </div>
     <p class="muted">
-      {core.web.can_act
+      {core.web.level === "full"
         ? t("Небезпечні завдання, токен Telegram і керування доступом — лише у вікні застосунку на комп'ютері {host}.", { host: core.web.host })
-        : t("Дозволити дії з цього пристрою можна у вікні застосунку на комп'ютері {host}: Налаштування → Доступ із мережі.", { host: core.web.host })}
+        : core.web.can_act
+          ? t("Розмови й термінал агентів цьому пристрою закриті. Дати повний рівень можна у вікні застосунку на комп'ютері {host}: Налаштування → Доступ із мережі.", { host: core.web.host })
+          : t("Дозволити дії з цього пристрою можна у вікні застосунку на комп'ютері {host}: Налаштування → Доступ із мережі.", { host: core.web.host })}
     </p>
   </article>
 {:else if info}
@@ -137,13 +151,17 @@
 
         <div class="field">
           {#if info.code && left > 0}
-            <span>{t("Код під'єднання")} <span class="muted num">· {t("діє ще {t}", { t: mmss(left) })}</span></span>
+            <span>{t("Код під'єднання")} <span class="muted num">· {LEVELS.find((l) => l[0] === (info?.code?.level ?? "view"))?.[1]} · {t("діє ще {t}", { t: mmss(left) })}</span></span>
             <span class="code num selectable">{info.code.code.slice(0, 3)} {info.code.code.slice(3)}</span>
           {:else}
-            <span class="muted">{t("Код діє 5 хвилин і підходить для одного пристрою.")}</span>
-            <Button kind="accent" {busy} onclick={() => act(webCode)}>{t("Під'єднати пристрій")}</Button>
+            <span>{t("Новий пристрій")}<span class="muted hint">{t("Код діє 5 хвилин і підходить для одного пристрою.")}</span></span>
+            <div class="row">
+              <Seg value={level} label={t("Рівень нового пристрою")} options={LEVELS} onchange={(v: Level) => (pick = v)} />
+              <Button kind="accent" {busy} onclick={() => act(() => webCode(level))}>{t("Під'єднати пристрій")}</Button>
+            </div>
           {/if}
         </div>
+        {#if !(info.code && left > 0)}<p class="muted">{ABOUT[level]}</p>{/if}
 
         <h4>{t("Під'єднані пристрої")}</h4>
         {#if info.sessions.length === 0}
@@ -157,8 +175,7 @@
                   <span class="selectable">{s.name}</span>
                   <span class="muted num">{s.ip} · {t("востаннє {t}", { t: when(s.seen) })}</span>
                 </div>
-                <Seg value={s.can_act} label={t("Права пристрою")} options={[[false, t("Перегляд")], [true, t("Дії")]]}
-                     onchange={(v: boolean) => allow(s, v)} />
+                <Seg value={levelOf(s)} label={t("Права пристрою")} options={LEVELS} onchange={(v: Level) => allow(s, v)} />
                 <Button kind="ghost" onclick={() => revoke(s)}>{t("Відкликати")}</Button>
               </li>
             {/each}

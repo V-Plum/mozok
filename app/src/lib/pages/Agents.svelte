@@ -20,7 +20,7 @@
   let adding = $state(false);
   let mcp = $state(false); // показано сервери MCP замість термінала
   // У браузері керувати може лише пристрій із правом на дії; вікно застосунку — завжди.
-  const canAct = $derived(!isWeb || core.web.can_act);
+  const canAct = $derived(!isWeb || core.web.level === "full"); // розмови й термінал агентів — лише повний рівень (AH-257)
   let busy = $state(false);
   let ask = $state<{ def: ActionDef; run: () => void } | null>(null);
   let form = $state({ provider: "claude", title: "", cwd: "", command: "", model: "", effort: "", mode: "" });
@@ -268,8 +268,8 @@
 
   {#if current && !adding && !mcp && !canAct}
     <article class="card glass-2 note">
-      <p>{t("Цей пристрій має лише перегляд, тому термінал сесії «{n}» закрито.", { n: current.title })}</p>
-      <p class="muted">{t("Дозволити дії можна у вікні застосунку на комп'ютері: Налаштування → Доступ із мережі.")}</p>
+      <p>{t("Цей пристрій не має права на термінал агентів, тому термінал сесії «{n}» закрито.", { n: current.title })}</p>
+      <p class="muted">{t("Дати повний рівень можна у вікні застосунку на комп'ютері: Налаштування → Доступ із мережі.")}</p>
     </article>
   {/if}
 

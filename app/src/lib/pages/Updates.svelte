@@ -30,6 +30,7 @@
   let wasRunning = "";
 
   const canAct = $derived(!isWeb || core.web.can_act);
+  const canAgents = $derived(!isWeb || core.web.level === "full"); // розбір приміток — це хід агента (AH-257)
   const current = $derived(ops?.current ?? null);
   const shown = $derived(ops?.current ?? ops?.runs[0] ?? null);
   const older = $derived((ops?.runs ?? []).slice(1));
@@ -239,9 +240,9 @@
         <Button kind="ghost" onclick={() => toggleNotes(x)}>{x.id in notes ? t("Сховати примітки") : t("Примітки до випуску")}</Button>
       {/if}
       {#if x.available && canAct && x.kind !== "firmware"}
-        <Button kind="ghost" busy={reviewing === x.id} disabled={!!reviewing} onclick={() => review(x)}>
+        {#if canAgents}<Button kind="ghost" busy={reviewing === x.id} disabled={!!reviewing} onclick={() => review(x)}>
           {x.review_chat ? t("Відкрити розбір") : x.review ? t("Розібрати знову") : t("Розібрати агентом")}
-        </Button>
+        </Button>{/if}
         <Button kind="accent" busy={planning === x.id} disabled={!!current || x.in_progress} onclick={() => request(x.id, { update: x.id })}>{t("Оновити")}</Button>
       {/if}
     </div>

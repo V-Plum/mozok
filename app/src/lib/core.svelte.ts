@@ -31,7 +31,8 @@ export const core = $state({
   features: null as import("./types").Features | null, // null — ще не знаємо: показуємо все
   info: { url: "", token_file: "" },
   // Браузер у мережі: paired null — ще не знаємо, false — потрібен код під'єднання.
-  web: { paired: null as boolean | null, name: "", can_act: false, host: "" },
+  // level (AH-257): view — перегляд; act — ще й дії; full — ще й розмови та термінал агентів.
+  web: { paired: null as boolean | null, name: "", can_act: false, level: "view" as "view" | "act" | "full", host: "" },
 });
 
 /** Що зараз перед очима: відкрита розмова (її запити видно в самій стрічці) і прохання відкрити іншу. */
@@ -63,8 +64,9 @@ async function loadInfo() {
     base = "";
     token = "";
     core.info = { url: location.origin, token_file: "" };
-    const me = await call<{ name: string; can_act: boolean; host: string }>("/api/v1/web/me", undefined, LINK_MS);
-    core.web = { paired: true, ...me };
+    const me = await call<{ name: string; can_act: boolean; level?: "view" | "act" | "full"; host: string }>("/api/v1/web/me", undefined, LINK_MS);
+    // Старіше ядро рівня не знає: там «дії» означали повний контроль.
+    core.web = { paired: true, ...me, level: me.level ?? (me.can_act ? "full" : "view") };
   } else if (inTauri) {
     const i = await invoke<{ url: string; token: string; token_file: string }>("core_info");
     base = i.url;
@@ -191,6 +193,10 @@ export function connect(): () => void {
           core.state = m.state;
           core.online = true;
           core.seen = true;
+        } else if (m.type === "me" && isWeb) {
+          // Власник змінив рівень цього пристрою: кнопки з'являються й зникають без перезавантаження сторінки.
+          core.web.level = m.level;
+          core.web.can_act = m.level !== "view";
         }
       };
       sock.onclose = () => {
@@ -610,10 +616,10 @@ export async function webAccess(): Promise<WebAccessInfo> {
 export async function setWebAccess(body: { enabled?: boolean; port?: number }): Promise<WebAccessInfo> {
   return call<WebAccessInfo>("/api/v1/web", body);
 }
-export async function webCode(): Promise<WebAccessInfo> {
-  return call<WebAccessInfo>("/api/v1/web/code", {});
+export async function webCode(level?: "view" | "act" | "full"): Promise<WebAccessInfo> {
+  return call<WebAccessInfo>("/api/v1/web/code", level ? { level } : {});
 }
-export async function webSession(id: string, body: { revoke?: boolean; can_act?: boolean }): Promise<WebAccessInfo> {
+export async function webSession(id: string, body: { revoke?: boolean; level?: "view" | "act" | "full" }): Promise<WebAccessInfo> {
   return call<WebAccessInfo>(`/api/v1/web/sessions/${id}`, body);
 }
 

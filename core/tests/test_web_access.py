@@ -1,7 +1,7 @@
 """Тести доступу з мережі: реєстр сеансів і мережевий застосунок (на заглушках, без ядра)."""
 import sys, pathlib, tempfile, logging, json
 import _env  # noqa: F401 — ізольована тека даних
-from aihome_cc import web_access as wa
+from aihome_cc import web_access as wa, i18n
 from aihome_cc.web_access import WebAccess, WebAccessError, is_private
 from aihome_cc.adapters import http_api
 from starlette.testclient import TestClient
@@ -34,7 +34,7 @@ check("code 6 digits", len(c) == 6 and c.isdigit())
 try: w.pair("000000" if c != "000000" else "111111", "x", "192.168.1.5"); check("wrong code", False)
 except WebAccessError: check("wrong code", True)
 tok, s = w.pair(c, "  Телефон   власника ", "192.168.1.5", "UA")
-check("pair", s["name"] == "Телефон власника" and s["can_act"] is True and len(tok) > 30)
+check("pair: a new install starts a device at view", s["name"] == "Телефон власника" and s["level"] == "view" and s["can_act"] is False and s["agents"] is False and len(tok) > 30)
 check("token not on disk", tok not in (tmp / "ss.json").read_text(encoding="utf-8"))
 try: w.pair(c, "y", "192.168.1.6"); check("code single use", False)
 except WebAccessError: check("code single use", True)
@@ -163,7 +163,7 @@ check("me 401", c.get("/api/v1/web/me").status_code == 401)
 r = c.post("/api/v1/web/pair", json={"code": "999999", "name": "x"})
 check("pair wrong 403", r.status_code == 403 and "Код" in r.json()["error"])
 check("pair wrong EN", "code" in c.post("/api/v1/web/pair", json={"code": "9"}, headers={"Accept-Language": "en"}).json()["error"])
-code = w.new_code()["code"]
+code = w.new_code("full")["code"]
 r = c.post("/api/v1/web/pair", json={"code": code, "name": "Планшет"}, headers={"Origin": "http://evil.example.com"})
 check("cross-origin POST refused", r.status_code == 403)
 r = c.post("/api/v1/web/pair", json={"code": code, "name": "Планшет"}, headers={"Origin": "http://192.168.1.2:8790"})
@@ -172,7 +172,7 @@ check("pair ok + cookie flags", r.status_code == 200 and "HttpOnly" in ck and "s
 check("me", c.get("/api/v1/web/me").json()["name"] == "Планшет")
 check("read ok", c.get("/api/v1/state").status_code == 200 and c.get("/api/v1/jobs").status_code == 200)
 sid = [x for x in w.describe()["sessions"] if x["name"] == "Планшет"][0]["id"]
-check("paired device acts by default", w.describe()["sessions"][0]["can_act"] is True)
+check("a device paired with a full-level code has full control", w.describe()["sessions"][0]["can_act"] is True and w.describe()["sessions"][0]["level"] == "full")
 w.set_can_act(sid, False)                      # власник перевів пристрій у «лише перегляд»
 r = c.post("/api/v1/actions/a.safe/run", json={})
 check("view only blocks action", r.status_code == 403 and r.json()["code"] == "view_only")
@@ -242,7 +242,81 @@ w.set_can_act(sid, True)
 check("job run ok", c.post("/api/v1/jobs/j1", json={"run": True}).json().get("ok") is True)
 check("journal actor", any(row[0] == "web:Планшет" for row in f.journal.rows))
 with c.websocket_connect("ws://192.168.1.2:8790/api/v1/events") as ws:
-    check("ws state", ws.receive_json()["type"] == "state")
+    first = ws.receive_json()
+    check("ws: the device learns its level first, then the state", first == {"type": "me", "level": "full"} and ws.receive_json()["type"] == "state")
+
+# ---- AH-257 / AH-207: три рівні пристрою ----
+from aihome_cc import state as real_state
+from aihome_cc.web_access import level_of
+def lvl(): return next(x["level"] for x in w.describe()["sessions"] if x["id"] == sid)
+check("levels: a session from the two-level days keeps what it had", level_of({"can_act": True}) == "full" and level_of({"can_act": False}) == "view"
+      and level_of({"level": "act", "can_act": True}) == "act" and level_of({"level": "root", "can_act": False}) == "view")
+AGENT_READS = ("/api/v1/chats", "/api/v1/chats/x1", "/api/v1/chats/x1/files/a.txt", "/api/v1/errands", "/api/v1/agents", "/api/v1/mcp")
+AGENT_WRITES = (("/api/v1/chats", {"title": "x"}), ("/api/v1/chats/about", {"kind": "alert", "id": "x"}), ("/api/v1/chats/x1", {"send": "rm -rf"}),
+                ("/api/v1/errands", {"run": "e1"}), ("/api/v1/agents", {"kind": "shell"}), ("/api/v1/agents/s1", {"close": True}),
+                ("/api/v1/approvals/rules", {"revoke": "k"}), ("/api/v1/mcp", {"add": {}}), ("/api/v1/mcp/x", {"remove": True}),
+                ("/api/v1/voice/turn", {"text": "open the gate"}), ("/api/v1/updates/review", {"id": "update.core"}))
+def denied(resp, code): return resp.status_code == 403 and resp.json().get("code") == code
+for lv, read_code, write_code in (("view", "no_agents", "view_only"), ("act", "no_agents", "no_agents")):
+    w.set_level(sid, lv)
+    check(f"{lv}: agents' conversations, errands, terminals and MCP servers are not even readable", all(denied(c.get(u), read_code) for u in AGENT_READS)
+          and denied(c.get("/api/v1/mentions?q=a"), write_code) and denied(c.get("/api/v1/voice/turn/t1"), write_code))
+    check(f"{lv}: nothing reaches an agent", all(denied(c.post(u, json=j), write_code) for u, j in AGENT_WRITES))
+    try:
+        with c.websocket_connect("ws://192.168.1.2:8790/api/v1/agents/s1/io") as ws: ws.receive_text()
+        check(f"{lv}: no terminal", False)
+    except Exception as e: check(f"{lv}: no terminal", getattr(e, "code", None) == 4403)
+    check(f"{lv}: the state still reads", c.get("/api/v1/state").status_code == 200 and c.get("/api/v1/web/me").json()["level"] == lv)
+def gate_open(method, url, **kw):
+    """Чи пропустила запит перевірка рівня: далі обробник може й упасти — у цього тестового ядра немає агентів."""
+    try: r = getattr(c, method)(url, **kw)
+    except Exception: return True
+    return not (r.status_code == 403 and r.json().get("code") in ("no_agents", "view_only", "local_only"))
+check("act: actions, jobs and approvals of agents' requests are allowed", c.post("/api/v1/actions/a.safe/run", json={}).status_code == 200
+      and c.post("/api/v1/jobs/j1", json={"run": True}).status_code == 200 and gate_open("post", "/api/v1/approvals/nope", json={"approve": True}))
+w.set_level(sid, "view")
+check("view: no actions either", denied(c.post("/api/v1/actions/a.safe/run", json={}), "view_only"))
+check("a device cannot raise its own level", denied(c.post(f"/api/v1/web/sessions/{sid}", json={"level": "full"}), "local_only") and lvl() == "view")
+FULL = {"state": "warn", "problems": 1, "at": 1, "approvals": [{"id": "a1"}],
+        "inbox": [{"id": "approval:a1", "kind": "approval"}, {"id": "ask:c1:1", "kind": "ask", "name": "Таємна розмова", "input": {"command": "x"}},
+                  {"id": "done:c1:2", "kind": "done", "name": "Таємна розмова", "body": "текст агента"}, {"id": "alert:ha:x", "kind": "alert", "title": "t"}],
+        "badges": {"inbox": {"n": 3, "level": "warn"}, "agents": {"n": 2, "level": "warn"}, "overview": {"n": 1, "level": "warn"}}}
+cut = real_state.trim(FULL, "act")
+check("state for a device without the full level carries no conversation text", [i["kind"] for i in cut["inbox"]] == ["approval", "alert"] and "Таємна" not in json.dumps(cut, ensure_ascii=False)
+      and cut["badges"] == {"overview": {"n": 1, "level": "warn"}, "inbox": {"n": 1, "level": "warn"}} and cut["approvals"] == FULL["approvals"])
+check("...and the full level gets it whole, untouched", real_state.trim(FULL, "full") is FULL and len(FULL["inbox"]) == 4)
+old_build = http_api.state_mod.build; http_api.state_mod.build = lambda fac: dict(FULL)
+check("the trimmed state is what the view device is served", "Таємна" not in c.get("/api/v1/state").text and c.get("/api/v1/state").json()["inbox"][0]["kind"] == "approval")
+with c.websocket_connect("ws://192.168.1.2:8790/api/v1/events") as ws:
+    a, b = ws.receive_json(), ws.receive_json()
+    check("...over the live channel too", a == {"type": "me", "level": "view"} and b["type"] == "state" and "Таємна" not in json.dumps(b, ensure_ascii=False))
+w.set_level(sid, "full")
+check("the full level sees conversations in the state", "Таємна" in c.get("/api/v1/state").text)
+http_api.state_mod.build = old_build
+check("full: agent routes pass the gate", all(gate_open("get", u) for u in AGENT_READS) and all(gate_open("post", u, json=j) for u, j in AGENT_WRITES))
+try: w.set_level(sid, "root"); check("an unknown level is refused", False)
+except WebAccessError: check("an unknown level is refused", True)
+check("the old window's switch still works: «дії» meant full control then", (w.set_can_act(sid, False), lvl())[1] == "view" and (w.set_can_act(sid, True), lvl())[1] == "full")
+# який рівень вікно пропонує новому пристрою
+t2 = pathlib.Path(tempfile.mkdtemp())
+fresh = WebAccess(log, t2 / "s.json", t2 / "ss.json", clock=lambda: now[0])
+check("a new install offers view", fresh.describe()["default_level"] == "view")
+fresh.configure(enabled=True)
+k = fresh.new_code("act")
+check("the chosen level rides on the code and becomes the next offer", k["level"] == "act" and fresh.describe()["code"]["level"] == "act" and fresh.describe()["default_level"] == "act"
+      and WebAccess(log, t2 / "s.json", t2 / "ss.json").describe()["default_level"] == "act")
+_tk, s9 = fresh.pair(k["code"], "Гість", "192.168.1.9")
+check("the device gets exactly the level of its code", s9["level"] == "act" and s9["can_act"] and not s9["agents"])
+try: fresh.new_code("root"); check("a code with an unknown level is refused", False)
+except WebAccessError: check("a code with an unknown level is refused", True)
+t3 = pathlib.Path(tempfile.mkdtemp()); (t3 / "s.json").write_text(json.dumps({"enabled": True, "port": 8790}), encoding="utf-8")
+(t3 / "ss.json").write_text(json.dumps([{"id": "old1", "hash": "h" * 64, "name": "Старий", "created": 1, "seen": now[0], "ip": "192.168.1.3", "agent": "", "can_act": True}]), encoding="utf-8")
+up = WebAccess(log, t3 / "s.json", t3 / "ss.json", clock=lambda: now[0])
+check("an upgraded install: existing devices keep full control and the offer stays full (the owner's decision)", up.describe()["sessions"][0]["level"] == "full"
+      and up.describe()["sessions"][0]["agents"] and up.describe()["default_level"] == "full" and up.new_code()["level"] == "full")
+for uk in (http_api.NO_AGENTS, "Рівень пристрою: view, act або full.", "Пристрій «Тел»: повний контроль, з розмовами й терміналом агентів", "Пристрій «Тел»: перегляд і дії",
+           "Під'єднано пристрій «Тел» (192.168.1.5): лише перегляд"):
+    check("English for: " + uk[:40], i18n.tr(uk, "en") != uk and not any("а" <= ch <= "я" for ch in i18n.tr(uk, "en").lower().replace("тел", "")))
 try:
     with cl().websocket_connect("ws://192.168.1.2:8790/api/v1/events") as ws: ws.receive_json()
     check("ws unauth", False)

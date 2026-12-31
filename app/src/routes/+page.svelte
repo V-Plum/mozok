@@ -62,7 +62,8 @@
   const NEEDS: Partial<Record<PageId, (f: Features) => boolean>> = {
     setup: (f) => !!f.setup, jobs: (f) => f.jobs, backups: (f) => f.backups, data: (f) => f.model || f.collector, network: (f) => !!f.network,
   };
-  const pages = $derived(PAGES.filter((p) => (!core.features ? p.id !== "setup" : (NEEDS[p.id]?.(core.features) ?? true))));
+  // Пристрій із мережі без повного рівня розмов і терміналів агентів не бачить зовсім (AH-257).
+  const pages = $derived(PAGES.filter((p) => (!core.features ? p.id !== "setup" : (NEEDS[p.id]?.(core.features) ?? true)) && (p.id !== "agents" || !isWeb || core.web.level === "full")));
 
   let page = $state<PageId>("overview");
   let open = $state<Record<string, boolean>>({});
@@ -165,7 +166,7 @@
   }
   // «Спитати агента про це» (AH-212): ядро відкриває розмову з довідкою про проблему, картку чи запис журналу.
   let asking = $state("");
-  const canAsk = $derived(!isWeb || !!core.web.can_act);
+  const canAsk = $derived(!isWeb || core.web.level === "full"); // «Спитати агента» починає розмову: лише повний рівень (AH-257)
   async function askAgent(kind: "alert" | "journal", id: string) {
     if (asking) return;
     asking = kind + ":" + id;

@@ -103,8 +103,11 @@ really stand.
   choose a cloud one for voice (Google or OpenAI — the recording goes there), and one-time downloads you start
   yourself (the Home Assistant OS image, the Whisper model, the Claude Code and Bun installers).
 - **Home network access is off by default.** When you turn it on, the app opens a second port for devices on your
-  LAN. A device paired with the one-time code gets **full control, including agent terminals — that is, a command
-  line on this PC** — unless you limit it to view-only in Settings. The connection is plain HTTP, so anyone on
+  LAN. Each device is paired with a one-time code, and you choose its level when you issue the code: **view**
+  (state only), **actions** (also runs actions and updates, approves agents' requests) or **full** — the latter
+  includes agents' conversations and terminals, **that is, a command line on this PC**, so give it only to your
+  own devices. A new install offers view; you can change a device's level or revoke it in Settings at any time.
+  The connection is plain HTTP, so anyone on
   that network can eavesdrop: use it only on a home network you trust. Windows Firewall may ask you to allow the
   port; Mozok does not open it for you. **Never forward this port to the internet** — use a VPN from outside.
 - **Agents run as you.** An agent started from Mozok is a process under your Windows user. Approvals, the protected

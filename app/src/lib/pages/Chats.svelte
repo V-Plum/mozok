@@ -69,7 +69,7 @@
   let stick = true; // стрічка тримається низу, поки власник сам не прокрутив угору
   let loop = 0;
 
-  const canAct = $derived(!isWeb || core.web.can_act);
+  const canAct = $derived(!isWeb || core.web.level === "full"); // розмови й термінал агентів — лише повний рівень (AH-257)
   const current = $derived(info?.chats.find((c) => c.id === active) ?? null);
   const busy = $derived(view?.chat.busy ?? false);
 

@@ -355,6 +355,9 @@ EN = {
     "Що небезпечно вмикати": "What is dangerous to switch",
     "Реле воріт, насоси, кнопки машини: відмітьте, чого агенти не мають чіпати ніколи.": "Gate relays, pumps, car buttons: mark what agents must never touch.",
     "Список не читається: почніть його заново": "The list cannot be read: start it again",
+    "Цей пристрій не має права на розмови й термінал агентів. Дати його можна у вікні застосунку на самому комп'ютері.":
+        "This device has no right to agents' conversations and terminal. It can be granted in the app window on the computer itself.",
+    "Рівень пристрою: view, act або full.": "Device level: view, act or full.",
     "Файл списку захищеного від агентів зник: агентам закрито всі вимикачі, кнопки, скрипти й автоматизації, доки власник не почне список заново":
         "The file with the list protected from agents is gone: every switch, button, script and automation is closed to agents until the owner starts the list anew",
     "Список захищеного від агентів запечатано: зміни не через Mozok тепер буде видно":
@@ -822,6 +825,11 @@ _PATTERNS = [
     (re.compile(r"^Пристрій «(.+)» відкликано$"), "Device “{0}” revoked", ()),
     (re.compile(r"^Пристрій «(.+)»: дії дозволено$"), "Device “{0}”: actions allowed", ()),
     (re.compile(r"^Пристрій «(.+)»: лише перегляд$"), "Device “{0}”: view only", ()),
+    (re.compile(r"^Пристрій «(.+)»: перегляд і дії$"), "Device “{0}”: view and actions", ()),
+    (re.compile(r"^Пристрій «(.+)»: повний контроль, з розмовами й терміналом агентів$"), "Device “{0}”: full control, with agents' conversations and terminal", ()),
+    (re.compile(r"^Під'єднано пристрій «(.+)» \((.+)\): лише перегляд$"), "Device “{0}” connected ({1}): view only", ()),
+    (re.compile(r"^Під'єднано пристрій «(.+)» \((.+)\): перегляд і дії$"), "Device “{0}” connected ({1}): view and actions", ()),
+    (re.compile(r"^Під'єднано пристрій «(.+)» \((.+)\): повний контроль, з розмовами й терміналом агентів$"), "Device “{0}” connected ({1}): full control, with agents' conversations and terminal", ()),
     (re.compile(r"^Під'єднано пристрій «(.+)» \((.+)\)$"), "Device “{0}” connected ({1})", ()),
     (re.compile(r"^Пристрій «(.+)» від'єднався сам$"), "Device “{0}” signed out", ()),
     (re.compile(r"^Немає зв'язку з Telegram \((\w+)\)\.$"), "No connection to Telegram ({0}).", ()),

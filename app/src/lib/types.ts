@@ -280,6 +280,8 @@ export interface WebSession {
   ip: string;
   agent: string;
   can_act: boolean;
+  /** AH-257: view — перегляд; act — ще й дії; full — ще й розмови та термінал агентів. Старіше ядро поля не віддає. */
+  level?: "view" | "act" | "full";
 }
 export interface WebAccessInfo {
   enabled: boolean;
@@ -288,7 +290,9 @@ export interface WebAccessInfo {
   error: string;
   host: string;
   urls: string[];
-  code: { code: string; until: number } | null;
+  code: { code: string; until: number; level?: "view" | "act" | "full" } | null;
+  /** Рівень, який вікно пропонує для нового пристрою (AH-257). */
+  default_level?: "view" | "act" | "full";
   sessions: WebSession[];
 }
 export interface McpServer {

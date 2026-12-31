@@ -60,6 +60,8 @@ COOKIE = "mozok_session"
 COOKIE_AGE = 90 * 86400
 VIEW_ONLY = "Цей пристрій під'єднано лише для перегляду. Дозволити дії можна у вікні застосунку на самому комп'ютері."
 LOCAL_ONLY = "Це доступно лише у вікні застосунку на самому комп'ютері."
+NO_AGENTS = "Цей пристрій не має права на розмови й термінал агентів. Дати його можна у вікні застосунку на самому комп'ютері."
+LEVEL_TEXT = {"view": "лише перегляд", "act": "перегляд і дії", "full": "повний контроль, з розмовами й терміналом агентів"}
 OWNER_ONLY = "Зміни приймаються лише з вікна Mozok: токена з файлу для цього не досить."
 
 
@@ -349,6 +351,8 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
 
     def v1(handler, need: str = "read", unsigned: bool = False):
         """need: read — будь-який під'єднаний; act — пристрій із дозволом на дії;
+        agents — пристрій із повним рівнем: розмови, доручення й термінал агентів (AH-257); agents-read — те саме для
+        читання (чужі розмови «перегляду» не показуємо; для вікна це звичайне читання);
         local — лише вікно застосунку на самому комп'ютері. unsigned — обробник сам вирішує, коли потрібен
         підпис власника (лише перезапуск ядра)."""
         async def wrapped(request):
@@ -359,13 +363,16 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
                 lang = lang_of(request)
                 if need == "local":
                     return deny(i18n.tr(LOCAL_ONLY, lang), "local_only")
-                if need == "act" and not sess["can_act"]:
+                if need in ("act", "agents") and not sess["can_act"]:
                     return deny(i18n.tr(VIEW_ONLY, lang), "view_only")
+                if need in ("agents", "agents-read") and not sess["agents"]:
+                    return deny(i18n.tr(NO_AGENTS, lang), "no_agents")
                 request.state.actor = "web:" + sess["name"]
+                request.state.level = sess["level"]
             else:
                 if not authed(request):
                     return _Json({"error": "unauthorized"}, status_code=401)
-                if ((need != "read" or request.method not in ("GET", "HEAD")) and not unsigned
+                if ((need not in ("read", "agents-read") or request.method not in ("GET", "HEAD")) and not unsigned
                         and not await owner_ok(request)):
                     return deny(i18n.tr(OWNER_ONLY, lang_of(request)), "owner_key")
                 request.state.actor = "ui"
@@ -438,8 +445,8 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             top=_num(q.get("top"), 40))))
 
     # ---- v1 ----
-    async def get_state(_r):
-        return _Json(state_mod.build(facade))
+    async def get_state(r):
+        return _Json(state_mod.trim(state_mod.build(facade), getattr(r.state, "level", "full")))
 
     async def get_actions(_r):
         return _Json({"actions": facade.actions.list()})
@@ -662,11 +669,18 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             return
         await ws.accept()
         lang = lang_of(ws)
-        last, sent = None, 0.0
+        last, sent, level = None, 0.0, None
         clock = asyncio.get_running_loop().time
         try:
             while True:
-                st = i18n.localize(state_mod.build(facade), lang)
+                sess = session_of(ws) if lan else None
+                if lan and sess is None:      # сеанс відкликано або доступ вимкнено
+                    await ws.close(code=4401)
+                    return
+                if sess is not None and sess["level"] != level:      # рівень змінив власник: сторінка одразу ховає чи показує кнопки
+                    level = sess["level"]
+                    await ws.send_text(json.dumps({"type": "me", "level": level}))
+                st = i18n.localize(state_mod.trim(state_mod.build(facade), sess["level"] if sess else "full"), lang)
                 at = st.pop("at")
                 key = json.dumps(st, sort_keys=True, ensure_ascii=False)
                 if key != last:
@@ -711,9 +725,14 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         await asyncio.sleep(1.3)      # дати мережевому порту піднятись або закритись
         return _Json(await run_in_threadpool(web.describe))
 
-    async def web_code(_r):
+    async def web_code(r):
+        """{"level": "view"|"act"|"full"} — рівень пристрою, який увійде з цим кодом; без нього — той, що пропонує вікно."""
         try:
-            web.new_code()
+            body = await r.json()
+        except ValueError:
+            body = {}
+        try:
+            web.new_code(body.get("level") if isinstance(body, dict) else None)
         except WebAccessError as e:
             return _Json({"error": str(e)}, status_code=400)
         return _Json(await run_in_threadpool(web.describe))
@@ -728,14 +747,18 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             if body.get("revoke"):
                 name = web.revoke(sid)
                 facade.journal.add(r.state.actor, "web.session", True, f"Пристрій «{name}» відкликано")
-            elif isinstance(body.get("can_act"), bool):
+            elif isinstance(body.get("level"), str):
+                name = web.set_level(sid, body["level"])
+                facade.journal.add(r.state.actor, "web.session", True, f"Пристрій «{name}»: " + LEVEL_TEXT[body["level"]])
+            elif isinstance(body.get("can_act"), bool):      # вікно старішої версії
                 name = web.set_can_act(sid, body["can_act"])
-                facade.journal.add(r.state.actor, "web.session", True, f"Пристрій «{name}»: " +
-                                   ("дії дозволено" if body["can_act"] else "лише перегляд"))
+                facade.journal.add(r.state.actor, "web.session", True, f"Пристрій «{name}»: " + LEVEL_TEXT["full" if body["can_act"] else "view"])
             else:
-                return _Json({"error": "revoke або can_act"}, status_code=400)
+                return _Json({"error": "revoke або level"}, status_code=400)
         except KeyError:
             return _Json({"error": "unknown session"}, status_code=404)
+        except WebAccessError as e:
+            return _Json({"error": str(e)}, status_code=400)
         return _Json(await run_in_threadpool(web.describe))
 
     # ---- доступ із мережі: сам пристрій ----
@@ -752,8 +775,8 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         except WebAccessError as e:
             return _Json({"error": i18n.tr(str(e), lang)}, status_code=403)
         facade.journal.add("web:" + sess["name"], "web.session", True,
-                           f"Під'єднано пристрій «{sess['name']}» ({sess['ip']})")
-        resp = _Json({"name": sess["name"], "can_act": sess["can_act"]})
+                           f"Під'єднано пристрій «{sess['name']}» ({sess['ip']}): {LEVEL_TEXT[sess['level']]}")
+        resp = _Json({"name": sess["name"], "can_act": sess["can_act"], "level": sess["level"]})
         resp.set_cookie(COOKIE, tok, max_age=COOKIE_AGE, httponly=True, samesite="strict", path="/")
         return resp
 
@@ -771,7 +794,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         sess = session_of(r)
         if sess is None:
             return _Json({"error": "unauthorized"}, status_code=401)
-        return _Json({"name": sess["name"], "can_act": sess["can_act"], "host": socket.gethostname()})
+        return _Json({"name": sess["name"], "can_act": sess["can_act"], "level": sess["level"], "host": socket.gethostname()})
 
     async def web_logout(r):
         tok = r.cookies.get(COOKIE, "")
@@ -858,7 +881,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         import websockets
         if lan:
             sess = session_of(ws)
-            if sess is None or not sess["can_act"]:
+            if sess is None or not sess["agents"]:      # термінал — командний рядок комп'ютера: лише повний рівень (AH-257)
                 await ws.close(code=4401 if sess is None else 4403)
                 return
         elif not authed(ws) or not owner_ok_ws(ws) or (ws.headers.get("origin") and ws.headers["origin"] not in ORIGINS):
@@ -896,10 +919,10 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
                 await up.send(await ws.receive_text())
 
         async def guard():
-            while True:      # сеанс відкликано, переведено в «лише перегляд» або доступ вимкнено — канал закрити
+            while True:      # сеанс відкликано, рівень знижено або доступ вимкнено — канал закрити
                 await asyncio.sleep(3)
                 s = session_of(ws)
-                if s is None or not s["can_act"]:
+                if s is None or not s["agents"]:
                     return
         tasks = [asyncio.create_task(down()), asyncio.create_task(upward())] + ([asyncio.create_task(guard())] if lan else [])
         try:
@@ -1809,26 +1832,26 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             return _Json({"error": str(e)}, status_code=400)
 
     api = [
-        Route("/api/v1/errands", v1(errands_get), methods=["GET"]),
-        Route("/api/v1/errands", v1(errands_post, "act"), methods=["POST"]),
-        Route("/api/v1/chats", v1(chats_get), methods=["GET"]),
-        Route("/api/v1/mentions", v1(mentions_get, "act"), methods=["GET"]),      # підказка потрібна лише тому, хто може писати агентові
-        Route("/api/v1/chats", v1(chats_new, "act"), methods=["POST"]),
-        Route("/api/v1/chats/about", v1(chats_about, "act"), methods=["POST"]),
-        Route("/api/v1/chats/{chat_id}", v1(chat_view), methods=["GET"]),
-        Route("/api/v1/chats/{chat_id}", v1(chat_post, "act"), methods=["POST"]),
-        Route("/api/v1/chats/{chat_id}/files/{name}", v1(chat_file), methods=["GET"]),
+        Route("/api/v1/errands", v1(errands_get, "agents-read"), methods=["GET"]),
+        Route("/api/v1/errands", v1(errands_post, "agents"), methods=["POST"]),
+        Route("/api/v1/chats", v1(chats_get, "agents-read"), methods=["GET"]),
+        Route("/api/v1/mentions", v1(mentions_get, "agents"), methods=["GET"]),      # підказка потрібна лише тому, хто може писати агентові
+        Route("/api/v1/chats", v1(chats_new, "agents"), methods=["POST"]),
+        Route("/api/v1/chats/about", v1(chats_about, "agents"), methods=["POST"]),
+        Route("/api/v1/chats/{chat_id}", v1(chat_view, "agents-read"), methods=["GET"]),
+        Route("/api/v1/chats/{chat_id}", v1(chat_post, "agents"), methods=["POST"]),
+        Route("/api/v1/chats/{chat_id}/files/{name}", v1(chat_file, "agents-read"), methods=["GET"]),
         Route("/api/v1/chats/{chat_id}/permission", chat_permission, methods=["POST"]),
-        Route("/api/v1/agents", v1(agents_get), methods=["GET"]),
-        Route("/api/v1/agents", v1(agents_open, "act"), methods=["POST"]),
-        Route("/api/v1/agents/{session_id}", v1(agent_post, "act"), methods=["POST"]),
+        Route("/api/v1/agents", v1(agents_get, "agents-read"), methods=["GET"]),
+        Route("/api/v1/agents", v1(agents_open, "agents"), methods=["POST"]),
+        Route("/api/v1/agents/{session_id}", v1(agent_post, "agents"), methods=["POST"]),
         WebSocketRoute("/api/v1/agents/{session_id}/io", agent_io),
         Route("/api/v1/approvals", v1(approvals_get), methods=["GET"]),
-        Route("/api/v1/approvals/rules", v1(approval_rule_post, "act"), methods=["POST"]),
+        Route("/api/v1/approvals/rules", v1(approval_rule_post, "agents"), methods=["POST"]),      # сталий дозвіл агентам — це вже про агентів
         Route("/api/v1/approvals/{approval_id}", v1(approval_post, "act"), methods=["POST"]),
-        Route("/api/v1/mcp", v1(mcp_get), methods=["GET"]),
-        Route("/api/v1/mcp", v1(mcp_post, "act"), methods=["POST"]),
-        Route("/api/v1/mcp/{name:path}", v1(mcp_post, "act"), methods=["POST"]),
+        Route("/api/v1/mcp", v1(mcp_get, "agents-read"), methods=["GET"]),
+        Route("/api/v1/mcp", v1(mcp_post, "agents"), methods=["POST"]),
+        Route("/api/v1/mcp/{name:path}", v1(mcp_post, "agents"), methods=["POST"]),
         Route("/api/v1/state", v1(get_state)),
         Route("/api/v1/boot", v1(boot_get)),
         Route("/api/v1/actions", v1(get_actions)),
@@ -1884,14 +1907,14 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         Route("/api/v1/network/ignore", v1(network_ignore, "act"), methods=["POST"]),
         Route("/api/v1/voice", v1(voice_get), methods=["GET"]),
         Route("/api/v1/voice", v1(voice_set, "act"), methods=["POST"]),
-        Route("/api/v1/voice/turn", v1(voice_turn_new, "act"), methods=["POST"]),
-        Route("/api/v1/voice/turn/{turn_id}", v1(voice_turn, "act"), methods=["GET"]),
-        Route("/api/v1/voice/turn/{turn_id}/audio", v1(voice_audio, "act"), methods=["GET"]),
+        Route("/api/v1/voice/turn", v1(voice_turn_new, "agents"), methods=["POST"]),      # звернення голосом — це хід агента
+        Route("/api/v1/voice/turn/{turn_id}", v1(voice_turn, "agents"), methods=["GET"]),
+        Route("/api/v1/voice/turn/{turn_id}/audio", v1(voice_audio, "agents"), methods=["GET"]),
         Route("/api/v1/plugins", v1(plugins_get), methods=["GET"]),
         Route("/api/v1/plugins/{plugin_id}", v1(plugins_set, "local"), methods=["POST"]),
         Route("/api/v1/updates", v1(updates_get), methods=["GET"]),
         Route("/api/v1/updates/notes", v1(updates_notes), methods=["GET"]),
-        Route("/api/v1/updates/review", v1(updates_review, "act"), methods=["POST"]),
+        Route("/api/v1/updates/review", v1(updates_review, "agents"), methods=["POST"]),      # розбір приміток запускає хід агента
         Route("/api/v1/backups", v1(backups_get), methods=["GET"]),
         Route("/api/v1/backups", v1(backups_set, "act"), methods=["POST"]),
         Route("/api/v1/backups/snapshots", v1(backups_snapshots), methods=["GET"]),
