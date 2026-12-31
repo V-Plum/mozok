@@ -64,7 +64,7 @@
     setup: (f) => !!f.setup, jobs: (f) => f.jobs, backups: (f) => f.backups, data: (f) => f.model || f.collector, network: (f) => !!f.network,
   };
   // Пристрій із мережі без повного рівня розмов і терміналів агентів не бачить зовсім (AH-257).
-  const pages = $derived(PAGES.filter((p) => (!core.features ? p.id !== "setup" : (NEEDS[p.id]?.(core.features) ?? true)) && (p.id !== "agents" || !isWeb || core.web.level === "full")));
+  const pages = $derived(PAGES.filter((p) => (!core.features ? p.id !== "setup" : (NEEDS[p.id]?.(core.features) ?? true)) && (p.id !== "agents" || ((!isWeb || core.web.level === "full") && core.features?.agents !== false))));
 
   let page = $state<PageId>("overview");
   // Розділ зник із меню (власник звузив рівень цього пристрою): на ньому не лишаємось, і вже завантажене зникає з екрана.

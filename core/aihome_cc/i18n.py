@@ -466,6 +466,8 @@ EN = {
     'Правки вже скасовуються.': 'The edits are already being undone.',
     'Відколи ви дивились перелік, файли змінились. Перегляньте його ще раз.': 'The files changed since you looked at the list. Look at it again.',
     'Жодного файла повернути не вдалося.': 'No file could be restored.',
+    "Агентів у цьому Mozok вимкнено (agents.enabled у налаштуваннях ядра).":
+        "Agents are switched off in this Mozok (agents.enabled in the core's settings).",
     "Спершу ввімкніть плагін.":
         "Switch the plugin on first.",
     "Список захищеного від агентів не читається: агентам закрито всі вимикачі, кнопки, скрипти й автоматизації, доки файл не прочитається або власник не почне список заново":

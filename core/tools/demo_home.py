@@ -264,7 +264,7 @@ class Home:
         self.calls.append({"t": time.time(), "service": f"{domain}.{service}", "data": data})
         ids = data.get("entity_id") or []
         ids = [ids] if isinstance(ids, str) else list(ids)
-        if (domain, service) == ("homeassistant", "restart"):
+        if (domain, service) in (("homeassistant", "restart"), ("hassio", "host_reboot")):
             self.down_until = time.time() + 8
             self.issues = []
         elif (domain, service) == ("update", "install"):
@@ -341,6 +341,10 @@ def app_for(home: Home) -> Starlette:
             data = {}
         return JSONResponse(home.call(request.path_params["domain"], request.path_params["service"], data if isinstance(data, dict) else {}))
 
+    async def check_config(request):
+        home.calls.append({"t": time.time(), "check_config": True})
+        return JSONResponse({"result": "valid", "errors": None, "warnings": None})
+
     async def template(request):
         return PlainTextResponse("")
 
@@ -372,7 +376,10 @@ def app_for(home: Home) -> Starlette:
         await ws.send_json({"type": "auth_required", "ha_version": VERSION})
         try:
             first = json.loads(await ws.receive_text())
-            if first.get("access_token") != TOKEN or time.time() < home.down_until:
+            if time.time() < home.down_until:
+                await ws.close()             # під час перезапуску справжній HA просто не відповідає
+                return
+            if first.get("access_token") != TOKEN:
                 await ws.send_json({"type": "auth_invalid", "message": "Invalid access token"})
                 await ws.close()
                 return
@@ -394,7 +401,7 @@ def app_for(home: Home) -> Starlette:
         Route("/api/", guard(root)), Route("/api/config", guard(config)), Route("/api/states", guard(states)), Route("/api/states/{entity_id}", guard(state)),
         Route("/api/config/config_entries/entry", guard(entries)), Route("/api/config/config_entries/entry/{entry_id}/reload", guard(entry_reload), methods=["POST"]),
         Route("/api/services", guard(services)), Route("/api/services/{domain}/{service}", guard(service), methods=["POST"]),
-        Route("/api/template", guard(template), methods=["POST"]), Route("/api/history/period/{start:path}", guard(history)), Route("/api/history/period", guard(history)),
+        Route("/api/template", guard(template), methods=["POST"]), Route("/api/config/core/check_config", guard(check_config), methods=["POST"]), Route("/api/history/period/{start:path}", guard(history)), Route("/api/history/period", guard(history)),
         WebSocketRoute("/api/websocket", websocket),
         Route("/{rest:path}", nothing, methods=["GET", "POST", "PUT", "DELETE"]),
     ])

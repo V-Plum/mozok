@@ -60,6 +60,16 @@ COOKIE = "mozok_session"
 COOKIE_AGE = 90 * 86400
 VIEW_ONLY = "Цей пристрій під'єднано лише для перегляду. Дозволити дії можна у вікні застосунку на самому комп'ютері."
 LOCAL_ONLY = "Це доступно лише у вікні застосунку на самому комп'ютері."
+AGENTS_OFF = "Агентів у цьому Mozok вимкнено (agents.enabled у налаштуваннях ядра)."
+# Без агентів (agents.enabled: false): усе, що запускає Claude Code, хост терміналів чи читає їхні налаштування.
+AGENT_WRITES = ("/api/v1/agents", "/api/v1/chats", "/api/v1/errands", "/api/v1/mentions", "/api/v1/updates/review", "/api/v1/voice/turn")
+AGENT_ALL = ("/api/v1/mcp",)
+
+
+def agent_path(path: str, method: str) -> bool:
+    """Чи цей запит без агентів неможливий: зміни в розділах агентів і будь-який запит до їхніх серверів MCP."""
+    under = lambda roots: any(path == r or path.startswith(r + "/") for r in roots)   # noqa: E731
+    return under(AGENT_ALL) or (method not in ("GET", "HEAD") and under(AGENT_WRITES))
 NO_AGENTS = "Цей пристрій не має права на розмови й термінал агентів. Дати його можна у вікні застосунку на самому комп'ютері."
 class _AsErrand:
     """Шлюз для розмови доручення: той самий, але кожен виклик позначено як «без власника поруч» (AH-244)."""
@@ -380,6 +390,8 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         local — лише вікно застосунку на самому комп'ютері. unsigned — обробник сам вирішує, коли потрібен
         підпис власника (лише перезапуск ядра)."""
         async def wrapped(request):
+            if not getattr(facade, "agents_on", True) and agent_path(request.url.path, request.method):
+                return deny(i18n.tr(AGENTS_OFF, lang_of(request)), "agents_off")
             if lan:
                 sess = session_of(request)
                 if sess is None:
@@ -1497,6 +1509,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         from .. import paths
         eng = facade._engine_objs
         return {"home": link.configured(), "supervisor": link.supervisor(), "collector": "collector" in eng, "jarvis": "jarvis_supervisor" in eng or facade.assistant.ready(), "setup": facade.setup.active(),
+                "agents": bool(getattr(facade, "agents_on", True)),
                 "helper": facade.agents.helper_name() if facade.agents else None,
                 "model": (paths.house("house-model", "structure", "areas")).is_dir(),
                 "network": bool(getattr(facade, "network", None) and facade.network.configured()),

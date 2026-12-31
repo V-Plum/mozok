@@ -162,9 +162,11 @@ Releases are built by GitHub Actions when a `vX.Y.Z` tag is pushed (the version 
 ### Try it without Home Assistant
 
 `python core/tools/demo.py` starts a real core on a made-up home: a stand-in that answers like Home Assistant
-(rooms, devices, updates, add-ons), a separate port (8797) and a throwaway data folder. It does not touch a
-Mozok already installed on the machine, the Windows password store, or any real home; agents are switched off
-in it. Add `--lang en` for English names. Open the development window on it with the address the script prints
+(rooms, devices, updates, add-ons), separate ports (8797–8799) and a throwaway data folder. It keeps away from
+the data and ports of a Mozok installed on the machine and from the Windows password store, talks to no real
+Home Assistant, and has agents switched off (the core refuses anything that would start Claude Code). It is
+still a real core on your computer: it checks the internet connection and disk space, and its backups page
+copies wherever you tell it to. Add `--lang en` for English names. Open the development window on it with the address the script prints
 (`bun run dev` in `app`, then `http://localhost:1420/?core=…&token=…`).
 
 `python core/tools/demo_shots.py` takes the screenshots above from that demo (it needs Edge or Chrome).

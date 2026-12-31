@@ -90,7 +90,9 @@ class AppCore:
         self.facade.lifecycle = Lifecycle(self.facade, self.log)
         self.facade.jobs.hold_fn = self.facade.lifecycle.held
         self.facade.web = WebAccess(self.log)
-        self.facade.agents = AgentRegistry(self.log, self.config.get("agents.host_port", 8791))
+        # agents.enabled: false — агентів немає зовсім: хост терміналів не запускається, запити до агентів відхиляє API.
+        self.facade.agents_on = bool(self.config.get("agents.enabled", True))
+        self.facade.agents = AgentRegistry(self.log, self.config.get("agents.host_port", 8791), spawn_host=self.facade.agents_on)
         self.facade.mcp = McpRegistry(self.log)
         self.notifier = Notifier(self.log, self.config, self.facade.mute_until, self.facade.telegram)
         self.facade.journal = Journal()

@@ -30,7 +30,8 @@ import demo_seed  # noqa: E402
 
 DATA = pathlib.Path(r"C:\MozokDemo")
 UI_PORT, CORE_PORT, CDP_PORT = 1420, 8797, 9347
-PAGES = ["overview", "updates", "backups", "journal", "jobs", "setup", "settings"]
+# Лише сторінки без назви комп'ютера й адрес мережі: «Налаштування» показують їх навіть у демо.
+PAGES = ["overview", "updates", "backups"]
 EDGE = [r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe", r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
         r"C:\Program Files\Google\Chrome\Application\chrome.exe"]
 
@@ -124,7 +125,11 @@ def main() -> None:
     try:
         for lang in args.lang:
             DATA.mkdir()
-            proc, stop, data, token = demo.start(CORE_PORT, lang, DATA, demo_seed.seed)
+            try:
+                proc, stop, data, token = demo.start(CORE_PORT, lang, DATA, demo_seed.seed)
+            except BaseException:
+                shutil.rmtree(DATA, ignore_errors=True)
+                raise
             try:
                 bad = demo_seed.warm(CORE_PORT, token, data, lang)
                 if bad:

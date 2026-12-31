@@ -64,13 +64,20 @@ try:
     try: hm.request(url, demo_home.TOKEN, "GET", "/api/"); check("while 'restarting' the home does not answer", False)
     except Exception: check("while 'restarting' the home does not answer", True)
     home.down_until = 0
+    check("the configuration check before a restart passes", hm.request(url, demo_home.TOKEN, "POST", "/api/config/core/check_config", {})["result"] == "valid")
+    hm.request(url, demo_home.TOKEN, "POST", "/api/services/hassio/host_reboot", {})
+    try: hm.ws_call(url, demo_home.TOKEN, {"type": "get_config"}); gone = False
+    except hm.HomeError: gone = False
+    except Exception: gone = True
+    check("a host reboot takes the home away too, and WebSocket then drops instead of blaming the token", home.down_until > time.time() and gone)
+    home.down_until = 0
 finally:
     server.should_exit = True
 
 # ---- демо нічого справжнього не чіпає ----
 cfg = yaml.safe_load(demo.config_text(8797))
 check("the demo core: its own port, loopback only, no agents, no MQTT, no collector, no notifications",
-      cfg["http"] == {"enabled": True, "host": "127.0.0.1", "port": 8797} and cfg["agents"]["enabled"] is False and cfg["mqtt"]["enabled"] is False
+      cfg["http"] == {"enabled": True, "host": "127.0.0.1", "port": 8797} and cfg["agents"] == {"enabled": False, "host_port": 8799} and cfg["mqtt"]["enabled"] is False
       and cfg["engines"]["collector"]["enabled"] is False and cfg["engines"]["watchdog"]["notify"] is False)
 os.environ.update(MOZOK_OWNER_KEY="k", MOZOK_SHELL_PID="1", CC_CORE_URL="x", HA_URL="http://real", HA_TOKEN="real", AIHOME_HA_CREDENTIALS="c")
 try:
@@ -81,6 +88,7 @@ check("the demo core's environment: its own data and home, nothing inherited fro
       and env["HA_TOKEN"] == demo_home.TOKEN and env["MOZOK_HOUSE"] == "" and not {"MOZOK_OWNER_KEY", "MOZOK_SHELL_PID", "CC_CORE_URL", "AIHOME_HA_CREDENTIALS"} & set(env))
 code = ("import sys; sys.path[:0] = [r'%s', r'%s']; import demo; demo.memory_keyring(); import keyring; from aihome_cc import seal, telegram, network, home, assistant\n"
         "keyring.set_password('MozokDemoSelfTest', 'probe', 'v')\n"
+        "import aihome_cc.voice, aihome_cc.speech\n"
         "kinds = {type(m._keyring()).__name__ if m is seal else type(m._keyring().get_keyring()).__name__ for m in (seal, telegram, network, home, assistant)}\n"
         "seal._keyring().set_password('MozokDemoSelfTest', 'seal', 'v')\n"
         "print(sorted(kinds), keyring.get_password('MozokDemoSelfTest', 'probe'), seal._keyring().get_password('MozokDemoSelfTest', 'seal'))") % (TOOLS, TOOLS.parent)
@@ -89,10 +97,69 @@ check("inside the demo core every road to the password store ends in memory", r.
 if sys.platform == "win32":
     from keyring.backends.Windows import WinVaultKeyring
     check("...and nothing of it reached the real Windows store", WinVaultKeyring().get_password("MozokDemoSelfTest", "probe") is None and WinVaultKeyring().get_password("MozokDemoSelfTest", "seal") is None)
+    for name in ("probe", "seal"):                       # якби перенаправлення зламалось — не лишати слідів у справжньому сховищі
+        try: WinVaultKeyring().delete_password("MozokDemoSelfTest", name)
+        except Exception: pass
+os.environ.pop("MOZOK_DEMO", None)
 try:
     demo.run_core(); check("the core-in-demo entry refuses to run outside the demo launcher", False)
 except SystemExit: check("the core-in-demo entry refuses to run outside the demo launcher", True)
 import tempfile
+
+# ---- з якою текою демо-ядро не запуститься ----
+t0 = pathlib.Path(tempfile.mkdtemp(prefix="mozok-demo-test-"))
+def folder(text, mark=True):
+    d_ = pathlib.Path(tempfile.mkdtemp(dir=t0)); (d_ / "config.yaml").write_text(text, encoding="utf-8")
+    if mark: (d_ / demo.MARK).write_text("x", encoding="utf-8")
+    return d_
+good = demo.config_text(8797)
+check("a demo folder passes", demo.refusal(folder(good)) is None)
+check("a relative path, a folder without the mark or without settings does not", demo.refusal(pathlib.Path("demo")) and demo.refusal(folder(good, mark=False)) and demo.refusal(pathlib.Path(tempfile.mkdtemp(dir=t0))))
+check("the real Mozok's ports, agents left on, or the real terminal host port do not", all(demo.refusal(folder(x)) for x in (
+    good.replace("port: 8797", "port: 8787"), good.replace("enabled: false\n  host_port", "enabled: true\n  host_port"), good.replace("host_port: 8799", "host_port: 8791"),
+    good.replace("host: 127.0.0.1", "host: 0.0.0.0"), "", "http: [")))
+mine = pathlib.Path(tempfile.mkdtemp(dir=t0)); (mine / "precious.txt").write_text("real data", encoding="utf-8")
+try: demo.start(8797, "en", mine); check("a folder with someone's data is not taken for the demo", False)
+except SystemExit as e: check("a folder with someone's data is not taken for the demo", "не порожня" in str(e) and not (mine / "config.yaml").exists())
+
+# ---- справжнє демо-ядро від початку до кінця (вільні порти, одноразова тека) ----
+from aihome_cc.adapters import http_api
+check("without agents: every change in their sections and any MCP request is refused; reading lists is not",
+      all(http_api.agent_path(p_, m_) for p_, m_ in (("/api/v1/chats", "POST"), ("/api/v1/chats/abc", "POST"), ("/api/v1/agents", "POST"), ("/api/v1/errands", "POST"),
+                                                       ("/api/v1/updates/review", "POST"), ("/api/v1/mcp", "GET"), ("/api/v1/mcp/x/y", "POST"), ("/api/v1/voice/turn", "POST")))
+      and not any(http_api.agent_path(p_, m_) for p_, m_ in (("/api/v1/chats", "GET"), ("/api/v1/agents", "GET"), ("/api/v1/updates", "POST"), ("/api/v1/chatsx", "POST"), ("/api/v1/backups", "POST"))))
+import urllib.request, urllib.error
+def free3():
+    for base in range(18700, 18900, 3):
+        if not any(demo.busy(base + k) for k in range(3)): return base
+port = free3()
+os.chdir(t0)
+proc, stop, data, token = demo.start(port, "en", "rel-demo", demo_seed.seed)        # відносна тека — як її вкаже людина
+def api(method, path, body=None):
+    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", method=method, data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as f: return f.status, json.loads(f.read() or b"null")
+    except urllib.error.HTTPError as e: return e.code, json.loads(e.read() or b"null")
+try:
+    check("a relative data folder is resolved once, by the launcher", data == (t0 / "rel-demo").resolve() and (data / "state" / "api_token").is_file() and not (data / "rel-demo").exists())
+    st, homeinfo = api("GET", "/api/v1/home")
+    check("the demo core sees the made-up home and says it has no agents", st == 200 and homeinfo["name"] == "Demo home" and homeinfo["features"]["agents"] is False)
+    codes = [api("POST", "/api/v1/chats", {"create": {"title": "x"}}), api("POST", "/api/v1/updates/review", {"id": "update.zigbee2mqtt_update"}),
+             api("GET", "/api/v1/mcp"), api("POST", "/api/v1/agents", {"open": {}}), api("POST", "/api/v1/errands", {"create": {}})]
+    check("everything that would start Claude Code or the terminal host is refused", all(c == 403 and b.get("code") == "agents_off" for c, b in codes))
+    check("...and nothing listens on the demo's terminal host port", not demo.busy(port + 2))
+    st, upd = api("GET", "/api/v1/updates")
+    check("updates come from the made-up home", st == 200 and sum(1 for x in upd["items"] if x["available"]) == 4)
+    check("seeding through the core's own API works: two copies made in the demo folder", demo_seed.warm(port, token, data, "en") == [] and (data / "demo-copies" / "mirror").is_dir()
+          and any((data / "demo-copies" / "archives").glob("*.tar.gz")))
+finally:
+    stop()
+    os.chdir(pathlib.Path(__file__).parent)
+check("the demo core stops with the launcher", proc.poll() is not None and not demo.busy(port))
+import shutil
+shutil.rmtree(t0, ignore_errors=True)
+
 d = pathlib.Path(tempfile.mkdtemp(prefix="mozok-demo-test-"))
 demo_seed.seed(d, "en")
 rows = json.loads((d / "state" / "health_history.json").read_text(encoding="utf-8"))

@@ -10,8 +10,12 @@ Home Assistant, робити знімки екрана без чужих наз�
   • справжні дані Mozok — тека даних своя (одноразова), порт свій;
   • сховище паролів Windows — у процесі демо-ядра його замінено сховищем у пам'яті, тож ні токен справжнього
     Telegram-бота, ні паролі роутерів, ні печатка файлів стану сюди не потраплять і звідси не запишуться;
-  • агентів — їх вимкнено (хост терміналів не стартує, Claude Code не запускається);
-  • мережу дому — Home Assistant тут лише заступник на 127.0.0.1.
+  • агентів — їх вимкнено (agents.enabled: false): ядро відхиляє запити, що запускали б Claude Code чи хост
+    терміналів, сторінки «Агенти» у вікні немає;
+  • Home Assistant — тут він лише заступник на 127.0.0.1.
+
+Що лишається справжнім: це той самий комп'ютер. Вартовий перевіряє інтернет і місце на диску, сторінка копій
+працює по-справжньому (копіює туди, куди їй скажуть), кроки майстра читають стан Windows.
 
 Вікно до демо-ядра під'єднується адресою з параметром ?core=…&token=… (її друкує цей скрипт).
 """
@@ -59,10 +63,35 @@ def memory_keyring() -> None:
         pass
 
 
+MARK = "demo.marker"
+
+
+def refusal(data: pathlib.Path) -> str | None:
+    """Чому з цією текою даних демо-ядро запускати не можна. None — можна."""
+    import yaml
+    if not data.is_absolute():
+        return "тека даних має бути повним шляхом"
+    if not (data / MARK).is_file():
+        return "це не тека демо (немає позначки)"
+    try:
+        cfg = yaml.safe_load((data / "config.yaml").read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return "у теці немає налаштувань демо"
+    http, agents = cfg.get("http") or {}, cfg.get("agents") or {}
+    if http.get("host") != "127.0.0.1" or http.get("port") in (None, 8787, 8788, 8791):
+        return "порт демо-ядра не заданий або збігається зі справжнім Mozok"
+    if agents.get("enabled") is not False or agents.get("host_port") in (None, 8791):
+        return "агентів у демо не вимкнено"
+    return None
+
+
 def run_core() -> None:
     """Усередині процесу демо-ядра: спершу сховище в пам'яті, потім звичайний запуск."""
     if not os.environ.get("MOZOK_DEMO"):
         raise SystemExit("Це внутрішній режим demo.py.")
+    why = refusal(pathlib.Path(os.environ.get("MOZOK_DATA") or ""))
+    if why:
+        raise SystemExit(f"Демо-ядро не запущено: {why}.")
     memory_keyring()
     sys.path.insert(0, str(CORE))
     from aihome_cc.__main__ import main
@@ -77,6 +106,7 @@ http:
   port: {port}
 agents:
   enabled: false
+  host_port: {port + 2}
 engines:
   watchdog:
     enabled: true
@@ -102,9 +132,11 @@ def child_env(data: pathlib.Path, home_port: int) -> dict:
     return env
 
 
-def wait_health(port: int, seconds: float = 60) -> bool:
+def wait_health(port: int, seconds: float = 60, proc=None) -> bool:
     end = time.time() + seconds
     while time.time() < end:
+        if proc is not None and proc.poll() is not None:
+            return False                  # наше ядро вже завершилось: відповідає хтось інший або ніхто
         try:
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2) as f:
                 if b"mozok" in f.read():
@@ -114,14 +146,29 @@ def wait_health(port: int, seconds: float = 60) -> bool:
     return False
 
 
+def busy(port: int) -> bool:
+    import socket
+    try:
+        socket.create_connection(("127.0.0.1", port), timeout=0.5).close()
+        return True
+    except OSError:
+        return False
+
+
 def start(port: int = 8797, lang: str = "uk", data: pathlib.Path | None = None, seed=None):
     """Запускає заступника й ядро. Повертає (процес ядра, функція зупинки, тека даних, токен)."""
     import demo_home
     home_port = port + 1
-    data = pathlib.Path(data) if data else pathlib.Path(tempfile.mkdtemp(prefix="mozok-demo-"))
+    data = pathlib.Path(data).resolve() if data else pathlib.Path(tempfile.mkdtemp(prefix="mozok-demo-"))
+    # Лише порожня тека або тека попереднього демо: чужі дані демо не перезаписує.
+    if data.exists() and any(data.iterdir()) and not (data / MARK).is_file():
+        raise SystemExit(f"Тека {data} не порожня й не є текою демо.")
+    for p in (port, home_port, port + 2):
+        if busy(p):
+            raise SystemExit(f"Порт {p} уже зайнятий: оберіть інший (--port).")
     (data / "state").mkdir(parents=True, exist_ok=True)
-    if not (data / "config.yaml").exists():
-        (data / "config.yaml").write_text(config_text(port), encoding="utf-8")
+    (data / MARK).write_text("Mozok demo data: safe to delete.\n", encoding="utf-8")
+    (data / "config.yaml").write_text(config_text(port), encoding="utf-8")
     if seed:
         seed(data, lang)
     server = demo_home.serve(home_port, lang)
@@ -146,7 +193,7 @@ def start(port: int = 8797, lang: str = "uk", data: pathlib.Path | None = None, 
         except OSError:
             return ""
 
-    if not wait_health(port):
+    if not wait_health(port, proc=proc):
         stop()
         raise SystemExit(f"Демо-ядро не відповіло на порту {port}. Журнал: {data / 'logs'}")
     return proc, stop, data, token()

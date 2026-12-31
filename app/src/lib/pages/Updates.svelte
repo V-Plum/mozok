@@ -30,7 +30,7 @@
   let wasRunning = "";
 
   const canAct = $derived(!isWeb || core.web.can_act);
-  const canAgents = $derived(!isWeb || core.web.level === "full"); // розбір приміток — це хід агента (AH-257)
+  const canAgents = $derived((!isWeb || core.web.level === "full") && core.features?.agents !== false); // розбір приміток — це хід агента (AH-257)
   const current = $derived(ops?.current ?? null);
   const shown = $derived(ops?.current ?? ops?.runs[0] ?? null);
   const older = $derived((ops?.runs ?? []).slice(1));
