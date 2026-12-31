@@ -4,6 +4,7 @@ import datetime
 import json
 import secrets
 
+from . import ha_groups
 from .ha_compare import shrink, snapshot
 from .ha_ops_base import EXTERNAL_BROKE, EXTERNAL_LOST, EXTERNAL_TITLE, OUTAGE_SEC, OUTAGE_TITLE, OpsError, QUIET, STEP_TITLES, _mins
 
@@ -143,6 +144,7 @@ class Watch:
                     self.facade.journal.add("ядро", "ops." + run["op"], True, f"{run['title']} — {run['target']}: {run['result']}")
                     self.log.info("прогін %s: усе недоступне повернулось за %d с", run["id"], took)
                     self._recheck()
+            self._look_stuck(run)
         except Exception as e:           # noqa: BLE001 — стеження не має нічого зламати: звіт лишається, як був
             self.log.warning("прогін %s: стеження за звітом зупинилось: %r", run.get("id"), e)
         finally:
@@ -150,6 +152,15 @@ class Watch:
                 if "follow_until" in run:
                     self._gave_up(run)
                     self._save()
+
+    def _look_stuck(self, run: dict) -> None:
+        """Стеження здалося: які інтеграції зі звіту так і не завантажились — для них картка пропонує перезавантаження."""
+        with self._lock:
+            rep = run.get("report") if run["state"] == "warn" else None
+        if rep:
+            ids = ha_groups.stuck(rep, self.ha.get("/api/config/config_entries/entry", 60))
+            with self._lock:
+                run["report"] = dict(rep, stuck=ids)
 
     @staticmethod
     def _gave_up(run: dict) -> None:

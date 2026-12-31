@@ -6,10 +6,11 @@
   import { core, isWeb, opAsk, ops as loadOps, opStart, opsTargets, updateNotes, updateReview, updates as loadUpdates, why } from "$lib/core.svelte";
   import { locale, N, t } from "$lib/i18n.svelte";
   import { prefs } from "$lib/prefs.svelte";
-  import type { ActionDef, OpPlan, OpReport, OpRequest, OpRun, OpsInfo, OpsTargets, UpdateItem, UpdateReview, UpdatesInfo } from "$lib/types";
+  import type { ActionDef, OpPlan, OpRequest, OpRun, OpsInfo, OpsTargets, UpdateItem, UpdateReview, UpdatesInfo } from "$lib/types";
   import Button from "$lib/ui/Button.svelte";
   import Dialog from "$lib/ui/Dialog.svelte";
   import Dot from "$lib/ui/Dot.svelte";
+  import RunReport from "$lib/ui/RunReport.svelte";
   import Ring from "$lib/ui/charts/Ring.svelte";
 
   let { toast, onsetup, onchat }: { toast: (ok: boolean, text: string) => void; onsetup: () => void; onchat: (id: string) => void } = $props();
@@ -145,6 +146,11 @@
       planning = "";
     }
   }
+  // Стеження здалося й лишило незавантажені інтеграції (AH-293): кнопка — лише тим, хто не піднявся й досі.
+  const stuck = $derived((shown?.report?.stuck ?? []).join());
+  $effect(() => {
+    if (stuck) loadTargets();
+  });
   async function loadTargets() {
     try {
       targets = await opsTargets();
@@ -254,39 +260,6 @@
   </li>
 {/snippet}
 
-{#snippet changes(title: string, list: { name: string; was: string; now: string }[])}
-  {#if list.length}
-    <div class="grp">
-      <span>{title}</span>
-      {#each list.slice(0, 30) as c (c.name)}<span class="muted selectable">{c.name}: {c.was} → {c.now === "немає" ? t("немає") : c.now}</span>{/each}
-      {#if list.length > 30}<span class="muted">{t("…і ще {n}", { n: list.length - 30 })}</span>{/if}
-    </div>
-  {/if}
-{/snippet}
-
-{#snippet report(r: OpReport)}
-  <div class="report">
-    <span class="muted num">
-      {[r.version[0] !== r.version[1] ? `Home Assistant ${r.version[0]} → ${r.version[1]}` : `Home Assistant ${r.version[1]}`,
-        r.os[0] !== r.os[1] ? `OS ${r.os[0] ?? "?"} → ${r.os[1] ?? "?"}` : "",
-        t("сутностей {a} → {b}", { a: r.states[0], b: r.states[1] }),
-        r.came_back ? t("повернулись до роботи: {n}", { n: r.came_back }) : "",
-        r.recovered ? t("повернулись уже після звіту: {n}", { n: r.recovered }) : ""].filter(Boolean).join(" · ")}
-    </span>
-    {#if r.newly_unavailable.length}
-      <div class="grp">
-        <span>{t("Стали недоступними: {n}", { n: r.newly_unavailable.length })}</span>
-        {#each r.newly_unavailable.slice(0, 30) as id (id)}<span class="muted selectable">{id}</span>{/each}
-        {#if r.newly_unavailable.length > 30}<span class="muted">{t("…і ще {n}", { n: r.newly_unavailable.length - 30 })}</span>{/if}
-      </div>
-    {/if}
-    {@render changes(t("Інтеграції, що не завантажились"), r.entries)}
-    {@render changes(t("Автоматизації, що вимкнулись"), r.automations)}
-    {@render changes(t("Додатки, що не запустились"), r.addons)}
-    {@render changes(t("Версії додатків, що змінились"), r.addon_versions)}
-  </div>
-{/snippet}
-
 {#snippet runCard(r: OpRun, open: boolean)}
   <div class="row">
     {#if r.state === "running"}<span class="live"></span>{:else}<Dot state={r.state === "done" ? "ok" : r.state === "warn" ? "warn" : r.state === "unknown" ? "unknown" : "crit"} size="s" />{/if}
@@ -307,7 +280,8 @@
         </li>
       {/each}
     </ol>
-    {#if r.report}{@render report(r.report)}{/if}
+    {#if r.report}<RunReport r={r.report} busy={planning} disabled={!!current} onreload={(id) => request(id, { restart: "entry", target: id })}
+      reloadable={(id) => !!canAct && !!r.report?.stuck?.includes(id) && targets?.entries.find((e) => e.id === id)?.state !== "loaded"} />{/if}
   {/if}
 {/snippet}
 
@@ -514,9 +488,6 @@
   .steps .done .mark { color: var(--ok); }
   .steps .failed .mark { color: var(--crit); }
   .steps .unknown .mark { color: var(--warn); font-weight: 700; }
-  .report { display: grid; gap: var(--s2); margin: var(--s3) 0 0 20px; padding-top: var(--s2); box-shadow: inset 0 1px 0 var(--line); font-size: var(--f-s); }
-  .report .muted { font-size: var(--f-xs); overflow-wrap: anywhere; }
-  .grp { display: grid; gap: 1px; max-height: 220px; overflow-y: auto; }
   .more { margin-top: var(--s2); box-shadow: inset 0 1px 0 var(--line); }
   .note { font-size: var(--f-xs); }
   .resumed { font-style: italic; }
