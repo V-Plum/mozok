@@ -9,7 +9,10 @@ import time
 import urllib.error
 import urllib.request
 
+from .plugin_words import remember, say
+
 MEMORY = "plugin_over."         # ключ пам'яті вартового: відколи число за межею
+GAP = 3600.0                       # с без показів, після яких відлік починається заново
 
 
 def _num(v):
@@ -38,24 +41,22 @@ def _began(s: dict, now: float) -> float:
         return now
 
 
-def _text(c: dict, s: dict) -> str:
+def _slots(s: dict) -> dict:
     a = s.get("attributes") or {}
-    text = str(c.get("message") or "{name}: {state}{unit}")
-    for k, x in (("name", a.get("friendly_name") or s["entity_id"]), ("state", s["state"]),
-                 ("unit", (" " + a["unit_of_measurement"]) if a.get("unit_of_measurement") else ""), ("entity", s["entity_id"])):
-        text = text.replace("{" + k + "}", str(x))
-    return text
+    unit = a.get("unit_of_measurement")
+    return {"name": a.get("friendly_name") or s["entity_id"], "state": s["state"], "unit": f" {unit}" if unit else "", "entity": s["entity_id"]}
 
 
 def entity_problems(cid: str, c: dict, states: list[dict], now: float, memory: dict | None = None) -> list[tuple[str, str]]:
     """Сутності, що порушують умову. Кілька умов — досить однієї.
 
     Число за межею: last_changed оновлюється з кожним новим показом, тож відлік `minutes` ведемо самі, у memory — від
-    першого показу за межею. Датчик замовк, коли проблема вже була, — вона триває: про одужання ніхто не повідомляв."""
-    out, wait = [], float(c.get("minutes") or 0) * 60
+    першого показу за межею. Датчик замовк або зник, коли про проблему вже сказано, — вона триває: одужання не було.
+    Перерва в показах понад GAP чи інша межа починають відлік заново, якщо про проблему ще не казали."""
+    out, wait, limits = [], float(c.get("minutes") or 0) * 60, [c.get("below"), c.get("above")]
     was = (memory or {}).get(MEMORY + cid)
-    was, keep = was if isinstance(was, dict) else {}, {}
-    numeric = c.get("below") is not None or c.get("above") is not None
+    was, keep = {k: v for k, v in was.items() if isinstance(v, dict)} if isinstance(was, dict) else {}, {}
+    numeric = limits != [None, None]
     seen = [s for s in states if _match(c, s)]
     for s in seen:
         eid, v, n = s["entity_id"], s["state"], _num(s["state"])
@@ -63,16 +64,24 @@ def entity_problems(cid: str, c: dict, states: list[dict], now: float, memory: d
                 or (c.get("above") is not None and n is not None and n > float(c["above"])))
         named = ((c.get("state") is not None and v in _strs(c["state"]))
                  or (c.get("not_state") is not None and v not in _strs(c["not_state"])))
-        old = was.get(eid) if isinstance(was.get(eid), dict) else None
-        text = _text(c, s)
+        old = was.pop(eid, None)
         if over:
-            since = old["since"] if old else _began(s, now)
-            keep[eid] = {"since": since, "text": text}
-        elif numeric and n is None and old and not named:       # unavailable, unknown
-            since, text, over = old["since"], old["text"], True
+            go_on = old and (old["told"] or (now - old["seen"] <= GAP and old["limits"] == limits))
+            text, english = say(c, _slots(s), "{name}: {state}{unit}")
+            keep[eid] = {"since": old["since"] if go_on else _began(s, now), "seen": now, "limits": limits, "text": text, "en": english}
+            keep[eid]["told"] = now - keep[eid]["since"] >= wait
+        elif named:
+            if now - _began(s, now) >= wait:
+                out.append((f"{cid}:{eid}", say(c, _slots(s), "{name}: {state}{unit}")[0]))
+        elif numeric and n is None and old:                     # unavailable, unknown
             keep[eid] = old
-        if (over and now - since >= wait) or (named and now - _began(s, now) >= wait):
-            out.append((f"{cid}:{eid}", text))
+    for eid, old in was.items():                                # у переліку немає: Home Assistant ще завантажується або сутність прибрали
+        if now - old["seen"] <= GAP:
+            keep[eid] = old
+    for eid, k in keep.items():
+        if k["told"]:
+            remember(k["text"], k["en"])
+            out.append((f"{cid}:{eid}", k["text"]))
     if numeric and memory is not None:
         memory[MEMORY + cid] = keep
     if c.get("must_exist") and not seen:
@@ -99,7 +108,7 @@ def http_problem(cid: str, c: dict) -> list[tuple[str, str]]:
             return []
         why = why if got is None else f"відповів кодом {got}"
         time.sleep(1)
-    return [(f"{cid}:http", str(c.get("message") or f"{c['title']}: {why}"))]
+    return [(f"{cid}:http", say(c, {}, f"{c['title']}: {why}")[0])]
 
 
 def tcp_problem(cid: str, c: dict) -> list[tuple[str, str]]:
@@ -110,4 +119,4 @@ def tcp_problem(cid: str, c: dict) -> list[tuple[str, str]]:
             return []
         except (OSError, ValueError):            # ValueError — адреса чи порт, яких не буває
             time.sleep(1)
-    return [(f"{cid}:tcp", str(c.get("message") or f"{c['title']}: не відповідає"))]
+    return [(f"{cid}:tcp", say(c, {}, f"{c['title']}: не відповідає")[0])]

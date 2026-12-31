@@ -121,14 +121,14 @@ def values(fs: list[dict], stored) -> dict:
 
 
 def unfit(fs: list[dict], stored) -> list[str]:
-    """Назви полів, збережене значення яких не підходить: людина має побачити, що діє типове."""
+    """Ключі полів, збережене значення яких не підходить: людина має побачити, що діє типове."""
     stored, out = stored if isinstance(stored, dict) else {}, []
     for f in fs:
         if stored.get(f["key"]) is not None:
             try:
                 _stored(f, stored[f["key"]])
             except SettingsError:
-                out.append(f["title"])
+                out.append(f["key"])
     return out
 
 
@@ -143,7 +143,8 @@ def save(config, pid: str, fs: list[dict], given: dict) -> list[str]:
     """Записати змінені поля, решту config.yaml лишити як є; повертає назви полів, що змінились."""
     new, was = clean(fs, given), current(config, pid, fs)
     stored = config.get(f"plugins.settings.{pid}")
-    changed = [f for f in fs if f["key"] in new and new[f["key"]] != was[f["key"]]]
+    odd = unfit(fs, stored)                    # непридатне замінюємо й тоді, коли людина погодилась на типове
+    changed = [f for f in fs if f["key"] in new and (new[f["key"]] != was[f["key"]] or f["key"] in odd)]
     if changed:
         config.set(f"plugins.settings.{pid}", {**(stored if isinstance(stored, dict) else {}), **{f["key"]: new[f["key"]] for f in changed}})
     return [f["title"] for f in changed]

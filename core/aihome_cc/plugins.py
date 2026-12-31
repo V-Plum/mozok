@@ -27,7 +27,7 @@ import time
 
 import yaml
 
-from . import paths, plugin_early, plugin_settings, plugin_shelf, plugin_words
+from . import paths, plugin_early, plugin_settings, plugin_shelf
 from .extensions import Helper, ext
 from .home import HomeError, link
 from .plugin_checks import entity_problems, http_problem, tcp_problem
@@ -419,12 +419,11 @@ class Plugins:
             rec["fields"] = plugin_settings.fields(m)
             rec["applied"] = vals = plugin_settings.values(rec["fields"], api.settings)
             plugin_settings.need(rec["fields"], vals)
-            checks = [{**plugin_settings.fill(c, vals), "id": c.get("id")} for c in m.get("checks") or []]
+            checks = [{**plugin_settings.fill({**c, "message_en": _english(m).get(str(c.get("message")))}, vals), "id": c.get("id")}
+                      for c in m.get("checks") or []]
         except plugin_settings.SettingsError as e:
             raise PluginError(str(e)) from None
         api.english(_english(m))
-        for c in m.get("checks") or []:
-            plugin_words.message(str(c.get("message") or ""), _english(m), vals)
         for g in m.get("groups") or []:
             api.group(str(g["id"]), str(g["title"]))
         for c in checks:

@@ -1758,15 +1758,20 @@ def _span(s: str) -> str:
     return s.replace("хв", "min").replace("год", "h")
 
 
+SAID: dict[str, str] = {}           # готові тексти перевірок плагінів та їхній переклад (plugin_words.py): лише точний збіг
+
+
 def tr(s, lang: str = "uk"):
     if lang == "uk" or not isinstance(s, str) or not s:
         return s
     if s in EN:
         return EN[s]
+    if s in SAID:
+        return SAID[s]
     plan = i18n_plan.translate(s)
     if plan is not None:
         return plan
-    if " · " in s:
+    if " · " in s and "\n" not in s:            # кілька рядків — це вміст, який схвалюють: по словах його не перекладати
         return " · ".join(tr(p, lang) for p in s.split(" · "))
     for rx, fmt, recursive in _PATTERNS:
         m = rx.match(s)
