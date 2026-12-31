@@ -1847,4 +1847,5 @@ export const EN: Record<string, string> = {
   "Повернути попередній текст": "Put the previous text back",
   "Mozok збереже чинну версію, запише попередню й перевірить, що Home Assistant її завантажив; якщо ні — поверне все, як зараз.": "Mozok keeps the current version, writes the previous one and checks that Home Assistant loaded it; if not, everything goes back to how it is now.",
   "Повернення тексту в Home Assistant": "Text put back in Home Assistant",
+  "Якщо дозволити (стан на {t}):": "If you allow it (as of {t}):",
 };

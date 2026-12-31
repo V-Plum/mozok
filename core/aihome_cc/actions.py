@@ -54,6 +54,7 @@ class Action:
     summary: str                    # що станеться — показується у вікні підтвердження
     run: Callable[[dict], str]      # повертає короткий результат; ActionError → відмова
     target: str = ""                # назва цілі (для dangerous — її треба ввести)
+    preview: Callable[[dict], list[str]] | None = None      # що сталося б (AH-232): лише читає; рядки для запиту власникові
 
     def public(self) -> dict:
         return {"id": self.id, "title": self.title, "risk": self.risk,
@@ -228,6 +229,11 @@ class ActionRegistry:
     def list(self) -> list[dict]:
         with self._lock:
             return [dict(a.public(), running=a.id in self._running) for a in self._actions.values()]
+
+    def preview(self, action_id: str, params: dict | None = None) -> list[str]:
+        """Наслідки дії без виконання; дія, яка їх не описує, — порожньо."""
+        action = self._actions.get(action_id)
+        return list(action.preview(params or {}) or []) if action and action.preview else []
 
     def run(self, action_id: str, actor: str, params: dict | None = None,
             confirmed: bool = False) -> dict:

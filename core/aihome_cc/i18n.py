@@ -895,6 +895,16 @@ EN = {
     "Mozok не виконав виклик доручення. Причина — у відповіді інструмента нижче.": "Mozok did not carry out a call of the errand. The reason is in the tool's answer below.",
     "видалено, як і було до зміни": "deleted, as it was before the change",
     "повернуто текст, яким він був до зміни": "put back the text from before the change",
+    "увімкнено": "on",
+    "вимкнено": "off",
+    "успішно": "succeeded",
+    "невдало": "failed",
+    "підсумок невідомий": "outcome unknown",
+    "Жодна автоматизація чи скрипт зараз не виконується.": "No automation or script is running now.",
+    "Це завдання саме зараз виконується.": "This job is running right now.",
+    "Служба працює: її буде перезапущено.": "The service is running: it will be restarted.",
+    "Зараз ця перевірка бачить проблему: після паузи про неї ніхто не нагадає.": "This check sees a problem now: once it is paused, nobody will remind you of it.",
+    "Ця сесія саме працює: текст потрапить у її хід.": "This session is working right now: the text will land in its turn.",
 }
 
 # Шаблони з числами й часом; групи, позначені T, перекладаються рекурсивно.
@@ -1292,6 +1302,24 @@ _PATTERNS = [
     (re.compile(r"^Архів пошкоджений: (.+)$", re.S), 'The archive is damaged: {0}', ()),
     (re.compile(r"^Архів не передався через SSH: (.+)$", re.S), 'The archive was not received over SSH: {0}', ()),
     (re.compile(r"^Відновлено файлів: (\d+), (.+) ГБ$", re.S), 'Files restored: {0}, {1} GB', ()),
+    (re.compile('^«(.+)»: зараз (.+), стане (увімкнено|вимкнено)\\.$', re.S), '“{0}”: now {1}, will be {2}.', (1, 2)),
+    (re.compile('^«(.+)»: уже (увімкнено|вимкнено), нічого не зміниться\\.$', re.S), '“{0}”: already {1}, nothing changes.', (1,)),
+    (re.compile('^«(.+)»: уже (увімкнено|вимкнено); зміняться лише параметри\\.$', re.S), '“{0}”: already {1}; only the settings change.', (1,)),
+    (re.compile('^«(.+)» зараз недоступний для Home Assistant: команда, ймовірно, не подіє\\.$', re.S), '“{0}” is unavailable to Home Assistant now: the command will probably have no effect.', ()),
+    (re.compile('^«(.+)»: зараз ([^.]+)\\.$', re.S), '“{0}”: now {1}.', (1,)),
+    (re.compile('^(.+) і ще (\\d+)$', re.S), '{0} and {1} more', ()),
+    (re.compile('^Може запустити автоматизації: (.+)\\.$', re.S), 'May start automations: {0}.', (0,)),
+    (re.compile('^Скрипт викличе: (.+)\\.$', re.S), 'The script will call: {0}.', (0,)),
+    (re.compile('^Автоматизація «(.+)» більше не спрацьовуватиме\\.$', re.S), 'The automation “{0}” will no longer run by itself.', ()),
+    (re.compile('^Автоматизація «(.+)» виконається зараз\\.$', re.S), 'The automation “{0}” will run now.', ()),
+    (re.compile('^І ще пристроїв: (\\d+)\\.$', re.S), 'And more devices: {0}.', ()),
+    (re.compile('^На цей час стануть недоступні сутності: (\\d+)\\.$', re.S), 'Entities unavailable meanwhile: {0}.', ()),
+    (re.compile('^Зараз виконуються, і перезапуск їх обірве: (.+)\\.$', re.S), 'Running now, and the restart will interrupt them: {0}.', (0,)),
+    (re.compile('^Йдуть таймери: (.+)\\.$', re.S), 'Timers are running: {0}.', (0,)),
+    (re.compile('^Востаннє запускалось (\\S+ \\S+?), тривало (\\d+) с: (успішно|невдало|підсумок невідомий)\\.$', re.S), 'Last run {0}, took {1} s: {2}.', (2,)),
+    (re.compile('^Востаннє запускалось (\\S+ \\S+): (успішно|невдало|підсумок невідомий)\\.$', re.S), 'Last run {0}: {1}.', (1,)),
+    (re.compile('^Найближчий запуск, якого не буде: (.+)\\.$', re.S), 'The next run that will not happen: {0}.', ()),
+    (re.compile('^Проблем у домі зараз: (\\d+)\\.$', re.S), 'Problems in the home now: {0}.', ()),
 ]
 
 

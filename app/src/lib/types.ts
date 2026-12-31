@@ -220,6 +220,7 @@ export interface Approval {
   title: string;
   target: string;
   summary: string;
+  effects?: { note: string }[]; // AH-232: що сталося б, за станом на created
   risk: Risk;
   rule?: { key: string; title: string; target: string } | null;
   state: "pending" | "approved" | "done" | "failed" | "denied" | "expired" | "unknown";

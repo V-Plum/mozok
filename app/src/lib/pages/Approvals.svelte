@@ -4,7 +4,7 @@
   import { fly } from "svelte/transition";
   import { chatPost, core, decideApproval, isWeb, ui, why } from "$lib/core.svelte";
   import { inShell } from "$lib/shell.svelte";
-  import { t } from "$lib/i18n.svelte";
+  import { locale, t } from "$lib/i18n.svelte";
   import { questionsOf } from "$lib/types";
   import type { InboxItem } from "$lib/types";
   import Button from "$lib/ui/Button.svelte";
@@ -100,6 +100,10 @@
             <div class="sum code selectable">{#each a.summary.split("\n") as l, i (i)}<div class={l.startsWith("+") ? "add" : l.startsWith("-") && diff(a.summary) ? "del" : l.startsWith("⚠") ? "warn" : ""}>{l || " "}</div>{/each}</div>
           {:else}<p class="sum selectable">{a.summary}</p>{/if}
         {/if}
+        {#if a.effects?.length}
+          <div class="effects selectable"><span class="muted">{t("Якщо дозволити (стан на {t}):", { t: new Date(a.created * 1000).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }) })}</span>
+            <ul>{#each a.effects as e, i (i)}<li>{e.note}</li>{/each}</ul></div>
+        {/if}
         {#if canAct && (full || a.tool !== "agent_send")}
           <div class="row">
             <Button onclick={() => decide(a.id, false)} disabled={busy !== null}>{t("Відхилити")}</Button>
@@ -161,6 +165,8 @@
   .left { white-space: nowrap; }
   h3 { margin: var(--s1) 0 0; font-size: 1rem; font-weight: 600; overflow-wrap: anywhere; }
   .target { font-weight: 400; }
+  .effects { margin-top: var(--s2); font-size: 0.9rem; max-height: 9.5em; overflow-y: auto; overflow-wrap: anywhere; }
+  .effects ul { margin: 2px 0 0; padding-left: 1.1em; }
   .sum { margin: var(--s2) 0 0; color: var(--muted); font-size: 0.9rem; max-height: 9.5em; overflow-y: auto; overflow-wrap: anywhere; white-space: pre-wrap; }
   .code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 0.8rem; line-height: 1.45; max-height: min(46vh, 30em); color: var(--text); }
   .dbox { margin-top: var(--s2); }

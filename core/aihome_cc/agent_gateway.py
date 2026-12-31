@@ -24,6 +24,7 @@ import time
 
 from . import paths
 from . import data as data_mod
+from . import foresee
 from . import ha_ops as ops_mod
 from . import ha_tools as ha_mod
 from . import network as net_mod
@@ -136,6 +137,21 @@ class Approvals:
             self._items.append(rec)
             self._save()
             return dict(rec), True
+
+    def describe(self, rid: str, effects: list[str]) -> dict | None:
+        """Доповнити запит, що чекає, рядками «що сталося б»."""
+        if not effects:
+            return None
+        with self._lock:
+            for r in self._items:
+                if r["id"] == rid and r["state"] == "pending":
+                    r["effects"] = [{"note": x} for x in effects]
+                    try:
+                        self._save()
+                    except OSError:              # запит уже збережено; без пояснення він так само дійсний
+                        pass
+                    return dict(r)
+        return None
 
     def get(self, rid: str) -> dict:
         with self._lock:
@@ -421,6 +437,9 @@ TOOLS: dict[str, dict] = {
 TOOLS.update(data_mod.GATEWAY_TOOLS)      # AH-172: модель будинку, колектор, база — каталог і логіка в data.py
 TOOLS["guide"] = {"read": True, "description": "Довідник: як вести цей дім через Mozok — автоматизації, діагностика, Zigbee, оновлення, безпека. Без topic — "
                                                "перелік тем. Читайте тему до першої дії в ній.", "params": {"topic": "string?"}}
+TOOLS["dry_run"] = {"read": True, "description": "Що сталося б: перевірити виклик іншого інструмента, нічого не виконуючи й не турбуючи власника. tool — назва "
+                                                 "інструмента, args — його параметри. Відповідь: пройшов би він межі Mozok, чи питав би власника (ask) чи виконався одразу (run), і наслідки за чинним станом.",
+                    "params": {"tool": "string", "args": "object?"}}
 TOOLS.update(ha_mod.MCP_TOOLS)            # AH-184: стани, історія, автоматизації — логіка й межі в ha_tools.py
 TOOLS.update(net_mod.TOOLS)              # AH-181: мережа дому — логіка й межі в network.py
 TOOLS.update(setup_mod.MCP_TOOLS)         # AH-183: майстер першого запуску — onboarding.py
@@ -604,7 +623,9 @@ class AgentGateway:
         try:
             if rid:                      # «почато» — на диск до дії: після збою буде видно, що вона могла виконатись
                 self.approvals.begin(rid)
-            return self._execute(tool, args, actor)
+            out = self._execute(tool, args, actor)
+            self._last_fail = None       # між двома однаковими невдачами було виконання: друга вже не «поспіль»
+            return out
         except Exception as e:           # noqa: BLE001
             if not any(ok is False and not a.startswith("mcp.") for a, ok in (origin.get("rows") or [])[before:]):
                 self._failed(actor, tool, title, target, (str(e) or repr(e))[:MAX_FAIL], rid or origin.get("approval"))
@@ -616,7 +637,7 @@ class AgentGateway:
     def _failed(self, actor: str, tool: str, title: str, target: str, err: str, asked) -> None:
         """Рядок про невдачу. Агент, що повторює ту саму відмову по колу, не має витіснити з журналу решту: однакова
         поспіль без картки — один рядок на FAIL_AGAIN секунд. Зайнятий журнал не ховає справжньої причини."""
-        same, now = (actor, tool, title, target, err), time.time()
+        same, now = (actor, (ORIGIN.get() or {}).get("chat"), tool, title, target, err), time.time()
         if not asked and self._last_fail and self._last_fail[0] == same and 0 <= now - self._last_fail[1] < FAIL_AGAIN:
             return
         try:
@@ -756,6 +777,8 @@ class AgentGateway:
         extra = set(args) - set(TOOLS[tool]["params"])
         if extra:
             raise GatewayError("Зайві параметри: " + ", ".join(sorted(extra)))
+        if tool == "dry_run":
+            return {"status": "ok", "result": self._dry(args, errand)}
         if TOOLS[tool].get("read"):
             return {"status": "ok", "result": self._read(tool, args)}
         clean, risk, title, target, summary = self._plan(tool, args)
@@ -777,12 +800,41 @@ class AgentGateway:
                 raise GatewayError(str(e) or repr(e)) from e
             return {"status": "ok", "result": result}
         rec, new = self.approvals.request(actor, tool, clean, title, target, summary, risk, rule)
+        if new:                              # запит уже на диску й діє: наслідки лише доповнюють його (AH-232)
+            rec = self.approvals.describe(rec["id"], self._effects(tool, clean)) or rec
         if new:
             self.facade.journal.add(actor, "mcp.request", True, f"Запит на схвалення: {title} — {target}")
             self._notify(rec)
         return dict(self._public(rec), status="approval_required",
                     hint="Власник має дозволити це в Mozok. Стан — approval_status або approval_wait з цим approval_id. "
                          "Не повторюйте запит і не шукайте обхідних шляхів.")
+
+    def _effects(self, tool: str, clean: dict) -> list[str]:
+        try:
+            return foresee.effects(self.facade, tool, clean)
+        except Exception as e:           # noqa: BLE001 — пояснення не має завадити запитові
+            self.log.info("наслідки %s не пораховано: %r", tool, e)
+            return []
+
+    def _dry(self, args: dict, errand: bool) -> dict:
+        """«Що сталося б» (AH-232): ті самі перевірки, що й у справжньому виклику, без виконання й без запиту."""
+        tool, inner = _str(args, "tool", 80), args.get("args")
+        tool = tool.removeprefix("mozok_")
+        if tool not in TOOLS:
+            raise GatewayError(f"Інструмента «{tool}» немає.")
+        if TOOLS[tool].get("read"):
+            raise GatewayError(f"«{tool}» лише читає: викличте його, перевіряти наперед нічого.")
+        if inner is not None and not isinstance(inner, dict):
+            raise GatewayError("Параметр «args»: потрібен об'єкт.")
+        inner = inner or {}
+        extra = set(inner) - set(TOOLS[tool]["params"])
+        if extra:
+            raise GatewayError("Зайві параметри: " + ", ".join(sorted(extra)))
+        clean, risk, title, target, summary = self._plan(tool, inner)
+        rule = self._rule(tool, clean, title, target) if risk == "confirm" else None
+        would = "refuse" if risk == "dangerous" else "run" if risk == "safe" or rule and self.rules.has(rule["key"], errand) else "ask"
+        return {"would": would, "title": title, "target": target, "summary": summary, "effects": [] if risk == "dangerous" else self._effects(tool, clean),
+                "note": "Нічого не виконано." + (" Ця дія агентам недоступна: її виконує лише власник у вікні застосунку." if would == "refuse" else "")}
 
     def _notify(self, rec: dict) -> None:
         """За налаштуванням approvals.telegram — коротке повідомлення в Telegram (типово вимкнено)."""

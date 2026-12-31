@@ -326,7 +326,7 @@ def slim_approvals(items, level: str):
     out = []
     for a in items:
         if level == "view" or a.get("tool") == "agent_send":
-            a = {k: v for k, v in a.items() if k not in ("args", "summary", "result")}
+            a = {k: v for k, v in a.items() if k not in ("args", "summary", "result", "effects")}
         out.append(a)
     return out
 

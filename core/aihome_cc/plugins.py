@@ -182,9 +182,10 @@ class Api:
         reg.register(Check(id, title, group, tuple(prefixes), ok_text, run, summary))
         self._rec["checks"] += 1
 
-    def action(self, id, title, risk, summary, run, target="") -> None:
+    def action(self, id, title, risk, summary, run, target="", preview=None) -> None:
+        """preview(params) → рядки «що сталося б» для запиту власникові (AH-232): лише читає, нічого не виконує."""
         from .actions import Action
-        self.facade.actions.register(Action(id, title, risk, summary, run, target=target))
+        self.facade.actions.register(Action(id, title, risk, summary, run, target=target, preview=preview))
         self._rec["actions"] += 1
 
     def job(self, definition: dict) -> None:
@@ -457,11 +458,18 @@ class Plugins:
         if dom in OPAQUE or any(x + "." in ids for x in OPAQUE):
             risk = "confirm"                  # що саме робить скрипт, звідси не видно: лише за підтвердженням
 
-        def run(_params):
-            from . import ha_tools
+        def entities():
             both = {**(a.get("data") or {}), **(a.get("target") or {})}
             eids = both.get("entity_id") or []
-            eids = [x.strip() for x in eids.split(",") if x.strip()] if isinstance(eids, str) else [str(x) for x in eids]
+            return [x.strip() for x in eids.split(",") if x.strip()] if isinstance(eids, str) else [str(x) for x in eids]
+
+        def preview(_params):
+            from . import foresee
+            return foresee.service(str(a["service"]), entities(), {k: v for k, v in (a.get("data") or {}).items() if k != "entity_id"})
+
+        def run(_params):
+            from . import ha_tools
+            eids = entities()
             why = ha_tools.call_problem(api.facade, str(a["service"]), eids, a.get("data") or {})
             if why:                           # список власника діє і на дії плагінів, навіть рівня safe
                 raise ActionError(why)

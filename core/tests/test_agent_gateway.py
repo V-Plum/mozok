@@ -481,7 +481,7 @@ nf.write_text(json.dumps(PLANT), encoding="utf-8"); gw8.rules = nr(); gw8.accept
 check("seal: accepting through the gateway is journalled", gw8.describe()["rules_changed"] is False and any("переглянуто" in str(r) for r in gw8.facade.journal.rows))
 
 # AH-298: невдача без картки (безпечна дія, сталий дозвіл) лишає слід у журналі
-from aihome_cc import actions as _act
+from aihome_cc import actions as _act, state as _st
 class F298: pass
 f298 = F298(); f298.__dict__.update({k: getattr(f, k) for k in dir(f) if not k.startswith("__")}); f298.journal = _act.Journal(pathlib.Path(tempfile.mkdtemp()) / "j.jsonl")
 gw298 = g.AgentGateway(f298, logging.getLogger("t"), approvals=g.Approvals(pathlib.Path(tempfile.mkdtemp()) / "a.json"), rules=g.Rules(pathlib.Path(tempfile.mkdtemp()) / "r.json"))
@@ -500,6 +500,32 @@ check("a failure the action has already logged is not logged twice", len(f298.jo
 n298 = len(f298.journal.tail(99))
 for _ in range(3): tries("action_run", {"id": "bad"})
 check("the same failure over and over is one row", len(f298.journal.tail(99)) == n298 + 1)
+n298 = len(f298.journal.tail(99)); f298.jobs = Jobs(); gw298.call("job_run", {"id": "j.conf"}, "mcp:X"); tries("action_run", {"id": "bad"})
+check("…but after something worked in between it is news again", [x["action"] for x in f298.journal.tail(99)[:2]] == ["failed.action_run", "jobs.run"])
+for c298 in ("c1", "c2"):
+    tk = _act.ORIGIN.set({"chat": c298}); tries("action_run", {"id": "bad"}); _act.ORIGIN.reset(tk)
+check("…and so is the same failure in another conversation", [x["params"].get("chat") for x in f298.journal.tail(2)] == ["c2", "c1"])
+# AH-232: що сталося б
+g.foresee._BY_TOOL = {**g.foresee._BY_TOOL, "job_run": lambda f, a: ["Востаннє запускалось учора."]}
+f298.actions = type("A2", (Actions,), {"preview": lambda self, aid, p: ["Plex зараз хтось дивиться."]})()
+gw232 = g.AgentGateway(f298, logging.getLogger("t"), approvals=g.Approvals(pathlib.Path(tempfile.mkdtemp()) / "a.json"), rules=g.Rules(pathlib.Path(tempfile.mkdtemp()) / "r.json"))
+n298, n_ran = len(f298.journal.tail(99)), len(ran)
+dry = lambda t, a=None, **k: gw232.call("dry_run", {"tool": t, "args": a}, "mcp:X", **k)["result"]      # noqa: E731
+r = dry("action_run", {"id": "plex.restart"})
+check("dry run: says the owner would be asked, and what would happen", (r["would"], r["target"], r["effects"]) == ("ask", "Plex", ["Plex зараз хтось дивиться."]))
+check("dry run: the mozok_ prefix is understood; safe runs at once, dangerous is refused", dry("mozok_action_run", {"id": "safe.one"})["would"] == "run" and dry("action_run", {"id": "boom"})["would"] == "refuse")
+check("dry run: nothing ran, was asked for or journalled", len(ran) == n_ran and not gw232.approvals.pending() and len(f298.journal.tail(99)) == n298)
+def dry_no(*a, **k):
+    try: dry(*a, **k); return False
+    except g.GatewayError: return True
+check("dry run: wrong names and parameters are refused like in a real call", dry_no("nope") and dry_no("state") and dry_no("dry_run", {"tool": "state"}) and dry_no("action_run", {"id": "x"}) and dry_no("action_run", {"id": "safe.one", "z": 1}) and dry_no("action_run", "x"))
+gw232.rules.add({"key": "job_run:j.conf", "title": "t", "target": "Бекап"}, "ui")
+check("dry run: a standing permission counts, in an errand only if marked for errands", dry("job_run", {"id": "j.conf"})["would"] == "run" and dry("job_run", {"id": "j.conf"}, errand=True)["would"] == "ask")
+gw232.call("action_run", {"id": "plex.restart"}, "mcp:X"); p232 = gw232.approvals.pending()[0]
+check("the request carries the consequences", p232["effects"] == [{"note": "Plex зараз хтось дивиться."}] and "effects" not in _st.slim_approvals([p232], "view")[0])
+f298.actions.preview = lambda *a: 1 / 0
+check("a preview that fails does not stop the request", gw232.call("action_run", {"id": "plex.restart"}, "mcp:Y")["status"] == "approval_required" and "effects" not in gw232.approvals.pending()[1])
+f298.actions = Actions()
 gw298._last_fail = None; add298 = f298.journal.add
 def busy(*a, **k): raise OSError("журнал зайнятий")
 f298.journal.add = busy
