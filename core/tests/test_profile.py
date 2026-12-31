@@ -77,7 +77,7 @@ c = f.config
 c.set("ha.url", "http://ha.test:8123"); c.set("ha.name", "Дім"); c.set("ha.vm", "C:\\VM\\ha.vmx")
 c.set("network.routers", [{"id": "r1", "name": "Роутер", "type": "x", "url": "https://r.test"}])
 c.set("voice.stt", {"provider": "cloud"})
-c.set("backups.records", [{"id": "nas", "title": "Копія", "type": "archive", "sources": ["C:\\Home"], "dest": {"kind": "path", "path": "D:\\Copy"}, "schedule": {"daily": "03:00"}}])
+c.set("backups.records", [{"id": "nas", "title": "Копія", "type": "archive", "sources": [_env.local("C:\\Home")], "dest": {"kind": "path", "path": _env.local("D:\\Copy")}, "schedule": {"daily": "03:00"}}])
 c.set("http.port", 9999); c.set("http.web_dir", "C:\\Elsewhere"); c.set("house.root", "C:\\House"); c.set("agents.enabled", False); c.set("agents.host_port", 1)
 old.d.update({P.HOME_TOKEN: "tok-home", P.TELEGRAM: "tok-tg", "router:r1": "tok-router", "speech:cloud": "tok-speech",
               "assistant-bot-token": "tok-assistant", "router:other": "tok-foreign"})
@@ -102,7 +102,7 @@ check("у файлі нічого не видно", blob.startswith(P.MAGIC) and
 check("ні в підсумку, ні в журналі секретів немає", "tok-" not in json.dumps([out["summary"], f.lines]))
 check("щоразу інший файл", P.lock({"v": 1}, PW)[:60] != P.lock({"v": 1}, PW)[:60])
 s = out["summary"]
-check("підсумок", s["home"] == "Дім → http://ha.test:8123" and s["routers"] == ["Роутер → https://r.test"] and s["backups"] == ["Копія → D:\\Copy"]
+check("підсумок", s["home"] == "Дім → http://ha.test:8123" and s["routers"] == ["Роутер → https://r.test"] and s["backups"] == ["Копія → " + _env.local("D:\\Copy")]
       and s["jobs"] == ["Прибирання → x", "Задача → T · y"] and s["errands"] == ["Звіт → зроби"] and s["rules"] == ["Дія → k1"] and s["plugins"] == ["mine"] and s["protected"] == 1 and s["telegram"] and s["secrets"] == 5)
 raw = P.unlock(blob, PW)
 flat = json.dumps(raw)

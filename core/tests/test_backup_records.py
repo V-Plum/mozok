@@ -23,7 +23,7 @@ put("cache/CACHEDIR.TAG"); put("cache/big.bin"); put("app/main.py", b"print(1)")
 os.link(H / "docs/a.txt", H / "docs/hard.txt")
 
 NT = os.name == "nt"; ROOT = "C:\\" if NT else "/"
-W = lambda p: p if NT else "/" + p.replace("\\", "/").replace(":", "")      # шлях із буквою диска — шляхом Linux
+W = _env.local
 def rec(**k): return {"title": "Копія", "type": "mirror", "sources": [str(H)], "dest": {"kind": "path", "path": str(T / "nas")}, "schedule": {"daily": "03:00"}, **k}
 # ---- перевірка записів ----
 r = br.clean(rec(exclude=[" target ", "*.jsonl", "TARGET", str(H / "x/y")]))

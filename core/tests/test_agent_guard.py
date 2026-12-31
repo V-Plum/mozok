@@ -1,5 +1,5 @@
 """Запобіжник сесій агентів: файли з ключами Mozok агентові недоступні (читання, запис, команди, пошук)."""
-import json, pathlib, subprocess, tempfile, threading
+import json, os, pathlib, subprocess, tempfile, threading
 import _env  # noqa: F401 — ізольована тека даних
 from aihome_cc import agent_guard as g, agents
 from aihome_cc.os_process import command_line as cl
@@ -112,9 +112,9 @@ work = tmp / "errand work"
 (work / "sub").mkdir(parents=True); (tmp / "other").mkdir()
 E = lambda tool, **inp: g.errand_refusal(tool, inp, str(work))
 check("errand: edits inside its folder pass", all(E(t, file_path=str(work / "sub" / "a.txt")) is None for t in ("Write", "Edit", "MultiEdit"))
-      and E("NotebookEdit", notebook_path=str(work / "n.ipynb")) is None and E("Write", file_path="sub\\b.txt") is None)
+      and E("NotebookEdit", notebook_path=str(work / "n.ipynb")) is None and E("Write", file_path=os.path.join("sub", "b.txt")) is None)
 check("errand: edits outside are refused, whatever the spelling", all(E("Edit", file_path=p) for p in (
-    str(tmp / "other" / "a.txt"), str(work / ".." / "other" / "a.txt"), str(work) + "2\\a.txt", "\\\\server\\share\\a.yaml", "..\\a.txt", ""))
+    str(tmp / "other" / "a.txt"), str(work / ".." / "other" / "a.txt"), str(work) + "2" + os.sep + "a.txt", "\\\\server\\share\\a.yaml" if os.name == "nt" else "/mnt/share/a.yaml", os.path.join("..", "a.txt"), ""))
       and E("Write") and E("MultiEdit", file_path=5))
 try:
     import _winapi
@@ -145,7 +145,7 @@ check("errand: the folder travels encoded, so no shell can change it", str(odd) 
       and subprocess.run(cl(ohook), input=json.dumps({"tool_name": "Edit", "tool_input": {"file_path": str(odd / "a.txt")}}).encode(), capture_output=True).returncode == 0
       and subprocess.run(cl(ohook), input=json.dumps({"tool_name": "Edit", "tool_input": {"file_path": str(work / "a.txt")}}).encode(), capture_output=True).returncode == 2
       and subprocess.run(cl(ohook.rsplit(" ", 1)[0] + " '!!!'"), input=json.dumps({"tool_name": "Edit", "tool_input": {"file_path": str(odd / "a.txt")}}).encode(), capture_output=True).returncode == 2)
-ehook = agents.guard_hook(str(work) + "\\")["hooks"][0]["command"]
+ehook = agents.guard_hook(str(work) + os.sep)["hooks"][0]["command"]
 def erun(event):
     p = subprocess.run(cl(ehook), input=json.dumps(event).encode(), capture_output=True)
     return p.returncode, p.stderr.decode("utf-8")

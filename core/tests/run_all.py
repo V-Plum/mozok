@@ -29,5 +29,5 @@ with cf.ThreadPoolExecutor(8) as ex:
         bad += failed
         print(f"{'FAIL' if failed else 'ok  '} {name:24} {last}  ({took:.0f} с)")
         if failed:
-            print("\n".join("      " + x for x in out if "FAIL" in x or "Error" in x or "Traceback" in x or x == out[-1])[:3000])
+            print("\n".join("      " + x for x in out if "FAIL" in x or "Error" in x or "Traceback" in x or 'tests' in x and "File" in x or x == out[-1])[:3000])
 sys.exit(1 if bad else 0)

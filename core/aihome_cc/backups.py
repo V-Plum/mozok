@@ -24,7 +24,7 @@ import time
 import uuid
 
 from . import backup_records as br
-from . import backup_run as run
+from . import backup_run as run, mirror_copy
 from . import paths
 from .os_process import NO_WINDOW
 
@@ -620,6 +620,11 @@ class Backups:
             one = src.is_file()
             if not one and not src.is_dir():
                 return ""
+            if os.name != "nt":
+                bad = mirror_copy.back(str(src), str(dst))
+                if bad:
+                    raise BackupError(f"Частину файлів не скопійовано: {bad[0][:200]}")
+                continue
             cmd = ["robocopy", str(src.parent if one else src), str(dst.parent if one else dst), *([src.name] if one else ["/E"]),
                    "/XJ", "/R:1", "/W:1", "/COPY:DAT", "/DCOPY:DAT", "/NFL", "/NDL", "/NP", "/NJH", "/NJS"]
             r = subprocess.run(cmd, capture_output=True, creationflags=NO_WINDOW, timeout=6 * 3600, stdin=subprocess.DEVNULL)
