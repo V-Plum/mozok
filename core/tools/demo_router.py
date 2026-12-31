@@ -89,7 +89,7 @@ class DemoRouter(Router):
                     away.append({"id": m, "name": self._t(uk, en), "pinned": self._pins.get(m)})
                     continue
                 clients.append({"id": m, "name": self._t(uk, en), "ip": f"192.168.1.{n + 10}", "wired": wired, "device": dev, "port": where if wired else None, "band": None if wired else where,
-                                "channel": radio and radio["channel"], "signal": signal, "uptime": int(now - self._since.get(m, self._born - 3600 * (n - 9))), "tx": 1000 if wired else 86 if where == "2.4" else 780,
+                                "channel": radio and radio["channel"], "signal": signal, "uptime": max(0, int(now - self._since.get(m, self._born - 3600 * (n - 9)))), "tx": 1000 if wired else 86 if where == "2.4" else 780,
                                 "rx": 1000 if wired else 72 if where == "2.4" else 650, "retries": None if wired else 14 if m == SENSOR else 3, "pinned": self._pins.get(m), "network": "Home",
                                 "ssid": None if wired else "Demo Wi-Fi", "vendor": "", "blocked": False})
             up = lambda d, days: int(max(0, now - self._down[d])) if d in self._down else int(now - self._born + days * 86400)   # noqa: E731
@@ -162,7 +162,9 @@ class DemoRouter(Router):
             if self._down.get(d, 0) > now:             # уже перезапускається: повернеться пізніше, разом зі своїми клієнтами
                 for e in self._log:
                     if e["device"] == d and e["at"] == self._down[d]:
-                        e["at"] = self._since[e["client"]] = back
+                        e["at"] = back
+                        if self._pins.get(e["client"], d) == d:      # кого тим часом закріпили за іншою точкою, той уже там
+                            self._since[e["client"]] = back
                 self._down[d] = back
                 continue
             for n, uk, en, dev, where, signal in CLIENTS:
@@ -170,7 +172,7 @@ class DemoRouter(Router):
                 dev = dev if dev == SW else self._pins.get(m, dev)
                 if dev != d:
                     continue
-                for at, kind, lasted in ((now, "disconnected", int(now - self._since.get(m, self._born - 3600 * (n - 9)))), (back, "connected", None)):
+                for at, kind, lasted in ((now, "disconnected", max(0, int(now - self._since.get(m, self._born - 3600 * (n - 9))))), (back, "connected", None)):
                     self._log.append({"at": at, "kind": kind, "client": m, "name": self._t(uk, en), "device": d, "device_name": names[d], "to": None, "to_name": None, "signal": signal,
                                       "band": None if d == SW else self._band(d, where), "lasted": lasted, "text": ""})
                 self._since[m] = back

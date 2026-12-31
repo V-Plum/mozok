@@ -233,6 +233,13 @@ class Network(Engine):
             self._snap[rec["id"]] = s
         return s
 
+    def _stale(self, rid: str) -> None:
+        """Наступний погляд перечитає роутер. Знімка може вже й не бути: роутер від'єднали, поки він відповідав."""
+        with self._lock:
+            s = self._snap.get(rid)
+            if s:
+                s["at"] = 0.0
+
     def _note(self, rec: dict, old: dict | None, new: dict, now: float) -> None:
         """Запам'ятати зміни радіо (поріг, що діяв у момент обриву) і, якщо роутер журналу не має, — хто зник і повернувся."""
         dirty = False
@@ -705,7 +712,7 @@ class Network(Engine):
             self.facade.journal.add(actor, tool.replace("_", ".", 1), False, str(e))
             raise NetError(str(e)) from None
         if tool != "net_radio_set":
-            self._snap[rec["id"]]["at"] = 0.0            # наступний погляд — уже з новим станом
+            self._stale(rec["id"])            # наступний погляд — уже з новим станом
         self.facade.journal.add(actor, tool.replace("_", ".", 1), True, text)
         return text
 
@@ -741,7 +748,7 @@ class Network(Engine):
             r.device_restart(did)
         except RouterError as e:
             raise NetError(str(e)) from None
-        self._snap[rec["id"]]["at"] = 0.0                # наступний погляд — уже без нього
+        self._stale(rec["id"])                # наступний погляд — уже без нього
         text = f"Пристрій «{d['name']}» перезапускається"
         self.facade.journal.add(actor, "net.device_restart", True, text)
         return text

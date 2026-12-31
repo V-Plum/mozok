@@ -142,7 +142,11 @@ check("a switch restarted while its access point is still down keeps the times i
 clock[0] += 60; net.describe(); net.restart_device("demo", demo_router.AP2, "ui")
 check("a restart from the window shows on the page at once", next(x for x in net.describe()["routers"][0]["devices"] if x["id"] == demo_router.AP2)["state"] == "offline")
 clock[0] += 120
-laptop = demo_router._mac(22); r_.client_pin(laptop, demo_router.AP2)
+laptop = demo_router._mac(22)
+r_.device_restart(demo_router.AP1); clock[0] += 5; r_.client_pin(laptop, demo_router.AP2); clock[0] += 5; r_.device_restart(demo_router.AP1)
+check("a client moved away in the meantime is not pulled back into the restart", next(c for c in net._refresh(rec, 0)["data"]["clients"] if c["id"] == laptop)["uptime"] == 5)
+clock[0] += 60; r_.client_pin(laptop, None)
+r_.client_pin(laptop, demo_router.AP2)
 check("a client pinned to an access point without its band moves to another band", next(c for c in net._refresh(rec, 0)["data"]["clients"] if c["id"] == laptop)["band"] == "5")
 r_.radio_set(demo_router.AP2, "2.4", {"power_mode": "high"})
 check("a new power mode changes the power too", next(x for x in net._refresh(rec, 0)["data"]["devices"] if x["id"] == demo_router.AP2)["radios"][0]["power"] == 20)
