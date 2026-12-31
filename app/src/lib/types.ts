@@ -792,10 +792,10 @@ export type MemoryInfo = {
   removed: { id: string; file: string; title: string; at: number }[];
   skipped: number; moved: boolean; long: boolean;       // файли в підтеках; пам'ять перенесено налаштуванням; перелік довший, ніж агент читає
 };
-export type MemoryRecord = { file: string; title: string; hook: string; description: string; described: boolean; type: string; body: string; sha: string; path: string; listed: boolean; previous: { at: number; body: string } | null };
+export type MemoryRecord = { file: string; title: string; hook: string; description: string; described: boolean; type: string; body: string; sha: string; path: string; listed: boolean; previous: { at: number; body: string; title: string | null; hook: string | null; description: string } | null };
 /** Підсумок дій агентів (AH-238): n — скільки (для файлів — різних файлів); result перекладає ядро, text — як є. */
 export type AgentLogGroup = {
   kind: string; n: number; failed: number; more: number;
-  items: { t: number; ok: boolean | null; who: string; result?: string; text?: string; chat?: string }[];
+  items: { t: number; ok: boolean | null; who: string; title?: string; target?: string; result?: string; text?: string; note?: string; chat?: string; request?: { summary: string; state: string; at: number | null } }[];
 };
 export type AgentLogInfo = { days: { day: string; groups: AgentLogGroup[] }[]; week: AgentLogGroup[]; chats: Record<string, string> };

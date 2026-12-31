@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 import dataclasses
+import contextvars
 import json
 import os
 import pathlib
@@ -59,6 +60,11 @@ class Action:
                 "summary": self.summary, "target": self.target}
 
 
+# Звідки прийшла дія агента (AH-238): {"chat": розмова, "approval": запит на дозвіл, "rows": що вже записано}. Ставить вхід
+# запиту (http_api); журнал додає це до рядків агента сам, тож виконавцям дій знати про розмови не треба.
+ORIGIN: contextvars.ContextVar[dict | None] = contextvars.ContextVar("mozok_origin", default=None)
+
+
 class Journal:
     def __init__(self, path: pathlib.Path = _JOURNAL):
         self.path = path
@@ -66,8 +72,12 @@ class Journal:
 
     def add(self, actor: str, action: str, ok: bool | None, result: str, params: dict | None = None):
         """ok: True — виконано, False — не вдалося, None — невідомо (ядро зупинилось посеред дії)."""
+        params, origin = dict(params or {}), ORIGIN.get()
+        if origin is not None and (actor.startswith("mcp:") or action.startswith("mcp.")):
+            params.update({k: origin[k] for k in ("chat", "approval") if origin.get(k)})
+            origin.setdefault("rows", []).append((action, ok))
         rec = {"ts": time.time(), "actor": actor, "action": action, "ok": ok,
-               "result": result, "params": params or {}}
+               "result": result, "params": params}
         with self._lock:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             with self.path.open("a", encoding="utf-8") as f:

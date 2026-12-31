@@ -53,7 +53,10 @@ _RULES = [
     # «пароль «калинка»», «пароль admin», «password is hunter»
     (re.compile(r"(?i)(?<![\w.\-/])(" + _HUMAN + r"(?:[ \t]+[\w\-'.]{1,24}){0,3}[ \t]+[«“„])(?!•••)[^»”“\n]{1,80}(?=[»”“])"), r"\1" + HIDDEN),
     (re.compile(r"(?i)(?<![\w.\-/])(парол(?:ь|я|ю|ем)[ \t]+)(?!wi-?fi|home|nas|mqtt|api|ssh|root|ha\b)[a-z][a-z0-9]{3,40}(?![\w])"), r"\1" + HIDDEN),
-    (re.compile(r"(?i)(?<![\w.\-/])((?:password|passphrase|passcode)[ \t]+(?:is|was)[ \t]+)(?!(?:not|the|a|an|too|now|in|on|at|for|only|set|empty|required|missing|wrong|correct|incorrect|invalid|valid|stored|hidden|never|always|also|still|kept|saved|changed)\b|•••)[^\s,;•]+"), r"\1" + HIDDEN),
+    # «пароль від роутера 48213344», «пароль від вайфаю sunflower»
+    (re.compile(r"(?i)(?<![\w.\-/])(" + _HUMAN + r"(?:[ \t]+[\w\-'’]{1,24}){0,3}[ \t]+)(?<![\d\-])\d(?:[ \-]?\d){3,31}(?![\w])"), r"\1" + HIDDEN),
+    (re.compile(r"(?im)(?<![\w.\-/])(парол(?:ь|я|ю|ем)[ \t]+(?:від|до|на|для)(?:[ \t]+[а-яіїєґ'’\-]{1,24}){1,3}[ \t]+)(?-i:[a-z][a-z0-9]{3,40})(?=[ \t]*(?:[,.;!?)](?:\s|$)|$))"), r"\1" + HIDDEN),
+    (re.compile(r"(?i)(?<![\w.\-/])((?:password|passphrase|passcode|pass)(?:['’]s|[ \t]+(?:is|was))[ \t]+)(?!(?:not|the|a|an|too|now|in|on|at|for|only|set|empty|required|missing|wrong|correct|incorrect|invalid|valid|stored|hidden|never|always|also|still|kept|saved|changed)\b|•••)[^\s,;•]+"), r"\1" + HIDDEN),
     (re.compile(r"(?<![\d\-])\d{3}-\d{2}-\d{3}(?![\d\-])"), HIDDEN),                             # код HomeKit
     (re.compile(r"(?im)\b((?:proxy-)?authorization|(?:set-)?cookie)([\"'`]*[ \t]*[:=][ \t]*+[\"']?+)(?!•••)[^\n\"']+"), r"\1\2" + HIDDEN),
     (re.compile(r"(?i)\b(bearer|basic)[ \t]+" + _SKIP + r"(?=[a-z._~+/\-]*[\d=]|(?-i:[a-z]*[A-Z]+[a-z]+[A-Z]))[A-Za-z0-9._~+/=\-]{8,}"), r"\1 " + HIDDEN),
@@ -137,7 +140,7 @@ def secretive(text: str) -> bool:
 
 def asks_secret(text: str) -> bool:
     """Чи просить агент назвати пароль, код чи ключ: питанням, проханням або двокрапкою в кінці. Коротка відповідь на це — секрет."""
-    return secretive(text) and bool(re.search(r"(?i)\?|:\s*$|(?<!\w)(?:напиш|введ|назв|надішл|скаж|вкаж|дайте|дай |повідом|send|enter|type|give|tell|provide|share)", text))
+    return secretive(text) and bool(re.search(r"(?i)\?|:\s*$|(?<!\w)(?:напиш|введ|назв|надішл|скаж|вкаж|дайте|дай |повідом|потріб|need|requir|send|enter|type|give|tell|provide|share)", text))
 
 
 def mask(text: str, known=()) -> str:

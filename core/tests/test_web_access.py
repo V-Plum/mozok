@@ -664,7 +664,7 @@ class T:
     def sendto(self, d, a): self.sent.append(a)
 r_ = discovery.Responder(1); r_.connection_made(T()); r_.datagram_received(discovery.PROBE, ("8.8.8.8", 1)); check("discover private only", not T.sent)
 # ---- AH-255: стан дому й поведінка на локальному порту — лише з токеном ----
-import logging as _lg, tempfile as _tf, time as _t
+import logging as _lg, tempfile as _tf, time as _t, types as _t0
 from aihome_cc import i18n as i18n_mod
 from aihome_cc.agent_gateway import load_agent_token
 f.status = lambda: {"s": 1}; f.telemetry = lambda: {"t": 1}
@@ -673,6 +673,35 @@ f.behavior_patterns = lambda **k: {"p": 1}; f.behavior_report = lambda **k: {"pr
 V0 = ("/status", "/telemetry", "/behavior", "/behavior/summary", "/patterns", "/patterns/report")
 AG = {"Authorization": "Bearer " + load_agent_token()}
 shut = TestClient(http_api.build_app(f, "SHELLTOKEN" * 4), base_url="http://127.0.0.1:8787")
+# ---- AH-238: журнал сам знає розмову й запит, з яких прийшла дія агента ----
+from aihome_cc.actions import Journal as _J
+from aihome_cc import agent_log as _al
+keep_ = (f.gateway, f.journal, getattr(f, "chats", None))
+f.journal = _J(pathlib.Path(_tf.mkdtemp()) / "journal.jsonl")
+class GW3:
+    recs = {"ap_1": {"id": "ap_1", "actor": "mcp:Claude Code", "tool": "ha_call", "title": "Увімкнути", "target": "Лампа", "summary": "світло", "state": "failed", "ok": False, "result": "500"}}
+    approvals = _t0.SimpleNamespace(get=lambda rid: GW3.recs[rid], recent=lambda n=20: list(GW3.recs.values()))
+    def call(self, tool, args, actor, errand=False):
+        if tool == "job_run":
+            f.journal.add(actor, "jobs.run", True, "Запущено завдання «Копія»"); return {"status": "ok", "result": "ok"}
+        f.journal.add(actor, "mcp.request", True, "Запит"); return {"status": "approval_required", "approval_id": "ap_1"}
+    def decide(self, rid, approve, by, always=False, minutes=None):
+        f.journal.add(by, "mcp.approve", True, "Дозволено"); return dict(self.recs[rid])
+    def describe(self): return {"pending": [], "recent": [], "rules": []}
+f.gateway = GW3()
+f.chats = _t0.SimpleNamespace(chats={}, by_key=lambda cid, key: _t0.SimpleNamespace(is_errand=lambda: False) if (cid, key) == ("c1", "k1") else None)
+def tool_(name, **h): return shut.post("/api/agent/mcp", headers={**AG, **h}, json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": {}}})
+mine_ = {"x-mozok-chat": "c1", "x-mozok-chat-key": "k1"}
+codes_ = [tool_("mozok_job_run", **mine_).status_code, tool_("mozok_ha_call", **mine_).status_code, tool_("mozok_job_run").status_code, tool_("mozok_job_run", **{"x-mozok-chat": "c1", "x-mozok-chat-key": "no"}).status_code]
+rows_ = f.journal.tail(10)[::-1]
+check("journal: the row knows its conversation, a call from outside has none, a wrong key is refused", codes_ == [200, 200, 200, 401] and [x["params"].get("chat") for x in rows_] == ["c1", "c1", None])
+check("journal: an approved action that failed leaves a row with the conversation and the request", shut.post("/api/v1/approvals/ap_1", headers=H, json={"approve": True}).status_code == 200
+      and (lambda x: (x["action"], x["ok"], x["params"]["chat"], x["params"]["approval"], x["params"]["error"]))(f.journal.tail(1)[0]) == ("failed.ha_call", False, "c1", "ap_1", "500"))
+f.journal.add("ui", "jobs.run", True, "власник")
+check("journal: the owner's later rows carry nothing of it", f.journal.tail(1)[0]["params"] == {})
+g_ = {g["kind"]: g for g in shut.get("/api/v1/agents/log", headers=H).json()["week"]}
+check("the log shows it with the request", g_["devices"]["failed"] == 1 and g_["devices"]["items"][0]["request"]["summary"] == "світло" and g_["jobs"]["n"] == 2)
+f.gateway, f.journal, f.chats = keep_
 check("read routes: no token → 401 with a hint, on every one of them", all(shut.get(p).status_code == 401 and "agent_token" in shut.get(p).json()["hint"] for p in V0))
 check("read routes: a wrong or empty token is refused too", all(shut.get("/status", headers={"Authorization": h}).status_code == 401 for h in ("Bearer x", "Bearer ", "Basic abc", ""))
       and shut.get("/status?token=nope").status_code == 401)

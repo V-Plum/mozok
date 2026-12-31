@@ -79,6 +79,13 @@ check("one letter or nothing finds nothing", ct.search([a, b], "т") == [] and c
 many = chat("m", "x", 5, *({"kind": "user", "text": "світло"} for _ in range(9)))
 check("a chatty conversation does not flood the list", len(ct.search([many], "світло")[0]["hits"]) == ct.PER_CHAT and ct.search([many], "світло")[0]["more"] == 9 - ct.PER_CHAT)
 
+for s, gone in (("пароль 4821", "4821"), ("пароль від роутера 48213344", "4821"), ("Пароль до сейфа 4821.", "4821"), ("пароль від вайфаю sunflower", "sunflower"), ("пароль на гостьову мережу sunflower, якщо що", "sunflower"),
+                ("wifi pass is sunflower", "sunflower"), ("my password's hunter", "hunter")):
+    check(f"mask: {s}", gone not in ct.mask(s) and ct.HIDDEN in ct.mask(s))
+for s in ("пароль від Home Assistant", "пароль для роутера змінено", "tests pass, 12 of 12", "пароль від камери у файлі secrets.yaml"):
+    check(f"mask leaves: {s}", ct.mask(s) == s)
+check("a statement that a password is needed is a request for it", ct.asks_secret("Потрібен PIN") and ct.asks_secret("Мені потрібен ваш пароль") and not ct.asks_secret("Пароль змінено."))
+
 # ---- експорт ----
 e = chat("e", "Ключі: дім / 1", 1, {"kind": "user", "text": "пароль: Калина77", "files": [{"name": "plan.pdf"}]}, {"kind": "tool", "name": "Read", "input": {"file": "secrets"}}, {"kind": "tool_result", "text": "ВИВІД-ІНСТРУМЕНТА"},
          {"kind": "thought", "text": "ДУМКИ"}, {"kind": "ask", "req": "1", "name": "Bash"}, {"kind": "answer", "req": "1", "allow": False, "message": "ні, token=abc123"},

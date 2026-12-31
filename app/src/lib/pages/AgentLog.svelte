@@ -32,10 +32,11 @@
   const NAME: Record<string, () => string> = {
     denied: () => t("отримали відмову"), restarts: () => t("перезапуски"), updates: () => t("оновлення"), automations: () => t("автоматизації та сценарії"),
     devices: () => t("керування пристроями"), network: () => t("мережа"), backups: () => t("копії"), pauses: () => t("паузи й тиша"), jobs: () => t("запуски завдань"),
-    files: () => t("змінені файли"), commands: () => t("команди"), mcp: () => t("інші сервери MCP"), other: () => t("інше"),
+    files: () => t("змінені файли"), commands: () => t("команди"), mcp: () => t("звернення до інших серверів MCP"), other: () => t("інше"),
   };
+  const REQ: Record<string, () => string> = { done: () => t("дозволено"), approved: () => t("дозволено"), denied: () => t("відхилено"), failed: () => t("дозволено, але не вдалося"), unknown: () => t("дозволено, підсумок невідомий") };
   const groups = $derived<AgentLogGroup[]>(!info ? [] : span === "week" ? info.week : (info.days[span === "today" ? 0 : 1]?.groups ?? []));
-  const lead = $derived(groups.map((g) => `${NAME[g.kind]?.() ?? g.kind} — ${g.n}`).join(", "));
+  const lead = $derived(groups.map((g) => `${NAME[g.kind]?.() ?? g.kind} — ${g.n || t("не вдалося: {n}", { n: g.failed })}`).join(", "));
   const stamp = (ts: number) => new Date(ts * 1000).toLocaleString(locale(), { ...(span === "week" ? { day: "numeric", month: "short" } : {}), hour: "2-digit", minute: "2-digit" } as Intl.DateTimeFormatOptions);
 </script>
 
@@ -65,9 +66,16 @@
             <ul class="items" transition:slide={{ duration: prefs.motion ? 160 : 0 }}>
               {#each g.items as x, i (i)}
                 <li>
-                  <span class={["what", "selectable", { bad: x.ok === false && g.kind !== "denied" }]}>{x.result ?? x.text}</span>
+                  <span class={["what", "selectable", { bad: x.ok === false && g.kind !== "denied" }]}>{[[x.title, x.target].filter(Boolean).join(" — "), x.result ?? x.text].filter(Boolean).join(": ")}{#if x.note}<span class="muted"> · {x.note}</span>{/if}</span>
                   <span class="muted num">{[x.who, stamp(x.t)].filter(Boolean).join(" · ")}</span>
                   {#if x.chat && info.chats[x.chat] !== undefined}<button class="link" onclick={() => onchat(x.chat ?? "")} title={info.chats[x.chat]}>{t("Відкрити розмову")}</button>{/if}
+                  {#if x.request}
+                    <details>
+                      <summary>{t("Запит на дозвіл")}</summary>
+                      <p class="muted">{REQ[x.request.state]?.() ?? ""}{x.request.at ? " · " + stamp(x.request.at) : ""}</p>
+                      {#if x.request.summary}<div class="ask selectable">{x.request.summary}</div>{/if}
+                    </details>
+                  {/if}
                 </li>
               {/each}
               {#if g.more}<li class="muted">{t("і ще {n}", { n: g.more })}</li>{/if}
@@ -77,7 +85,7 @@
       {/each}
     </ul>
   {/if}
-  <p class="muted note">{t("Читання тут немає: лише зміни, команди й відмови. Правки файлів і команди видно, доки розмову не закрито; роботу агентів у терміналі поза Mozok не видно.")}</p>
+  <p class="muted note">{t("Читання файлів і станів тут немає: лише зміни, команди, відмови й звернення до інших серверів. Правки файлів і команди видно, доки розмову не закрито; роботу агентів у терміналі поза Mozok не видно.")}</p>
 </article>
 
 <style>
@@ -94,7 +102,10 @@
   .items li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--s3); padding: var(--s1) 0; font-size: var(--f-s); min-width: 0; }
   .what { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
   .what.bad { color: var(--warn); }
+  details { flex: 1 0 100%; min-width: 0; }
+  summary { cursor: pointer; color: var(--accent); width: fit-content; }
+  .ask { white-space: pre-wrap; overflow-wrap: anywhere; padding: var(--s2) var(--s3); margin-top: var(--s1); border-radius: var(--r-s); background: var(--hover); }
   .link { border: 0; background: none; padding: 0; color: var(--accent); }
   .note { font-size: var(--f-xs); }
-  @media (max-width: 760px) { .row { min-height: 44px; } .link { min-height: 36px; } }
+  @media (max-width: 760px) { .row { min-height: 44px; } .link { min-height: 36px; } summary { padding: var(--s2) 0; } }
 </style>

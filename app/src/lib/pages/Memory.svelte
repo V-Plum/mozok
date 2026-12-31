@@ -24,6 +24,8 @@
   const canAct = $derived(!isWeb || core.web.level === "full");
   const TYPE: Record<string, () => string> = { user: () => t("про вас"), feedback: () => t("ваше побажання"), project: () => t("проєкт"), reference: () => t("довідка") };
 
+  const FIELDS = [["title", () => t("Назва")], ["hook", () => t("Рядок у переліку")], ["description", () => t("Опис")]] as const;
+
   const norm = (s: string) => s.toLowerCase().replace(/[’ʼ`‘]/g, "'");
   const words = $derived(norm(q).split(/\s+/).filter(Boolean));
   const shown = $derived((info?.items ?? []).filter((x) => {
@@ -39,21 +41,24 @@
     try { const r = await memoryGet(place); if (mine === gen) { info = r; trouble = ""; } }
     catch (e) { if (mine === gen) trouble = why(e, t("Ядро не відповіло.")); }
   }
+  // Чернетку прибирають лише збереження, «Скасувати» або «Прибрати»: невдале завантаження її не стирає.
+  let kept = $state.raw<{ place: string; open: MemoryRecord; form: Form } | null>(null);
+  const orphan = $derived(!!kept && !!info && (info.place !== kept.place || !info.items.some((x) => x.file === kept?.open.file)));
   onMount(() => {
-    let kept: { place: string; open: MemoryRecord; form: Form } | null = null;
     try { kept = JSON.parse(sessionStorage.getItem(DRAFT) ?? "null"); } catch {}
-    load(kept?.place).then(() => {
-      if (kept && !open && info?.place === kept.place && info.items.some((x) => x.file === kept.open.file)) { open = kept.open; form = kept.form; editing = true; }
-      ready = true;
-    });
+    load(kept?.place);
   });
-  let ready = $state(false);
+  $effect(() => {                       // перше ж вдале завантаження повертає правку на місце; запису вже немає — показуємо сам текст
+    if (kept && info && !orphan && !open) { open = kept.open; form = kept.form; editing = true; kept = null; }
+  });
+  function forget() {
+    kept = null;
+    try { sessionStorage.removeItem(DRAFT); } catch {}
+  }
   $effect(() => {
-    if (!ready) return;
-    try {
-      if (dirty && open) sessionStorage.setItem(DRAFT, JSON.stringify({ place: info?.place, open, form }));
-      else sessionStorage.removeItem(DRAFT);
-    } catch {}
+    if (editing && open && !dirty && !kept) { try { sessionStorage.removeItem(DRAFT); } catch {} }      // повернув усе, як було
+    if (!dirty || !open) return;
+    try { sessionStorage.setItem(DRAFT, JSON.stringify({ place: info?.place, open, form })); } catch {}
   });
   async function show(x: MemoryItem) {
     if (dirty || busy) return;
@@ -92,16 +97,16 @@
     if (!theirs || !open) return;
     const was: Form = { title: open.title, hook: open.hook, description: open.description, body: open.body.trim() }, now: Form = { title: theirs.title, hook: theirs.hook, description: theirs.description, body: theirs.body.trim() };
     if (mine) for (const k of ["title", "hook", "description", "body"] as const) if (form[k] === was[k]) form[k] = now[k];
-    if (!mine) editing = false;
+    if (!mine) { editing = false; forget(); }
     open = theirs; theirs = null;
     if (mine) save();
   }
   async function save() {
     if (!open || theirs) return;
-    const row = form.title !== open.title || form.hook !== open.hook;      // перелік чіпаємо, лише коли його рядок справді змінили
-    const file = open.file;
-    if (await act({ file, sha: open.sha, body: form.body, ...(form.description !== open.description ? { description: form.description } : {}), ...(row ? { title: form.title, hook: form.hook } : {}) }, t("Запис виправлено."))) {
-      editing = false;
+    const file = open.file, was = open;
+    const own = Object.fromEntries((["title", "hook", "description"] as const).filter((k) => form[k] !== was[k]).map((k) => [k, form[k]]));      // лише те, що справді змінили
+    if (await act({ file, sha: open.sha, body: form.body, ...own }, t("Запис виправлено."))) {
+      editing = false; forget();
       open = await memoryRead(info?.place ?? "", file).catch(() => null);
     }
   }
@@ -131,6 +136,15 @@
     {#if dirty}<p class="muted">{t("Є незбережена правка: інші записи відкриються, коли ви її збережете чи скасуєте.")}</p>{/if}
   </article>
 
+  {#if kept && orphan}
+    <article class="card glass-2 rise" role="status">
+      <h3>{t("Незбережена правка")}</h3>
+      <p class="muted">{t("Запису «{title}» у пам'яті вже немає: агент його прибрав або перейменував. Ось ваш текст, щоб його не втратити.", { title: kept.form.title })}</p>
+      <div class="text selectable">{[kept.form.hook, kept.form.description, kept.form.body].filter(Boolean).join("\n\n")}</div>
+      <div class="row"><Button kind="ghost" onclick={forget}>{t("Прибрати")}</Button></div>
+    </article>
+  {/if}
+
   {#if !info}
     <p class="muted empty">{trouble || t("Завантажую…")}</p>
   {:else if !info.items.length}
@@ -153,8 +167,10 @@
                 {#if theirs}
                   <div class="clash" role="alert">
                     <b>{t("Поки ви правили, агент змінив цей запис. Його версія:")}</b>
-                    {#if theirs.hook !== open.hook}<p class="muted">{theirs.hook}</p>{/if}
-                    <div class="text selectable">{theirs.body.trim()}</div>
+                    {#each FIELDS as [key, label] (key)}
+                      {#if theirs[key].trim() !== open[key].trim()}<p class="selectable"><span class="muted">{label()}:</span> {theirs[key].trim() || "—"}</p>{/if}
+                    {/each}
+                    {#if theirs.body.trim() !== open.body.trim()}<div class="text selectable">{theirs.body.trim()}</div>{/if}
                     <div class="row">
                       <Button kind="accent" disabled={!!busy} onclick={() => resolve(true)}>{t("Записати мій варіант")}</Button>
                       <Button kind="ghost" disabled={!!busy} onclick={() => resolve(false)}>{t("Лишити версію агента")}</Button>
@@ -167,7 +183,7 @@
                 <label><span class="muted">{t("Текст")}</span><textarea class="body" bind:value={form.body} rows="12" spellcheck="false"></textarea></label>
                 <div class="row">
                   <Button kind="accent" busy={busy === "act"} disabled={!dirty || !form.body.trim() || !!busy || !!theirs} onclick={save}>{t("Зберегти")}</Button>
-                  <Button kind="ghost" onclick={() => { editing = false; if (theirs) { open = theirs; theirs = null; } }}>{t("Скасувати")}</Button>
+                  <Button kind="ghost" onclick={() => { editing = false; forget(); if (theirs) { open = theirs; theirs = null; } }}>{t("Скасувати")}</Button>
                 </div>
               </div>
             {:else}
@@ -176,7 +192,7 @@
               <div class="row">
                 {#if canAct}
                   <Button disabled={!!busy} onclick={edit}>{t("Змінити")}</Button>
-                  {#if open.previous}<Button kind="ghost" disabled={!!busy} onclick={() => { const old = open?.previous?.body.trim() ?? ""; edit(); form.body = old; }}>{t("Попередня версія")}</Button>{/if}
+                  {#if open.previous}<Button kind="ghost" disabled={!!busy} onclick={() => { const old = open?.previous; edit(); if (old) form = { title: old.title ?? form.title, hook: old.hook ?? form.hook, description: old.description, body: old.body.trim() }; }}>{t("Попередня версія")}</Button>{/if}
                   <Button kind="ghost" busy={busy === "act"} disabled={!!busy} onclick={remove}>{t("Видалити")}</Button>
                 {/if}
                 <span class="muted path selectable">{open.path}</span>
@@ -223,6 +239,7 @@
   .path { font-size: var(--f-xs); overflow-wrap: anywhere; min-width: 0; }
   .warn { color: var(--warn); }
   .clash { display: grid; gap: var(--s2); padding: var(--s3); border-radius: var(--r-s); box-shadow: inset 0 0 0 1px var(--warn); min-width: 0; }
+  .clash p { overflow-wrap: anywhere; }
   .clash .text { max-height: 40vh; overflow-y: auto; margin: 0; }
   .form { display: grid; gap: var(--s3); }
   .form label { display: grid; gap: 4px; font-size: var(--f-xs); min-width: 0; }

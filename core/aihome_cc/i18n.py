@@ -822,6 +822,7 @@ EN = {
 }
 
 # Шаблони з числами й часом; групи, позначені T, перекладаються рекурсивно.
+_THING = {"автоматизація": "automation", "скрипт": "script", "сцена": "scene"}
 _PATTERNS = [
     (re.compile('^Переадресацію портів на роутері «(.+)» прочитати не вдалося: чи відкрито щось в інтернет, не перевірено\\.$', re.S), 'Port forwards on the router “{0}” could not be read: whether anything is open to the internet was not checked.', ()),
     (re.compile('^поза полем зору: (\\d+)$', re.S), 'out of sight: {0}', ()),
@@ -994,6 +995,8 @@ _PATTERNS = [
     (re.compile(r"^Змінити радіо (\S+) ГГц$"), "Change the {0} GHz radio", ()),
     (re.compile(r"^(.+), порт (\d+)$"), "{0}, port {1}", ()),
     (re.compile(r"^Клієнта «(.+)» перепідключено$"), "Client “{0}” reconnected", ()),
+    (re.compile(r"^Радіо (.+) ГГц на «(.+)» змінено: (.+?)(\. Роутер ще не показує нових значень: перевірте за хвилину)?$", re.S),
+     lambda b, n, w, late: f"Radio {b} GHz on “{n}” changed: " + w.replace("потужність", "power").replace("канал", "channel").replace("поріг", "threshold") + (". The router does not show the new values yet: check in a minute" if late else ""), ()),
     (re.compile(r"^Клієнта «(.+)» закріплено за точкою «(.+)»$"), "Client “{0}” pinned to “{1}”", ()),
     (re.compile(r"^Закріплення «(.+)» знято$"), "“{0}” unpinned", ()),
     (re.compile(r"^Живлення порту (\d+) на «(.+)» перезапущено$"), "Port {0} on “{1}” power-cycled", ()),
@@ -1060,6 +1063,20 @@ _PATTERNS = [
     (re.compile(r"^Пристрій «(.+)» від'єднався сам$"), "Device “{0}” signed out", ()),
     (re.compile(r"^Немає зв'язку з Telegram \((\w+)\)\.$"), "No connection to Telegram ({0}).", ()),
     (re.compile(r"^Telegram відповів помилкою (\d+)(.*)$"), "Telegram returned error {0}{1}", ()),
+    # AH-238: що зробив агент — рядки журналу в підсумку
+    (re.compile(r"^Виконано (\S+)\.(?: Стан зараз: (.+))?$", re.S), lambda a, b: f"Done: {a}." + (f" State now: {b}" if b else ""), ()),
+    (re.compile(r"^Збережено й завантажено: (автоматизація|скрипт|сцена) «(.+)» \((\S+), id (.+?)\)\.( Вона вимкнена, як і була\.)?$", re.S),
+     lambda k, n, e, i, off: f"Saved and loaded: {_THING[k]} “{n}” ({e}, id {i})." + (" It is off, as before." if off else ""), ()),
+    (re.compile(r"^Видалено: (автоматизація|скрипт|сцена) «(.+)»\. Копія — версія (.+)\.$", re.S), lambda k, n, v: f"Deleted: {_THING[k]} “{n}”. The copy is version {v}.", ()),
+    (re.compile(r"^(автоматизація|скрипт|сцена) «(.+)» не завантажилась; попередній стан повернуто$", re.S), lambda k, n: f"The {_THING[k]} “{n}” did not load; the previous state is back", ()),
+    (re.compile(r"^Mute на (\d+) хв$"), "Muted for {0} min", ()),
+    (re.compile(r"^Запущено завдання «(.+)»$", re.S), "Started the job “{0}”", ()),
+    (re.compile(r"^Завдання «(.+)» поставлено на паузу$", re.S), "The job “{0}” is paused", ()),
+    (re.compile(r"^Завдання «(.+)» увімкнено$", re.S), "The job “{0}” is on", ()),
+    (re.compile(r"^Перевірку «(.+)» поставлено на паузу$", re.S), "The check “{0}” is paused", ()),
+    (re.compile(r"^Перевірку «(.+)» увімкнено$", re.S), "The check “{0}” is on", ()),
+    (re.compile(r"^Надіслано в сесію «(.+)»$", re.S), "Sent to the session “{0}”", ()),
+    (re.compile(r"^Відмовлено: «(.+)» \((.*)\) — лише з вікна застосунку$", re.S), "Refused: “{0}” ({1}) — only from the app window", (0, 1)),
     # AH-171: прогони оновлень і перезапусків, бекапи
     (re.compile(r"^Оновити (.+)$"), "Update {0}", ()),
     (re.compile(r"^Розпочато: (.+?) — (.+)$"), "Started: {0} — {1}", (0, 1)),
@@ -1286,7 +1303,7 @@ def tr(s, lang: str = "uk"):
         m = rx.match(s)
         if m:
             g = [tr(x, lang) if i in recursive else x for i, x in enumerate(m.groups())]
-            return fmt.format(*g)
+            return fmt(*g) if callable(fmt) else fmt.format(*g)
     return s
 
 

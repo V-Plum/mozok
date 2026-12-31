@@ -46,7 +46,7 @@ from .. import OWNER_KEY, home as home_mod, owner as owner_mod, paths
 from ..home import link
 from .. import agent_log, agent_memory, chat_text, chats as chats_mod, discovery, i18n
 from .. import state as state_mod
-from ..actions import ActionError
+from ..actions import ORIGIN, ActionError
 from ..facade import ServiceFacade
 from ..web_access import WebAccessError, is_private
 
@@ -72,17 +72,28 @@ def agent_path(path: str, method: str) -> bool:
     under = lambda roots: any(path == r or path.startswith(r + "/") for r in roots)   # noqa: E731
     return under(AGENT_ALL) or (method not in ("GET", "HEAD") and under(AGENT_WRITES))
 NO_AGENTS = "Цей пристрій не має права на розмови й термінал агентів. Дати його можна у вікні застосунку на самому комп'ютері."
-class _AsErrand:
-    """Шлюз для розмови доручення: той самий, але кожен виклик позначено як «без власника поруч» (AH-244)."""
+class _FromChat:
+    """Шлюз для розмови Mozok: той самий, але знає, з якої розмови виклик (журнал і підсумок дій, AH-238), а виклики
+    доручення позначає як «без власника поруч» (AH-244)."""
+    ASKED: dict[str, str] = {}             # запит на дозвіл → розмова, що його створила; після перезапуску ядра посилання просто немає
 
-    def __init__(self, gateway):
-        self._g = gateway
+    def __init__(self, gateway, chat: str, errand: bool = False):
+        self._g, self._chat, self._errand = gateway, chat, errand
 
     def __getattr__(self, name):
         return getattr(self._g, name)
 
     def call(self, tool, args, actor):
-        return self._g.call(tool, args, actor, errand=True)
+        token = ORIGIN.set({"chat": self._chat})
+        try:
+            out = self._g.call(tool, args, actor, **({"errand": True} if self._errand else {}))
+        finally:
+            ORIGIN.reset(token)
+        if isinstance(out, dict) and out.get("status") == "approval_required" and out.get("approval_id"):
+            self.ASKED.setdefault(out["approval_id"], self._chat)
+            while len(self.ASKED) > 200:
+                self.ASKED.pop(next(iter(self.ASKED)))
+        return out
 
 
 FULL_ONLY = "Для цього потрібен повний рівень пристрою. Дати його можна у вікні застосунку на самому комп'ютері."
@@ -1139,7 +1150,8 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
     async def agents_log(_r):
         """Підсумок дій агентів за день і тиждень (AH-238)."""
         def build():
-            return agent_log.build(facade.journal.tail(6000)[::-1], list(facade.chats.chats.values()) if facade.chats else [])
+            asked = facade.gateway.approvals.recent(100) if getattr(facade, "gateway", None) else []
+            return agent_log.build(facade.journal.tail(6000)[::-1], list(facade.chats.chats.values()) if facade.chats else [], requests=asked)
         return _Json(await run_in_threadpool(build))
 
     async def memory_get(r):
@@ -1338,8 +1350,9 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         chat = chats.by_key(cid, key) if chats is not None and cid and key else None
         if (cid or key) and chat is None:    # назвалась розмовою, але ключ не її (ядро перезапускалось, процес лишився): не вгадуємо, чи це доручення
             return _Json({"error": "unknown chat"}, status_code=401)
-        if chat is not None and chat.is_errand():     # доручення: сталі дозволи — лише позначені для доручень (AH-244)
-            gateway, client = _AsErrand(facade.gateway), "Доручення"
+        if chat is not None:
+            errand = chat.is_errand()        # доручення: сталі дозволи — лише позначені для доручень (AH-244)
+            gateway, client = _FromChat(facade.gateway, cid, errand), "Доручення" if errand else client
         out = await run_in_threadpool(mcp_mod.handle, gateway, msg, "mcp:" + client)
         return _Json(out) if out is not None else Response(status_code=202)
 
@@ -1389,9 +1402,22 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
                     return deny(i18n.tr(FULL_ONLY, lang_of(r)), "full_only")
             except KeyError:
                 pass
+        rid = r.path_params["approval_id"]
+
+        def decide():
+            origin = {"approval": rid, "chat": _FromChat.ASKED.get(rid)}
+            token = ORIGIN.set(origin)
+            try:
+                rec = facade.gateway.decide(rid, body["approve"], r.state.actor, body.get("always") is True, body.get("minutes"))
+                # Дозволена дія не вдалась, а виконавець про це не записав: у журналі лишилось би саме «дозволено» (AH-238).
+                if body["approve"] and rec.get("ok") is False and not any(a[:4] != "mcp." and ok is False for a, ok in origin.get("rows", [])):
+                    facade.journal.add(f"{rec['actor']} (дозволив {r.state.actor})", "failed." + str(rec["tool"]), False, f"{rec['title']} — {rec['target']}: {rec['result']}",
+                                       {"title": rec["title"], "target": rec["target"], "error": rec["result"]})
+                return rec
+            finally:
+                ORIGIN.reset(token)
         try:
-            rec = await run_in_threadpool(facade.gateway.decide, r.path_params["approval_id"], body["approve"],
-                                          r.state.actor, body.get("always") is True, body.get("minutes"))
+            rec = await run_in_threadpool(decide)
         except KeyError:
             return _Json({"error": "unknown approval"}, status_code=404)
         except GatewayError as e:

@@ -28,7 +28,8 @@ LOADED_LINES, LOADED_BYTES = 200, 25_000        # стільки перелік�
 MAX_FILE = 200_000
 TRASH_DAYS = 30
 _FILE = re.compile(r"^(?![. ])[^\\/:*?\"<>|\x00-\x1f]{1,120}\.md$")
-_LINK = re.compile(r"^(\s*[-*]\s*\[)([^\]\n]*)(\]\()([^)\n]+)(\))([^\n]*)$")
+_LINK = re.compile(r"^(\s*[-*]\s*\[)([^\]\n]*)(\]\()((?:[^()\n]|\([^()\n]*\))+)(\))([^\n]*)$")
+_MORE = re.compile(r"^\s{2,}(?![-*]\s)\S")       # рядок, що продовжує попередній пункт переліку
 TYPES = ("user", "feedback", "project", "reference")
 
 
@@ -194,11 +195,35 @@ class AgentMemory:
             text = (d / INDEX).read_text(encoding="utf-8", errors="replace")
         except OSError:
             return out
+        last = None
         for ln in text.replace("\r\n", "\n").split("\n"):
             m = self._row(ln)
             if m:
-                out.setdefault(m[1], {"title": m[0], "hook": re.sub(r"^\s*[—–:-]\s*", "", m[2]).strip()})
+                last = None if m[1] in out else out.setdefault(m[1], {"title": m[0], "hook": re.sub(r"^\s*[—–:-]\s*", "", m[2]).strip()})
+            elif last is not None and _MORE.match(ln):
+                last["hook"] = (last["hook"] + " " + ln.strip()).strip()
+            else:
+                last = None
         return out
+
+    def _line(self, d: pathlib.Path, name: str) -> str | None:
+        """Рядок переліку про файл дослівно, разом із продовженням."""
+        try:
+            rows = (d / INDEX).read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").split("\n")
+        except OSError:
+            return None
+        for i, ln in enumerate(rows):
+            m = self._row(ln)
+            if m and m[1] == name:
+                end = i + 1
+                while end < len(rows) and _MORE.match(rows[end]):
+                    end += 1
+                return "\n".join(rows[i:end])
+        return None
+
+    def _token(self, p: pathlib.Path, raw: bytes) -> str:
+        """Версія запису: файл разом із його рядком у переліку. Агент змінив будь-що з цього — людина має це побачити."""
+        return _sha(raw + b"\0" + (self._line(p.parent, p.name) or "").encode("utf-8"))
 
     def _reindex(self, d: pathlib.Path, name: str, title: str | None = None, hook: str | None = None, line: str | None = None) -> str | None:
         """Рядок переліку для файла: новий текст, прибрати (title і hook — None) або повернути дослівно (line). Повертає, що було."""
@@ -224,7 +249,7 @@ class AgentMemory:
                     out.append(new)
                     new = None
                 continue
-            if tail and re.match(r"^\s{2,}(?![-*]\s)\S", ln):
+            if tail and _MORE.match(ln):
                 was += "\n" + ln
                 continue
             tail = False
@@ -287,7 +312,7 @@ class AgentMemory:
         lines, body = _split(raw.decode("utf-8", errors="replace").replace("\r\n", "\n"))
         h, row = _head(lines), self._index(p.parent).get(p.name) or {}
         return {"file": p.name, "title": row.get("title") or h.get("name") or p.stem, "hook": row.get("hook") or "", "description": h.get("description") or "",
-                "described": any(re.match(r"^description:", x) for x in lines), "type": h.get("type") or "", "body": body, "sha": _sha(raw), "path": str(p), "previous": self._previous(place, name), "listed": bool(row)}
+                "described": any(re.match(r"^description:", x) for x in lines), "type": h.get("type") or "", "body": body, "sha": self._token(p, raw), "path": str(p), "previous": self._previous(place, name), "listed": bool(row)}
 
     # ---- зміни ----
     def save(self, place: str, name: str, sha: str, body: str, description: str | None = None, title: str | None = None, hook: str | None = None) -> dict:
@@ -295,7 +320,7 @@ class AgentMemory:
         with self._lock:
             p = self._path(place, name)
             raw = self._read(p)
-            if _sha(raw) != sha:
+            if self._token(p, raw) != sha:
                 raise Changed("Агент змінив цей запис, поки ви його правили. Перегляньте нову версію й повторіть зміну.")
             try:
                 old = raw.decode("utf-8")
@@ -316,20 +341,23 @@ class AgentMemory:
             data = text.replace("\n", nl).encode("utf-8")
             if len(data) > MAX_FILE:
                 raise MemoryError_("Файл завеликий, щоб правити його тут.")
-            back = None                           # перелік — першим: не записався він — не змінилось нічого
+            new, line = None, self._line(p.parent, name)
             if title is not None or hook is not None:
                 row = self._index(p.parent).get(name)
                 t = one(title, 200).replace("[", "(").replace("]", ")") or (row or {}).get("title") or p.stem
                 h = one(hook, 1000) if hook is not None else (row or {}).get("hook") or ""
                 if row != {"title": t, "hook": h}:
-                    back = (self._reindex(p.parent, name, t, h),)
+                    new = (t, h)
+            if new or data != raw:                # спершу копія того, що було, далі перелік, і лише тоді сам файл
+                self._keep(place, name, raw, line, "edit")
+            if new:
+                self._reindex(p.parent, name, *new)
             if data != raw:
                 try:
-                    self._keep(place, name, raw, None, "edit")
                     self._write(p, data)
                 except MemoryError_:
-                    if back:
-                        self._undo_row(p.parent, name, back[0])
+                    if new:
+                        self._undo_row(p.parent, name, line)
                     raise
             return self.read(place, name)
 
@@ -343,7 +371,7 @@ class AgentMemory:
         with self._lock:
             p = self._path(place, name)
             raw = self._read(p)
-            if _sha(raw) != sha:
+            if self._token(p, raw) != sha:
                 raise Changed("Агент змінив цей запис, поки ви його переглядали. Перегляньте нову версію, перш ніж видаляти.")
             row = self._reindex(p.parent, name)                    # перелік, копія, і лише тоді сам файл
             try:
@@ -384,9 +412,15 @@ class AgentMemory:
         return out
 
     def _previous(self, place, name) -> dict | None:
-        """Остання версія до правки в Mozok: {at, body}."""
+        """Остання версія до правки в Mozok: {at, body, title, hook, description}; title і hook — None, якщо в переліку її не було."""
         r = next((r for r in self._trash() if r.get("why") == "edit" and (r.get("place"), r.get("file")) == (place, name)), None)
-        return {"at": r["at"], "body": _split(r["text"].replace("\r\n", "\n"))[1]} if r else None
+        if not r:
+            return None
+        lines, body = _split(r["text"].replace("\r\n", "\n"))
+        first, _, rest = (r.get("line") or "").partition("\n")
+        m = self._row(first)
+        hook = re.sub(r"\s+", " ", re.sub(r"^\s*[—–:-]\s*", "", m[2]) + " " + rest).strip() if m else None
+        return {"at": r["at"], "body": body, "title": m[0] if m else None, "hook": hook, "description": _head(lines).get("description") or ""}
 
     def _removed(self, place) -> list[dict]:
         out, seen = [], set()
@@ -411,8 +445,13 @@ class AgentMemory:
             p = self._path(r["place"], r["file"])
             if p.exists():
                 raise MemoryError_("Запис із такою назвою вже є: агент створив його знову.")
-            self._write(p, r["text"].encode("utf-8", errors="surrogateescape"))
-            if r.get("line"):
+            if r.get("line"):                     # перелік — першим: не читається він — не змінилось нічого, і можна повторити
                 self._reindex(p.parent, p.name, line=r["line"])
+            try:
+                self._write(p, r["text"].encode("utf-8", errors="surrogateescape"))
+            except MemoryError_:
+                if r.get("line"):
+                    self._undo_row(p.parent, p.name, None)
+                raise
             f.unlink(missing_ok=True)
             return {"place": r["place"], "file": r["file"]}

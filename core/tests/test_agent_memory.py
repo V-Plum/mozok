@@ -144,6 +144,27 @@ m.restore(kid)
 check("and it returns", (od / "one.md").read_text(encoding="utf-8") == "єдиний")
 clock[0] += 0
 
+# ---- версія запису — це файл разом із рядком переліку; рядок теж можна повернути (рецензія AH-231) ----
+rd = tmp / "row" / am.slug(CWD) / "memory"; rd.mkdir(parents=True)
+W = am.AgentMemory(lambda: [CWD], root=tmp / "row", trash=tmp / "row-trash")
+(rd / "a.md").write_text("текст", encoding="utf-8")
+(rd / "MEMORY.md").write_text("- [A](a.md) — перший\n  другий рядок\n- [B](b (1).md) — дужки\n", encoding="utf-8")
+(rd / "b (1).md").write_text("б", encoding="utf-8")
+r0 = W.read(P, "a.md")
+check("a continued line is part of the entry", r0["hook"] == "перший другий рядок")
+(rd / "MEMORY.md").write_text((rd / "MEMORY.md").read_text(encoding="utf-8").replace("перший", "новий"), encoding="utf-8")
+check("the agent changed only the list line: an edit of the older version is refused", raises(am.Changed, W.save, P, "a.md", r0["sha"], "текст", None, "Назва") and raises(am.Changed, W.delete, P, "a.md", r0["sha"]))
+r1 = W.read(P, "a.md"); r2 = W.save(P, "a.md", r1["sha"], "текст", title="Назва")
+check("only the title is sent: the rest of the line stays", (r2["title"], r2["hook"]) == ("Назва", "новий другий рядок"))
+check("an edit of the list line alone can be taken back", (r2["previous"]["title"], r2["previous"]["hook"], r2["previous"]["body"].strip()) == ("A", "новий другий рядок", "текст"))
+b = W.read(P, "b (1).md"); W.save(P, "b (1).md", b["sha"], "б", title="В")
+check("a name with brackets is one entry", b["listed"] and (rd / "MEMORY.md").read_text(encoding="utf-8").count("b (1).md") == 1)
+kid = W.delete(P, "a.md", W.read(P, "a.md")["sha"])["id"]
+good = (rd / "MEMORY.md").read_bytes(); (rd / "MEMORY.md").write_bytes(b"\xff\xfe")
+check("an unreadable list: nothing is restored halfway", raises(am.MemoryError_, W.restore, kid) and not (rd / "a.md").exists())
+(rd / "MEMORY.md").write_bytes(good); W.restore(kid)
+check("...and a retry works", (rd / "a.md").exists() and W.read(P, "a.md")["title"] == "Назва")
+
 # ---- одна пам'ять на репозиторій ----
 repo, tree = tmp / "repo", tmp / "tree"
 (repo / ".git" / "worktrees" / "tree").mkdir(parents=True); (repo / "sub" / "deep").mkdir(parents=True); tree.mkdir()
