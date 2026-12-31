@@ -17,7 +17,7 @@ SLACK = 40                                 # файл зменшився пом�
 OLD = {
     "core/aihome_cc/profile.py": 1060,
     "core/tests/test_web_access.py": 1038,
-    "core/aihome_cc/agent_gateway.py": 974,
+    "core/aihome_cc/agent_gateway.py": 890,
     "app/src-tauri/src/voice.rs": 912,
     "core/tests/test_chats.py": 896,
     "core/aihome_cc/network.py": 875,

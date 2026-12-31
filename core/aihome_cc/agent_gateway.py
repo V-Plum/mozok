@@ -26,13 +26,11 @@ from . import paths
 from . import data as data_mod
 from . import eyes as eyes_mod
 from . import foresee
-from . import ha_ops as ops_mod
+from . import gateway_parts as parts
 from . import ha_tools as ha_mod
 from . import network as net_mod
 from . import agent_roles as roles_mod
 from . import skills as skills_mod
-from . import onboarding as setup_mod
-from . import adapt as adapt_mod
 from . import state as state_mod
 from .actions import ORIGIN, ActionError, when as _when
 
@@ -449,72 +447,13 @@ TOOLS: dict[str, dict] = {
                                   "надсилається. Завжди потребує схвалення.",
                    "params": {"session": "string", "text": "string"}},
 }
-TOOLS.update(data_mod.GATEWAY_TOOLS)      # AH-172: модель будинку, колектор, база — каталог і логіка в data.py
 TOOLS["guide"] = {"read": True, "description": "Довідник: як вести цей дім через Mozok — автоматизації, діагностика, Zigbee, оновлення, безпека. Без topic — "
                                                "перелік тем. Читайте тему до першої дії в ній.", "params": {"topic": "string?"}}
 TOOLS["dry_run"] = {"read": True, "description": "Що сталося б: перевірити виклик іншого інструмента, нічого не виконуючи й не турбуючи власника. tool — назва "
                                                  "інструмента, args — його параметри. Відповідь: пройшов би він межі Mozok, чи питав би власника (ask) чи виконався одразу (run), і наслідки за чинним станом.",
                     "params": {"tool": "string", "args": "object?"}}
-TOOLS.update(ha_mod.MCP_TOOLS)            # AH-184: стани, історія, автоматизації — логіка й межі в ha_tools.py
-TOOLS.update(eyes_mod.MCP_TOOLS)          # AH-230: кадр камери, дашборд, вікно Mozok — eyes.py
-TOOLS.update(net_mod.TOOLS)              # AH-181: мережа дому — логіка й межі в network.py
-TOOLS.update(setup_mod.MCP_TOOLS)         # AH-183: майстер першого запуску — onboarding.py
-TOOLS.update(adapt_mod.MCP_TOOLS)         # AH-197: шар адаптації — межі в adapt.py
-TOOLS.update(ops_mod.MCP_TOOLS)           # AH-171: оновлення й перезапуски під наглядом — каталог і логіка в ha_ops.py
-
-
-def _ops_call(fn, *a):
-    """Виклик у ha_ops.py: його відмови мають дійти до агента звичайним текстом."""
-    try:
-        return fn(*a)
-    except ops_mod.OpsError as e:
-        raise GatewayError(str(e)) from None
-
-
-def _data_call(fn, *a):
-    """Виклик у data.py: його відмови мають дійти до агента звичайним текстом."""
-    try:
-        return fn(*a)
-    except data_mod.DataError as e:
-        raise GatewayError(str(e)) from e
-
-
-def _ha_call(fn, *a):
-    """Виклик у ha_tools.py: його відмови мають дійти до агента звичайним текстом."""
-    try:
-        return fn(*a)
-    except ha_mod.HaToolError as e:
-        raise GatewayError(str(e)) from None
-
-
-def _eyes_call(fn, *a):
-    """Виклик в eyes.py: його відмови мають дійти до агента звичайним текстом."""
-    try:
-        return fn(*a)
-    except eyes_mod.EyesError as e:
-        raise GatewayError(str(e)) from None
-
-
-def _net_call(fn, *a):
-    """Виклик у network.py: його відмови мають дійти до агента звичайним текстом."""
-    try:
-        return fn(*a)
-    except (net_mod.NetError, net_mod.RouterError) as e:
-        raise GatewayError(str(e)) from None
-
-
-def _setup_call(fn, *a):
-    try:
-        return fn(*a)
-    except setup_mod.ERRORS as e:
-        raise GatewayError(str(e)) from None
-
-
-def _adapt_call(fn, *a):
-    try:
-        return fn(*a)
-    except (adapt_mod.AdaptError, ha_mod.HaToolError) as e:
-        raise GatewayError(str(e)) from None
+for _p in parts.PARTS:                    # каталоги розділів: кожен модуль описує свої інструменти сам (gateway_parts.py)
+    TOOLS.update(_p.tools)
 
 
 class AgentGateway:
@@ -587,10 +526,18 @@ class AgentGateway:
             raise GatewayError(f"Сесії «{sid}» немає. Перелік — agents_list.")
         return s
 
+    def _part(self, what: str, tool: str, *a):
+        """Дія розділу (gateway_parts.py): його відмови мають дійти до агента звичайним текстом."""
+        part = parts.find(tool)
+        try:
+            return part.call(what, self.facade, tool, *a)
+        except part.errors as e:
+            raise GatewayError(str(e)) from None
+
     def _plan(self, tool: str, args: dict) -> tuple[dict, str, str, str, str]:
         """Перевірити параметри й повернути (чисті параметри, risk, назва, ціль, пояснення)."""
-        if tool in data_mod.GATEWAY_TOOLS:
-            return _data_call(data_mod.gateway_plan, self.facade, tool, args)
+        if parts.find(tool):
+            return self._part("plan", tool, args)
         if tool == "action_run":
             a = self._action(_str(args, "id"))
             params = args.get("params") or {}
@@ -633,18 +580,6 @@ class AgentGateway:
                 raise GatewayError(f"Сесія «{s['title']}» зараз не запущена.")
             return ({"session": s["id"], "text": text}, "confirm", "Написати в сесію агента", s["title"],
                     "У термінал сесії буде набрано й надіслано текст: «" + text + "»")      # повністю: власник бачить усе, що дозволяє
-        if tool in ops_mod.MCP_TOOLS:
-            return _ops_call(ops_mod.mcp_plan, self.facade, tool, args)
-        if tool in ha_mod.MCP_TOOLS:
-            return _ha_call(ha_mod.mcp_plan, self.facade, tool, args)
-        if tool in net_mod.TOOLS:
-            return _net_call(self.facade.network.plan, tool, args)
-        if tool in eyes_mod.MCP_TOOLS:
-            return _eyes_call(eyes_mod.mcp_plan, self.facade, tool, args)
-        if tool in setup_mod.MCP_TOOLS:
-            return _setup_call(setup_mod.mcp_plan, self.facade, tool, args)
-        if tool in adapt_mod.MCP_TOOLS:
-            return _adapt_call(adapt_mod.mcp_plan, self.facade, tool, args)
         raise GatewayError(f"Інструмента «{tool}» немає.")
 
     # ---- виконання ----
@@ -686,8 +621,8 @@ class AgentGateway:
 
     def _execute(self, tool: str, args: dict, actor: str) -> str:
         f = self.facade
-        if tool in data_mod.GATEWAY_TOOLS:
-            return _data_call(data_mod.gateway_execute, f, tool, args, actor)
+        if parts.find(tool):
+            return self._part("execute", tool, args, actor)
         if tool == "action_run":
             if self._action(args["id"])["risk"] == "dangerous":   # стала небезпечною, поки запит чекав на власника
                 raise GatewayError("Відколи запит створено, дія стала небезпечною: її виконує лише власник у вікні застосунку.")
@@ -732,24 +667,12 @@ class AgentGateway:
             text = f"Надіслано в сесію «{s['title']}»"
             f.journal.add(actor, "agents.send", True, text, {"chars": len(args["text"])})
             return text
-        if tool in ops_mod.MCP_TOOLS:
-            return _ops_call(ops_mod.mcp_execute, f, tool, args, actor)
-        if tool in ha_mod.MCP_TOOLS:
-            return _ha_call(ha_mod.mcp_execute, f, tool, args, actor)
-        if tool in net_mod.TOOLS:
-            return _net_call(f.network.execute, tool, args, actor)
-        if tool in eyes_mod.MCP_TOOLS:
-            return _eyes_call(eyes_mod.mcp_execute, f, tool, args, actor)
-        if tool in setup_mod.MCP_TOOLS:
-            return _setup_call(setup_mod.mcp_execute, f, tool, args, actor)
-        if tool in adapt_mod.MCP_TOOLS:
-            return _adapt_call(adapt_mod.mcp_execute, f, tool, args, actor)
         raise GatewayError(f"Інструмента «{tool}» немає.")
 
     def _read(self, tool: str, args: dict):
         f = self.facade
-        if tool in data_mod.GATEWAY_TOOLS:
-            return _data_call(data_mod.gateway_read, f, tool, args)
+        if parts.find(tool):
+            return self._part("read", tool, args)
         if tool == "state":
             # Вхідна скринька — для власника: у ній назви розмов, дані інструментів і слова інших агентів (AH-209).
             return {k: v for k, v in state_mod.build(f).items() if k != "inbox"}
@@ -785,16 +708,6 @@ class AgentGateway:
                 return self._public(self.approvals.get(_str(args, "id")))
             except KeyError:
                 raise GatewayError("Такого запиту немає (старі записи прибираються).") from None
-        if tool in ops_mod.MCP_TOOLS:
-            return _ops_call(ops_mod.mcp_read, f, tool, args)
-        if tool in ha_mod.MCP_TOOLS:
-            return _ha_call(ha_mod.mcp_read, f, tool, args)
-        if tool in net_mod.TOOLS:
-            return _net_call(f.network.read, tool, args)
-        if tool in setup_mod.MCP_TOOLS:
-            return _setup_call(setup_mod.mcp_read, f, tool, args)
-        if tool in adapt_mod.MCP_TOOLS:
-            return _adapt_call(adapt_mod.mcp_read, f, tool, args)
         if tool == "guide":
             try:
                 return skills_mod.guide(_str(args, "topic", 64) if args.get("topic") else None)
