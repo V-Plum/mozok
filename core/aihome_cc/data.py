@@ -473,7 +473,7 @@ class BehaviorData:
         except Exception as e:           # noqa: BLE001
             self.log.warning("дані: графік потоку: %r", e)
             hourly = []
-        return {"enabled": eng is not None, "health": (st or {}).get("health"), "last_error": (st or {}).get("last_error"),
+        return {"enabled": eng is not None, "installed": paths.house("behavior", "collector.py").is_file(), "health": (st or {}).get("health"), "last_error": (st or {}).get("last_error"),
                 "telemetry": (self.facade.telemetry() or {}).get("collector") or {}, "paused": pause() if pause else None,
                 "settings": self._const(), "hourly": hourly}
 

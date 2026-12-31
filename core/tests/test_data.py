@@ -138,7 +138,7 @@ check("heat: days x 24 in local time", len(ht["days"]) == 3 and all(len(r) == 24
 check("heat counts", cell("2026-12-25T12:05:00+00:00") == 5 and cell("2026-12-24T13:10:00+00:00") == 4 and cell("2026-12-23T10:00:00+00:00") == 50)
 check("heat: future hours empty, past hours zero", ht["values"][2][23] is None or loc("2026-12-25T12:30:00+00:00").hour == 23)
 check("heat cached", b.heat(3) is ht and b.heat(3, True) is not ht)
-check("collector off", b.collector()["enabled"] is False and b.collector()["paused"] is None and b.collector()["settings"]["roles"] == ["covers", "lights"])
+check("collector off, and the page learns whether the program that collects is there", b.collector()["enabled"] is False and isinstance(b.collector()["installed"], bool) and b.collector()["paused"] is None and b.collector()["settings"]["roles"] == ["covers", "lights"])
 try: b.set_pause(True, "ui"); check("pause without engine refused", False)
 except d.DataError: check("pause without engine refused", True)
 

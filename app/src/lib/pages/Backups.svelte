@@ -2,7 +2,7 @@
   // Бекапи: стан копій, їхні налаштування (AH-179), запуск поза розкладом, перелік збереженого й відновлення в окрему теку.
   import { onMount } from "svelte";
   import { slide } from "svelte/transition";
-  import { backupArchives, backupRestore, backupSnapshots, backups as loadBackups, backupsSet, core, isWeb, jobAction, runAction, why } from "$lib/core.svelte";
+  import { backupArchives, backupRestore, backupSnapshots, backups as loadBackups, backupsSet, core, home, isWeb, jobAction, runAction, why } from "$lib/core.svelte";
   import { locale, t } from "$lib/i18n.svelte";
   import { prefs } from "$lib/prefs.svelte";
   import type { ActionDef, BackupRecord, BackupsInfo, BackupTarget } from "$lib/types";
@@ -122,6 +122,7 @@
       editing = "";
       common = null;
       toast(true, done);
+      void home().catch(() => {}); // перша копія додає розділ «Завдання», остання забирає
     } catch (e) {
       toast(false, why(e, t("Не вдалося зберегти: ядро не відповіло.")));
     } finally {

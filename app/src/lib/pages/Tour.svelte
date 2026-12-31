@@ -5,7 +5,7 @@
 
 <script lang="ts">
   // Перші кроки після майстра (AH-214): кілька речень про розділи. Сторінка за карткою жива — можна клацати далі самому.
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { fly } from "svelte/transition";
   import { core, isWeb } from "$lib/core.svelte";
   import { t } from "$lib/i18n.svelte";
@@ -34,20 +34,25 @@
   ]);
 
   let at = $state(0);
+  let card = $state<HTMLElement>();
+  const before = document.activeElement; // куди повернути фокус, коли картка зникне
   const step = $derived(steps[Math.min(at, steps.length - 1)]);
   const last = $derived(at >= steps.length - 1);
   function go(n: number) {
     at = Math.max(0, Math.min(n, steps.length - 1));
     onpage(steps[at].page);
+    void tick().then(() => { if (!card?.contains(document.activeElement)) card?.focus(); }); // «Назад» на першому кроці зникає разом із фокусом
   }
   function end() {
     try { localStorage.setItem(SEEN, "1"); } catch {}
     onclose();
+    if (before instanceof HTMLElement && before.isConnected) before.focus();
   }
   onMount(() => go(0));
 </script>
 
-<aside class="tour glass-3" aria-label={t("Перші кроки")} transition:fly={{ y: 24, duration: prefs.motion ? 200 : 0 }}>
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<aside class="tour glass-3" bind:this={card} tabindex="-1" onkeydown={(e) => { if (e.key === "Escape") { e.stopPropagation(); end(); } }} aria-label={t("Перші кроки")} transition:fly={{ y: 24, duration: prefs.motion ? 200 : 0 }}>
   <div class="top"><span class="muted num">{t("Перші кроки")} · {t("{a} з {b}", { a: at + 1, b: steps.length })}</span>
     <button class="x" onclick={end} aria-label={t("Закрити")}>×</button></div>
   <div class="say" aria-live="polite">
@@ -67,7 +72,8 @@
 </aside>
 
 <style>
-  .tour { position: fixed; z-index: 31; left: 50%; bottom: var(--s5); translate: -50% 0; width: min(460px, calc(100vw - 2 * var(--s3))); max-height: min(70dvh, 420px); overflow-y: auto;
+  .tour:focus { outline: none; }
+  .tour { position: fixed; z-index: 9; /* нижче за вікна підтвердження: сторінка за карткою жива */ left: 50%; bottom: var(--s5); translate: -50% 0; width: min(460px, calc(100vw - 2 * var(--s3))); max-height: min(70dvh, 420px); overflow-y: auto;
           display: grid; gap: var(--s3); padding: var(--s4); border-radius: var(--r-l); background: rgb(var(--surface) / 0.98); }
   .top, .row { display: flex; align-items: center; gap: var(--s2); }
   .top { justify-content: space-between; font-size: var(--f-s); }

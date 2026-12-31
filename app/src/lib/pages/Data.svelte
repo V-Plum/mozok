@@ -557,7 +557,8 @@
     <p class="muted empty">{core.online ? t("Завантажую…") : t("Ядро не відповідає")}</p>
   {:else if !col.enabled}
     <article class="card glass-2 rise"><h3>{t("Колектор вимкнено")}</h3>
-      <p class="muted">{t("Він записує зміни станів у домі, щоб бачити звички: коли встають, де буває світло без людей. Увімкнути: у config.yaml ядра engines → collector → enabled: true, далі перезапустити ядро.")}</p></article>
+      <p class="muted">{t("Він записує зміни станів у домі, щоб бачити звички: коли встають, де буває світло без людей.")}
+        {col.installed === false ? t("Збирає події окрема програма behavior/collector.py у теці дому; у цьому домі її немає, а до складу Mozok вона поки не входить.") : t("Увімкнути: у config.yaml ядра engines → collector → enabled: true, далі перезапустити ядро.")}</p></article>
   {:else}
     <article class="card glass-2 rise head">
       <div class="row">

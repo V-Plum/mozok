@@ -589,6 +589,7 @@ export interface ModelEntity {
 }
 export interface CollectorInfo {
   enabled: boolean;
+  installed?: boolean; // чи є в теці дому програма, яка збирає події
   health: string | null;
   last_error: string | null;
   telemetry: Record<string, number | boolean | null | Record<string, number>>; // skips — причини відсіву: причина → скільки

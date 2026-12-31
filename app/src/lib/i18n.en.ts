@@ -1752,7 +1752,6 @@ export const EN: Record<string, string> = {
   "Моделі будинку ще немає": "There is no house model yet",
   "Модель розповідає агентам, що де стоїть: кімнати, пристрої, їхні ролі. Її файли мають лежати в теці {p}.": "The model tells agents what is where: rooms, devices, their roles. Its files belong in the folder {p}.",
   "Колектор вимкнено": "The collector is off",
-  "Він записує зміни станів у домі, щоб бачити звички: коли встають, де буває світло без людей. Увімкнути: у config.yaml ядра engines → collector → enabled: true, далі перезапустити ядро.": "It records state changes in the home to see habits: when people get up, where the light is on with nobody there. To turn it on, set engines → collector → enabled: true in the core’s config.yaml, then restart the core.",
   "Сюди колектор складає зміни станів, по файлу на день. Перші дані з'являться за кілька хвилин після його запуску.": "The collector stores state changes here, one file a day. The first data appears a few minutes after it starts.",
   "Назва, рядок, опис і текст ті самі: змінились лише службові поля.": "The title, line, description and text are the same: only service fields changed.",
   "Без запиту в кожному запуску:": "Without asking in every run:",
@@ -1769,4 +1768,7 @@ export const EN: Record<string, string> = {
   "Дозвіл доручення": "Errand permission",
   "Дозволи доручень змінено не через Mozok": "Errand permissions changed outside Mozok",
   "Довіра до доручень": "Trust in errands",
+  "Він записує зміни станів у домі, щоб бачити звички: коли встають, де буває світло без людей.": "It records state changes in the home to see habits: when people get up, where the light is on with nobody there.",
+  "Збирає події окрема програма behavior/collector.py у теці дому; у цьому домі її немає, а до складу Mozok вона поки не входить.": "Events are collected by a separate program, behavior/collector.py in the home folder; this home does not have it, and it is not part of Mozok yet.",
+  "Увімкнути: у config.yaml ядра engines → collector → enabled: true, далі перезапустити ядро.": "To turn it on: in the core’s config.yaml set engines → collector → enabled: true, then restart the core.",
 };
