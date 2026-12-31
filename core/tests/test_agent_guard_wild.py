@@ -55,6 +55,13 @@ each("another folder", [f"{MORE} ../cfg/*", f"{MORE} ../*/*", f"cd ../cfg && {MO
 each("unknown folder", [f"cd $X && {MORE} *", f"{MORE} $X/*", 'find $X -name "*.yaml"', 'find ${X} -name "*.yaml"', 'D=cfg; find $D -name "*.yaml"', "type %X%\\*"], True)
 each("a key below the working folder", [f"{MORE} keys/*.key", f"{MORE} data/state/*", f"{MORE} data/st*/*", f"{MORE} {{keys,src}}/*", "cp -r * D:/x", "cp -r ./* D:/x", "grep -r x *", "grep -r KEY ./*", "tar czf x.tgz *",
                                         "cp -a * deep", "findstr /si KEY *.json", "git grep --no-index KEY -- '*.yaml'", f"(cd src && ls); {MORE} cfg/*", f"cd nowhere; {MORE} cfg/*", f"{MORE} secrets.loc*"], True, "")
+# Запис оболонки, якого простий розбір не розуміє, винятком не стає (другий прохід рецензента)
+each("the change of folder may fail or not apply", [f"cd src && true & {MORE} cfg/*", f'cd "src." && true; {MORE} cfg/*', f'cd "src " && {MORE} cfg/*', f"cd src:x && {MORE} cfg/*", f"cd '\"src\"' && {MORE} cfg/*",
+                                                    f"cd src || {MORE} cfg/*", f"cd src && ls; {MORE} cfg/*", f"cd src &&& {MORE} cfg/*"], True, "")
+each("names that go further than the screen", ["echo x > *.yaml", "ls * > l; xargs -a l cat", "git add * && git diff --cached", "git add -p *", "git status -v *", "ls * | cat", f"ls * && {MORE} *"], True, "cfg")
+each("the way up written differently", [f"{MORE} .{{./cfg/*,x}}", f"{MORE} {{.,x}}{{./cfg/*,y}}", f"{MORE} .\\\n./cfg/*", f"{MORE} .\u201a\u201a./cfg/*", f"{MORE} .\u201b\u201b./cfg/*", f"{MORE} .\u201e\u201e./cfg/*",
+                                        f"{MORE} .*/cfg/*", f"{MORE} .?/cfg/*", f"{MORE} .[.]/cfg/*", "gc (Join-Path (Split-Path (pwd)) cfg\\*)", "gc env:X\\*", "pwd | xargs dirname | xargs -I{} find {} -name '*.yaml'",
+                                        f"{MORE} \u2024\u2024/cfg/*", f"{MORE} *\n{MORE} ../cfg/*", f"{MORE} * # x"], True)
 check("no working folder at all, or one that is not there", g.blocked({"command": f"{MORE} *"}, str(STATE), "", "Bash") and refused(f"{MORE} *", "nowhere"))
 check("listing the state folder itself", refused("ls *", "data/state") and refused("cd data/state && ls *", ""))
 
@@ -83,6 +90,10 @@ for name, bad in (("many **", "echo " + "**/" * 1100 + "q"), ("a long chain", "e
     began = time.monotonic()
     check(f"{name}: a key next to it is still seen", refused(f"{bad} ; {MORE} {STATE / TOKEN}", "many"))
     check(f"{name}: in time", time.monotonic() - began < 3)
+for name, bad in (("many lines", "\n" * 40000 + "*"), ("many cd", "cd x;" * 8000 + "*"), ("many words", " ".join(f"q{i}*z" for i in range(20000))), ("long word", "a" * 60000 + "*"), ("many quotes", "\"' " * 15000 + "*")):
+    began = time.monotonic()
+    check(f"{name}: refused", refused(f"{bad} {MORE} ../cfg/*"))
+    check(f"{name}: in time ({time.monotonic() - began:.1f} s)", time.monotonic() - began < 3)
 before, g.wild.LOOK = g.wild.LOOK, -1
 check("no time to look through the folder: refused, not guessed", refused(f"{MORE} *", "many"))
 g.wild.LOOK = before

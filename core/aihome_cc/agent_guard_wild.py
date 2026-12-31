@@ -4,47 +4,81 @@
 винятки з нього, і кожен потребує доведеного, а не припущеного:
   • команда лише показує назви: `ls *`, `echo *`, `git add *`;
   • команда не виходить із робочої теки, і в усій цій теці (з підтеками) ключів немає.
-Усе, чого звідси не видно (змінна, «..», повний шлях, інша тека, завелика тека), винятком не стає.
-Запобіжник дивиться на адреси в тексті виклику. Програма, яка сама складає шлях, йому не видна ні із зірочкою, ні без неї.
+Небезпечного тут не перелічують: оболонка вміє написати «..» десятком способів. Навпаки — розуміємо лише просту команду:
+відома програма, прості слова, лапки навколо цілого слова, «&&», «|», «;». Решта (змінні, підстановки, дужки, екранування,
+перенаправлення, кілька рядків) винятком не стає. Програма, яка сама складає шлях, запобіжникові не видна ні із зірочкою, ні без неї.
 """
 from __future__ import annotations
 import os
 import re
 import time
 
-LOOK = 1.2                                 # секунд на огляд тек за один виклик хука: не встиг хук — CLI вважає це згодою
-_QUOTES = re.compile("[\"'`^“”‘’\\\\]")
-_STRANGE = re.compile(r"[$%`]|::|:\(|(?<![\w])~|\b[a-z]:", re.I)         # змінні, підстановки, диски, корінь git, домашня тека
-_ROOTED = re.compile(r"(?<![\w.*?\]\-/\\])[/\\]|(?:^|\s)-\w*[/\\]")         # скісна на початку шляху, зокрема відразу після прапорця
-_NULL = re.compile(r"/dev/null\b|(?<=>)\s*nul\b", re.I)
-_MOVES = re.compile(r"\b(?:cd|chdir|pushd|popd|sl|(?:set|push|pop)-location)\b", re.I)
-_DOWN = re.compile(r"(?:^|(?<=[;&\n]))\s*cd\s+(?![-.]*\s*(?:$|[;&\n]))\w[\w./-]*\s*(?=&&|;|\n|$)", re.I)      # «cd підтека»
-_START = re.compile(r"""^\s*cd\s+(?:"([^"$`%*?]+)"|'([^'$`%*?]+)'|([^\s"'$`%*?;&|<>()\\]+))\s*&&""", re.I)
-_NAMES = re.compile(r"^\s*(?:ls|dir|echo|git\s+(?:add|status))(?=\s|$)", re.I)
+LOOK = 2.0                                 # секунд на огляд тек за один виклик хука: не встиг хук — CLI вважає це згодою
+READ = 1.5                                 # і стільки ж — на розбір самого виклику
+LONG = 4000                                # довшу команду не розбираємо
 _WILD = re.compile(r"[*?\[]")
+_QUIET = re.compile(r"\s2>\s?/dev/null(?=\s|$)|\s2>&1(?=\s|$)")
+_WORD = re.compile(r"""[ \t]*(?:(?P<sep>&&|\||;)|(?P<opt>--?[\w-]+=)?(?:"(?P<dq>[^"$`\r\n]*)"|'(?P<sq>[^'\r\n]*)')|(?P<raw>\{\}|\+|[\w.,:=+/*?-]+))(?=[ \t]|$|[;|&])""")
+_ROOTED = re.compile(r"(?<![\w.*?\]\-/\\])[/\\]|^-\w*[/\\]")              # скісна на початку шляху, зокрема відразу після прапорця
+_AWAY = re.compile(r"\.\.|[$%`~]|::|^:|\b[a-z]:(?=[\w/\\.*?]|$)|\benv:|(?:^|[/\\])\.[^/\\]*[*?\[]", re.I)      # угору, змінні, диски, корінь git, «.*»
+_READERS = frozenset("""ls dir echo cat more less head tail wc sort uniq grep egrep fgrep rg findstr find sed awk diff type gc get-content select-string
+                     get-childitem gci cp mv rm mkdir touch git python python3 py node bun npm npx cargo pytest ruff black""".split())
+_START = re.compile(r"""^\s*cd[ \t]+(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([\w./:~-]+))[ \t]*&&(?!&)""", re.I)
+_FOLDER = re.compile(r"^(?:[a-z]:[\\/]|/)?(?:[\w-][\w .~+-]*[\\/])*[\w-][\w .~+-]*[\\/]?$", re.I)
+
+
+def _parse(command: str) -> tuple[list[list[str]], set[str]] | None:
+    """Команда простими словами: (частини, роздільники). None — є щось, чого ми не розуміємо."""
+    if len(command) > LONG:
+        return None
+    text, at, parts, seps = _QUIET.sub(" ", command).strip(" \t"), 0, [[]], set()
+    while at < len(text):
+        m = _WORD.match(text, at)
+        if not m:
+            return None
+        at = m.end()
+        if m["sep"]:
+            seps.add(m["sep"])
+            parts.append([])
+        else:
+            body = next(x for x in (m["dq"], m["sq"], m["raw"]) if x is not None)
+            parts[-1].append((m["opt"] or "") + body)
+    return (parts, seps) if all(parts) else None
 
 
 def starts_in(command: str) -> tuple[str, str]:
-    """«cd тека && решта» → (тека, решта). «&&» означає: не перейшли — решта не виконається. Інакше ("", команда)."""
+    """«cd тека && решта» → (тека, решта). Далі дозволено лише «&&» і «|»: після «;» оболонка могла б лишитись у старій теці."""
     m = _START.match(command)
     folder = next((x for x in m.groups() if x), "") if m else ""
-    return (folder, command[m.end():]) if folder and ".." not in folder and folder != "-" and not re.search(r"(?<!\w)~|~(?!\d)", folder) else ("", command)
+    if not folder or not _FOLDER.match(folder) or re.search(r"[ .](?:[\\/]|$)|(?<!\w)~|~(?!\d)", folder):
+        return "", command
+    rest = _parse(command[m.end():])
+    return (folder, command[m.end():]) if rest and rest[1] <= {"&&", "|"} else ("", command)
 
 
 def stays(command: str) -> bool:
-    """Чи видно з тексту, що команда не виходить із робочої теки."""
-    text = _NULL.sub(" ", command)
-    if ".." in _QUOTES.sub("", text) or _STRANGE.search(text) or _ROOTED.search(text):
+    """Чи доведено з тексту, що команда не виходить із робочої теки."""
+    got = _parse(command)
+    return bool(got) and all(p[0].lower() in _READERS and not any(away(w) for w in p) for p in got[0])
+
+
+def away(word: str) -> bool:
+    """Чи може це слово вести за межі теки."""
+    return bool(_AWAY.search(word) or _ROOTED.search(word))
+
+
+def _names(words: list[str]) -> bool:
+    if any("/" in w or "\\" in w for w in words if _WILD.search(w)):
         return False
-    return not _MOVES.search(_QUOTES.sub("", _DOWN.sub(" ", text)))
+    if words[0].lower() == "git":                  # лише без прапорців, що показують вміст (add -p, status -v)
+        return len(words) > 1 and words[1] in ("add", "status") and all(not w.startswith("-") or w in ("-A", "-s", "--short", "--") for w in words[2:])
+    return words[0].lower() in ("ls", "dir", "echo")
 
 
 def names_only(command: str) -> bool:
-    """Чи кожна частина команди з шаблоном лише друкує назви (і їх нікому не передають)."""
-    if re.search(r"[|`$(){}<%\\^]", command):
-        return False
-    parts = [p for p in re.split(r"&&|[;&\n\r]", command) if _WILD.search(p)]
-    return all(_NAMES.match(p) and not any("/" in w for w in p.split() if _WILD.search(w)) for p in parts)
+    """Чи вся команда лише друкує назви й нікому їх не передає."""
+    got = _parse(command)
+    return bool(got) and "|" not in got[1] and all(_names(p) for p in got[0])
 
 
 class Look:
@@ -52,11 +86,16 @@ class Look:
 
     def __init__(self, state: str, names: tuple):
         self.names, self.left, self.done = names, LOOK, {}
+        self.until = time.monotonic() + READ
         self.state = self._real(state) if state else ""
 
     @staticmethod
     def _real(path: str) -> str:
         return os.path.normcase(os.path.realpath(path))
+
+    def late(self) -> bool:
+        """Розбір виклику затягнувся: далі не думаємо, а відмовляємо."""
+        return time.monotonic() > self.until
 
     def clean(self, folder: str) -> bool:
         """Чи доведено, що в теці й під нею немає ні ключів, ні теки стану. Не доведено — ні."""

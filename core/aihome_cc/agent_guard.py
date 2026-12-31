@@ -143,27 +143,36 @@ def _hit(path: str, state: str, writer: bool = False) -> bool:
     return rel[0] == "agents" and len(rel) == 2 and rel[1].endswith(".settings.json")
 
 
-def _command_hit(command: str, state: str, cwd: str, plain: bool = False) -> bool:
-    """plain — лише адреси без шаблонів."""
-    here, moving = cwd, False
+def _command_hit(command: str, state: str, cwd: str, look: wild.Look) -> str:
+    """"" — ключів не чіпає; "wild" — до них міг би дістати лише шаблон; "key" — адреса ключа або розбір затягнувся."""
+    here, moving, found, seen = cwd, False, "", set()
     command = re.sub(r"\{[^{}\s/\\]*\}", "*", command)     # {a,b} оболонки — як будь-яка назва (до поділу за комами)
-    for tok in _TOKEN.findall(command):
+    for m in _TOKEN.finditer(command):
+        if look.late():
+            return "key"
+        tok = m.group()
         if moving:                                         # «cd тека»: решта команди працює вже там
             moving = False
             if not tok.startswith("-") and not tok.startswith("/d"):
                 here = _resolve(tok, here)
                 if _hit(here, state):
-                    return True
+                    if not _WILD.search(here):
+                        return "key"
+                    found = "wild"
                 continue
         if tok.lower() in _CD:
             moving = True
             continue
-        if plain and _WILD.search(tok):
+        if (tok, here) in seen:
             continue
+        seen.add((tok, here))
         # Назва ключа як слово (пошук по коду, текст коміту) адресою не стає: шлях до неї має справді вести в теку стану.
-        if _hit(_resolve(tok, here), state):
-            return True
-    return False
+        path = _resolve(tok, here)
+        if _hit(path, state):
+            if not _WILD.search(path):
+                return "key"
+            found = "wild"
+    return found
 
 
 def _folder(path: str, cwd: str) -> str:
@@ -175,6 +184,8 @@ def _free(command: str, cwd: str, state: str, look: wild.Look) -> bool:
     """Чи шаблони цієї команди — звичайна робота (agent_guard_wild.py). Адреси без шаблонів уже перевірено."""
     start, rest = wild.starts_in(command)
     here = _folder(start or ".", cwd) if cwd or start else ""
+    if start and os.path.splitdrive(here)[0].lower() != os.path.splitdrive(_folder(".", cwd))[0].lower():
+        return False                                       # cd на інший диск не в кожній оболонці переходить
     if not here or not os.path.isabs(here) or _hit(_resolve(here), state):
         return False
     return wild.names_only(rest) or wild.stays(rest) and look.clean(here)
@@ -222,12 +233,14 @@ def blocked(tool_input, state_dir: str = "", cwd: str = "", tool: str = "", look
                 where = value["path"] if isinstance(value.get("path"), str) and value["path"].strip() else "."
                 # rg прикладає шаблон і до теки пошуку, і до робочої
                 if any(_glob_hit(glob, b, state) for b in {_resolve(where, cwd), cwd}) and not (
-                        raw and wild.stays(glob) and look.clean(_folder(where, raw)) and look.clean(_folder(".", raw))):
+                        raw and not wild.away(glob) and look.clean(_folder(where, raw)) and look.clean(_folder(".", raw))):
                     return True
         elif key in PATH_KEYS and (_hit(_resolve(value, cwd), state, writer) or _hit(_real(value, cwd), state, writer)):
             return True
-        elif key in COMMAND_KEYS and _command_hit(value, state, cwd) and (_command_hit(value, state, cwd, plain=True) or not _free(value, raw, state, look)):
-            return True
+        elif key in COMMAND_KEYS:
+            hit = _command_hit(value, state, cwd, look)
+            if hit == "key" or hit and not _free(value, raw, state, look):
+                return True
     return False
 
 
