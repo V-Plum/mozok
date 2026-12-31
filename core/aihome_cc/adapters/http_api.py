@@ -945,7 +945,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             fresh = await run_in_threadpool(web.rotate, r.cookies[COOKIE])
             if fresh:      # старий cookie лишається, доки пристрій не прийде з новим: відповідь може загубитись
                 give_key(resp, fresh, True)
-        elif is_tls(r) and not web.plain_ok and r.cookies.get(COOKIE):
+        elif is_tls(r) and not web.plain_ok and r.cookies.get(COOKIE) and not web.pending(sess["id"]):
             resp.delete_cookie(COOKIE, path="/")
         return resp
 

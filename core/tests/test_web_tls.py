@@ -146,8 +146,8 @@ check("the core restarts before the device got its new key: the old one works an
 real_commit = w3._commit
 def no_disk(*a): raise OSError("disk")
 n4 = w3.rotate(n3); w3._commit = no_disk
-check("the new key could not be written: both work", w3.auth(n4) and w3.auth(n3)); w3._commit = real_commit
-check("…and it is written the next time", w3.auth(n4) and hashlib.sha256(n4.encode()).hexdigest() in (tmp / "ss.json").read_text()); n3 = n4
+check("the new key could not be written: both work", w3.auth(n4) and w3.auth(n3) and w3.pending(sess["id"])); w3._commit = real_commit
+check("…and it is written the next time", w3.auth(n4) and hashlib.sha256(n4.encode()).hexdigest() in (tmp / "ss.json").read_text() and not w3.pending(sess["id"])); n3 = n4
 w = w3; new = n3; n2 = w.rotate(new); w.revoke(sess["id"])
 check("a revoked device: neither key works", w.auth(new) is None and w.auth(n2) is None)
 o, s2 = w.pair(w.new_code()["code"], "P2", "192.168.1.5"); n = w.rotate(o); w.revoke_token(o)

@@ -411,6 +411,11 @@ class WebAccess:
                     return self._new[s["id"]][0]
         return None
 
+    def pending(self, sid: str) -> bool:
+        """Новий ключ уже видано, але на диску досі старий — його ще рано прибирати з пристрою."""
+        with self._lock:
+            return sid in self._new
+
     def _find(self, h: str) -> dict | None:
         """Сеанс за відбитком ключа — чинного, щойно виданого або щойно заміненого."""
         now = self._now()
