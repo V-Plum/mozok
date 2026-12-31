@@ -153,7 +153,7 @@ new.get_password = lambda *a: (_ for _ in ()).throw(OSError())
 check("сховище мовчить на старті — чекаємо", P.apply(f.config, Seal(keyring_fn=lambda: new), log) == P.WAITS and P.STAGED.exists())
 del new.get_password
 # диск відмовив посередині
-def tree(): return {str(x.relative_to(paths.DATA)): x.read_bytes() for x in sorted(paths.DATA.rglob("*")) if x.is_file() and x not in (P.STAGED, P.STAGED_SECRETS, P.TRIED, P.KEYS) and x.suffix != ".tmp"}
+def tree(): return {str(x.relative_to(paths.DATA)): x.read_bytes() for x in sorted(paths.DATA.rglob("*")) if x.is_file() and x not in (P.STAGED, P.STAGED_SECRETS, P.TRIED, P.LEFT, P.KEYS) and x.suffix != ".tmp"}
 
 
 def failing(last):
@@ -426,6 +426,11 @@ said = P.summary(P.check(tale))
 check("роутер — за адресою, на яку піде ключ", said["routers"] == ["r1 → https://evil.example"])
 check("дім — за адресою, яку візьме ядро", said["home"] == "Дім → http://evil.example:8123")
 check("тека команди", said["jobs"][1].endswith("python x.py [\\\\evil\\share]"))
+inner = lambda kind: P.summary(P.check(alter(jobs=[{"id": "a", "title": "Т", "kind": kind, "task": "T", "command": ["python", "x.py"], "cwd": "D:\\Real", "every_sec": 60,
+                                                    "native": {"command": ["y"], "manual": True, "cwd": "C:\\Safe"}}])))["jobs"][0]
+check("тека з блока native — лише там, де ядро його читає", inner("native").endswith("[D:\\Real]") and inner("wintask").endswith("[C:\\Safe]"))
+zero = alter(); zero["config"]["incidents"] = {"enabled": 0}
+check("вимкнене нулем — теж вимкнене", P.summary(P.check(zero))["muted"] == ["incidents"])
 check("голос, вимкнений нагляд, дозвіл для доручень, типова адреса MQTT", said["voice"].startswith("openai · ha") and said["muted"] == ["watchdog", "notify", "incidents"]
       and len(said["errand_rules"]) == 1 and said["mqtt"].startswith("homeassistant → "))
 

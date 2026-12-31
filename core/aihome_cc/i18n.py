@@ -852,7 +852,6 @@ EN = {
     "Перенесення профілю відкинуто: підготовлений файл змінено не через Mozok": "The move was rejected: the prepared file was changed outside Mozok",
     "Перенесення профілю не завершено: диск або сховище паролів не відповіли. Mozok спробує ще раз після перезапуску": "The move is not finished: the disk or the password store did not answer. Mozok will try again after a restart",
     "Перенесення профілю не вдалося, тут усе лишилось, як було. Подробиці — у журналі ядра": "The move failed; everything here is as it was. Details are in the core log",
-    "Перенесення профілю не вдалося, і повернути все, як було, не вийшло. Перевірте налаштування; подробиці — у журналі ядра": "The move failed, and not everything could be put back. Check the settings; details are in the core log",
     "Перенесення профілю скасовано: доки воно чекало перезапуску, тут уже щось налаштували": "The move was cancelled: something was set up here while it waited for a restart",
     "Перенесення профілю чекає: диск або сховище паролів ще не відповіли. Mozok спробує після перезапуску": "The move is waiting: the disk or the password store has not answered yet. Mozok will try after a restart",
     "Перенесення профілю скасовано до перезапуску": "The move was cancelled before the restart",
