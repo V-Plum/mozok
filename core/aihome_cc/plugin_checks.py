@@ -13,8 +13,6 @@ from .plugin_words import remember, say
 
 MEMORY = "plugin_over."         # ключ пам'яті вартового: відколи число за межею
 GAP = 3 * 3600.0                   # с без показів (або без самої сутності), після яких відлік забуто; найрідший вартовий ходить щогодини
-PAUSE = 24 * 3600.0                # с без самої перевірки, після яких забуто все: про такий давній стан сказати нічого
-FIELDS = {"since", "seen", "limits", "text", "en", "told"}
 
 
 def _num(v):
@@ -49,11 +47,17 @@ def _slots(s: dict) -> dict:
     return {"name": a.get("friendly_name") or s["entity_id"], "state": s["state"], "unit": f" {unit}" if unit else "", "entity": s["entity_id"]}
 
 
-def _recall(rec, now: float) -> dict:
-    """Що пам'ятаємо з минулого проходу; пошкоджене чи записане іншою версією — ніби не було."""
-    if not isinstance(rec, dict) or not isinstance(rec.get("at"), (int, float)) or now - rec["at"] > PAUSE or not isinstance(rec.get("over"), dict):
+def _whole(v) -> bool:
+    return (isinstance(v, dict) and {"limits", "en", "told"} <= v.keys() and isinstance(v.get("text"), str)
+            and all(isinstance(v.get(k), (int, float)) for k in ("since", "seen")) and isinstance(v.get("gone", 0), (int, float)))
+
+
+def _recall(rec, now: float, known: set[str]) -> dict:
+    """Що пам'ятаємо з минулого проходу; пошкоджене чи записане іншою версією — ніби не було.
+    Перевірка довго не йшла (комп'ютер вимкнено, Home Assistant лежав): лишається те, що вартовий досі тримає відкритим."""
+    if not isinstance(rec, dict) or not isinstance(rec.get("at"), (int, float)) or not isinstance(rec.get("over"), dict):
         return {}
-    return {k: dict(v) for k, v in rec["over"].items() if isinstance(v, dict) and FIELDS <= v.keys()}
+    return {k: dict(v) for k, v in rec["over"].items() if _whole(v) and (now - rec["at"] <= GAP or k in known)}
 
 
 def entity_problems(cid: str, c: dict, states: list[dict], now: float, memory: dict | None = None) -> list[tuple[str, str]]:
@@ -64,7 +68,9 @@ def entity_problems(cid: str, c: dict, states: list[dict], now: float, memory: d
     Сутності немає в переліку довше за GAP — її прибрали. Перерва в показах понад GAP чи інша межа починають відлік
     заново, якщо про проблему ще не казали."""
     out, wait, limits = [], float(c.get("minutes") or 0) * 60, [c.get("below"), c.get("above")]
-    was, keep = _recall((memory or {}).get(MEMORY + cid), now), {}
+    opened = (memory or {}).get("known") or {}                  # проблеми, про які вартовий уже сказав
+    known = {k[len(cid) + 1:] for k in opened if k.startswith(cid + ":")}
+    was, keep = _recall((memory or {}).get(MEMORY + cid), now, known), {}
     for k in was.values():
         remember(k["text"], k["en"])        # після перезапуску: «знову гаразд» теж має бути мовою людини
     numeric = limits != [None, None]
@@ -80,7 +86,7 @@ def entity_problems(cid: str, c: dict, states: list[dict], now: float, memory: d
             go_on = old and (old["told"] or (now - old["seen"] <= GAP and old["limits"] == limits))
             text, english = say(c, _slots(s), "{name}: {state}{unit}")
             keep[eid] = {"since": old["since"] if go_on else _began(s, now), "seen": now, "limits": limits, "text": text, "en": english}
-            keep[eid]["told"] = now - keep[eid]["since"] >= wait
+            keep[eid]["told"] = eid in known or now - keep[eid]["since"] >= wait
             continue
         if numeric and n is None and old:                       # unavailable, unknown
             old.pop("gone", None)

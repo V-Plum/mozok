@@ -161,9 +161,16 @@ H = 3600
 m2 = {}; hourly = [two(v, i * (H + 5)) for i, v in enumerate(("-11", "-10", "-9"))]
 check("a watchdog that comes once an hour still sees it", [len(x) for x in hourly] == [0, 1, 1])
 m2 = {"plugin_over.z": {"sensor.f": {"since": 1, "text": "x"}}}; check("a memory of another shape is forgotten, not a crash", two("-11", 0) == [] and len(two("-11", 1800)) == 1)
+m2["known"] = {"z:sensor.f": "sensor.f: -11"}
 check("dead for hours, then Home Assistant restarts: still a trouble", len(two("unavailable", 9 * H)) == 1 and len(two(None, 9 * H + 900)) == 1 and len(two("unavailable", 10 * H)) == 1)
 i18n.SAID.clear(); check("removed for good: over", two(None, 11 * H) and two(None, 13 * H) and two(None, 15 * H) == [])
 m2 = {}; two("-11", 0); two("-11", 1800); check("a check paused for days starts anew", two("-11", 240 * H, rule) == [])
+def open_then(v, after, **bad):
+    global m2
+    m2 = {}; two("-11", 0); two("-11", 1800); m2["known"] = {"z:sensor.f": "sensor.f: -11"}; m2["plugin_over.z"]["over"]["sensor.f"].update(bad)
+    return [x for _, x in two(v, after)]
+check("the computer was off for days: an open trouble is not a recovery", open_then("-10", 240 * H) == ["sensor.f: -10"] and open_then("unavailable", 240 * H) == ["sensor.f: -11"] and open_then(None, 240 * H) == ["sensor.f: -11"] and open_then("-18", 240 * H) == [])
+check("a damaged memory does not break the check", open_then("-10", 2700, since=None) == ["sensor.f: -10"] and open_then("unavailable", 2700, seen="x") == [] and open_then(None, 2700, gone="x") == [])
 m2 = {}; two("-11", 0); two("-11", 1800); check("and does not repeat an old value", two("unavailable", 240 * H) == [])
 both, m2 = {**rule, "state": "unavailable", "minutes": 0}, {}; two("-11", 0, both)
 check("silence named in the same check does not drop the trouble", two("unavailable", 60, both) == [("z:sensor.f", "sensor.f: -11")] and len(two("unavailable", 120, both)) == 1)
