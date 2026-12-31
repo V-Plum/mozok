@@ -6,7 +6,7 @@
   import { slide } from "svelte/transition";
   import { ApiError, chatExport, chatFile, chatNew, chatPost, chats as loadChats, chatsSearch, chatView, core, isWeb, ui, why } from "$lib/core.svelte";
   import { t } from "$lib/i18n.svelte";
-  import { toolName } from "$lib/tool";
+  import { ruleName, toolName } from "$lib/tool";
   import { prefs } from "$lib/prefs.svelte";
   import { phone, touch } from "$lib/phone.svelte";
   import { budgetText } from "$lib/budget";
@@ -585,7 +585,7 @@
                 <span class="chip" title={t("Тимчасовий дозвіл: після цього часу агент знову питатиме")}>{toolName(tool)} · {t("до {t}", { t: hhmm(until) })}{#if canAct}<button onclick={() => post({ forget: tool })} aria-label={t("Зняти правило для {tool}", { tool: toolName(tool) })} title={t("Зняти правило: агент знову питатиме дозволу")}>×</button>{/if}</span>
               {/each}
               {#each current.allow ?? [] as tool (tool)}
-                <span class="chip" title={tool}><span class="what">{toolName(tool)}</span>{#if canAct}<button onclick={() => post({ forget: tool })} aria-label={t("Зняти правило для {tool}", { tool: toolName(tool) })} title={t("Зняти правило: агент знову питатиме дозволу")}>×</button>{/if}</span>
+                <span class="chip" title={tool}><span class="what selectable">{toolName(tool)}</span>{#if canAct}<button onclick={() => post({ forget: tool })} aria-label={t("Зняти правило для {tool}", { tool: ruleName(tool) })} title={t("Зняти правило: агент знову питатиме дозволу")}>×</button>{/if}</span>
               {/each}
             </div>
           {/if}
@@ -710,7 +710,8 @@
   :global(::highlight(chat-find-now)) { background-color: var(--warn); color: #1b1300; }
   .strip, .rules { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2) var(--s3); padding: 6px var(--s4); border-bottom: 1px solid var(--line); font-size: var(--f-xs); }
   .chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px; border: 0; background: var(--hover); color: var(--muted); font-size: var(--f-xs); box-shadow: inset 0 0 0 1px var(--line); }
-  .what { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .what { max-width: min(360px, 60vw); max-height: 4.6em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .chip:has(.what) { border-radius: var(--r-s); }
   button.chip:hover, .chip.on { color: var(--text); }
   .chip.live i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: breathe 1.4s var(--ease) infinite; }
   .chip button { border: 0; background: none; color: var(--muted); padding: 0; font-size: 14px; line-height: 1; }

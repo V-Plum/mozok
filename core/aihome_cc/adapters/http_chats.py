@@ -49,7 +49,7 @@ def routes(facade: ServiceFacade, g) -> list:
             elif isinstance(body.get("forget"), dict):       # зняти сталий дозвіл доручення (AH-295)
                 tool = str(body["forget"].get("tool") or "")
                 title = await run_in_threadpool(er.forget, str(body["forget"].get("id") or ""), tool)
-                facade.journal.add(who, "errand.allow", True, f"Доручення «{title}»: дозвіл на {tool[:60]} без запиту знято")
+                facade.journal.add(who, "errand.allow", True, f"Доручення «{title}»: дозвіл на {chat_rules.short(tool)} без запиту знято")
             elif isinstance(body.get("policy"), str):        # дозвіл у розмові доручення: на всі запуски чи на один
                 value = await run_in_threadpool(er.set_policy, body["policy"])
                 facade.journal.add(who, "errand.policy", True, "Доручення: дозвіл, даний у розмові, діє в усіх наступних запусках" if value == "errand"
