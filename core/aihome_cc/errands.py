@@ -406,14 +406,19 @@ class Errands:
         with self._lock:
             r = next((x for x in self._items if x["id"] == eid), None)
             have = list(r.get("allow") or []) if r else []
-            if r is None or (tool in have) == on or (on and len(have) >= MAX_ALLOW) or self._owner_spoke(chat):
+            if r is None or (tool in have) == on or self._owner_spoke(chat):
                 return
-            title, saved = r["title"], False
-            if not on or chat.meta.get("errand_task") == _task(r):      # інакше завдання змінили, поки розмова виконувала попереднє
+            title, saved, full = r["title"], False, on and len(have) >= MAX_ALLOW
+            if full:
+                pass
+            elif not on or chat.meta.get("errand_task") == _task(r):      # інакше завдання змінили, поки розмова виконувала попереднє
                 r["allow"] = sorted([*have, tool]) if on else [x for x in have if x != tool]
                 saved = self._save_quiet()
                 if on and not saved:
                     r["allow"] = have          # не записалось — не обіцяємо: наступний запуск спитає
+        if full:
+            self.facade.journal.add(by, "errand.allow", False, f"Доручення «{title}»: перелік дозволів повний ({MAX_ALLOW}), нового не додано — зніміть зайві на картці доручення")
+            return
         if not on and not saved:               # знятий дозвіл уже не діє, але на диску лишився: сказати, а не мовчати
             self.facade.journal.add(by, "errand.allow", False, f"Доручення «{title}»: дозвіл на {chat_rules.short(tool)} знято, але не записано; після перезапуску Mozok перевірте його на картці доручення")
             return
@@ -696,6 +701,7 @@ class Errands:
                     with self._lock:           # розмову записано до першого повідомлення: перезапуск посередині її не загубить
                         if r in self._items:
                             # Сталі дозволи (AH-295) — під тим самим замком, що й запис розмови: щойно знятий сюди не потрапить.
+                            self._verify()             # сховище мовчало на старті: чужий дозвіл не має встигнути в запуск
                             if self.policy() == "errand" and r.get("allow"):
                                 chat.meta["allow"] = list(r["allow"])
                             r["chats"] = [c.meta["id"] for c in self._chats(r)] + [chat.meta["id"]]

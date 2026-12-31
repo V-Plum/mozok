@@ -1200,6 +1200,7 @@ _PATTERNS = [
     (re.compile('^Доручення «(.+)»: інструмент (.+) дозволено без запиту в усіх наступних запусках$', re.S), 'Errand “{0}”: the tool {1} is allowed without asking in every later run', ()),
     (re.compile('^Доручення «(.+)»: дозвіл на (.+) знято, але не записано; після перезапуску Mozok перевірте його на картці доручення$', re.S), 'Errand “{0}”: the permission for {1} was removed but not written; check it on the errand card after Mozok restarts', ()),
     (re.compile('^Доручення «(.+)»: без запиту в усіх наступних запусках дозволено (.+)$', re.S), 'Errand “{0}”: allowed without asking in every later run: {1}', ()),
+    (re.compile('^Доручення «(.+)»: перелік дозволів повний \\((\\d+)\\), нового не додано — зніміть зайві на картці доручення$', re.S), 'Errand “{0}”: the list of permissions is full ({1}), nothing was added — remove some on the errand card', ()),
     (re.compile('^Доручення «(.+)»: дозвіл на будь-яку команду більше не діє — агент спитає про кожну нову команду окремо$', re.S), 'Errand “{0}”: the permission for any command no longer holds — the agent will ask about each new command', ()),
     (re.compile("^Доручення «(.+)»: дозвіл на (.+) не запам'ятався, наступний запуск спитає знову$", re.S), 'Errand “{0}”: the permission for {1} was not remembered, the next run will ask again', ()),
     (re.compile('^Доручення «(.+)»: дозвіл на (.+) без запиту знято$', re.S), 'Errand “{0}”: the permission for {1} without asking was removed', ()),

@@ -29,7 +29,6 @@ import base64
 import fnmatch
 import hashlib
 import json
-import math
 import os
 import pathlib
 import posixpath
@@ -152,21 +151,24 @@ def _hit(path: str, state: str, writer: bool = False) -> bool:
     return rel[0] == "agents" and len(rel) == 2 and rel[1].endswith(".settings.json")
 
 
-def _command_hit(command: str, state: str, cwd: str, plain: bool = False, until: float = math.inf) -> bool:
-    """plain — лише адреси без шаблонів."""
-    # sh читає «\x» як «x», а «"a"b» як «ab»; другий погляд — текст як є: зворотна скісна там межа тек, як у Windows.
+def _command_hit(command: str, state: str, cwd: str, look: wild.Look) -> str:
+    """"" — ключів не чіпає; "wild" — до них міг би дістати лише шаблон; "key" — адреса ключа або розбір затягнувся."""
     if not POSIX:
-        return _says_key(command, state, cwd, plain, until)
+        return _says_key(command, state, cwd, look)
+    # sh читає «\x» як «x», а «"a"b» як «ab»; другий погляд — текст як є: зворотна скісна там межа тек, як у Windows.
     read = posix.command(command)
-    return any(_hit(p, state) for p in posix.written(read, state)) or any(_says_key(c, state, cwd, plain, until) for c in dict.fromkeys((read, posix.as_is(command))))
+    if any(_hit(p, state) for p in posix.written(read, state)):
+        return "key"
+    return max((_says_key(c, state, cwd, look) for c in dict.fromkeys((read, posix.as_is(command)))), key=("", "wild", "key").index)
 
 
-def _says_key(command: str, state: str, cwd: str, plain: bool, until: float) -> bool:
-    here, moving, seen = cwd, False, set()
+def _says_key(command: str, state: str, cwd: str, look: wild.Look) -> str:
+    here, moving, found, seen = cwd, False, "", set()
     command = re.sub(r"\{[^{}\s/\\]*\}", "*", command)     # {a,b} оболонки — як будь-яка назва (до поділу за комами)
-    for tok in _TOKEN.findall(command):
-        if time.monotonic() > until:                       # хук, що не встиг, CLI вважає згодою: краще відмовити самим
-            return True
+    for m in _TOKEN.finditer(command):
+        if look.late():
+            return "key"
+        tok = m.group()
         if moving:                                         # «cd тека»: решта команди працює вже там
             if len(tok) > 1 and tok[0] == "-" or tok.lower() == "/d":      # «cd -P тека», «cd /d тека»: тека ще попереду
                 continue
@@ -174,18 +176,23 @@ def _says_key(command: str, state: str, cwd: str, plain: bool, until: float) -> 
             if tok != "-":
                 here = _resolve(tok, here)
                 if _hit(here, state):
-                    return True
+                    if not _WILD.search(here):
+                        return "key"
+                    found = "wild"
                 continue
         if tok.lower() in _CD:
             moving = True
             continue
-        if plain and _WILD.search(tok) or (here, tok) in seen:
+        if (tok, here) in seen:
             continue
-        seen.add((here, tok))
+        seen.add((tok, here))
         # Назва ключа як слово (пошук по коду, текст коміту) адресою не стає: шлях до неї має справді вести в теку стану.
-        if _hit(_resolve(tok, here), state):
-            return True
-    return False
+        path = _resolve(tok, here)
+        if _hit(path, state):
+            if not _WILD.search(path):
+                return "key"
+            found = "wild"
+    return found
 
 
 def _folder(path: str, cwd: str) -> str:
@@ -197,9 +204,11 @@ def _free(command: str, cwd: str, state: str, look: wild.Look) -> bool:
     """Чи шаблони цієї команди — звичайна робота (agent_guard_wild.py). Адреси без шаблонів уже перевірено."""
     start, rest = wild.starts_in(command)
     here = _folder(start or ".", cwd) if cwd or start else ""
+    if start and os.path.splitdrive(here)[0].lower() != os.path.splitdrive(_folder(".", cwd))[0].lower():
+        return False                                       # cd на інший диск не в кожній оболонці переходить
     if not here or not os.path.isabs(here) or _hit(_resolve(here), state):
         return False
-    return wild.names_only(rest) or wild.stays(rest) and look.clean(here)
+    return wild.names_only(rest) or wild.text_only(command, rest) or wild.stays(rest) and look.clean(here)
 
 
 def _glob_hit(glob: str, base: str, state: str) -> bool:
@@ -244,12 +253,14 @@ def blocked(tool_input, state_dir: str = "", cwd: str = "", tool: str = "", look
                 where = value["path"] if isinstance(value.get("path"), str) and value["path"].strip() else "."
                 # rg прикладає шаблон і до теки пошуку, і до робочої
                 if any(_glob_hit(glob, b, state) for b in {_resolve(where, cwd), cwd}) and not (
-                        raw and wild.stays(glob) and look.clean(_folder(where, raw)) and look.clean(_folder(".", raw))):
+                        raw and not wild.away(glob) and look.clean(_folder(where, raw)) and look.clean(_folder(".", raw))):
                     return True
         elif key in PATH_KEYS and (_hit(_resolve(value, cwd), state, writer) or _hit(_real(value, cwd), state, writer)):
             return True
-        elif key in COMMAND_KEYS and _command_hit(value, state, cwd, until=look.until) and (_command_hit(value, state, cwd, True, look.until) or not _free(value, raw, state, look)):
-            return True
+        elif key in COMMAND_KEYS:
+            hit = _command_hit(value, state, cwd, look)
+            if hit == "key" or hit and not _free(value, raw, state, look):
+                return True
     return False
 
 

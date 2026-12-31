@@ -17,12 +17,18 @@ def rule_of(tool: str, data) -> str | None:
     """Назва правила для цього виклику; None — сталого правила для нього не буває (команди не видно або вона задовга)."""
     if tool not in COMMAND_TOOLS:
         return tool or None
+    if tool == "CodexInput":      # видно лише програму, а не те, що їй напишуть: «завжди» означало б будь-що
+        return None
     command = data.get("command") if isinstance(data, dict) else None
     if not isinstance(command, str) or not command.strip():
         return None
     extra = {str(k): v for k, v in data.items() if k not in _ASIDE and v not in (None, "", False)}
     # Додаткове — перед двокрапкою: сама команда не може прикинутись дозволом для іншої теки.
-    rule = tool + (" " + json.dumps(extra, ensure_ascii=False, sort_keys=True, default=str) if extra else "") + ": " + command.strip()
+    rule = tool + (" " + json.dumps(extra, ensure_ascii=False, sort_keys=True, default=str) if extra else "") + ": " + command.strip(" \t\r\n")
+    try:
+        rule.encode("utf-8")
+    except UnicodeEncodeError:    # такий рядок не записався б у файл разом з усіма іншими
+        return None
     return rule if len(rule) <= MAX_RULE else None
 
 

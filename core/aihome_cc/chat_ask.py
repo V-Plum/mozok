@@ -44,6 +44,7 @@ class ChatAsk:
         with self.lock:                       # план субагента — не план розмови: режим розмови від нього не залежить
             sub = plans and any(e.get("kind") == "tool" and e.get("tool_id") == tool_id and e.get("parent") for e in reversed(self.events))
         rule = chat_rules.rule_of(tool, data)                 # для командного рядка — сама команда, а не весь інструмент (AH-324)
+        keep = rule is not None and len(self.meta.get("allow") or []) < MAX_RULES
         if rule and not once and not asks and not plans and rule in (self.meta.get("allow") or []):   # правило власника «завжди дозволяти» для цієї розмови
             self.emit("auto", tool_id=tool_id, name=tool)
             return {"allow": True, "message": ""}
@@ -57,13 +58,14 @@ class ChatAsk:
         # Картка поверх вікна вкорочена: чого на ній не видно, на те з неї й не погоджуються — лише в розмові.
         hides = bool(short and short["more"] > diff["diff"]["more"]) or (small != full and not (short and not short["more"] and not short.get("cut")))
         p = {"req": req, "done": False, "allow": False, "message": "", "tool": tool, "t": round(self.reg.now(), 1),
-             "input": small, **({"cut": True} if hides else {}), "raw": data if asks else None, "question": asks, **({"diff": short} if short else {}), **({"once": True} if once else {}), "rule": rule,
+             "input": small, **({"cut": True} if hides else {}), "raw": data if asks else None, "question": asks, **({"diff": short} if short else {}), **({"once": True} if once else {}), "rule": rule if keep else None,
              **({"plan": True, "sub": bool(sub), "plan_text": plan.strip()[:240] + ("…" if len(plan.strip()) > 240 else "")} if plans else {})}
         with self.lock:
             began, turn = self.reg.now(), self.turn      # відлік очікування — з миті, коли запит став видимим
             self.pending[req] = p
         self.emit("ask", req=req, tool_id=tool_id, name=tool, input=full, **diff, **({"question": True} if asks else {}), **({"once": True} if once else {}),
-                  **({"exact": rule is not None} if tool in chat_rules.COMMAND_TOOLS else {}),      # що пропонувати назавжди: цю команду чи нічого
+                  **({"full": True} if rule is not None and not keep else {}),          # перелік сталих дозволів повний
+                  **({"exact": keep} if tool in chat_rules.COMMAND_TOOLS else {}),      # що пропонувати назавжди: цю команду чи нічого
                   **({"plan": True, "plan_text": plan[:MAX_PLAN], **({"plan_cut": True} if len(plan) > MAX_PLAN else {})} if plans else {}))
         deadline = time.monotonic() + self.reg.ask_wait
         with self.lock:
@@ -190,6 +192,8 @@ class ChatAsk:
                 self.reg.save()
             if rule:                                # доручення запам'ятовує сталий дозвіл для наступних запусків (AH-295)
                 self.reg.rule_changed(self, name, True, by)
+                if name not in (self.meta.get("allow") or []):      # тим часом правило зняли: доручення теж не має його лишити
+                    self.reg.rule_changed(self, name, False, by)
             self._settle(p, bool(allow), (message or "").strip()[:500] or ("" if allow else "Власник відмовив у цій дії."), by, rule,
                          until=until, claimed=True)
             return name if rule else tool if until else None

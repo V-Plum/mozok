@@ -426,6 +426,7 @@ check("«for an hour» stays in the chat", "PowerShell" in cn.meta["allow_until"
 ask7(cn, "Bash", {"command": "x"}, always=True)
 check("the owner's real answer «always» lands in the errand, signed by the device that gave it", row(b7)["allow"] == ["Bash: x"] and Journal.rows[-1][:2] == ("web:Телефон", "errand.allow"))
 done7(); cm = run7(b7)
+check("…but another command does", ask7(cm, "Bash", {"command": "y"}, minutes=1).get("allow") is True and cm.meta["allow_until"].pop("Bash", None))
 check("the next run does not ask for it", ask7(cm, "Bash", {"command": "x"}).get("allow") is True and not cm.pending)
 cm.meta["allow_until"] = {"Edit": clock[0] + 600}; e7._get(b7)["allow"] = ["Bash: x", "Edit"]
 cm.forget("Edit")
@@ -445,7 +446,7 @@ def broken(): raise OSError("disk full")
 e7._save = broken; f7.chats.rule_changed(cq, "Bash: x", True); e7._save = real_save
 check("a permission that could not be saved is not promised", row(b7)["allow"] == [] and Journal.rows[-1][2] is False)
 for i in range(er.MAX_ALLOW + 5): f7.chats.rule_changed(cq, f"T{i:02}", True)
-check("the list is capped", len(row(b7)["allow"]) == er.MAX_ALLOW)
+check("the list is capped, and the journal says it is full", len(row(b7)["allow"]) == er.MAX_ALLOW and Journal.rows[-1][2] is False and "повний" in Journal.rows[-1][3])
 done7()
 
 # печатка: дозвіл, дописаний у файл не через Mozok, не діє
@@ -510,6 +511,10 @@ quiet = se(); check("…once: the next start is quiet and the seal fits", not qu
 quiet._get(sid)["allow"] = ["Bash", "Edit"]; quiet._save(); vault.down = True; dark = se(); vault.down = False
 check("the password store silent at start: the wide one is off at once", allow_of(dark) == ["Edit"]); after = se()
 check("…and the file still fits its seal", allow_of(after) == ["Edit"] and [n[0] for n in after.notes] == ["errand.allow"])
+edit_file(lambda r: r.update(allow=["Bash: evil"])); vault.down = True; late = se(); vault.down = False
+got_chat = f7.chats.chats[late.run_now(sid, "ui")["chat"]]
+check("a permission nobody signed does not reach a run when the store was silent only at start", not got_chat.meta.get("allow") and allow_of(late) == [])
+done7()
 edit_file(lambda r: r.update(allow="Bash: x")); s6 = se()
 check("a malformed list is no list", allow_of(s6) == [])
 from aihome_cc import i18n

@@ -73,7 +73,7 @@
     {:else}
       <b>{toolName(b.ev.name)}</b>
       <span class="muted line selectable">{toolLine(b.ev)}</span>
-      {#if b.auto}<span class="muted rule" title={b.auto.temp ? t("Дозволено без запиту: для цього інструмента в розмові діє тимчасовий дозвіл.") : t("Дозволено без запиту: для цього інструмента в розмові є правило «завжди дозволяти».")}>{b.auto.temp ? t("за тимчасовим дозволом") : t("за правилом")}</span>{/if}
+      {#if b.auto}<span class="muted rule" title={b.auto.temp ? t("Дозволено без запиту: для цього інструмента в розмові діє тимчасовий дозвіл.") : t("Дозволено без запиту: для цього інструмента чи цієї команди в розмові є правило «завжди дозволяти».")}>{b.auto.temp ? t("за тимчасовим дозволом") : t("за правилом")}</span>{/if}
       {#if b.children.length}<span class="muted num">{t("кроків: {n}", { n: b.children.filter((c) => c.kind === "tool").length })}</span>{/if}
     {/if}
   </button>
@@ -139,7 +139,7 @@
           <Button kind="accent" onclick={() => post({ answer: { req: b.ask?.req, allow: true } })}>{t("Дозволити")}</Button>
           <Button onclick={() => post({ answer: { req: b.ask?.req, allow: false } })}>{t("Відмовити")}</Button>
           {#if b.ask?.name && !b.ask.once}
-            {#if b.ask.exact !== false}
+            {#if b.ask.exact !== false && !b.ask.full}
             <span title={whole ? t("Дозволити зараз і більше не питати про цей інструмент у цій розмові. Правило можна зняти в шапці розмови. У розмові доручення дозвіл діє й у наступних його запусках, якщо так вибрано в «Налаштуваннях» → «Безпека».")
               : t("Дозволити зараз і більше не питати про цю саму команду в цій розмові; будь-яка інша знову спитає. Правило можна зняти в шапці розмови. У розмові доручення дозвіл діє й у наступних його запусках, якщо так вибрано в «Налаштуваннях» → «Безпека».")}>
               <Button kind="ghost" onclick={() => post({ answer: { req: b.ask?.req, allow: true, always: true } })}>{whole ? t("Завжди дозволяти {tool}", { tool: toolName(b.ask.name) }) : t("Завжди дозволяти цю команду")}</Button>
@@ -148,6 +148,8 @@
             <span title={whole ? t("Дозволити зараз і годину не питати про цей інструмент у цій розмові. Потім агент знову питатиме.") : t("Дозволити зараз і годину не питати про жодну команду цього інструмента в цій розмові. Потім агент знову питатиме.")}>
               <Button kind="ghost" onclick={() => post({ answer: { req: b.ask?.req, allow: true, minutes: 60 } })}>{whole ? t("На годину") : t("Будь-які команди на годину")}</Button>
             </span>
+            {#if b.ask.full}<span class="muted">{t("Назавжди не дозволити: перелік сталих дозволів цієї розмови повний. Зніміть зайві в шапці розмови.")}</span>
+            {:else if b.ask.exact === false}<span class="muted">{t("Назавжди не дозволити: команда задовга або її не видно повністю.")}</span>{/if}
           {/if}
         </div>
       {:else}<span class="muted">{t("Відповісти може лише пристрій із правом на дії.")}</span>{/if}
