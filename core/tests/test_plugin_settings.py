@@ -80,6 +80,21 @@ put("odd", "name: O\nsettings: [{key: password, title: P}]")
 check("a wrong description is an error on the list, and nothing switches on", "паролі" in row(p, "odd")["error"] and refused(p.set_enabled, "odd", True, "ui") and refused(p.set_settings, "odd", {"password": "x"}, "ui"))
 check("unknown plugins", refused(p.set_settings, "../warm", {"limit": 1}, "ui") and refused(p.set_settings, "nope", {"limit": 1}, "ui"))
 
+# ---- те, що люди вписали в config.yaml руками ----
+hand = F({"key": "n", "title": "Число", "type": "number", "default": 5, "max": 90, "whole": True}, {"key": "t", "title": "Текст"})
+check("a quoted number is a number, a bare one in a text field is text", ps.values(hand, {"n": "20", "t": 7}) == {"n": 20, "t": "7"} and ps.unfit(hand, {"n": "20", "t": 7}) == [])
+check("what does not fit is named", ps.unfit(hand, {"n": "many", "t": None}) == ["Число"] and refused(ps.clean, hand, {"n": 1.5}, part="ціле") and ps.clean(hand, {"n": 3.0}) == {"n": 3} and refused(ps.clean, hand, {"n": 10**400}))
+cfg.set("plugins.settings.hand", {"n": "many", "other": 1}); ps.save(cfg, "hand", hand, {"t": "x"})
+check("saving one field leaves the rest of the lines alone and writes no defaults", cfg.get("plugins.settings.hand") == {"n": "many", "other": 1, "t": "x"})
+was = cfg.get("plugins"); cfg.set("plugins", {"settings": None}); ps.save(cfg, "hand", hand, {"t": "y"})
+check("an empty «settings:» line does not get in the way", cfg.get("plugins.settings.hand") == {"t": "y"}); cfg.set("plugins", was)
+put("mess", "name: M\nsettings: [{key: a, title: A, type: choice, options: 5}]\nen: [1]"); put("mess2", "name: M\nsettings: {a: 1}\nchecks: 7")
+check("a broken description spoils only its own row", row(p, "mess")["error"] and row(p, "mess2")["error"] and row(p, "warm")["name"] == "Тепло")
+put("dawn", "name: D\nsettings: [{key: host, title: H, default: bad}]"); (paths.PLUGINS / "dawn" / "early.py").write_text("def early(api):\n    assert api.settings['host'] == 'good'\n", encoding="utf-8")
+p.set_enabled("dawn", True, "ui"); pl.RETRY = (0,); f, p = load(); p.load_early()
+check("the early phase failed because of a setting", p.loaded["dawn"]["error"] and not row(p, "dawn")["restart"])
+p.set_settings("dawn", {"host": "good"}, "ui"); check("the setting is fixed: a restart is offered", row(p, "dawn")["restart"]); p.set_enabled("dawn", False, "ui")
+
 # ---- код ----
 put("coded", "name: К\nsettings: [{key: a, title: A, default: x}]", "def setup(api):\n    api.log.seen = dict(api.settings)\n")
 cfg.set("plugins.settings.coded", {"own": 1}); p.set_enabled("coded", True, "ui"); f, p = load()
@@ -96,7 +111,7 @@ CYR = re.compile(r"[а-яіїєґ]", re.I)
 for pid in offers:
     d = shelf.HERE / pid; m = yaml.safe_load((d / "plugin.yaml").read_text(encoding="utf-8")); en = m["en"]
     check(f"{pid}: only a description — no code, actions or jobs", [x.name for x in d.iterdir()] == ["plugin.yaml"] and not {"actions", "jobs", "groups"} & set(m) and m["id"] == pid)
-    words = [m["name"], m["summary"]] + [x for c in m["checks"] for x in (c["title"], c["ok"])] + [x for s in ps.fields(m) for x in (s["title"], s["hint"], s["unit"], *(o["title"] for o in s["options"]))]
+    words = [m["name"], m["summary"]] + [x for c in m["checks"] for x in (c["title"], c["ok"], c["message"])] + [x for s in ps.fields(m) for x in (s["title"], s["hint"], s["unit"], *(o["title"] for o in s["options"]))]
     check(f"{pid}: every word has English", all(not CYR.search(w) or (w in en and not CYR.search(en[w])) for w in words), [w for w in words if CYR.search(w) and w not in en])
     p.add(pid, "ui")
     check(f"{pid}: added switched off", not row(p, pid)["enabled"] and (paths.PLUGINS / pid / "plugin.yaml").is_file())
@@ -104,12 +119,31 @@ for pid in offers:
     if need: p.set_settings(pid, need, "ui")
     p.set_enabled(pid, True, "ui")
 f, p = load()
-check("every plugin of the catalog loads", all(p.loaded[x]["error"] is None and p.loaded[x]["checks"] == 1 for x in offers), {x: p.loaded[x]["error"] for x in offers})
+check("every plugin of the catalog loads", all(p.loaded[x]["error"] is None and p.loaded[x]["checks"] >= 1 for x in offers), {x: p.loaded[x]["error"] for x in offers})
 check("what is added is no longer offered; twice is refused", p.describe()["offers"] == [] and refused(p.add, "low_batteries", "ui", part="вже є") and refused(p.add, "../x", "ui") and refused(p.add, "nope", "ui"))
 states(S("sensor.b1", "10", "battery"), S("sensor.b2", "20", "battery"), S("binary_sensor.w", "on", "window"), S("binary_sensor.d", "on", "door"), S("sensor.x", "unavailable"))
 run = lambda i: [k for k, _ in f.checks.get(i).run(None, {}, True)]
-check("batteries, windows, silence", run("low_batteries.low") == ["low_batteries.low:sensor.b1"] and run("open_too_long.open") == ["open_too_long.open:binary_sensor.w"] and run("silent_sensors.gone") == ["silent_sensors.gone:sensor.x"])
+check("batteries, windows, silence", run("low_batteries.low") == ["low_batteries.low:sensor.b1"] and run("open_too_long.open") == ["open_too_long.open:binary_sensor.w", "open_too_long.open:binary_sensor.d"] and run("silent_sensors.gone") == ["silent_sensors.gone:sensor.x"])
 check("the message carries the setting", f.checks.get("open_too_long.open").run(None, {}, True)[0][1] == "binary_sensor.w: відчинено довше, ніж 30 хв")
+states(S("binary_sensor.bat", "on", "battery")); check("a battery that only says low", run("low_batteries.flag") == ["low_batteries.flag:binary_sensor.bat"] and run("open_too_long.open") == ["open_too_long.open:missing"])
+for text, eng in (("Кухня: заряд 9 %", "Кухня: charge 9 %"), ("Вікно: відчинено довше, ніж 30 хв", "Вікно: open for more than 30 min"), ("Плита: немає зв'язку", "Плита: no connection"),
+                  ("sensor.x: не відповідає", "sensor.x: does not answer"), ("Сутностей для перевірки «Важливі датчики на зв'язку» немає в Home Assistant", "Home Assistant has no entities for the check “Important sensors are connected”")):
+    check(f"a warning in English: {eng}", i18n.tr(text, "en") == eng, i18n.tr(text, "en"))
+# число за межею: показ міняється щохвилини, датчик замовкає
+import datetime
+from aihome_cc.plugin_checks import entity_problems
+def at(v, ago): return {**S("sensor.f", v), "last_changed": datetime.datetime.fromtimestamp(T - ago, datetime.timezone.utc).isoformat()}
+T, mem, rule = 1_800_000_000, {}, {"title": "t", "entity": "sensor.f", "above": -12, "minutes": 30}
+def step(v, after, ago=5): return [x for _, x in entity_problems("f", rule, [at(v, ago - after)], T + after, mem)]
+check("a changing reading does not restart the clock", step("-11", 0) == [] and step("-10.5", 900) == [] and step("-9", 1800) == ["sensor.f: -9"])
+mem = json.loads(json.dumps(mem))
+check("the sensor went silent: the trouble goes on", step("unavailable", 2700) == ["sensor.f: -9"] and step("unknown", 3600) == ["sensor.f: -9"])
+check("cold again: over, and the clock starts anew", step("-18", 4500) == [] and step("-11", 5400) == [])
+check("silent without a trouble before is not this check's business", entity_problems("g", rule, [at("unavailable", 9999)], T, {}) == [])
+check("a reading that has stood long enough counts at once", len(entity_problems("h", rule, [at("-5", 3600)], T, {})) == 1)
+states(S("sensor.x", "unavailable")); check("a dead freezer sensor is told", run("freezer_warm.silent") == ["freezer_warm.silent:sensor.x"])
+from aihome_cc.plugin_checks import tcp_problem
+check("an impossible port is a trouble, not a crash", [k for k, _ in tcp_problem("x", {"title": "t", "tcp": "127.0.0.1:80.5"})] == ["x:tcp"])
 states(S("sensor.x", "-5")); check("a warm freezer", run("freezer_warm.warm") == ["freezer_warm.warm:sensor.x"])
 states(S("sensor.x", "-18")); check("a cold one", run("freezer_warm.warm") == [])
 # тека зникла, дозвіл лишився: доданий заново плагін сам не вмикається

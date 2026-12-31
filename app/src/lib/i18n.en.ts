@@ -2090,4 +2090,5 @@ export const EN: Record<string, string> = {
   "Налаштування плагіна «{name}»": "Settings of the plugin “{name}”",
   "Щоб увімкнути, заповніть: {list}": "To turn it on, fill in: {list}",
   "Збережено": "Saved",
+  "Збережене значення не підходить, тож діє типове: {list}": "The stored value does not fit, so the default is used: {list}",
 };

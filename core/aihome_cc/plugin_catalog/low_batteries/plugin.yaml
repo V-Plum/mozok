@@ -13,9 +13,22 @@ checks:
     minutes: 60
     message: "{name}: заряд {state}{unit}"
     ok: Батарейки в нормі
+  - id: flag
+    title: Батарейки без відсотка заряду
+    group: ha
+    entity: "binary_sensor.*"
+    device_class: battery
+    state: "on"
+    minutes: 60
+    message: "{name}: сідає батарейка"
+    ok: Ніхто не скаржиться на батарейку
 en:
   Низький заряд батарейок: Low batteries
   Попереджає, коли в датчика чи вимикача сідає батарейка.: Warns when the battery of a sensor or a switch runs low.
   Попереджати, коли заряд нижчий за: Warn when the charge is below
   Батарейки пристроїв: Device batteries
   Батарейки в нормі: Batteries are fine
+  "{name}: заряд {state}{unit}": "{name}: charge {state}{unit}"
+  Батарейки без відсотка заряду: Batteries without a percentage
+  "{name}: сідає батарейка": "{name}: the battery is running low"
+  Ніхто не скаржиться на батарейку: Nothing complains about its battery

@@ -71,6 +71,15 @@ Function MozokTick
   Pop $0
 FunctionEnd
 
+; "Uninstall" chosen in the installer and then the installer closed: the program is gone, its task must go too.
+!define MUI_CUSTOMFUNCTION_ABORT MozokAbort
+Function MozokAbort
+  ${IfNot} ${FileExists} "$INSTDIR\mozok.exe"
+    nsExec::Exec '"$SYSDIR\schtasks.exe" /delete /tn "Mozok" /f'
+    Pop $0
+  ${EndIf}
+FunctionEnd
+
 ; What the app itself writes next to its files (mode.rs home_dir): the uninstaller knows only what it installed.
 ; shell.json holds the person's choice of this computer's role, so it goes only together with the app data.
 !macro NSIS_HOOK_POSTUNINSTALL

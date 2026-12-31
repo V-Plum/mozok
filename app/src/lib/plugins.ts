@@ -4,13 +4,13 @@ import { lang } from "./i18n.svelte";
 
 export type SettingValue = string | number | boolean | null;
 export interface PluginField {
-  key: string; title: string; type: "text" | "number" | "flag" | "choice"; hint: string; unit: string; required: boolean;
+  key: string; title: string; type: "text" | "number" | "flag" | "choice"; hint: string; unit: string; required: boolean; whole: boolean;
   min: number | null; max: number | null; options: { value: string; title: string }[]; default: SettingValue; value: SettingValue;
 }
 export interface PluginRow {
   id: string; name: string; version: string; summary: string; author: string; has_code: boolean; trusted: boolean; enabled: boolean;
   changed: boolean; restart: boolean; error: string | null; checks?: number; actions?: number; jobs?: number; engines?: number;
-  settings?: PluginField[]; missing?: string[]; en?: Record<string, string>;
+  settings?: PluginField[]; missing?: string[]; unfit?: string[]; en?: Record<string, string>;
 }
 export interface PluginOffer { id: string; name: string; version: string; summary: string; en: Record<string, string> }
 export interface PluginsInfo {

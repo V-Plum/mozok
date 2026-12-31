@@ -27,7 +27,7 @@ from aihome_cc import chats, codex_cli, paths  # noqa: E402
 from aihome_cc.config import Config  # noqa: E402
 from aihome_cc.skills import AgentKit  # noqa: E402
 
-bad = []
+bad, c = [], None
 
 
 def check(name, cond):
@@ -52,13 +52,14 @@ try:
         print("   ", {k: str(v)[:260] for k, v in e.items() if k not in ("t", "seq")})
     said = " ".join(e.get("text") or "" for e in c.events if e["kind"] == "text")
     used = [e.get("name") for e in c.events if e["kind"] == "tool"]
-    check("the turn ended by itself", not c.busy and c.events[-1]["kind"] == "result")
+    check("the turn ended by itself", not c.busy and c.events and c.events[-1]["kind"] == "result")
     check("the guide was read through MCP", any(str(n).endswith("mozok_guide") for n in used))
     check("the home was read through MCP", any(str(n).endswith("mozok_ha_states") for n in used))
     check("the answer names a real guide and the entity of the made-up home", "light.living_ceiling_light" in said and "safety" in said)
     check("nobody was asked: reading needs no approval", not any(e["kind"] == "ask" for e in c.events))
-    c.stop()
 finally:
+    if c is not None:
+        c.stop()
     stop()
     time.sleep(1)
     shutil.rmtree(tmp, ignore_errors=True)
