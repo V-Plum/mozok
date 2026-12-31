@@ -54,6 +54,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: app/src-tauri
+          # Бібліотеку розпізнавання мови її збірка качає в target/sherpa-onnx-prebuilt. Кеш цю теку сам не
+          # зберігає, а вдруге скрипт збірки не запускається — без неї лінкування падає.
+          cache-directories: app/src-tauri/target/sherpa-onnx-prebuilt
+          prefix-key: v2-rust
       - name: Interface for the shell to embed
         working-directory: app
         run: |
