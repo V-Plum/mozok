@@ -223,22 +223,30 @@ class Errands:
         except ErrandError as e:
             self.log.warning("доручення: дозволи не запечатано (%s)", e)
 
+    def _verify(self) -> bool:
+        """Сховище мовчало на старті: не запечатати того, чого ніхто не перевірив. False — воно мовчить і досі."""
+        if self._unchecked is None or self.seal is None:
+            return True
+        st = self.seal.check(SEAL_ALLOW, self._unchecked)
+        if st == "off":
+            return False
+        if st == "ok":
+            self._sealed = self._unchecked
+        elif any(r.get("allow") for r in self._items):
+            for r in self._items:
+                r["allow"] = []
+            self.log.error("доручення: сталі дозволи не підтверджено печаткою — жоден із них не діє")
+            self.facade.journal.add("ядро", "errand.allow.unsigned", False, ALLOW_CHANGED)
+        self._unchecked = None
+        return True
+
     def _stamp(self) -> bytes | None:
         """Відбиток поточних дозволів — у сховище. Повертає попередній вміст, якщо він змінився (щоб повернути, коли файл
         не запишеться). Сховище зникло посеред роботи — ErrandError, і файл не пишеться."""
         if self.seal is None:
             return None
-        if self._unchecked is not None:        # сховище мовчало на старті: не запечатати того, чого ніхто не перевірив
-            st = self.seal.check(SEAL_ALLOW, self._unchecked)
-            if st == "off":
-                return None
-            if st == "ok":
-                self._sealed = self._unchecked
-            elif any(r.get("allow") for r in self._items):
-                for r in self._items:
-                    r["allow"] = []
-                self.log.error("доручення: сталі дозволи не підтверджено печаткою — жоден із них не діє")
-                self.facade.journal.add("ядро", "errand.allow.unsigned", False, ALLOW_CHANGED)
+        if not self._verify():
+            return None
         payload = self._allow_payload()
         if payload == self._sealed:
             return None
@@ -264,8 +272,6 @@ class Errands:
         try:
             tmp.write_text(json.dumps(self._items, ensure_ascii=False, indent=1), encoding="utf-8")
             tmp.replace(self.path)
-            if self._sealed is not None:
-                self._unchecked = None
         except OSError:
             if before is not None:             # на диску лишився попередній вміст: сховище має знати саме його
                 try:
@@ -279,6 +285,7 @@ class Errands:
     def _change(self):
         """Зміна від власника: або записана вся, або її не було. Без цього вікно казало б «помилка», а половина змін діяла б."""
         with self._lock:
+            self._verify()                     # до знімка: невдалий запис не має повернути щойно відкинуте
             was = [(r, dict(r)) for r in self._items]
             try:
                 yield
@@ -359,9 +366,11 @@ class Errands:
         if value not in POLICIES:
             raise ErrandError("Невідоме значення: дозвіл діє або в усіх запусках доручення, або в одному.")
         if value == "run":                     # «лише в цьому запуску»: раніше запам'ятане не чекає тихо, поки перемкнуть назад
-            with self._change():
-                for r in self._items:
-                    r["allow"] = []
+            with self._lock:
+                if any(r.get("allow") for r in self._items):      # нема чого скидати — збій диска не заважає обрати суворіше
+                    with self._change():
+                        for r in self._items:
+                            r["allow"] = []
         self.facade.config.set(POLICY_KEY, value)
         return value
 

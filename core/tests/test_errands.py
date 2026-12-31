@@ -478,7 +478,13 @@ check("the password store gone in the middle: nothing is written", down and "Bas
 s5._save(); edit_file(lambda r: r.update(allow=["Bash", "PowerShell"])); vault.down = True; sd = se(); vault.down = False
 sd.set_paused(sid, True)
 check("a list nobody could check at start is checked before its first seal", allow_of(sd) == [] and Journal.rows[-1][1] == "errand.allow.unsigned" and allow_of(se()) == [])
-sd._get(sid)["allow"] = ["Bash"]; sd._save(); vault.down = True; sk = se(); vault.down = False; sk.set_paused(sid, False)
+edit_file(lambda r: r.update(allow=["PowerShell"])); vault.down = True; sf2 = se(); vault.down = False
+sf2.path = tmp7 / "nodir2.json"; sf2.path.mkdir()
+try: sf2.set_paused(sid, False); lost = False
+except er.ErrandError: lost = True
+check("…and a failed write does not bring the dropped list back", lost and allow_of(sf2) == [])
+sf2.set_policy("run"); check("with nothing to drop, a broken disk does not keep the looser policy", sf2.policy() == "run"); sf2.set_policy("errand")
+sd._get(sid)["allow"] = ["Bash"]; sd._sealed = None; sd._save(); vault.down = True; sk = se(); vault.down = False; sk.set_paused(sid, False)
 check("…and a genuine one stays", allow_of(sk) == ["Bash"] and allow_of(se()) == ["Bash"])
 # невдалий запис: зміни або немає зовсім, або про це сказано
 vault.down = True
