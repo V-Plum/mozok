@@ -48,6 +48,7 @@ BLOCKED = "Home Assistant не пускає Mozok: він заблокував �
 PROXY = "Home Assistant відхилив запит Mozok ще до перевірки входу. Найчастіше це налаштування проксі: перевірте trusted_proxies у розділі http його конфігурації."
 GONE = 5                            # стільки секунд після невдалого зв'язку не пробуємо знову: інакше запити стоять у черзі
 HOLD = 300                          # після відмови не стукаємо частіше: це був би потік невдалих входів у журналі HA
+WAITS = (HOLD, 900, 3600)           # не пускає раз по раз — питаємо дедалі рідше: кожна спроба для HA — невдалий вхід
 HOLD_OUT = 24 * 3600                # відкликаний вхід сам не оживе, тож про нього питаємо раз на добу
 
 
@@ -96,7 +97,8 @@ class Link:
         self._access: tuple[str, str, float] | None = None      # (токен оновлення, токен доступу, до якого часу)
         self._refused: tuple[str, float, str] | None = None     # (токен оновлення, до якого часу не питати, пояснення)
         self._down: tuple[float, Exception] | None = None       # щойно не було зв'язку
-        self._denied = ""                                       # чим скінчилась остання перевірка входу
+        self._fails = 0                                         # відмов поспіль: з кожною чекаємо довше
+        self._known: tuple | None = None                        # що сховище сказало востаннє
         self._gen = 0                                           # росте з кожною зміною входу
         self._kept = ""                                         # токен доступу, якому відмовили й одразу після оновлення: справа в правах
         self._states: tuple[float, list[dict]] | None = None
@@ -126,11 +128,13 @@ class Link:
         try:
             kr = self._kr()
             t, o = kr.get_password(self._service, _ACCOUNT) or None, _login(kr.get_password(self._service, _LOGIN))
-        except Exception:                   # noqa: BLE001 — сховища немає: лишаються файли
-            t = o = None
+            known = (t, o)
+        except Exception:                   # noqa: BLE001 — сховище мовчить: це не «від'єднали», тримаємось останнього відомого
+            known, (t, o) = None, self._known or (None, None)
         with self._lock:
             if gen == self._gen:            # поки читали, вхід могли змінити: старого не запам'ятовуємо
                 self._tok = (time.time(), t, o)
+                self._known = known or self._known
         return t, o
 
     def token(self, timeout: float = 10) -> str | None:
@@ -172,12 +176,12 @@ class Link:
                     raise
                 out = e.code == 400 and "invalid_grant" in e.read(2000).decode("utf-8", "replace")
                 why = REFUSED if out else PROXY if e.code == 400 else BLOCKED
-                self._refused = (o["refresh"], now + (HOLD_OUT if out else HOLD), why)
+                self._refuse(o["refresh"], why, out)
                 raise TokenRefused(why) from None
             except (OSError, http.client.HTTPException) as e:
                 self._down = (time.time(), e)
                 raise
-            self._refused = self._down = None
+            self._down = None
             self._access = (o["refresh"], d["access_token"], now + max(30, d["expires_in"] - 60))
             return d["access_token"]
         finally:
@@ -192,12 +196,19 @@ class Link:
     def _with_token(self, call, timeout: float):
         """Токен доступу могли скасувати раніше, ніж він скінчився: тоді один раз беремо новий. HA відповідає 401 і
         тоді, коли бракує прав: новий токен цього не змінить, тож удруге за тим самим не ходимо."""
+        o = self._browser()
+        key, no = o["refresh"] if o else self.token(timeout), self._refused
+        if no and no[0] == key and time.time() < no[1]:
+            raise TokenRefused(no[2])
         for attempt in (0, 1):
             url, tok = self.url(), self.token(timeout)
             if not url or not tok:
                 raise HomeError("Home Assistant ще не під'єднано.")
             try:
-                return call(url, tok)
+                out = call(url, tok)
+                if self._refused:           # пустив — отже, що б не було раніше, вхід діє
+                    self._refused, self._fails = None, 0
+                return out
             except (urllib.error.HTTPError, TokenRefused) as e:
                 if getattr(e, "code", 401) != 401 or tok == self._kept or not self._browser():
                     raise
@@ -211,16 +222,19 @@ class Link:
     def request(self, method: str, path: str, body=None, timeout: float = 20):
         if path != "/api/":
             return self._with_token(lambda url, tok: request(url, tok, method, path, body, timeout), timeout)
+        o = self._browser()
         try:                                # сюди пускають кожного, хто ввійшов: відмова тут — про вхід, а не про права
             out = self._with_token(lambda url, tok: request(url, tok, method, path, body, timeout), timeout)
-        except TokenRefused as e:
-            self._denied = str(e)
-            raise
         except urllib.error.HTTPError as e:
-            self._denied = {401: REFUSED, 403: BLOCKED}.get(e.code, self._denied)
+            if e.code in (401, 403):        # вставлений токен після 401 сам не оживе; з браузерним усе вирішує токен оновлення
+                self._refuse(o["refresh"] if o else self.token(timeout), REFUSED if e.code == 401 else BLOCKED, e.code == 401 and not o)
             raise
-        self._denied = ""
         return out
+
+    def _refuse(self, key: str, why: str, final: bool) -> None:
+        """Не пустив: до певного часу з цим входом не ходимо зовсім."""
+        self._refused = (key, time.time() + (HOLD_OUT if final else WAITS[min(self._fails, len(WAITS) - 1)]), why)
+        self._fails += 1
 
     def states(self, max_age: float = 20) -> list[dict]:
         with self._lock:
@@ -315,7 +329,7 @@ class Link:
             self._tok = self._states = None
             self._gen += 1
         self._access = self._refused = self._down = None
-        self._kept = self._denied = ""
+        self._kept, self._known, self._fails = "", None, 0
 
     def refresh(self) -> dict:
         """Оновити відоме про установку (версія, вид) — після оновлень Home Assistant чи переїзду."""
@@ -336,10 +350,12 @@ class Link:
                 except Exception:           # noqa: BLE001
                     pass
             self._reset()
-            if self._config is not None:
-                self._config.set("ha", {})
-        if old:
-            _revoke(old)
+            try:
+                if self._config is not None:
+                    self._config.set("ha", {})
+            finally:
+                if old:                     # і коли диск відмовив: зі сховища вхід уже прибрано, удруге його не відкликати
+                    _revoke(old)
 
     def describe(self) -> dict:
         c, o = self._conf(), self._browser()
@@ -348,7 +364,7 @@ class Link:
         return {"configured": self.configured(), "url": self.url(), "kind": kind, "kind_title": KIND_TITLES.get(kind, ""),
                 "name": c.get("name") or "", "version": c.get("version") or "", "admin": c.get("admin"),
                 "own_token": any(self._vault()), "login": bool(o),
-                "refused": no[2] if o and no and no[0] == o["refresh"] else self._denied, "supervisor": self.supervisor(), "token_page": self.url() + "/profile/security" if self.url() else ""}
+                "refused": no[2] if no else "", "supervisor": self.supervisor(), "token_page": self.url() + "/profile/security" if self.url() else ""}
 
     def supervisor(self) -> bool:
         """Чи є додатки й керування хостом. Вид ще невідомий — вважаємо, що є: дії самі скажуть, якщо ні."""
