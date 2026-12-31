@@ -41,7 +41,7 @@ class Responder(asyncio.DatagramProtocol):
 
 async def start(port: int, listen: int = PORT, tls=lambda: False):
     """Відкриває сокет; повертає транспорт (закрити — .close()) або кидає OSError."""
-    ours = held(listen, socket.SOCK_DGRAM)
+    ours = held(listen, socket.SOCK_DGRAM, (socket.AF_INET,))      # пошук — лише IPv4; порт IPv6 просто зайнятий
     transport, _ = await asyncio.get_running_loop().create_datagram_endpoint(
         lambda: Responder(port, tls), **({"sock": ours[0]} if ours else {"local_addr": ("0.0.0.0", listen)}))
     return transport

@@ -239,7 +239,9 @@ class HttpApi:
         if open_read > time.time():
             self.log.info("маршрути читання стану ще приймають запити без токена до %s (перехідний період)",
                           time.strftime("%d.%m.%Y %H:%M", time.localtime(open_read)))
-        if not OWNER_KEY:
+        if owner_mod.closed(OWNER_KEY):
+            self.log.info("порт %s лише для читання: зміни — з браузера власника на мережевому порту", self.port)
+        elif not OWNER_KEY:
             self.log.warning("ядро запущено без оболонки Mozok: ключа власника немає, зміни приймаються за самим токеном із файлу")
         app = build_app(self.facade, token, open_read=open_read, log=self.log)
         lan_task = asyncio.create_task(self._lan_loop(stop, token))

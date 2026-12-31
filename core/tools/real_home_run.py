@@ -138,7 +138,7 @@ mqtt: {{enabled: false}}
 
     def start(self) -> None:
         env = {k: v for k, v in os.environ.items() if not k.startswith(("MOZOK_", "HA_", "AIHOME_"))}
-        self.proc = subprocess.Popen([sys.executable, "-X", "utf8", str(HERE), "--core"], cwd=self.data, env={**env, "MOZOK_DATA": str(self.data), "MOZOK_HOUSE": "", "MOZOK_VAULT": "keyring"})
+        self.proc = subprocess.Popen([sys.executable, "-X", "utf8", str(HERE), "--core"], cwd=self.data, env={**env, "MOZOK_DATA": str(self.data), "MOZOK_HOUSE": "", "MOZOK_VAULT": "keyring", "MOZOK_OWNER": "none"})
         wait("ядро відповідає", lambda: self.proc.poll() is None and ask("GET", self.url + "/health")[0] == 200, 90)
 
     def token(self, name: str) -> str:

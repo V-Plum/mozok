@@ -10,6 +10,9 @@
 ні для іншого запиту, ні для того самого вдруге, ні після перезапуску, ні для іншого адресата. Вікно застосунку
 підписує лише для ядра (так вирішує оболонка, не сторінка); для хоста підписує тільки саме ядро.
 
+Без ключа. У Windows ядро, запущене без оболонки (розробка), приймає зміни за самим токеном. У Linux вікна з ключем немає
+зовсім: власник — браузер на мережевому порту (AH-317), тож тут зміни не приймаються ні від кого (`closed`).
+
 Це планка проти «прочитав файл — викликав API», а не межа між користувачами: програма того самого користувача,
 яка читає пам'ять процесу чи підміняє код ядра, її обходить (AH-254).
 """
@@ -17,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import os
 import secrets
 import threading
 import time
@@ -43,11 +47,17 @@ def sign(key: str, aud: str, boot: str, method: str, target: str, body: bytes = 
     return f"{ts}.{nonce}.{_mac(key, ts, nonce, aud, boot, method, target, hashlib.sha256(body).hexdigest())}"
 
 
-class Verifier:
-    """Перевіряє підписи одним ключем. Без ключа (ядро запущено без оболонки) пропускає все."""
+def closed(key: str) -> bool:
+    """Ключа немає й не буде: відмовляти в усіх змінах. `MOZOK_OWNER=none` — без перевірки: лише для розробки."""
+    return not key and os.name != "nt" and os.environ.get("MOZOK_OWNER") != "none"
 
-    def __init__(self, key: str, aud: str):
+
+class Verifier:
+    """Перевіряє підписи одним ключем. Без ключа пропускає все (розробка) або, коли shut, не пропускає нічого."""
+
+    def __init__(self, key: str, aud: str, shut: bool = False):
         self.key = key
+        self.shut = shut and not key
         self.aud = aud
         self.boot = secrets.token_hex(16)
         self._seen: dict[str, float] = {}
@@ -57,7 +67,7 @@ class Verifier:
         """Чи схоже це на свіжий підпис. Запит зовсім без підпису відсіюється ще до читання тіла; від навмисно
         великого тіла це не захист (вигляд підпису підробити легко) — його тут і не обіцяємо."""
         if not self.key:
-            return True
+            return not self.shut
         parts = (stamp or "").split(".")
         return (len(parts) == 3 and parts[0].isascii() and parts[0].isdigit() and len(parts[0]) < 12
                 and 0 < len(parts[1]) <= 64 and len(parts[2]) == 64 and _clean(*parts)
@@ -65,7 +75,7 @@ class Verifier:
 
     def check(self, stamp: str | None, method: str, target: str, body: bytes = b"") -> bool:
         if not self.key:
-            return True
+            return not self.shut
         if not self.plausible(stamp) or not _clean(method, target):
             return False
         ts, nonce, got = (stamp or "").split(".")

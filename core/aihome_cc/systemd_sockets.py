@@ -30,9 +30,9 @@ def received() -> list[socket.socket]:
     return _held
 
 
-def held(port: int, kind: int = socket.SOCK_STREAM) -> list[socket.socket]:
+def held(port: int, kind: int = socket.SOCK_STREAM, families=(socket.AF_INET, socket.AF_INET6)) -> list[socket.socket]:
     """Копії сокетів цього порту (IPv4 та IPv6): закрити копію — не звільнити порт."""
-    return [s.dup() for s in received() if s.family in (socket.AF_INET, getattr(socket, "AF_INET6", None)) and s.type == kind and s.getsockname()[1] == port]
+    return [s.dup() for s in received() if s.family in families and s.type == kind and s.getsockname()[1] == port]
 
 
 class Parked:

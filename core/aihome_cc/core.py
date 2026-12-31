@@ -6,7 +6,7 @@ import sys
 import threading
 import time
 
-from . import jobs_state, paths, startup, systemd_sockets
+from . import jobs_state, owner, paths, startup, systemd_sockets
 from . import APP_NAME, OWNER_KEY, __version__
 from .config import Config
 from .logging_setup import setup as setup_log
@@ -106,7 +106,7 @@ class AppCore:
         web.tls = Tls(self.log, web.used(), seal=self.seal, addresses=lan_addresses)      # AH-187
         # agents.enabled: false — агентів немає зовсім: хост терміналів не запускається, запити до агентів відхиляє API.
         from .agent_place import place as agent_place
-        self.facade.agents_why = agent_place.refusal(bool(OWNER_KEY))          # AH-321: на Linux — лише окремим користувачем
+        self.facade.agents_why = agent_place.refusal(bool(OWNER_KEY) or owner.closed(OWNER_KEY))          # AH-321: на Linux — лише окремим користувачем
         if not self.facade.agents_why and agent_place.separate():              # ...і лише коли він не може підмінити код, який запускає ядро
             from . import os_trust
             self.facade.agents_why = os_trust.refusal((paths.CODE, sys.prefix, sys.base_prefix if sys.base_prefix not in ("/usr", "/usr/local") else None, paths.HOUSE, paths.DATA), self.facade.jobs.definitions())

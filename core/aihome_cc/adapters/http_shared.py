@@ -18,7 +18,7 @@ from .http_base import (ASK_ONLY, COOKIE, COOKIE_AGE, COOKIE_TLS, LOCAL_ONLY, NO
 
 def shared(facade: ServiceFacade, token: str, lan: bool, static_dir: pathlib.Path | None, owner: str | None, open_read: float, log) -> types.SimpleNamespace:
     """lan, owner, open_read — див. build_app у http_api.py."""
-    verifier = owner_mod.Verifier(OWNER_KEY if owner is None else owner, "core")
+    verifier = owner_mod.Verifier(OWNER_KEY if owner is None else owner, "core", shut=owner is None and owner_mod.closed(OWNER_KEY))
     web = facade.web
 
     def authed(conn) -> bool:
@@ -28,7 +28,7 @@ def shared(facade: ServiceFacade, token: str, lan: bool, static_dir: pathlib.Pat
 
     async def owner_ok(request) -> bool:
         if not verifier.key:
-            return True
+            return not verifier.shut
         stamp = request.headers.get(owner_mod.HEADER)
         if not verifier.plausible(stamp):          # без схожого на підпис заголовка тіло в пам'ять не читаємо
             return False

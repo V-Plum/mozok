@@ -15,6 +15,7 @@ DATA = pathlib.Path(tempfile.mkdtemp(prefix="mozok-test-"))
 (DATA / "state" / "api_token").write_text("t" * 43, encoding="ascii")
 os.environ["MOZOK_DATA"] = str(DATA)
 os.environ["MOZOK_HOUSE"] = ""
+os.environ["MOZOK_OWNER"] = "none"         # ...і змін без ключа власника не приймає (test_owner_shut.py)
 os.environ["MOZOK_VAULT"] = "keyring"      # у Linux ядро без ключа від systemd не стартує; тут systemd немає (test_vault_file.py)
 for k in ("HA_URL", "HA_TOKEN", "AIHOME_HA_CREDENTIALS"):
     os.environ.pop(k, None)

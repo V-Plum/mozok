@@ -83,6 +83,17 @@ tries("takes the core's port on another address", lambda: bind(8787, host=""))
 tries("shares the core's port", lambda: bind(8787, reuse=True))
 tries("takes the network port", lambda: bind(8788))
 tries("takes the discovery port", lambda: bind(8788, socket.SOCK_DGRAM))
+def bind6(port, kind=socket.SOCK_STREAM, host="::", only=1, reuse=False):
+    with socket.socket(socket.AF_INET6, kind) as s:
+        s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, only)
+        if reuse:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+        s.bind((host, port)); return True
+tries("takes the core's port over IPv6", lambda: bind6(8787, host="::1"))
+tries("takes the network port over IPv6", lambda: bind6(8788))
+tries("takes the network port over IPv6 on one address", lambda: bind6(8788, host="::1", reuse=True))
+tries("takes the discovery port over IPv6", lambda: bind6(8788, socket.SOCK_DGRAM, reuse=True))
+tries("may bind a port of its own over IPv6", lambda: bind6(18998))
 def shares_udp(host):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind((host, 8788)); return True
@@ -98,7 +109,7 @@ tries("may bind a port of its own", lambda: bind(18999))
 tries("may write at home", lambda: open(os.path.expanduser("~/probe"), "w"))
 print(json.dumps({"who": os.getuid(), "home": os.path.expanduser("~"), "got": got}))
 '''
-ALLOWED = {"may bind a port of its own", "may write at home"}
+ALLOWED = {"may bind a port of its own", "may bind a port of its own over IPv6", "may write at home"}
 
 
 def probe() -> dict:
@@ -135,7 +146,7 @@ def install():
     for f in (REPO / "packaging/linux").glob("mozok*.*"):
         shutil.copy(f, UNITS / f.name)
     must("systemctl", "daemon-reload")
-    must("systemctl", "start", "mozok-agent.socket", "mozok.socket")
+    must("systemctl", "start", "mozok-agent.socket", "mozok.socket", "mozok-ipv6.socket")
 
 
 def boundary():
@@ -146,12 +157,13 @@ def boundary():
     check("the agents' processes run under their own user", r.get("who") == pwd.getpwnam("mozok-agent").pw_uid and r.get("home") == str(AGENT), r)
     for name, could in got.items():
         check(("the agent " if name in ALLOWED else "the agent never ") + name, could == (name in ALLOWED), r)
-    check("every probe ran", len(got) == 23, r)
+    check("every probe ran", len(got) == 28, r)
 
 
 def core_ports():
     """Ядро бере порти, які тримає systemd; мережевий без дозволу власника нікого не слухає."""
     import socket
+    import urllib.error
     import urllib.request
     end, got = time.time() + 40, ""
     while time.time() < end and "mozok" not in got:
@@ -164,6 +176,15 @@ def core_ports():
     check("the core serves the port systemd holds", '"mozok"' in got, got + log)
     vault = CORE / "state/vault.bin"
     check("the core opened its password store with the key from systemd", vault.is_file() and vault.stat().st_mode & 0o777 == 0o600, log)
+    token = (CORE / "state/api_token").read_text().strip()
+    def post(path, port_host="127.0.0.1"):
+        try:
+            return urllib.request.urlopen(urllib.request.Request(f"http://{port_host}:8787{path}", b"{}", {"Authorization": "Bearer " + token, "Content-Type": "application/json"}), timeout=20).status
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read() or b"{}").get("code")
+    check("the token from the file changes nothing", [post(p) for p in ("/api/v1/web", "/api/v1/home", "/api/v1/agents")] == [(403, "owner_key")] * 3, [post("/api/v1/web")])
+    six = urllib.request.urlopen("http://[::1]:8787/health", timeout=20).read().decode()
+    check("the core answers over IPv6 as well", '"mozok"' in six, six)
     pid = sh("systemctl", "show", "-p", "MainPID", "--value", "mozok").stdout.strip()
     check("the core runs as its own user", pid not in ("", "0") and os.stat(f"/proc/{pid}").st_uid == pwd.getpwnam("mozok").pw_uid, pid)
     with socket.create_connection(("127.0.0.1", 8788), timeout=5) as s:

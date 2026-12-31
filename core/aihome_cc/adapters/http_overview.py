@@ -165,7 +165,7 @@ def routes(facade: ServiceFacade, g) -> list:
     async def boot_get(_r):
         """Мітка цього запуску ядра: вікно вкладає її в підпис, тож підпис, виданий комусь іншому на цьому
         порту (або до перезапуску), ядро не прийме. signed — чи підпис узагалі потрібен."""
-        return _Json({"boot": verifier.boot, "signed": bool(verifier.key)})
+        return _Json({"boot": verifier.boot, "signed": bool(verifier.key) or verifier.shut})
 
     async def shutdown_post(r):
         """{"deliberate": bool} — ядро коректно завершується за ≤5 с. Лише оболонка на цьому комп'ютері."""
