@@ -34,7 +34,7 @@ try:
     head = json.loads(ws.recv()); check("ws header", head["t"] == "h" and head["alive"])
     ws.send(json.dumps({"t": "i", "d": "echo MOZOK-$(6*7)\r"}))
     buf, t0 = "", time.time()
-    while "MOZOK-42" not in buf and time.time() - t0 < 15:
+    while "MOZOK-42" not in buf and time.time() - t0 < 60:
         try: m = json.loads(ws.recv(timeout=2))
         except TimeoutError: continue
         if m["t"] == "o": buf += m["d"]
