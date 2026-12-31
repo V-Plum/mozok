@@ -15,7 +15,7 @@ FILE = paths.STATE / "shell_update.json"
 _VERSION = re.compile(r"^\d{1,6}\.\d{1,6}\.\d{1,6}$")
 
 
-def note(journal, log, path: pathlib.Path | None = None) -> bool:
+def note(journal, log, path: pathlib.Path | None = None, version: str | None = None) -> bool:
     """Записати в журнал, що версію повернуто, — раз. True, якщо запис зроблено."""
     path = path or FILE
     try:
@@ -27,9 +27,16 @@ def note(journal, log, path: pathlib.Path | None = None) -> bool:
     bad, back = m.get("from"), m.get("to")
     if not (isinstance(bad, str) and isinstance(back, str) and _VERSION.match(bad) and _VERSION.match(back)):
         return False                    # версії йдуть у текст журналу: нічого, крім цифр і крапок
-    m["tell"] = False
+    if version is None:
+        from . import __version__ as version
+    if back != version:                 # запис каже «повернуто», а працює інша версія: інсталятор нічого не встановив —
+        return False                    # у журнал не пишемо й позначку лишаємо, доки повернення справді не відбудеться
+    try:                                # оболонка могла щойно дописати файл (підтвердження запуску): правимо свіжий
+        m = {**json.loads(path.read_text(encoding="utf-8")), "tell": False}
+    except (OSError, ValueError, TypeError):
+        return False
     try:                                # спершу знімаємо позначку: рядок у журналі не має повторюватись щозапуску
-        tmp = path.with_suffix(".tmp")
+        tmp = path.with_name(path.name + ".core.tmp")
         tmp.write_text(json.dumps(m, ensure_ascii=False), encoding="utf-8")
         tmp.replace(path)
     except OSError as e:

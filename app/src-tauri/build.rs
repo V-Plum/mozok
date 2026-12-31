@@ -23,6 +23,10 @@ fn main() {
         "voice_play",
         "voice_stop",
         "voice_cue",
+        "update_begin",
+        "update_skipped",
+        "update_unskip",
+        "rollback",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(commands)).expect("tauri build");
 }

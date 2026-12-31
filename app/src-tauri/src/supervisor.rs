@@ -540,8 +540,8 @@ pub fn start(app: AppHandle) {
                                     sup.set_problem("");
                                     if !confirmed {
                                         // оновлення вдалось: ядро цієї версії відпрацювало час на запуск і відповіло (AH-280)
-                                        confirmed = true;
-                                        crate::rollback::confirm(&sup.core.data, &app.package_info().version.to_string());
+                                        // запис не зберігся — спробуємо за наступним разом, коли ядро відповість
+                                        confirmed = crate::rollback::confirm(&sup.core.data, &app.package_info().version.to_string());
                                     }
                                 } else if sup.problem() != "crash" {
                                     sup.set_problem("");

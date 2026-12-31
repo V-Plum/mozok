@@ -56,7 +56,7 @@ fn write(data: &Path, m: &Marker) -> bool {
     if let Some(dir) = p.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    let tmp = p.with_extension("tmp");
+    let tmp = p.with_extension("shell.tmp"); // ядро пише той самий файл через власний тимчасовий
     serde_json::to_string(m).ok().map(|s| std::fs::write(&tmp, s).is_ok() && std::fs::rename(&tmp, &p).is_ok()).unwrap_or(false)
 }
 
@@ -64,6 +64,19 @@ fn write(data: &Path, m: &Marker) -> bool {
 pub fn plain_version(v: &str) -> bool {
     let parts: Vec<&str> = v.split('.').collect();
     parts.len() == 3 && parts.iter().all(|p| !p.is_empty() && p.len() <= 6 && p.chars().all(|c| c.is_ascii_digit()))
+}
+
+fn key(v: &str) -> Option<(u32, u32, u32)> {
+    if !plain_version(v) {
+        return None;
+    }
+    let mut p = v.split('.').filter_map(|x| x.parse::<u32>().ok());
+    Some((p.next()?, p.next()?, p.next()?))
+}
+
+/// Чи `a` справді старша версія за `b`. Незрозуміла версія — ні.
+pub fn older(a: &str, b: &str) -> bool {
+    matches!((key(a), key(b)), (Some(x), Some(y)) if x < y)
 }
 
 /// Запис перед оновленням. Пропущена версія лишається пропущеною, якщо ставлять не її.
@@ -81,19 +94,30 @@ pub fn begun(old: &Marker, current: &str, to: &str, at: u64) -> Marker {
 
 /// До якої версії пропонувати повернутись — або нічого. Пропонуємо, лише коли: ядро з інсталятора (власна тека
 /// ядра від версії застосунку не залежить), воно не запускається, на цю версію справді щойно оновлювались, ядро
-/// відтоді жодного разу не запрацювало, і це не наслідок попереднього повернення.
+/// відтоді жодного разу не запрацювало, і це не наслідок попереднього повернення. Повертаємось лише на старшу
+/// версію: запис у теці стану не має змусити поставити щось новіше чи незрозуміле.
+/// Окремий випадок — повернення, що не відбулось (інсталятор стартував, але нічого не встановив): запис уже каже
+/// «повернуто», а працює досі несправна версія. Тоді пропонуємо те саме повернення ще раз.
 pub fn offer(m: &Marker, current: &str, problem: &str, bundled: bool) -> Option<String> {
     let stuck = problem == "crash" || problem == "launch";
-    (bundled && stuck && !m.ok && !m.rolled && m.to == current && m.from != current && plain_version(&m.from)).then(|| m.from.clone())
+    if !(bundled && stuck) || m.ok {
+        return None;
+    }
+    if m.rolled {
+        return (m.from == current && older(&m.to, current)).then(|| m.to.clone());
+    }
+    (m.to == current && older(&m.from, current)).then(|| m.from.clone())
 }
 
 /// Ядро відпрацювало час на запуск і відповіло: оновлення (чи повернення) вдалось.
-pub fn confirm(data: &Path, current: &str) {
+/// false — запис не вдалося зберегти: спробувати ще раз пізніше.
+pub fn confirm(data: &Path, current: &str) -> bool {
     let mut m = read(data);
     if !m.ok && m.to == current {
         m.ok = true;
-        write(data, &m);
+        return write(data, &m);
     }
+    true
 }
 
 fn manifest(version: &str) -> String {
@@ -151,8 +175,9 @@ pub async fn rollback(app: AppHandle) -> Result<(), String> {
         .version_comparator(move |_current, remote| remote.version.to_string() == want)
         .build()
         .map_err(|e| e.to_string())?;
-    let update = updater.check().await.map_err(|e| e.to_string())?.ok_or("no_release")?;
-    let bytes = update.download(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
+    // Тексти помилок оновлювача — англійські й технічні: вікну віддаємо лише код, подробиці — в журнал оболонки.
+    let update = updater.check().await.map_err(|e| { eprintln!("rollback: check: {e}"); "no_network".to_string() })?.ok_or("no_release")?;
+    let bytes = update.download(|_, _| {}, || {}).await.map_err(|e| { eprintln!("rollback: download: {e}"); "no_download".to_string() })?;
     // Запис — перед встановленням: інсталятор закриває застосунок, і після нього вже нічого не виконається.
     let after = Marker { from: current.clone(), to: back, at: crate::supervisor::now(), ok: false, rolled: true, skip: current, tell: true };
     if !write(&data, &after) {
@@ -160,7 +185,8 @@ pub async fn rollback(app: AppHandle) -> Result<(), String> {
     }
     if let Err(e) = update.install(bytes) {
         write(&data, &old);
-        return Err(e.to_string());
+        eprintln!("rollback: install: {e}");
+        return Err("no_install".into());
     }
     app.restart();
 }
@@ -192,6 +218,14 @@ mod tests {
         assert_eq!(offer(&m("0.2.1", "0.2.1"), "0.2.1", "crash", true), None);
         // після повернення назад на несправну не пропонуємо: кола не буде
         assert_eq!(offer(&Marker { rolled: true, ..m("0.2.1", "0.2.0") }, "0.2.0", "crash", true), None);
+        // повернення не відбулось (інсталятор нічого не встановив): працює досі несправна — пропонуємо те саме ще раз
+        assert_eq!(offer(&Marker { rolled: true, ..m("0.2.1", "0.2.0") }, "0.2.1", "crash", true), Some("0.2.0".into()));
+        assert_eq!(offer(&Marker { rolled: true, ok: true, ..m("0.2.1", "0.2.0") }, "0.2.1", "crash", true), None);
+        // лише на старшу версію: підроблений запис не змусить поставити новішу чи ту саму
+        assert_eq!(offer(&m("0.3.0", "0.2.1"), "0.2.1", "crash", true), None);
+        assert_eq!(offer(&m("0.10.0", "0.9.0"), "0.9.0", "crash", true), None);
+        assert_eq!(offer(&m("0.9.0", "0.10.0"), "0.10.0", "crash", true), Some("0.9.0".into()));
+        assert_eq!(offer(&Marker { rolled: true, ..m("0.2.1", "0.3.0") }, "0.2.1", "crash", true), None);
         // версія з файла стану йде в адресу: нічого, крім цифр і крапок
         assert_eq!(offer(&m("../../evil", "0.2.1"), "0.2.1", "crash", true), None);
         assert_eq!(offer(&m("0.2.0?x=1", "0.2.1"), "0.2.1", "crash", true), None);
@@ -206,6 +240,24 @@ mod tests {
         assert_eq!(manifest("0.2.0"), "https://github.com/V-Plum/mozok/releases/download/v0.2.0/latest.json");
     }
 
+    /// Команда, якої немає в переліку дозволених, у зібраному застосунку мовчки відхиляється — це вже траплялось.
+    #[test]
+    fn every_command_is_allowed() {
+        let lib = include_str!("lib.rs");
+        let body = lib.split("generate_handler![").nth(1).expect("handler list").split(']').next().unwrap();
+        let registered: Vec<String> = body
+            .split(',')
+            .map(|x| x.trim().rsplit("::").next().unwrap_or("").trim().to_string())
+            .filter(|x| !x.is_empty() && !x.starts_with("//"))
+            .collect();
+        assert!(registered.len() > 20 && registered.contains(&"rollback".to_string()), "{registered:?}");
+        let (build, caps) = (include_str!("../build.rs"), include_str!("../capabilities/default.json"));
+        for c in &registered {
+            assert!(build.contains(&format!("\"{c}\"")), "{c} is missing in build.rs");
+            assert!(caps.contains(&format!("\"allow-{}\"", c.replace('_', "-"))), "{c} is missing in capabilities/default.json");
+        }
+    }
+
     #[test]
     fn marker_life() {
         let dir = std::env::temp_dir().join(format!("mozok-rollback-{}", std::process::id()));
@@ -216,7 +268,7 @@ mod tests {
         assert_eq!(begun(&Marker { skip: "0.2.1".into(), ..Default::default() }, "0.2.0", "0.2.1", 5).skip, "");
         assert!(write(&dir, &begun1));
         assert_eq!(read(&dir), begun1);
-        confirm(&dir, "0.2.1"); // не та версія — не підтвердження
+        assert!(confirm(&dir, "0.2.1")); // не та версія — не підтвердження
         assert!(!read(&dir).ok);
         confirm(&dir, "0.2.2");
         assert!(read(&dir).ok);

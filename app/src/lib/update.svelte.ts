@@ -50,13 +50,16 @@ export async function installUpdate(): Promise<void> {
   upd.progress = 0;
   try {
     let total = 0, got = 0;
-    // Оболонка запам'ятовує, з якої версії на яку йдемо: якщо ядро нової не запуститься, є куди повернутись.
-    const { invoke } = await import("@tauri-apps/api/core");
-    await invoke("update_begin", { to: found.version }).catch(() => {});
-    await found.downloadAndInstall((e) => {
+    await found.download((e) => {
       if (e.event === "Started") total = e.data.contentLength ?? 0;
       else if (e.event === "Progress") { got += e.data.chunkLength; upd.progress = total ? got / total : 0; }
     });
+    // Оболонка запам'ятовує, з якої версії на яку йдемо: якщо ядро нової не запуститься, є куди повернутись.
+    // Запис — уже після завантаження, просто перед встановленням: невдале завантаження не затирає попередній запис.
+    // Без запису оновлення все одно ставимо (не блокувати ж його через файл стану), але мовчки це не лишається.
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("update_begin", { to: found.version }).catch((e) => console.warn("update_begin", e));
+    await found.install();
     const { relaunch } = await import("@tauri-apps/plugin-process");
     await relaunch();
   } catch {

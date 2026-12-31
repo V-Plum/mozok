@@ -1612,4 +1612,11 @@ export const EN: Record<string, string> = {
   "її випуску не знайдено": "its release was not found",
   "версію {v} пропущено: після неї ядро на цьому комп'ютері не запускалось": "version {v} is skipped: the core did not start on this computer after it",
   "Спробувати її ще раз": "Try it again",
+  "немає зв'язку з сервером оновлень": "the update server cannot be reached",
+  "інсталятор не завантажився": "the installer did not download",
+  "інсталятор не запустився": "the installer did not start",
+  "не вдалося записати стан на диск": "the state could not be written to disk",
+  "повертатись уже нема до чого": "there is nothing to go back to any more",
+  "невідома помилка": "unknown error",
+  "Це сталося одразу після оновлення — можна повернути попередню версію кнопкою нижче.": "This happened right after an update — you can go back to the previous version with the button below.",
 };
