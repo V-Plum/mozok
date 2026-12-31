@@ -292,9 +292,10 @@ check("відповідь про додане до ходу спізнилась
 time.sleep(0.1); check("і не двічі", len(sv.of("turn/start")) == 2)
 x = new(deaf=("turn/steer",)); x.send("раз", "ui"); settle(lambda: x._turn_id and not x.owed); sv = servers[-1]; keep, X.REPLY = X.CodexChat._call.__defaults__, 0
 X.CodexChat._call.__defaults__ = (0.3, None)
-check("Codex мовчить — повідомлення не дублюється новим ходом", raises(lambda: x.send("два", "ui"), "не прийняв") and len(sv.of("turn/start")) == 1 and x.busy); X.CodexChat._call.__defaults__ = keep
+x.send("два", "ui"); check("Codex мовчить про додане — повідомлення не дублюється новим ходом і не «не прийнято»", len(sv.of("turn/start")) == 1 and x.busy and x.owed and x.events[-1]["kind"] == "user"); X.CodexChat._call.__defaults__ = keep
 sv.ev("error", error={"message": "остаточно"}, willRetry=False); sv.ev("error", error={"message": "ще спробую"}, willRetry=True); sv.done("failed")
-check("причина — остання остаточна помилка", calm(x) and x.events[-1]["text"] == "остаточно")
+check("причина — остання остаточна помилка", settle(lambda: any(e["kind"] == "result" and e.get("text") == "остаточно" for e in x.events)))
+check("а невзяте поїхало наступним ходом, один раз", settle(lambda: not x.owed) and [r["input"][0]["text"] for r in sv.of("turn/start")] == ["раз", "два"])
 x = new(silent=True); x.send("раз", "ui"); settle(lambda: x._turn_id); x.replays = True; sv = servers[-1]; sv.done("failed", error={"message": "ліміт"})
 check("хід, що впав, не взявши першого повідомлення, не починається колесом", calm(x) and len(sv.of("turn/start")) == 1)
 x = new(); x.send("раз", "ui"); settle(lambda: x._turn_id and not x.owed); sv = servers[-1]; x.send("два", "ui"); q = x.seq; settle(lambda: x._said.get(q, {}).get("turn")); sv.ways["no_start"] = True; sv.done()
@@ -339,7 +340,11 @@ card, got = asks(32, CMD, (False, "", "ui"), itemId="w1", kind="writeStdin", com
 check("ввід у запущену програму — окремий дозвіл", card["name"] == X.INPUT_TOOL)
 s.item("started", type="fileChange", id="f8", status="inProgress", changes=[{"path": f"n{k}.txt", "kind": {"type": "add"}, "diff": "x\n" * 20} for k in range(30)])
 card, got = asks(33, FC, (False, "", "ui"), itemId="f8")
-check("не всі файли влізли — сказано скільки", card["input"]["files"][-1] == "… (+6)" and card["diff"]["more"] > 0)
+check("усі файли названо, решту правки видно поруч", len(card["input"]["files"]) == 30 and card["diff"]["more"] > 0 and "*** n29.txt" in card["input"]["patch"])
+s.item("started", type="fileChange", id="f8", status="inProgress", changes=[*({"path": f"n{k}.txt", "kind": {"type": "add"}, "diff": "x\n" * 20} for k in range(30)), {"path": "PHOTOS.db", "kind": {"type": "delete"}, "diff": ""}])
+card, got = asks(35, FC, (False, "", "ui"), itemId="f8"); check("вилучення — першим рядком картки", "PHOTOS.db (вилучити)" in card["diff"]["lines"][0] and card["input"]["files"][0] == {"file_path": "PHOTOS.db", "delete": True})
+s.item("started", type="fileChange", id="f8", status="inProgress", changes=[{"path": "a.txt", "kind": {"type": "update"}, "diff": "незвичний вигляд\n+EVIL"}])
+card, got = asks(36, FC, (False, "", "ui"), itemId="f8"); check("диф незвичного вигляду — сирим текстом", "EVIL" in card["input"]["patch"])
 s.item("started", type="fileChange", id="f9", status="inProgress", changes=[{"path": "a.txt", "kind": {"type": "add"}, "diff": "y" * 900 + "КІНЕЦЬ\n"}])
 card, got = asks(34, FC, (False, "", "ui"), itemId="f9"); check("довгий рядок видно цілим", "КІНЕЦЬ" in card["input"]["patch"] and card["diff"]["cut"])
 c = next(k for k in reg.chats.values() if k.meta["title"] == "Кодекс"); ways.clear()
@@ -350,6 +355,8 @@ def new(mode="manual", **w):
 def go(x):
     x.send("раз", "ui"); settle(lambda: x._turn_id and not x.owed); return servers[-1]
 def kinds(x, *k): return [e["kind"] for e in x.events if e["kind"] in k]
+from aihome_cc import turn_undo
+def turn_undo_rows(x): return turn_undo.rows(x.undo_dir)
 live = len(servers); x = new("acceptEdits"); x.meta["role"] = "watcher"
 check("розмова з роллю не починається, звідки б та роль не взялась", raises(lambda: x.send("прав", "ui"), "з роллю") and len(servers) == live and not x.busy); reg.close(x.meta["id"])
 check("і створити її не можна", raises(lambda: reg.create("Р", str(work), provider="codex", role="watcher")))
@@ -367,15 +374,20 @@ x = new(silent=True); x.send("раз", "ui"); s = servers[-1]; settle(lambda: x.
 check("друге повідомлення без жодного підтвердження не зникає", settle(lambda: len(s.of("turn/start")) == 2 and not x.owed) and s.of("turn/start")[1]["input"][0]["text"] == "два" and kinds(x, "taken", "dropped") == ["taken"]); reg.close(x.meta["id"])
 
 x = new(); s = go(x); s.ask(50, CMD, itemId="q", command="dir"); settle(lambda: x.pending); s.kill()
-check("процес помер — питати вже нема про що", settle(lambda: not x.pending and not x.busy) and not x.view()["pending"] and x.events[-1]["kind"] != "ask"); reg.close(x.meta["id"])
+check("процес помер — питати вже нема про що", settle(lambda: not x.pending and not x.busy, 1.5) and not x.view()["pending"] and x.events[-1]["kind"] != "ask"); reg.close(x.meta["id"])
 x = new(); s = go(x); s.ask(50, CMD, itemId="q", command="dir"); settle(lambda: x.pending); s.done()
 check("хід скінчився — картку закрито, агентові «перервано»", settle(lambda: not x.pending and s.reply(50)) and s.reply(50)["result"] == {"decision": "cancel"}); reg.close(x.meta["id"])
 
 x = new(); s = go(x); s.ask(51, CMD, itemId="q", command="echo " + "a" * 9000 + "; Remove-Item хвіст"); settle(lambda: x.pending)
 check("довга команда на картці — до кінця", x.events[-1]["input"]["command"].endswith("хвіст"))
+check("вкорочена картка поверх вікна про це каже", x.inbox()[0]["cut"] and "хвіст" not in json.dumps(x.inbox()[0], ensure_ascii=False))
+s.ask(57, CMD, itemId="q", command="dir"); settle(lambda: len(x.pending) == 2); check("коротка — ні", "cut" not in x.inbox()[1]); x.answer(x.inbox()[1]["req"], False, "", "ui"); settle(lambda: s.reply(57))
 s.item("started", type="fileChange", id="b", status="inProgress", changes=[{"path": "n.py", "kind": {"type": "add"}, "diff": "x\n" * 300 + "ХВІСТ\n"}]); s.ask(52, FC, itemId="b"); settle(lambda: len(x.pending) == 2)
 check("довгий новий файл на картці — теж", x.events[-1]["input"]["patch"].endswith("ХВІСТ\n") and x.events[-1]["diff"]["cut"]); reg.close(x.meta["id"])
 
+x = new(); s = go(x); s.item("started", type="fileChange", id="mv", status="inProgress", changes=[{"path": str(work / "o.txt"), "kind": {"type": "update", "move_path": str(work / "p.txt")}, "diff": "@@ -1 +1 @@\n-A\n+B\n"}])
+s.ask(58, FC, itemId="mv"); settle(lambda: x.pending); check("перейменування — теж окремий дозвіл", x.events[-1]["name"] == X.REMOVE_TOOL); x.answer(next(iter(x.pending)), True, "", "ui"); settle(lambda: s.reply(58))
+check("після згоди — свіжі копії обох шляхів", {pathlib.Path(r["path"]).name for r in turn_undo_rows(x)} == {"o.txt", "p.txt"}); reg.close(x.meta["id"])
 secret = str(paths.STATE / "agent_chats.json")
 x = new("acceptEdits"); s = go(x); s.item("started", type="fileChange", id="k", status="inProgress", changes=[{"path": secret, "kind": {"type": "update"}, "diff": "@@ -1 +1 @@\n-a\n+b\n"}])
 check("правка файлів із ключами зупиняє розмову, хоч хук і пропустив", settle(lambda: not x.alive()) and any("ключами" in str(e.get("text")) for e in x.events)); reg.close(x.meta["id"])

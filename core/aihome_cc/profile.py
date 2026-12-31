@@ -494,17 +494,32 @@ _over = False                                    # імпорт закінчен
 def configured(facade) -> bool:
     """Чи є тут що затерти."""
     from .home import link
-    return bool(link.configured() or pending() or _taken(facade.config)
+    try:
+        taken = _taken(facade.config)
+    except OSError:                              # зайнятий файл — теж чиєсь
+        taken = True
+    return bool(link.configured() or pending() or taken
                 or (facade.telegram is not None and facade.telegram.describe().get("source") == "app"))
 
 
 def _taken(config) -> bool:
     """Те саме лише за файлами: на старті, поки модулів ще немає, а сховище вже тримає ключі з профілю."""
-    guarded = _read("ha_protected.json", dict)
+    _peek(paths.JOBS)
+    guarded = _there("ha_protected.json", dict)
     return bool(any(config.get(k) for k in ("ha.url", "backups.records", "network.routers", "voice.stt", "voice.tts", "mqtt.enabled"))
                 or _has_jobs() or paths.SECRETS.exists() or (paths.STATE / "telegram.json").exists()
-                or any(_read(n, list) for n in ("errands.json", "approval_rules.json")) or guarded.get("patterns") or guarded.get("legacy")
+                or any([_there(n, list) for n in ("errands.json", "approval_rules.json")]) or guarded.get("patterns") or guarded.get("legacy")
                 or (paths.PLUGINS.is_dir() and any(paths.PLUGINS.glob("*/plugin.yaml"))))
+
+
+def _there(name: str, kind: type):
+    """Свій файл стану: зіпсований — теж чиєсь (непорожнє), зайнятий — OSError: «порожньо» було б здогадом."""
+    raw = _peek(paths.STATE / name)
+    try:
+        v = kind() if raw is None else json.loads(raw)
+    except ValueError:
+        v = None
+    return v if isinstance(v, kind) else [name] if kind is list else {"patterns": [name]}
 
 
 def _has_jobs() -> bool:
@@ -592,6 +607,11 @@ def cancel(seal, log) -> bool:
         try:
             seal.put_macs({SEAL: None, UNDO: None})
         except OSError:
+            try:
+                _write(TRIED, json.dumps({"over": True}))
+                _over = True                     # мовчить і сховище: наступному старту скаже цей запис
+            except OSError:
+                pass
             return False
         _over = True                             # у файлі паролів немає, і наступний старт його прибере
         return _tidy(seal, log)
@@ -638,11 +658,10 @@ def apply(config, seal, log) -> str | None:
     except OSError as e:           # зайнятий: спробуємо наступного разу
         log.warning("профіль: файл імпорту не читається: %r", e)
         return WAITS
-    said = seal.check(SEAL, raw)
-    if said == "new":                            # печатки вже немає: імпорт закінчено, лише файл тоді був зайнятий
-        log.info("профіль: залишок закінченого перенесення прибираю")
+    if _ended():
         cancel(seal, log)
         return None
+    said = seal.check(SEAL, raw)
     if said == "off":                            # сховище паролів ще не відповідає: перевірити нічим, чекаємо наступного старту
         log.warning("профіль: сховище паролів недоступне — перенесення відкладено")
         return WAITS
@@ -652,17 +671,23 @@ def apply(config, seal, log) -> str | None:
         log.warning("профіль: запис про минулу спробу не читається: %r", e)
         return WAITS
     whole, mine = _back(undo, config, seal, log) if undo else (True, False)
+    if whole and said == "new":                  # печатки вже немає: імпорт закінчено (файл тоді був зайнятий) або його скасувала людина
+        cancel(seal, log)
+        return (CANCELLED_MINE if mine else CANCELLED) if undo else None
     if not whole:
         return WAITS                             # минула спроба обірвалась посередині, а повернути, як було, ще не вийшло: паузи лишились
     if said != "ok":
         log.error("профіль: файл імпорту змінено не через Mozok — відкинуто")
-        cancel(seal, log)
-        return "Перенесення профілю відкинуто: підготовлений файл змінено не через Mozok"
+        return _close(seal, log, "Перенесення профілю відкинуто: підготовлений файл змінено не через Mozok")
     p = json.loads(raw)
     same = isinstance(p.get("plugins"), dict) and any((paths.PLUGINS / pid).exists() for pid in p["plugins"])
-    if mine or same or _taken(config):           # між прийняттям і перезапуском тут щось налаштували: своє важливіше
-        cancel(seal, log)
-        return "Перенесення профілю скасовано: доки воно чекало перезапуску, тут уже щось налаштували"
+    try:
+        taken = mine or same or _taken(config)
+    except OSError as e:
+        log.warning("профіль: не видно, чи тут уже щось налаштовано: %r", e)
+        return WAITS
+    if taken:                                    # між прийняттям і перезапуском тут щось налаштували: своє важливіше
+        return _close(seal, log, "Перенесення профілю скасовано: доки воно чекало перезапуску, тут уже щось налаштували")
     undo, n = None, tries + 1
     try:
         plan = _plan(p, config)
@@ -681,11 +706,26 @@ def apply(config, seal, log) -> str | None:
             except OSError:                      # не записалось — старий запис відкату ще раз поверне те саме: це безпечно
                 pass
             return AGAIN
-        cancel(seal, log)
-        return FAILED
-    cancel(seal, log)
+        return _close(seal, log, FAILED)
     log.info("профіль: налаштування перенесено")
-    return "Налаштування перенесено з іншого комп'ютера. Завдання, копії й доручення стоять на паузі, плагіни вимкнені"
+    return _close(seal, log, "Налаштування перенесено з іншого комп'ютера. Завдання, копії й доручення стоять на паузі, плагіни вимкнені")
+
+
+def _close(seal, log, text: str) -> str:
+    """Закінчити імпорт. Не вдалось навіть позначити кінець — наступний старт візьметься за нього знову, тож і кажемо так."""
+    cancel(seal, log)
+    return AGAIN if pending() else text
+
+
+def _ended() -> bool:
+    try:
+        return json.loads(TRIED.read_text(encoding="utf-8")).get("over") is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+CANCELLED = "Перенесення профілю скасовано, тут усе, як було"
+CANCELLED_MINE = "Перенесення профілю скасовано. Те, що ви відтоді змінили самі, лишилось"
 
 
 WAITS = "Перенесення профілю чекає: диск або сховище паролів ще не відповіли. Mozok спробує після перезапуску"
@@ -989,7 +1029,13 @@ class Profile:
             raise ProfileError("Перенесення, яке чекало б перезапуску, немає.")
         try:
             undo = _tries(self.seal)[1] if pending() else None      # невдала спроба могла лишити половину: спершу повертаємо, як було
-            gone = (not undo or _back(undo, self.facade.config, self.seal, log)[0]) and cancel(self.seal, log)
+            if undo:
+                # Модулі вже прочитали покладене з файла: повернути його зараз — вони записали б своє поверх. Тож лише
+                # позначаємо (печатки немає — не переносити), а повертає, як було, наступний старт, до модулів.
+                self.seal.put_macs({SEAL: None})
+                self.facade.journal.add(actor, "profile.import", None, "Перенесення профілю скасовано: перезапуск поверне все, як було")
+                return {"cancelled": True, "restart": True}
+            gone = cancel(self.seal, log)
         except OSError:
             gone = False
         if not gone:

@@ -362,8 +362,10 @@ try: P.apply(f.config, seal, log)
 except Power: pass
 del st.set_password
 check("живлення зникло посеред заміни ключів", st.d["router:r1"] == "tok-router" and st.d[P.BEFORE + "router:r1"] == "tok-first")
-f, seal, prof = machine(st); prof.cancel("ui")
-check("скасування спершу повертає і файли, і ключі", mine(st, seal) == {"router:r1": "tok-first"} and not paths.JOBS.exists() and not P.configured(f))
+f, seal, prof = machine(st); said = prof.cancel("ui")
+check("після обірваної спроби скасування завершує перезапуск, а досі тут нічого не змінює", said == {"cancelled": True, "restart": True} and paths.JOBS.exists() and P.pending())
+f, seal, prof = machine(st); check("і наступний старт каже правду", P.apply(f.config, seal, log) == P.CANCELLED)
+check("скасування повертає і файли, і ключі", mine(st, seal) == {"router:r1": "tok-first"} and not paths.JOBS.exists() and not P.configured(f))
 give(prof, good); st.broken = "router:r1"; P.apply(f.config, seal, log); st.broken = None
 check("сховище відмовило на місці ключа — усе, як було", mine(st, seal).get("router:r1") == "tok-first" and P.HOME_TOKEN not in st.d and not paths.JOBS.exists() and P.pending())
 check("і наступний старт переносить", P.apply(f.config, seal, log).startswith("Налаштування перенесено") and st.d["router:r1"] == "tok-router" and not any(k.startswith((P.BEFORE, P.NEW)) for k in st.d))
@@ -388,9 +390,9 @@ check("скасовано попри зайнятий файл", over and not P.
 # кнопка «Скасувати» після невдалого відкату не лишає половини чужого
 clean(); st = Store(); f, seal, prof = machine(st); give(prof, good)
 real, P._write = failing("setup.json"); pathlib.Path.unlink = stuck; P.apply(f.config, seal, log)
-check("доки не повернути, як було, — не скасовано", refused(prof.cancel, "ui", part="не прибрано") and P.pending())
+prof.cancel("ui"); f, seal, prof = machine(st); check("доки не повернути, як було, — чекає", P.apply(f.config, seal, log) == P.WAITS and P.pending())
 pathlib.Path.unlink, P._write = gone, real
-prof.cancel("ui"); check("звільнилось — прибрано все", not paths.JOBS.exists() and not mine(st, seal) and not P.configured(f))
+f, seal, prof = machine(st); P.apply(f.config, seal, log); check("звільнилось — прибрано все", not paths.JOBS.exists() and not mine(st, seal) and not P.configured(f))
 
 # config.yaml під час відкату не буває наполовину записаним, а зайнятий файл не валить старту
 clean(); st = Store(); f, seal, prof = machine(st); f.config.set("ha.vm", {"id": "x"}); give(prof, good)

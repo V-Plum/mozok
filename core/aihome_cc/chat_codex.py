@@ -59,6 +59,7 @@ class Silent(ChatError):
 class _Edits(dict):
     """Дані правки для картки дозволу разом із готовим дифом усіх її файлів."""
     diff: dict | None = None
+    paths: tuple = ()
 
 
 def shell_of(command) -> tuple[str, str]:
@@ -313,8 +314,10 @@ class CodexChat(Chat):
                         if row["turn"] not in self._gone or self._said.get(seq) is not row:
                             return
                         row["turn"] = None       # відповідь спізнилась: того ходу вже немає, а повідомлення лишилось невзятим
-                except Silent:
-                    raise
+                except Silent:                   # чи взяв — скаже подія; не скаже до кінця ходу — поїде наступним
+                    with self.lock:
+                        row["turn"] = row["turn"] or turn
+                    return
                 except ChatError:                # хід саме скінчився — починаємо новий; процес помер — скаже наступний запит
                     if proc is None or proc.poll() is not None:
                         raise
@@ -376,7 +379,7 @@ class CodexChat(Chat):
     def _begin(self, turn: str):
         """Хід почався: про це кажуть і відповідь на запит, і подія — хто перший."""
         with self.lock:
-            if not turn or self._turn_id == turn or turn in self._gone:
+            if not turn or self.proc is None or self._turn_id == turn or turn in self._gone:
                 return
             self._turn_id, self._out, self._why = turn, 0, ""
             if not self.busy:
@@ -625,6 +628,9 @@ class CodexChat(Chat):
             return {"diff": data.diff} if data.diff else {}
         return {}
 
+    def _touches(self, tool: str, data) -> list[str]:
+        return list(data.paths) if isinstance(data, _Edits) else []
+
     def _reply(self, proc, rid, result=None, error: str = ""):
         try:
             if self.proc is proc:
@@ -667,22 +673,20 @@ class CodexChat(Chat):
             if self._locked(rows):
                 self.emit("note", text="Запобіжник Mozok не дав виконати дію агента.")
                 return {"decision": "decline"}, ""
+            rows.sort(key=lambda e: e["kind"] != "delete" and not e["to"])      # вилучення й перейменування — першими на картці
             data = _Edits(_edit_input(rows[0]) if len(rows) == 1 else {"files": [_edit_input(e) for e in rows]}, **why)
             root = p.get("grantRoot")
             if root:                            # просять більше за саму правку: писати в усю теку до кінця сесії
                 data["folder"] = str(root)
+            data.paths = tuple(f for e in rows for f in (e["path"], e["to"]) if f)
             data.diff = self._joined(rows)
-            if data.diff and (data.diff.get("cut") or data.diff.get("more")):      # диф показує не все: сам текст правки — поруч
-                data["patch"] = "\n".join(str(e["diff"]) for e in rows if e["kind"] != "delete")
+            dark = any(str(e["diff"] or "").strip() and difftext.from_patch(e["path"], e["kind"], e["diff"]) is None for e in rows if e["kind"] != "delete")
+            if dark or data.diff and (data.diff.get("cut") or data.diff.get("more")):      # диф показує не все: сам текст правки — поруч
+                data["patch"] = "\n".join((f"*** {e['path']}\n" if len(rows) > 1 else "") + str(e["diff"]) for e in rows if e["kind"] != "delete")
             if data.diff and (set(data) - {"file_path"}):
                 data.diff["cut"] = True         # картка показує поруч із дифом і решту: причину, теку, перейменування
             name = FOLDER_TOOL if root else REMOVE_TOOL if any(e["to"] or e["kind"] == "delete" for e in rows) else "Edit"
-            got = self._verdict(name, data, tid, p)
-            if got == "accept":                 # поки картка чекала, файл могла змінити людина: скасування поверне саме її версію
-                for e in rows:
-                    for f in filter(None, (e["path"], e["to"])):
-                        agent_guard.keep_before(str(self.undo_dir), "Edit", {"file_path": f}, self.meta.get("cwd") or DEFAULT_CWD)
-            return {"decision": got}, ""
+            return {"decision": self._verdict(name, data, tid, p)}, ""
         if method == "item/permissions/requestApproval":
             asked = p.get("permissions") if isinstance(p.get("permissions"), dict) else {}
             ok = self._verdict(RIGHTS_TOOL, {**why, "permissions": asked}, tid, p) == "accept"

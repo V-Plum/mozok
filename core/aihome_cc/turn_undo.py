@@ -24,6 +24,7 @@ plan(тека, відколи) каже, що буде зроблено, і да
 """
 from __future__ import annotations
 import hashlib
+import itertools
 import json
 import os
 import pathlib
@@ -45,6 +46,7 @@ WHY = {
     "keys": "файли в теці стану Mozok звідси не змінюються",
     "busy": "файл не вдалося замінити (зайнятий або немає прав)",
     "changed": "після агента файл змінив хтось іще (ви, інша розмова чи команда): теперішній вміст не чіпаємо",
+    "between": "між правками агента файл змінив хтось іще (ви, інша розмова чи команда): повернення стерло б і ту зміну",
     "link": "це посилання або файл із кількома іменами: такі звідси не змінюються",
 }
 
@@ -151,26 +153,38 @@ def _linked(path: str) -> bool:
     return _stat.S_ISLNK(st.st_mode) or getattr(st, "st_nlink", 1) > 1 or bool(getattr(st, "st_file_attributes", 0) & 0x400)
 
 
+def _state(row: dict) -> str | None:
+    """Яким був файл на копії «до», тією ж мовою, що й відбиток «після»; None — невідомо."""
+    return "absent" if row["was"] == "absent" else row["copy"][:-4] if row["was"] == "file" else None
+
+
 def plan(directory: pathlib.Path, since: float, state_dir: str = "") -> list[dict]:
     """Що зробить скасування правок, зроблених від моменту since: по рядку на файл, у порядку першої правки.
     do: restore (повернути вміст) | delete (файла до ходу не було) | none (не чіпаємо); why — чому none."""
     first: dict[str, dict] = {}
-    tried: dict[str, list[dict]] = {}                      # копії, після яких правка ще не відбулась: могли й відмовити
+    line: dict[str, list[dict]] = {}
+    mixed: set[str] = set()
     last_post: dict[str, str] = {}
     for r in rows(directory):
         if r["t"] < since:
             continue
         k = _key(r["path"])
-        if "post" in r:
-            last_post[k] = r["post"]
-            seen = tried.pop(k, [])
-            if k not in first and seen:
-                # Перед правкою, що відбулась, — остання копія: до відмовлених людина могла змінити файл сама. Копія з
-                # уже зробленою правкою (паралельний виклик встиг її зняти раніше за цей рядок) — не «до».
-                clean = [x for x in seen if x["copy"] != f"{r['post']}.bak"]
-                first[k] = (clean or seen)[-1]
-        elif k not in first:
-            tried.setdefault(k, []).append(r)
+        line.setdefault(k, []).append(r)
+    for k, seen in line.items():
+        lead = list(itertools.takewhile(lambda x: "post" not in x, seen))
+        posts = list(itertools.takewhile(lambda x: "post" in x, seen[len(lead):]))
+        if lead and posts:
+            # Копій до першої правки може бути кілька: до відмовлених (потім файл могла змінити людина) або від паралельних
+            # викликів. Відбулись усі — «до» найперша; ні — остання, яка ще не містить зробленої правки.
+            looks = [x for n, x in enumerate(lead) if not n or _state(x) != _state(lead[n - 1])]
+            clean = [x for x in looks if _state(x) != posts[0]["post"]]
+            first[k] = looks[0] if len(posts) >= len(looks) else (clean or looks)[-1]
+        post = None
+        for x in seen:                                     # копія «до» не та, що агент лишив минулого разу, — між правками хтось був
+            if "post" in x:
+                post = last_post[k] = x["post"]
+            elif post not in (None, "unknown") and _state(x) not in (None, post):
+                mixed.add(k)
     out = []
     for k, r in first.items():
         left = last_post.get(k)
@@ -185,6 +199,8 @@ def plan(directory: pathlib.Path, since: float, state_dir: str = "") -> list[dic
             item["why"] = WHY["link"]
         elif not ((left == "absent" and gone) or (left not in ("absent", "unknown") and now_sha == left)):
             item["why"] = WHY["changed"]                   # теперішній вміст — не той, що лишив агент
+        elif k in mixed:
+            item["why"] = WHY["between"]
         elif r["was"] == "absent":
             if gone:
                 continue                                   # файла не було й немає

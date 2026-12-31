@@ -69,5 +69,23 @@ check("a later start reports nothing", j.JobRegistry(logging.getLogger("t"), def
 s6 = tmp / "s6.json"; s6.write_text(json.dumps({"d": {"running_since": "давно"}, "w": {"running_since": True}}), encoding="utf-8")
 check("a spoiled mark is dropped quietly", j.JobRegistry(logging.getLogger("t"), defs, s6, tmp / "logs").interrupted() == [])
 
+# a busy jobs.json is not an empty one: whose pause it holds is unknown, so nothing runs and nothing is written over it
+s7 = tmp / "s7.json"; s7.write_text('{"d": {"paused": true}}', encoding="utf-8"); real_read = pathlib.Path.read_text
+def held(p, *a, **k):
+    if p == s7: raise PermissionError("busy")
+    return real_read(p, *a, **k)
+pathlib.Path.read_text = held; sleep, j.time.sleep = j.time.sleep, lambda s: None
+try:
+    blind = j.JobRegistry(logging.getLogger("t"), defs, s7, tmp / "logs"); later = time.time() + 30 * 86400
+    def refuses(fn):
+        try: fn()
+        except j.JobError: return True
+        return False
+    check("a busy state: nothing is due, no service, no manual run, no pause", blind.due(later) == [] and blind.service_defs() == {} and refuses(lambda: blind.start("d")) and refuses(lambda: blind.set_paused("d", False)))
+    blind.flush()
+finally: pathlib.Path.read_text, j.time.sleep = real_read, sleep
+check("the pause on disk is untouched", s7.read_text(encoding="utf-8") == '{"d": {"paused": true}}')
+check("free again: the pause holds", blind.due(later) == [] and blind._st["d"]["paused"] and blind._st["w"]["paused"])
+
 print(f"{ok} ok, {fail} fail")
 sys.exit(1 if fail else 0)

@@ -3,6 +3,7 @@
   import { fade, fly, slide } from "svelte/transition";
   import { chatAbout, chatNew, chatPost, connect, core, home, isWeb, journal, relang, runAction, saveTelegram, setCheck, setMute, setupDo, telegram, ui, why } from "$lib/core.svelte";
   import { lang, locale, t } from "$lib/i18n.svelte";
+  import { toolName } from "$lib/tool";
   import { inShell, isClient, openSetup } from "$lib/shell.svelte";
   import { actionName } from "$lib/journalNames";
   import { ACCENTS, applyPrefs, prefs } from "$lib/prefs.svelte";
@@ -277,7 +278,6 @@
     if (!pending && !quitting && !(isWeb && core.web.paired === false) && !document.querySelector('[aria-modal="true"]')) palette = true;
   }
   $effect(() => { if (pending || quitting) palette = false; });   // підтвердження з трея чи сповіщення не ховається під палітрою
-  const toolName = (n: string | undefined) => (n ?? "").replace(/^mcp__([^_]+(?:_[^_]+)*?)__/, "$1 · ");
   async function osNotify(title: string, body: string) {
     try {
       if (inShell) await (await import("@tauri-apps/api/core")).invoke("notify", { title, body });

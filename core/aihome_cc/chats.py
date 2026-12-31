@@ -93,14 +93,14 @@ class ChatError(AgentError):
     pass
 
 
-def brief(value, cap: int = 600):
+def brief(value, cap: int = 600, items: int = 24):
     """Дані інструмента для показу: рядки обрізано, глибина обмежена — щоб у журнал подій не їхали цілі файли."""
     if isinstance(value, str):
         return value if len(value) <= cap else value[:cap] + f"… (+{len(value) - cap})"
     if isinstance(value, dict):
-        return {**{str(k): brief(v, cap) for k, v in list(value.items())[:24]}, **({"…": f"+{len(value) - 24}"} if len(value) > 24 else {})}
+        return {**{str(k): brief(v, cap, items) for k, v in list(value.items())[:items]}, **({"…": f"+{len(value) - items}"} if len(value) > items else {})}
     if isinstance(value, list):
-        return [brief(v, cap) for v in value[:24]] + ([f"… (+{len(value) - 24})"] if len(value) > 24 else [])
+        return [brief(v, cap, items) for v in value[:items]] + ([f"… (+{len(value) - items})"] if len(value) > items else [])
     return value
 
 
@@ -903,13 +903,16 @@ class Chat:
         req = uuid.uuid4().hex[:12]
         diff = self._diff(tool, data)
         short = dict(diff["diff"], lines=diff["diff"]["lines"][:80], more=diff["diff"]["more"] + max(0, len(diff["diff"]["lines"]) - 80)) if diff else None
+        full, small = brief(shown, CARD_CAP, 1000), brief(shown, 600)
+        # Картка поверх вікна вкорочена: чого на ній не видно, на те з неї й не погоджуються — лише в розмові.
+        hides = small != full and not (short and not short["more"] and not short.get("cut"))
         p = {"req": req, "done": False, "allow": False, "message": "", "tool": tool, "t": round(self.reg.now(), 1),
-             "input": brief(shown, 600), "raw": data if asks else None, "question": asks, **({"diff": short} if short else {}), **({"once": True} if once else {}),
+             "input": small, **({"cut": True} if hides else {}), "raw": data if asks else None, "question": asks, **({"diff": short} if short else {}), **({"once": True} if once else {}),
              **({"plan": True, "sub": bool(sub), "plan_text": plan.strip()[:240] + ("…" if len(plan.strip()) > 240 else "")} if plans else {})}
         with self.lock:
             began, turn = self.reg.now(), self.turn      # відлік очікування — з миті, коли запит став видимим
             self.pending[req] = p
-        self.emit("ask", req=req, tool_id=tool_id, name=tool, input=brief(shown, CARD_CAP), **diff, **({"question": True} if asks else {}), **({"once": True} if once else {}),
+        self.emit("ask", req=req, tool_id=tool_id, name=tool, input=full, **diff, **({"question": True} if asks else {}), **({"once": True} if once else {}),
                   **({"plan": True, "plan_text": plan[:MAX_PLAN], **({"plan_cut": True} if len(plan) > MAX_PLAN else {})} if plans else {}))
         deadline = time.monotonic() + self.reg.ask_wait
         with self.lock:
@@ -925,12 +928,18 @@ class Chat:
             self._settle(p, False, "Власник не відповів за годину.", "mozok", forced=True)
         with self.lock:
             self.pending.pop(req, None)
-        if p["allow"] and tool in FILE_TOOLS:       # поки картка чекала, файл могла змінити людина: скасування поверне її версію
-            agent_guard.keep_before(str(self.undo_dir), tool, data, self.meta.get("cwd") or DEFAULT_CWD)
+        if p["allow"]:                              # поки картка чекала, файл могла змінити людина: скасування поверне її версію
+            for one in self._touches(tool, data):
+                agent_guard.keep_before(str(self.undo_dir), "Edit", {"file_path": one}, self.meta.get("cwd") or DEFAULT_CWD)
         out = {"allow": p["allow"], "message": p["message"]}
         if p["allow"] and p.get("answers"):         # відповіді їдуть агентові у вхідних даних інструмента — так їх чекає CLI
             out["input"] = {**p["raw"], "answers": p["answers"]}
         return out
+
+    def _touches(self, tool: str, data) -> list[str]:
+        """Файли, які змінить дозволений виклик."""
+        path = (data.get("file_path") or data.get("notebook_path")) if tool in FILE_TOOLS and isinstance(data, dict) else None
+        return [path] if isinstance(path, str) else []
 
     def _settle(self, p: dict, allow: bool, message: str, by: str, always: bool = False, answers: dict | None = None,
                 until: float | None = None, claimed: bool = False, forced: bool = False):
@@ -1088,7 +1097,7 @@ class Chat:
         with self.lock:
             out = [{"id": f"ask:{cid}:{p['req']}", "kind": "ask", "chat": cid, "req": p["req"], "title": title,
                     "tool": p.get("tool") or "", "input": p.get("input"), "since": p.get("t"),
-                    **({"question": True} if p.get("question") else {}), **({"once": True} if p.get("once") else {}), **({"diff": p["diff"]} if p.get("diff") else {}),
+                    **({"question": True} if p.get("question") else {}), **({"once": True} if p.get("once") else {}), **({"cut": True} if p.get("cut") else {}), **({"diff": p["diff"]} if p.get("diff") else {}),
                     **({"plan": True, "text": p.get("plan_text") or ""} if p.get("plan") else {})}
                    for p in self.pending.values() if not p["done"]]
             res = self._unread()

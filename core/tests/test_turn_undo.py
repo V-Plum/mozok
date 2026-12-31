@@ -359,13 +359,17 @@ import tempfile as _t
 from aihome_cc import agent_guard as _g
 for name, steps, back in (("the person's fix after a refusal survives the undo", ("before", "A+me", "before", "B", "after"), "A+me"),
                           ("two edits go back to the very first version", ("before", "B", "after", "before", "C", "after"), "A"),
-                          ("a copy a parallel call took after the edit is not the first version", ("before", "B", "before", "after"), "A")):
+                          ("a copy a parallel call took after the edit is not the first version", ("before", "B", "before", "after"), "A"),
+                          ("two parallel edits, both marks at the end", ("before", "AB", "before", "ABC", "after", "after"), "A"),
+                          ("the person's work between two edits is not wiped", ("before", "B", "after", "B+me", "before", "B+me+C", "after"), None)):
     d_, w_ = pathlib.Path(_t.mkdtemp()), pathlib.Path(_t.mkdtemp()) / "f.txt"; w_.write_text("A", encoding="utf-8")
     for st_ in steps:
         if st_ == "before": _g.keep_before(str(d_), "Edit", {"file_path": str(w_)})
         elif st_ == "after": _g.keep_after(str(d_), "Edit", {"file_path": str(w_)})
         else: w_.write_text(st_, encoding="utf-8")
-    pl_ = tu.plan(d_, 0); check(name, len(pl_) == 1 and pl_[0]["do"] == "restore" and (d_ / pl_[0]["copy"]).read_text(encoding="utf-8") == back)
+    pl_ = tu.plan(d_, 0)
+    if back is None: check(name, [(i["do"], i["why"]) for i in pl_] == [("none", tu.WHY["between"])]); continue
+    check(name, len(pl_) == 1 and pl_[0]["do"] == "restore" and (d_ / pl_[0]["copy"]).read_text(encoding="utf-8") == back)
 
 # ---- переклад ----
 lost = [w for w in tu.WHY.values() if i18n.tr(w, "en") == w]

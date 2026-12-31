@@ -189,13 +189,35 @@ class JobRegistry:
         self._running: dict[str, float] = {}       # id → час старту
         self._win: dict[str, dict] = {}            # назва задачі → останній стан
         self._win_at = 0.0
-        try:
-            self._st = json.loads(state.read_text(encoding="utf-8"))
-        except Exception:
-            self._st = {}
-        # Завдання, яке застав збій ядра (AH-260): підсумок невідомий — так і показуємо, а не мовчимо.
+        self._st: dict = {}
+        self._blind = False                        # jobs.json є, але зайнятий: чия пауза, невідомо — нічого не запускаємо й не пишемо
         self._interrupted: list[tuple[str, float]] = []
-        for jid, st in (self._st.items() if isinstance(self._st, dict) else ()):
+        for pause in (0, 0.2, 0.5):
+            time.sleep(pause)
+            if self._load():
+                break
+        self.reload()
+
+    def _load(self) -> bool:
+        """Прочитати паузи й позначки. False — файл зайнятий."""
+        try:
+            raw = self._state_path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            raw = "{}"
+        except OSError as e:
+            if not self._blind:
+                self.log.warning("завдання: стан не читається (%r): доки не прочитаю, за розкладом нічого не запускаю", e)
+            self._blind = True
+            return False
+        except ValueError:
+            raw = "{}"
+        try:
+            st = json.loads(raw)
+        except ValueError:
+            st = {}
+        self._st, self._blind = {**self._st, **(st if isinstance(st, dict) else {})}, False
+        # Завдання, яке застав збій ядра (AH-260): підсумок невідомий — так і показуємо, а не мовчимо.
+        for jid, st in self._st.items():
             since = st.pop("running_since", None) if isinstance(st, dict) else None
             if isinstance(since, (int, float)) and not isinstance(since, bool):
                 st.update(last_start=since, last_end=None, last_code=None, last_ms=None, last_note=INTERRUPTED, last_unknown=True)
@@ -205,8 +227,13 @@ class JobRegistry:
             try:
                 self._save()                            # щоб другий збій поспіль не повідомив про те саме ще раз
             except OSError as e:
-                log.warning("завдання: стан після збою не записано: %r", e)
-        self.reload()
+                self.log.warning("завдання: стан після збою не записано: %r", e)
+        return True
+
+    def _see(self) -> None:
+        """Перед дією людини: без прочитаних пауз діяти не можна."""
+        if self._blind and not self._load():
+            raise JobError("Стан завдань зараз не читається (файл зайнятий). Спробуйте за мить.")
 
     # ---- визначення ----
     def reload(self) -> None:
@@ -259,6 +286,8 @@ class JobRegistry:
             self._defs = {**rows, **keep(self._defs)}
 
     def _save(self) -> None:
+        if self._blind and not self._load():             # на диску — паузи, яких ми не бачили: не затираємо
+            raise OSError("jobs.json is busy")
         self._state_path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self._state_path.with_suffix(".tmp")       # цілком або ніяк: обірваний запис не має стерти паузи й позначки (AH-260)
         with tmp.open("w", encoding="utf-8") as f:
@@ -283,7 +312,8 @@ class JobRegistry:
     def flush(self) -> None:
         """Записати стан зараз (ядро завершується)."""
         with self._lock:
-            self._save()
+            if not self._blind:
+                self._save()
 
     # ---- дві подоби одного завдання (AH-177) ----
     def _eff(self, jid: str) -> dict:
@@ -309,6 +339,7 @@ class JobRegistry:
         with self._lock:
             if jid in self._running:
                 raise JobError("Завдання зараз виконується: перемкніть, коли закінчить.")
+            self._see()
             st = self._s(jid)
             if mode == "native":
                 st["mode"] = "native"
@@ -324,7 +355,7 @@ class JobRegistry:
     def service_defs(self) -> dict[str, dict]:
         """Служби, які має тримати ядро: id → визначення (лише в режимі native і не на паузі)."""
         out = {}
-        for jid in self._defs:
+        for jid in () if self._blind else self._defs:
             d = self._eff(jid)
             if d["kind"] == "native" and d.get("service") and not (self._st.get(jid) or {}).get("paused"):
                 out[jid] = d
@@ -364,6 +395,8 @@ class JobRegistry:
         out = []
         held = bool(self.hold_fn and self.hold_fn())
         with self._lock:
+            if self._blind and not self._load():
+                return out
             if held:
                 self._held = True
                 return out
@@ -411,6 +444,7 @@ class JobRegistry:
     def start(self, jid: str, manual: bool = False) -> None:
         """Запускає власне завдання у фоновому потоці; повертається одразу."""
         with self._lock:
+            self._see()
             d = self._eff(jid)
             if d["kind"] != "native" or d.get("service"):
                 raise JobError("Це завдання ядро не запускає.")
@@ -529,6 +563,7 @@ class JobRegistry:
         d = self._eff(jid)
         if d["kind"] == "native":
             with self._lock:
+                self._see()
                 st = self._s(jid)
                 st["paused"] = paused
                 st.pop("catchup", None)

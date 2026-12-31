@@ -5,6 +5,7 @@
   import { chatPost, core, decideApproval, isWeb, ui, why } from "$lib/core.svelte";
   import { inShell } from "$lib/shell.svelte";
   import { locale, t } from "$lib/i18n.svelte";
+  import { toolName } from "$lib/tool";
   import { questionsOf } from "$lib/types";
   import type { InboxItem } from "$lib/types";
   import Button from "$lib/ui/Button.svelte";
@@ -54,7 +55,6 @@
     const m = since ? Math.floor((now - since) / 60) : 0;
     return m < 1 ? t("щойно") : t("чекає {m} хв", { m });
   }
-  const toolName = (n: string | undefined) => (n ?? "").replace(/^mcp__([^_]+(?:_[^_]+)*?)__/, "$1 · ");
   const pretty = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
   // Рядок «+…» буває лише у змінах: у YAML так нічого не починається, а «- » — звичайний пункт переліку.
   const diff = (s: string) => /^\+/m.test(s) || !/^[a-z_]+:/m.test(s);
@@ -138,11 +138,12 @@
         <h3>{toolName(a.tool)}</h3>
         {#if a.diff}<div class="dbox"><Diff diff={a.diff} limit={14} /></div>{/if}
         {#if a.diff ? a.diff.cut || a.diff.more : a.input != null}<div class="sum code selectable">{pretty(a.input)}</div>{/if}
+        {#if a.cut}<p class="note">{t("Запит завеликий для картки: частину тут не видно. Прочитайте його повністю в розмові й дозвольте там.")}</p>{/if}
         {#if canAct}
           <div class="row">
-            {#if onchat}<Button kind="ghost" disabled={busy !== null} onclick={() => onchat?.(a.chat ?? "")}>{t("Відкрити розмову")}</Button>{/if}
+            {#if onchat}<Button kind={a.cut ? "accent" : "ghost"} disabled={busy !== null} onclick={() => onchat?.(a.chat ?? "")}>{t("Відкрити розмову")}</Button>{/if}
             <Button onclick={() => answer(a, false)} disabled={busy !== null}>{t("Відмовити")}</Button>
-            <Button kind="accent" busy={busy === a.id} disabled={busy !== null} onclick={() => answer(a, true)}>{t("Дозволити")}</Button>
+            {#if !a.cut}<Button kind="accent" busy={busy === a.id} disabled={busy !== null} onclick={() => answer(a, true)}>{t("Дозволити")}</Button>{/if}
           </div>
         {:else}
           <p class="note">{t("Цей пристрій має лише перегляд. Вирішити запит можна на комп'ютері з Mozok.")}</p>

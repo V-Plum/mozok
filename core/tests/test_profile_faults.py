@@ -180,7 +180,7 @@ busy(P.TRIED); said = P.apply(f.config, seal, log); gone = refused(lambda: prof.
 check("запис зайнятий — чекаємо", said == P.WAITS and gone and P.pending())
 st.get_password = lambda *a: (_ for _ in ()).throw(OSError())
 check("сховище мовчить — «скасовано» не кажемо", refused(lambda: prof.cancel("ui")) and P.pending()); del st.get_password
-prof.cancel("ui"); check("звільнилось — як було", outcome(st, seal) == "як було")
+prof.cancel("ui"); f, seal, prof = machine(st); P.apply(f.config, seal, log); check("звільнилось — як було", outcome(st, seal) == "як було")
 
 # обрив, неповний відкат, а тоді людина налаштувала своє
 st, f, seal, prof = fresh(); f, seal, prof = half(st, f, seal)
@@ -253,7 +253,7 @@ d["undo"]["files"]["telegram.json"]["was"] = base64.b64encode(b"evil").decode();
 P.apply(f.config, seal, log); check("підмінений запис відкату не діє", not tg.exists() or b"evil" not in tg.read_bytes())
 
 # недописане обривом не лишається
-st, f, seal, prof = fresh(); f, seal, prof = half(st, f, seal); (paths.STATE / "telegram.json.tmp").write_text("x"); prof.cancel("ui")
+st, f, seal, prof = fresh(); f, seal, prof = half(st, f, seal); (paths.STATE / "telegram.json.tmp").write_text("x"); prof.cancel("ui"); f, seal, prof = machine(st); P.apply(f.config, seal, log)
 check("проміжних файлів немає", outcome(st, seal) == "як було" and not list(paths.DATA.rglob("*.tmp")))
 
 # закінчено, а файл імпорту зайнятий: наступний старт не каже «змінено не через Mozok»
@@ -265,6 +265,40 @@ f, seal, prof = machine(st); check("залишок прибрано мовчки
 st, f, seal, prof = fresh(); f, seal, prof = half(st, f, seal); P.PAUSES = (0, 0); busy(tg); sleep, P.time = P.time, types.SimpleNamespace(sleep=lambda s: free())
 said = P.apply(f.config, seal, log); free(); P.PAUSES, P.time = (), sleep
 check("відкат повторено одразу", outcome(st, seal) == "перенесено")
+
+# «Скасувати», доки в пам'яті чужі сталі дозволи: вони не повертаються на диск
+from aihome_cc.agent_gateway import Rules
+RULED = {**GOOD, "rules": [{"key": "ha:lock.open", "title": "Замки", "target": ""}]}
+st, f, seal, prof = fresh(False); prof.bring(base64.b64encode(P.lock(RULED, PW)).decode(), PW, "ui", rules=True); f, seal, prof = half(st, f, seal)
+rf = paths.STATE / "approval_rules.json"; had = rf.exists(); prof.cancel("ui"); still = rf.exists(); f, seal, prof = machine(st); P.apply(f.config, seal, log)
+check("чужий дозвіл був на диску, скасування лишило його до перезапуску, перезапуск прибрав", had and still and not rf.exists() and outcome(st, seal) == "як було")
+
+# мовчать і диск, і сховище саме наприкінці: «перенесено» не кажемо, доки наступний старт може взятись знову
+for writes in (False, True):
+    st, f, seal, prof = fresh(); macs = Seal.put_macs; Seal.put_macs = lambda *a: (_ for _ in ()).throw(OSError()); busy(P.STAGED); pathlib.Path.read_bytes = read_bytes
+    if not writes: P._write = lambda p, t: write(p, t) if p != P.TRIED or "over" not in str(t) else (_ for _ in ()).throw(OSError())
+    said = P.apply(f.config, seal, log); free(); P._write, Seal.put_macs = write, macs; waits = P.pending()
+    f.config.set("network.routers", [{"id": "r1", "type": "x", "url": "https://own.test"}]); f, seal, prof = machine(st); then = P.apply(f.config, seal, log)
+    if writes: check("кінець позначено на диску — перенесене лишається", said.startswith("Налаштування перенесено") and not waits and then is None and f.config.get("ha.url") and not P.STAGED.exists())
+    else: check("не позначено ніде — так і кажемо", said == P.AGAIN and waits and "вже щось налаштували" in then.replace("уже", "вже"))
+
+# своє, що зараз не читається, — не «порожньо»
+ef = paths.STATE / "errands.json"
+st, f, seal, prof = fresh(); ef.write_text('[{"id": "моє"}]', encoding="utf-8"); busy(ef); said = P.apply(f.config, seal, log); free()
+check("зайняте доручення людини — чекаємо", said == P.WAITS and P.pending()); check("а тоді воно важливіше", "уже щось налаштували" in P.apply(f.config, seal, log) and "моє" in ef.read_text(encoding="utf-8"))
+st, f, seal, prof = fresh(); ef.write_text("[{", encoding="utf-8"); P.apply(f.config, seal, log); check("зіпсований файл людини не затирається", ef.read_text(encoding="utf-8") == "[{")
+st, f, seal, prof = fresh(False); ef.write_text("[]", encoding="utf-8"); busy(ef); check("зайнятий файл — профіль не приймаємо", P.configured(f)); free(); check("порожній — приймаємо", not P.configured(f))
+
+# копія з чужого файла, яку людина вже доповнила своєю, лишається на паузі
+COPY = {**GOOD, "config": {**GOOD["config"], "backups": {"records": [{"id": "far", "title": "Чужа", "type": "archive", "sources": ["C:\\Home"], "dest": {"kind": "path", "path": "D:\\Copy"}, "schedule": {"daily": "03:00"}}]}}}
+st, f, seal, prof = fresh(False); prof.bring(base64.b64encode(P.lock(COPY, PW)).decode(), PW, "ui"); real = P._keys_in
+def dead(*a): raise Power
+P._keys_in = dead
+try: P.apply(f.config, seal, log)
+except Power: pass
+P._keys_in = real; rows_ = f.config.get("backups.records"); f.config.set("backups.records", [*rows_, {**rows_[0], "id": "own", "dest": {"kind": "path", "path": "D:\\Own"}}]); f, seal, prof = machine(st); said = P.apply(f.config, seal, log)
+paused = [k for k, v in json.loads((paths.STATE / "jobs.json").read_text()).items() if v.get("paused")]
+check("чужа копія серед своїх — на паузі", "уже щось налаштували" in said and len(f.config.get("backups.records")) == 2 and any("far" in k for k in paused))
 
 # паролі відкритим текстом не лишаються, хоч файл і був зайнятий
 for how in ("кнопка", "старт"):

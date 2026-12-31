@@ -6,6 +6,7 @@
   import { slide } from "svelte/transition";
   import { ApiError, chatExport, chatFile, chatNew, chatPost, chats as loadChats, chatsSearch, chatView, core, isWeb, mentions, ui, why } from "$lib/core.svelte";
   import { locale, t } from "$lib/i18n.svelte";
+  import { toolName } from "$lib/tool";
   import { prefs } from "$lib/prefs.svelte";
   import { phone, touch } from "$lib/phone.svelte";
   import { questionsOf } from "$lib/types";
@@ -165,11 +166,6 @@
   type ToolBlock = Extract<Block, { kind: "tool" }>;
   const isWaiting = (b: ToolBlock) => !!b.ask && !b.answer && !b.ask.stale && (view?.pending ?? []).includes(b.ask.req ?? "");
   const tid = (b: ToolBlock) => b.ev.tool_id ?? String(b.ev.seq);
-  const RIGHTS: Record<string, () => string> = {       // дозволи, які Codex просить окремо від команд і правок
-    CodexNetwork: () => t("Codex: доступ до мережі"), CodexFolderWrite: () => t("Codex: запис у будь-яку теку"), CodexPermissions: () => t("Codex: ширші права"),
-    CodexInput: () => t("Codex: ввід у запущену програму"), CodexRemove: () => t("Codex: вилучити чи перейменувати файл"),
-  };
-  const toolName = (n: string | undefined) => RIGHTS[n ?? ""]?.() ?? (n ?? "").replace(/^mcp__([^_]+(?:_[^_]+)*?)__/, "$1 · ");
   const pretty = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
   // Правка файла: показуємо «було / стало», а не дані інструмента. Поки чекаємо на рішення — диф самого запиту: він про всі файли.
   const diffOf = (b: ToolBlock) => (isWaiting(b) ? b.ask?.diff ?? b.ev.diff : b.ev.diff ?? b.ask?.diff);

@@ -444,8 +444,9 @@ export async function profileOpen(data: string, password: string): Promise<{ sum
 export async function profileImport(data: string, password: string, rules: boolean): Promise<{ summary: ProfileSummary; restart: boolean }> {
   return call("/api/v1/profile/import", { data, password, rules });
 }
-export async function profileCancel(): Promise<void> {
-  await call("/api/v1/profile/cancel", {});
+/** restart — перенесення вже починалось: повертає все, як було, лише перезапуск. */
+export async function profileCancel(): Promise<{ cancelled: boolean; restart?: boolean }> {
+  return call("/api/v1/profile/cancel", {});
 }
 /** Що зараз працює в ядрі й до якого часу система на паузі (AH-177). */
 export async function activity(): Promise<ActivityInfo> {

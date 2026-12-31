@@ -17,6 +17,7 @@
   let file = $state<{ name: string; data: string } | null>(null);
   let found = $state<ProfileSummary | null>(null);
   let done = $state(false);
+  let undoing = $state(false);     // скасовано вже розпочате перенесення: усе повертає перезапуск
   let closed = $state(false);      // Mozok на старому комп'ютері закрито
   let rules = $state(false);       // прийняти сталі дозволи агентів
   let saved = $state<ProfileSummary | null>(null);
@@ -67,7 +68,11 @@
     await shutdownCore(false);
   });
   const restart = () => guard(async () => { done = true; await shutdownCore(false); });
-  const cancel = () => guard(async () => { await profileCancel(); done = false; toast(true, t("Перенесення скасовано.")); });
+  const cancel = () => guard(async () => {
+    if ((await profileCancel()).restart) { undoing = done = true; await shutdownCore(false); return; }
+    done = false;
+    toast(true, t("Перенесення скасовано."));
+  });
   function rows(s: ProfileSummary): [string, string[]][] {
     const all: [string, string | string[]][] = [
       ["Home Assistant", s.home], [t("Роутери"), s.routers], [t("Копії"), s.backups], [t("Завдання"), s.jobs], [t("Доручення"), s.errands],
@@ -105,7 +110,7 @@
       <Button kind="accent" {busy} onclick={restart}>{t("Перезапустити зараз")}</Button>
     </div>
   {:else if done}
-    <p role="status">{t("Профіль прийнято. Mozok перезапускається, це кілька секунд.")}</p>
+    <p role="status">{undoing ? t("Перенесення скасовано. Mozok перезапускається й повертає все, як було.") : t("Профіль прийнято. Mozok перезапускається, це кілька секунд.")}</p>
     {#if error}<p class="error" role="alert">{error}</p>{/if}
   {:else if open}
     <form onsubmit={(e) => { e.preventDefault(); if (!bring) save(); else if (found) accept(); else look(); }}>

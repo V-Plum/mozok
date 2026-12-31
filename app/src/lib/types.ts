@@ -24,6 +24,7 @@ export interface InboxItem {
   since?: number;
   approval?: string;
   chat?: string; req?: string; seq?: number; name?: string; body?: string; tool?: string; input?: unknown; question?: boolean; plan?: boolean; diff?: FileDiff; budget?: BudgetStop;
+  cut?: boolean; // картка показує не весь запит: погодитись можна лише в розмові
   state?: Health; title?: string; detail?: string; group?: string;
 }
 export interface Incident {

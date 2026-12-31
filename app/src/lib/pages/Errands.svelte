@@ -4,6 +4,7 @@
   import { onMount } from "svelte";
   import { core, errandsGet, errandsPost, isWeb, why } from "$lib/core.svelte";
   import { locale, t } from "$lib/i18n.svelte";
+  import { toolName } from "$lib/tool";
   import { budgetText } from "$lib/budget";
   import type { ActionDef, Errand, ErrandsInfo } from "$lib/types";
   import Button from "$lib/ui/Button.svelte";
@@ -14,7 +15,6 @@
 
   const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
   const dayName = (d: string) => (({ mon: t("понеділок"), tue: t("вівторок"), wed: t("середа"), thu: t("четвер"), fri: t("п'ятниця"), sat: t("субота"), sun: t("неділя") } as Record<string, string>)[d] ?? d);
-  const toolName = (n: string) => n.replace(/^mcp__([^_]+(?:_[^_]+)*?)__/, "$1 · ");      // як на кнопці в розмові
   const MODEL: Record<string, string> = { fable: "Fable", opus: "Opus", sonnet: "Sonnet", haiku: "Haiku" };
 
   let info = $state<ErrandsInfo | null>(null);
