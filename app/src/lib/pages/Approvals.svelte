@@ -93,7 +93,7 @@
 {#if (items.length || asks.length) && !hidden}
   <div class={["stack", { inline }]} aria-live="assertive">
     {#each items as a (a.id)}
-      <section class="card glass-3" use:steady transition:fly={{ y: -8, duration: 200 }}>
+      <section class="card glass-3" {@attach steady} transition:fly={{ y: -8, duration: 200 }}>
         <p class="who">{t("{name} просить дозволу", { name: who(a.actor) })}<span class="left">{left(a.expires)}</span></p>
         <h3>{a.title}: <span class="target">{a.target}</span></h3>
         {#if a.summary}
@@ -120,7 +120,7 @@
       </section>
     {/each}
     {#each asks as a (a.id)}
-      <section class="card glass-3" use:steady transition:fly={{ y: -8, duration: 200 }}>
+      <section class="card glass-3" {@attach steady} transition:fly={{ y: -8, duration: 200 }}>
         {#if a.plan}
           <p class="who">{t("Розмова «{name}»: агент подав план", { name: a.name ?? "" })}<span class="left">{waits(a.since)}</span></p>
           {#if a.body}<div class="sum selectable">{a.body}</div>{/if}

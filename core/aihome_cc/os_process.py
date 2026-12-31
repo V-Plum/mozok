@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 import pathlib
 import shutil
+import signal
 import subprocess
 
 # Прапорець CREATE_NO_WINDOW. Поза Windows будь-яке значення, крім нуля, — помилка subprocess, а вікон там і так немає.
@@ -28,6 +29,38 @@ def login_shell() -> str:
     if own and os.path.basename(own) not in ("nologin", "false") and os.access(own, os.X_OK):
         return own
     return shutil.which("bash") or "/bin/sh"
+
+
+def run_bounded(args: list[str], data: str, timeout: float, cwd: str, env: dict) -> tuple[int, str, str]:
+    """(код, stdout, stderr) команди, якій дано `data` на вхід. Час справді обмежений: subprocess.run вбиває лише саму
+    команду, а коли вона обгортка (`claude.cmd`), чекає на її нащадків без межі."""
+    p = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace",
+                         cwd=cwd, env=env, creationflags=NO_WINDOW, start_new_session=os.name != "nt")
+    try:
+        out, err = p.communicate(data, timeout=timeout)
+    except BaseException:
+        kill_tree(p)
+        try:
+            p.communicate(timeout=5)
+        except (subprocess.TimeoutExpired, OSError, ValueError):
+            pass                              # нащадок пережив і це: його канали лишаються йому, а ми не чекаємо
+        raise
+    return p.returncode, out, err
+
+
+def kill_tree(p: subprocess.Popen) -> None:
+    """Зупинити процес, який ми запустили, разом із нащадками. У Linux він має бути запущений зі start_new_session."""
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, timeout=15, creationflags=NO_WINDOW)
+        else:
+            os.killpg(p.pid, signal.SIGKILL)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        p.kill()
+    except OSError:
+        pass
 
 
 def list_processes() -> list[tuple[int, str]]:

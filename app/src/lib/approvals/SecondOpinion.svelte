@@ -36,6 +36,8 @@
   }
 </script>
 
+<!-- картки оголошуються вголос одразу; думка доходить згодом і читача не перебиває -->
+<div aria-live="off">
 {#if op?.why}<p class="line selectable"><span class="muted">{t("Агент, що просить:")}</span> {op.why}</p>{/if}
 {#if thinking}
   <p class="line muted">{t("Другий агент перевіряє запит…")}</p>
@@ -46,6 +48,7 @@
   <p class="line muted">{t("Друга думка не вийшла.")}</p>
 {/if}
 {#if canAsk}<div class="ask"><Button kind="ghost" {busy} disabled={busy} onclick={ask}>{t("Спитати другу думку")}</Button></div>{/if}
+</div>
 
 <style>
   .line { margin: var(--s2) 0 0; font-size: 0.9rem; max-height: 9.5em; overflow-y: auto; overflow-wrap: anywhere; white-space: pre-line; }

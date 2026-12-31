@@ -270,7 +270,7 @@ AGENT_READS = ("/api/v1/chats", "/api/v1/chats/search?q=ab", "/api/v1/chats/x1/e
 AGENT_WRITES = (("/api/v1/chats", {"title": "x"}), ("/api/v1/memory", {"delete": True, "place": "p", "file": "a.md"}), ("/api/v1/chats/about", {"kind": "alert", "id": "x"}), ("/api/v1/chats/x1", {"send": "rm -rf"}),
                 ("/api/v1/errands", {"run": "e1"}), ("/api/v1/agents", {"kind": "shell"}), ("/api/v1/agents/s1", {"close": True}),
                 ("/api/v1/approvals/rules", {"revoke": "k"}), ("/api/v1/mcp", {"add": {}}), ("/api/v1/mcp/x", {"remove": True}),
-                ("/api/v1/voice/turn", {"text": "open the gate"}), ("/api/v1/updates/review", {"id": "update.core"}))
+                ("/api/v1/opinion", {"mode": "off"}), ("/api/v1/voice/turn", {"text": "open the gate"}), ("/api/v1/updates/review", {"id": "update.core"}))
 def denied(resp, code): return resp.status_code == 403 and resp.json().get("code") == code
 for lv, read_code, write_code in (("view", "no_agents", "view_only"), ("act", "no_agents", "no_agents")):
     w.set_level(sid, lv)

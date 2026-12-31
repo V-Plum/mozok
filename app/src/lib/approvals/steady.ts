@@ -18,5 +18,5 @@ export function steady(card: HTMLElement) {
   };
   watch.observe(card);
   card.addEventListener("click", guard, true);
-  return { destroy() { watch.disconnect(); card.removeEventListener("click", guard, true); moved = performance.now(); } };
+  return () => { watch.disconnect(); card.removeEventListener("click", guard, true); moved = performance.now(); };
 }

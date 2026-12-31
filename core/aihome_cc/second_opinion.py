@@ -19,19 +19,20 @@ import threading
 import time
 
 from .agent_cli import claude_exe
-from .os_process import NO_WINDOW
+from .os_process import run_bounded
 
 KEY = "agents.second_opinion"
 MODES = ("auto", "ask", "off")  # сама для кожного запиту; лише кнопкою; вимкнено
 DEFAULT = "auto"
 VERDICTS = ("fine", "doubts", "against")
 TIMEOUT = 60                    # с на одну думку: довша вже не потрібна, власник вирішив сам
-STALE = TIMEOUT + 30            # «думає» довше — ядро перезапускалось: можна спитати ще раз
 AT_ONCE = 2                     # запусків водночас
 PER_HOUR = 30                   # автоматичних за годину; кнопкою — понад це
 MAX_DATA = 12_000               # символів про дію
 MAX_SAID = 700                  # символів зі слів агента й власника
 MAX_TEXT = 600                  # символів думки однією мовою
+MAX_EFFECTS = 20                # рядків «що сталося б»
+KEEP_WORDS = 60                 # запитів, для яких пам'ятаємо слова розмови (чекати може щонайбільше 12)
 SKIP = ("board_",)              # записи на дошці доручень (роль «Майстер» питає й про них) другої думки не варті
 
 SCHEMA = {"type": "object", "additionalProperties": False, "required": ["verdict", "uk", "en"], "properties": {
@@ -64,9 +65,10 @@ def argv(exe: str, model: str) -> list[str]:
 
 def run_cli(args: list[str], data: str) -> str:
     # тека — нейтральна: проєктних файлів і CLAUDE.md другому агентові не треба
-    p = subprocess.run(args, input=data, capture_output=True, encoding="utf-8", errors="replace", timeout=TIMEOUT, cwd=tempfile.gettempdir(),
-                       env=dict(os.environ, PYTHONIOENCODING="utf-8"), creationflags=NO_WINDOW)
-    return p.stdout
+    code, out, err = run_bounded(args, data, TIMEOUT, tempfile.gettempdir(), dict(os.environ, PYTHONIOENCODING="utf-8"))
+    if not out.strip():
+        raise ValueError(f"CLI нічого не відповів, код {code}: {_cut(err, 200)}")
+    return out
 
 
 def parse(out: str) -> dict:
@@ -74,7 +76,7 @@ def parse(out: str) -> dict:
     from .tg_approve import visible
     res = json.loads(out)
     if not isinstance(res, dict) or res.get("is_error"):
-        raise ValueError("CLI повернув помилку")
+        raise ValueError(f"CLI повернув помилку: {_cut(res.get('result') if isinstance(res, dict) else '', 200)}")
     got = res.get("structured_output")
     if not isinstance(got, dict):
         got = json.loads(res.get("result") or "")
@@ -88,6 +90,7 @@ class SecondOpinion:
         self.facade, self.log, self._exe, self._run, self._now = facade, log, exe, run, now
         self._slots, self._lock, self._auto = threading.BoundedSemaphore(AT_ONCE), threading.Lock(), []
         self._busy: set[str] = set()
+        self._words: dict[str, tuple[dict, str]] = {}      # id запиту → слова розмови на мить запиту й модель для думки
 
     # ---- налаштування ----
     def mode(self) -> str:
@@ -110,14 +113,23 @@ class SecondOpinion:
     def consider(self, rec: dict, chat: str = "") -> None:
         """Новий запит на схвалення. Не чекає й ніколи не заважає самому запитові."""
         try:
-            if self.mode() != "auto" or rec["tool"].startswith(SKIP) or not self.available():
+            if rec["tool"].startswith(SKIP):
+                return
+            words = self._talk(chat)             # саме тепер: агент не чекає на рішення, і розмова піде далі
+            with self._lock:
+                self._words[rec["id"]] = words
+                while len(self._words) > KEEP_WORDS:
+                    self._words.pop(next(iter(self._words)))
+            if words[0].get("agent"):            # слова агента власник бачить і без другої думки
+                self._note(rec["id"], {"state": "none"})
+            if self.mode() != "auto" or not self.available():
                 return
             with self._lock:
                 self._auto = [t for t in self._auto if 0 <= self._now() - t < 3600]
                 if len(self._auto) >= PER_HOUR:
                     return
                 self._auto.append(self._now())
-            self._start(rec, chat)
+            self._start(rec)
         except Exception as e:           # noqa: BLE001
             self.log.warning("друга думка для %s не почалась: %r", rec.get("id"), e)
 
@@ -130,18 +142,17 @@ class SecondOpinion:
             raise OpinionError("Другу думку вимкнено в налаштуваннях.")
         if not self.available():
             raise OpinionError("Claude Code не знайдено на цьому комп'ютері.")
-        from .agent_gateway import ASKED_IN
-        if not self._start(rec, rec.get("chat") or ASKED_IN.get(rid) or ""):
+        if not self._start(rec):
             raise OpinionError("Другий агент уже дивиться цей запит.")
 
-    def _start(self, rec: dict, chat: str) -> bool:
+    def _start(self, rec: dict) -> bool:
         with self._lock:
             if rec["id"] in self._busy:
                 return False
             self._busy.add(rec["id"])
         try:
-            self._note(rec["id"], {"state": "running", "at": round(self._now())})
-            threading.Thread(target=self._work, args=(rec["id"], chat), daemon=True, name="second-opinion").start()
+            self._note(rec["id"], {"state": "running"})
+            threading.Thread(target=self._work, args=(rec["id"],), daemon=True, name="second-opinion").start()
         except BaseException:
             with self._lock:
                 self._busy.discard(rec["id"])
@@ -149,21 +160,30 @@ class SecondOpinion:
         return True
 
     def _note(self, rid: str, opinion: dict) -> dict | None:
-        return self.facade.gateway.approvals.note(rid, opinion=opinion)
+        why = self._words.get(rid, ({}, ""))[0].get("agent") or self._why(rid)
+        return self.facade.gateway.approvals.note(rid, opinion={**opinion, "at": round(self._now()), **({"why": why} if why else {})})
 
-    def _work(self, rid: str, chat: str) -> None:
+    def _why(self, rid: str) -> str:
+        """Слова агента, збережені із запитом: після перезапуску ядра пам'ять порожня."""
+        try:
+            return (self.facade.gateway.approvals.get(rid).get("opinion") or {}).get("why") or ""
+        except KeyError:
+            return ""
+
+    def _work(self, rid: str) -> None:
         try:
             with self._slots:
                 rec = self.facade.gateway.approvals.get(rid)
                 if rec["state"] != "pending":         # власник вирішив, доки чекали черги
                     return
-                said, model = self._talk(chat)
+                said, model = self._words.get(rid) or ({"agent": self._why(rid)}, "sonnet")
+                self._note(rid, {"state": "running"})      # відлік — від початку роботи, а не від черги
                 try:
                     got = {"state": "done", **parse(self._run(argv(self._exe() or "claude", model), self._data(rec, said))), "model": model}
                 except (OSError, ValueError, subprocess.SubprocessError) as e:
                     self.log.warning("друга думка для %s не вийшла: %s", rid, repr(e)[:300])
                     got = {"state": "failed"}
-                self._note(rid, {**got, "at": round(self._now()), **({"why": said["agent"]} if said.get("agent") else {})})
+                self._note(rid, got)
         except KeyError:
             pass
         except Exception as e:           # noqa: BLE001
@@ -173,7 +193,8 @@ class SecondOpinion:
                 self._busy.discard(rid)
 
     def _talk(self, chat: str) -> tuple[dict, str]:
-        """Останні слова власника й агента з розмови, що просить, і модель для другої думки — інша, ніж у першого."""
+        """Останні слова власника й агента з розмови, що просить, і модель для другої думки — інша, ніж у першого, якщо
+        його модель відома (агент поза Mozok її не каже)."""
         from .tg_approve import visible
         c = self.facade.chats.chats.get(chat) if chat and getattr(self.facade, "chats", None) is not None else None
         if c is None:
@@ -181,18 +202,20 @@ class SecondOpinion:
         rows, said = list(c.events), {}
         last = next((i for i in range(len(rows) - 1, -1, -1) if rows[i].get("kind") == "user"), None)
         if last is not None:
-            said["owner"] = _cut(visible(rows[last].get("text")), MAX_SAID)
+            # разом із відповідями на питання агента в цьому ході: «так, перезапусти» буває саме там
+            told = [str(rows[last].get("text") or "")] + [f"{q} — {a}" for e in rows[last:] if e.get("kind") == "answer" and isinstance(e.get("answers"), dict) for q, a in e["answers"].items()]
+            said["owner"] = "\n".join(_cut(visible(x), MAX_SAID // len(told)) for x in told[-4:])
         # лише слова цього ходу: пояснення з попереднього стосується іншої дії
         said["agent"] = next((_cut(visible(e.get("text")), MAX_SAID) for e in reversed(rows[(last or 0):]) if e.get("kind") == "text" and not e.get("parent")), "")
-        return {k: v for k, v in said.items() if v}, "opus" if c.meta.get("model") == "sonnet" else "sonnet"
+        return {k: v for k, v in said.items() if v}, "opus" if "sonnet" in str((getattr(c, "info", None) or {}).get("model") or c.meta.get("model") or "") else "sonnet"
 
     @staticmethod
     def _data(rec: dict, said: dict) -> str:
         args = json.dumps(rec.get("args"), ensure_ascii=False, default=str)
         about = {"action": rec["title"], "target": rec["target"], "explained_to_owner": _cut(rec.get("summary"), MAX_DATA // 3), "tool": rec["tool"],
-                 "parameters": args[:MAX_DATA // 2], "expected_effects": [x.get("note") for x in rec.get("effects") or []][:20],
+                 "parameters": args[:MAX_DATA // 2], "expected_effects": [x.get("note") for x in rec.get("effects") or []][:MAX_EFFECTS],
                  "asked_by": rec["actor"], "owner_said_to_agent": said.get("owner"), "agent_said": said.get("agent"),
                  "local_time": time.strftime("%Y-%m-%d %H:%M")}
-        if len(args) > MAX_DATA // 2 or len(str(rec.get("summary") or "")) > MAX_DATA // 3:
+        if len(args) > MAX_DATA // 2 or len(str(rec.get("summary") or "")) > MAX_DATA // 3 or len(rec.get("effects") or []) > MAX_EFFECTS:
             about["note"] = "The data above is cut: it was too long. You do not see the whole action."
         return json.dumps({k: v for k, v in about.items() if v not in (None, "", [])}, ensure_ascii=False)

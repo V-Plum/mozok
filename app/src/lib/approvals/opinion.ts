@@ -4,7 +4,7 @@ import type { Approval } from "$lib/types";
 
 export type OpinionMode = "auto" | "ask" | "off";
 export interface Opinion {
-  state: "running" | "done" | "failed"; at: number;
+  state: "none" | "running" | "done" | "failed"; at: number; // none — ще не питали: є лише слова агента
   verdict?: "fine" | "doubts" | "against"; uk?: string; en?: string; model?: string;
   why?: string; // слова агента, що просить: чужий текст, без перекладу
 }

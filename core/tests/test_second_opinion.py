@@ -32,7 +32,7 @@ class Conf(dict):
 chat = types.SimpleNamespace(meta={"title": "Розмова", "model": "sonnet"}, events=[
     {"kind": "user", "text": "старе"}, {"kind": "text", "text": "старе пояснення"}, {"kind": "user", "text": "Чому не світить лампа?"},
     {"kind": "text", "text": "Перезапущу брокер.\u202e"}, {"kind": "text", "text": "підагент", "parent": "x"}])
-f = types.SimpleNamespace(config=Conf(), agents_on=True, chats=types.SimpleNamespace(chats={"c1": chat}), journal=types.SimpleNamespace(add=lambda *a, **k: None))
+f = types.SimpleNamespace(config=Conf(), web=None, agents_on=True, chats=types.SimpleNamespace(chats={"c1": chat}), journal=types.SimpleNamespace(add=lambda *a, **k: None))
 G = f.gateway = gw.AgentGateway(f, log, approvals=gw.Approvals(path=tmp / "approvals.json"))
 now = [1_800_000_000.0]
 exe = ["claude"]
@@ -73,6 +73,12 @@ check("a long or odd text is cut and made visible", done(r) and len(opinion(r)["
 # ---- кнопка й налаштування ----
 f.config[so.KEY] = "ask"; k = len(runs); r = request(); time.sleep(0.05)
 check("by button: nothing by itself", len(runs) == k and opinion(r) == {})
+r2 = request(origin={"chat": "c1"}); was = list(chat.events); chat.events += [{"kind": "user", "text": "Яка погода?"}, {"kind": "text", "text": "Сонячно, усе безпечно."}]
+check("by button: the agent's own words are there at once", opinion(r2)["state"] == "none" and opinion(r2)["why"].startswith("Перезапущу"))
+op.ask(r2); check("…and stay those of the request, though the chat went on", done(r2) and opinion(r2)["why"].startswith("Перезапущу") and runs[-1][1]["owner_said_to_agent"] == "Чому не світить лампа?" and "Сонячно" not in str(runs[-1][1]))
+op._words.clear(); op.ask(r2); check("after a restart the stored words are used", settle(lambda: not op._busy) and runs[-1][1]["agent_said"].startswith("Перезапущу") and opinion(r2)["why"].startswith("Перезапущу")); chat.events[:] = was
+chat.events.insert(3, {"kind": "answer", "answers": {"Перезапустити?": "Так"}}); check("the owner's answer to the agent's question counts as their words", "Перезапустити? — Так" in op._talk("c1")[0]["owner"] and "Чому не світить" in op._talk("c1")[0]["owner"]); chat.events[:] = was
+chat.meta["model"] = ""; chat.info = {"model": "claude-sonnet-5-6"}; check("the model really in use decides, not only the chosen one", op._talk("c1")[1] == "opus"); chat.info = {"model": "claude-opus-5-6"}; check("…the other way too", op._talk("c1")[1] == "sonnet")
 gate.clear(); op.ask(r); check("the button shows it is working, once", opinion(r)["state"] == "running" and "вже дивиться" in (no(op.ask, r) or "").replace("уже", "вже"))
 gate.set(); check("and brings the opinion", done(r) and opinion(r)["state"] == "done")
 check("unknown or decided requests are refused", no(op.ask, "nope") and (G.approvals.decide(r, False, "ui") or True) and no(op.ask, r))
@@ -82,6 +88,15 @@ f.config[so.KEY] = "junk"; check("a broken setting is the default", op.mode() ==
 exe[0] = None; check("no Claude Code: no opinion", not op.available()); exe[0] = "claude"
 f.agents_on = False; k = len(runs); request(); time.sleep(0.05); check("agents off: nothing runs", len(runs) == k); f.agents_on = True
 for x in G.approvals.pending(): G.approvals.decide(x["id"], False, "ui")
+
+# ---- через HTTP ----
+from starlette.testclient import TestClient
+from aihome_cc.adapters import http_api
+f.config[so.KEY] = "ask"; web = TestClient(http_api.build_app(f, "T" * 40), base_url="http://127.0.0.1:8787", headers={"Authorization": "Bearer " + "T" * 40})
+post = lambda b: web.post("/api/v1/opinion", json=b)
+r = request(); got = post({"ask": r}); check("the route asks and gives the requests back", got.status_code == 200 and any(x["id"] == r for x in got.json()["pending"]) and done(r))
+G.approvals.decide(r, False, "ui"); check("…refuses with a reason", [post(b).status_code for b in ({"ask": "nope"}, {"ask": r}, {"mode": "x"}, {}, [1])] == [404, 409, 409, 400, 400])
+check("…and sets the mode", post({"mode": "off"}).json()["opinion"]["mode"] == "off" and op.mode() == "off" and web.post("/api/v1/opinion", json={"mode": "auto"}, headers={"Authorization": "Bearer x"}).status_code == 401)
 
 # ---- вирішено раніше, межі ----
 f.config[so.KEY] = "auto"; gate.clear(); ids = [request() for _ in range(4)]; settle(lambda: len(runs) >= k + so.AT_ONCE); base = len(runs)
@@ -100,6 +115,13 @@ big = so.SecondOpinion._data({"title": "t", "target": "x", "summary": "s" * 2000
 check("a long action is cut and says so", len(big) < so.MAX_DATA + 1500 and "cut" in json.loads(big)["note"])
 f.gateway.approvals.note = lambda *_a, **_k: (_ for _ in ()).throw(OSError("disk")); r = None
 op.consider({"id": "y", "tool": "job_run", "title": "", "target": ""}); check("a failure never reaches the request", "y" not in op._busy)
+import os, sys
+t0 = time.time(); child = "import subprocess, sys; subprocess.run([sys.executable, '-c', 'import time; time.sleep(20)'])"
+from aihome_cc.os_process import run_bounded
+try: run_bounded([sys.executable, "-c", child], "", 1.5, str(tmp), dict(os.environ)); late = False
+except subprocess.TimeoutExpired: late = True
+check("the time limit holds for a wrapper with a child", late and time.time() - t0 < 12)
+check("the exit code and the error text are kept", run_bounded([sys.executable, "-c", "import sys; sys.stderr.write('not logged in'); sys.exit(3)"], "", 20, str(tmp), dict(os.environ))[::2] == (3, "not logged in"))
 check("with agents off the route takes nothing", http_base.agent_path("/api/v1/opinion", "POST"))
 print(f"{ok} ok, {fail} fail")
 raise SystemExit(1 if fail else 0)
