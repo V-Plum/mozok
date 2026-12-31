@@ -523,6 +523,7 @@ export interface PreflightItem {
 export interface ProfileSummary {
   app: string; made: number | null; home: string; routers: string[]; backups: string[]; jobs: string[]; errands: string[];
   rules: string[]; plugins: string[]; protected: number; telegram: boolean; secrets: number;
+  free_jobs: string[]; mqtt: string; checks: string[]; ignored: string[]; chat: string; errand_allow: string;
 }
 export interface SetupInfo {
   fresh?: boolean;                 // тут ще нічого не налаштовано: можна прийняти профіль з іншого комп'ютера

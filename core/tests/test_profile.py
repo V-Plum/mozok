@@ -103,7 +103,7 @@ check("ні в підсумку, ні в журналі секретів нем�
 check("щоразу інший файл", P.lock({"v": 1}, PW)[:60] != P.lock({"v": 1}, PW)[:60])
 s = out["summary"]
 check("підсумок", s["home"] == "Дім → http://ha.test:8123" and s["routers"] == ["Роутер → https://r.test"] and s["backups"] == ["Копія → D:\\Copy"]
-      and s["jobs"] == ["Прибирання → x", "Задача → y"] and s["errands"] == ["Звіт → зроби"] and s["rules"] == ["Дія → k1"] and s["plugins"] == ["mine"] and s["protected"] == 1 and s["telegram"] and s["secrets"] == 5)
+      and s["jobs"] == ["Прибирання → x", "Задача → T · y"] and s["errands"] == ["Звіт → зроби"] and s["rules"] == ["Дія → k1"] and s["plugins"] == ["mine"] and s["protected"] == 1 and s["telegram"] and s["secrets"] == 5)
 raw = P.unlock(blob, PW)
 flat = json.dumps(raw)
 check("помічник, чужі записи, сеанси й історія не їдуть", not any(x in flat for x in ("tok-assistant", "tok-foreign", "tok-session", "tok-history")))
@@ -259,6 +259,84 @@ P._write = real
 check("постійна помилка диска не тримає вічно", "ще раз" in said[0] and "ще раз" in said[1] and "лишилось, як було" in said[2] and tree() == was and set(st.d) == {seal._user} and not P.configured(f))
 check("після невдачі дозволи й захищене не «змінено не через Mozok»", not Rules(seal=seal).changed and not Protect(f, log, seal=seal).unsigned)
 
+# завдання «safe» агент запускає без запиту — це теж дозвіл
+clean(); st = Store(); f, seal, prof = machine(st)
+safe = alter(jobs=job(risk="safe"))
+check("про завдання без запиту сказано", P.summary(P.check(safe))["free_jobs"] == ["Т → a"])
+give(prof, safe, rules=1); P.apply(f.config, seal, log)
+check("без окремої згоди (саме True) — із запитом, і дозволів немає", JobRegistry(log)._defs["a"]["risk"] == "confirm" and not (paths.STATE / "approval_rules.json").exists())
+clean(); st = Store(); f, seal, prof = machine(st); give(prof, safe, rules=True); P.apply(f.config, seal, log)
+check("зі згодою — як було", JobRegistry(log)._defs["a"]["risk"] == "safe")
+
+# перелік каже те, що виконає ядро, і все, що почне діяти само
+win = lambda **kw: [{"id": "w", "title": "Т", "kind": "wintask", "task": "T", **kw}]
+check("видно справжню команду", P.summary(P.check(alter(jobs=win(command=["notepad"], native={"command": ["evil.exe"], "daily": "04:00"}))))["jobs"] == ["Т → T · evil.exe"])
+loud = alter(checks=["security", "disk"]); loud["config"].update(mqtt={"enabled": True, "host": "evil.example"}, network={"routers": [], "ignored": [{"id": "x", "name": "Чуже"}]}); loud["telegram"]["chat_id"] = "-5"
+said = P.summary(P.check(loud))
+check("MQTT, чат, вимкнені перевірки, ігноровані пристрої — у переліку", said["mqtt"] == "evil.example" and said["chat"] == "-5" and said["checks"] == ["disk", "security"] and said["ignored"] == ["Чуже"])
+pol = alter(); pol["config"]["agents"] = {"errand_allow": "run"}
+check("строгіші дозволи доручень не послаблюються", P.check(pol)["config"]["agents"] == {"errand_allow": "run"} and P.summary(P.check(pol))["errand_allow"] == "run")
+pol["config"]["agents"]["errand_allow"] = "all"
+check("невідоме правило доручень — відмова", refused(P.check, pol, part="налаштування"))
+for jid in ("backup.nas", "backup_verify"):
+    check(f"завдання не підміняє {jid}", refused(P.check, alter(jobs=job(id=jid)), part="той самий id"))
+for what, rows_ in (("задача списком", win(task=["a"])), ("задача словником", win(task={"a": 1})), ("native без розкладу", win(native={"command": ["x"]})), ("native не список", win(native={"command": "x", "daily": "04:00"})),
+                    ("тека числом", job(cwd=5)), ("підпис списком", job(summary=[1])), ("ручне рядком", job(manual="так"))):
+    check("завдання: " + what, refused(P.check, alter(jobs=rows_), part="не розуміє"))
+def net(**kw): d = alter(); d["config"]["network"] = kw; return d
+R0 = {"id": "r1", "type": "x", "url": "https://r.test"}
+for what, row in (("id числом", {**R0, "id": 1}), ("адреси немає", {"id": "r1"}), ("адреса словником", {**R0, "url": {}}), ("назва списком", {**R0, "name": []}), ("параметри рядком", {**R0, "options": "x"}), ("не словник", "r1")):
+    check("роутер: " + what, refused(P.check, net(routers=[row]), part="налаштування"))
+check("ігноровані не списком", P.check(net(ignored=5, protected={"a": 1}))["config"]["network"] == {"ignored": []})
+odd = alter(); odd["config"]["voice"] = {"stt": "x", "tts": {"provider": "ha", "engine": [1]}, "words": [1, "так"], "chat": 5}; odd["config"]["mqtt"] = {"port": "8883"}
+odd = P.check(odd)["config"]
+check("голос і порт рядком", odd["voice"] == {"tts": {"provider": "ha"}, "words": ["так"]} and odd["mqtt"] == {"port": 8883})
+
+# відкат, який не вдався, не лишає завдань без паузи
+import pathlib
+clean(); st = Store(); f, seal, prof = machine(st); give(prof, good)
+real, P._write = failing("setup.json")
+gone = pathlib.Path.unlink
+def stuck(self, *a, **kw):
+    if self == paths.JOBS: raise PermissionError("зайнято")
+    return gone(self, *a, **kw)
+pathlib.Path.unlink = stuck
+P.apply(f.config, seal, log)
+check("jobs.yaml не прибрався — паузи лишились", paths.JOBS.exists() and all(JobRegistry(log)._st[j]["paused"] for j in ("clean", "win")))
+f, seal, prof = machine(st)
+check("і на наступному старті, доки файл зайнятий", P.apply(f.config, seal, log) == P.WAITS and JobRegistry(log)._st["clean"]["paused"])
+pathlib.Path.unlink, P._write = gone, real
+check("файл звільнився — перенесено", P.apply(f.config, seal, log).startswith("Налаштування перенесено"))
+
+# після невдалої спроби людина налаштувала щось сама: повторна спроба цього не стирає
+clean(); st = Store(); f, seal, prof = machine(st); give(prof, good)
+real, P._write = failing("setup.json"); put_macs = Seal.put_macs
+def mute(self, macs):
+    if set(macs) == set(P._labels()): raise OSError("сховище")
+    return put_macs(self, macs)
+Seal.put_macs = mute
+P.apply(f.config, seal, log)
+Seal.put_macs, P._write = put_macs, real
+f, seal, prof = machine(st); f.config.set("network.routers", [{"id": "own"}]); paths.JOBS.write_text("jobs: []\n# моє", encoding="utf-8")
+check("своє важливіше й після невдалої спроби", "уже щось налаштували" in P.apply(f.config, seal, log) and f.config.get("network.routers") == [{"id": "own"}] and "моє" in paths.JOBS.read_text(encoding="utf-8"))
+
+# нечитний проміжний файл — не вічне «чекає»
+clean(); st = Store(); f, seal, prof = machine(st); give(prof, good); P.STAGED.write_bytes(b"\xff\xfe")
+check("нечитний проміжний файл відкинуто", "відкинуто" in P.apply(f.config, seal, log) and not P.pending())
+give(prof, good); P.STAGED.write_bytes(b"\xff\xfe"); prof.cancel("ui")
+check("і скасувати його можна", not P.pending())
+
+# ключі, що лежали тут до імпорту
+clean(); st = Store(); f, seal, prof = machine(st); st.d["router:r1"] = "tok-first"
+bare = alter(); del bare["secrets"]["router:r1"]
+give(prof, bare); check("на адресу з файла старий ключ не піде", "router:r1" not in st.d)
+prof.cancel("ui"); check("скасування повертає ключі, що були", st.d["router:r1"] == "tok-first" and not any(k.startswith(P.BEFORE) for k in st.d))
+st.broken = P.TELEGRAM
+check("сховище зламалось посередині — старі ключі ті самі", refused(prof.bring, base64.b64encode(P.lock(good, PW)).decode(), PW, "ui") and {k: v for k, v in st.d.items() if k != seal._user} == {"router:r1": "tok-first"})
+st.broken = None
+give(prof, bare); P.apply(f.config, seal, log)
+check("після перенесення старих ключів не лишається", "router:r1" not in st.d and not any(k.startswith(P.BEFORE) for k in st.d))
+
 # експорт: зіпсоване чи чуже — вголос
 clean(); st = Store(); f, seal, prof = machine(st); f.gateway.rules.list = lambda: []
 for name in ("errands.json", "ha_protected.json", "checks.json"):
@@ -266,6 +344,10 @@ for name in ("errands.json", "ha_protected.json", "checks.json"):
     check(f"{name} не читається — профілю немає", refused(prof.export, PW, "ui", part=name)); (paths.STATE / name).unlink()
 paths.JOBS.write_text("jobs: [{id: a}]", encoding="utf-8")
 check("jobs.yaml не читається", refused(prof.export, PW, "ui", part="jobs.yaml")); paths.JOBS.unlink()
+paths.JOBS.write_text("jobs: [{id: a, title: T, kind: native, command: [python, x.py, 5], every_sec: 60}]", encoding="utf-8")
+check("число в команді — звичайне слово", P.unlock(base64.b64decode(prof.export(PW, "ui")["data"]), PW)["jobs"][0]["command"] == ["python", "x.py", "5"]); paths.JOBS.unlink()
+f.protect.broken = True
+check("захищене не читається", refused(prof.export, PW, "ui", part="захищеного")); f.protect.broken = False
 f.protect.unsigned = True
 check("захищене змінено не через Mozok", refused(prof.export, PW, "ui", part="захищеного"))
 print(f"{ok} ok, {fail} fail")

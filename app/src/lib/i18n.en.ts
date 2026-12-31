@@ -1813,7 +1813,11 @@ export const EN: Record<string, string> = {
   "Профіль прийнято, він почне діяти після перезапуску Mozok. Доти нічого тут не налаштовуйте.": "The profile is accepted and takes effect after Mozok restarts. Do not set anything up here until then.",
   "Скасувати перенесення": "Cancel the move",
   "Перезапустити зараз": "Restart now",
-  "Перенести й сталі дозволи: ці дії агенти виконуватимуть без запиту": "Bring the standing permissions too: agents will do these things without asking",
+  "Завдання, які агенти запускають без запиту": "Jobs that agents run without asking",
+  "Дозволи доручень": "Errand permissions",
+  "Вимкнені перевірки": "Checks turned off",
+  "Мережа: пристрої, чиї обриви не вважаються проблемою": "Network: devices whose drops are not a problem",
+  "Перенести й сталі дозволи: ці дії й завдання агенти виконуватимуть без запиту": "Bring the standing permissions too: agents will do these things without asking",
   "Mozok на старому комп'ютері закрито. Разом вони надсилали б ті самі сповіщення двічі й заважали один одному": "Mozok on the old computer is closed. Running together, they would send the same notifications twice and get in each other's way",
   "У файлі:": "In the file:",
 };

@@ -21,9 +21,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" --silent 2>/dev/null; then
+          # Only a clear "404" means "not published": an outage of the API must not open the way
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" --silent 2>answer.txt; then
             echo "$GITHUB_REF_NAME is already published: raise the version"; exit 1
           fi
+          grep -q "HTTP 404" answer.txt || { cat answer.txt; exit 1; }
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
@@ -92,7 +94,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           # An older version published late must not become "latest": the updater reads its file
-          now=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null) || now=v0.0.0
+          if ! now=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>answer.txt); then
+            grep -q "HTTP 404" answer.txt || { cat answer.txt; exit 1; }
+            now=v0.0.0
+          fi
           newest=$(printf '%s\n%s\n' "$now" "$GITHUB_REF_NAME" | sort -V | tail -1)
           latest=false; [ "$newest" = "$GITHUB_REF_NAME" ] && latest=true
           gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest=$latest

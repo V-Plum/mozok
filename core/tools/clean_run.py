@@ -183,7 +183,7 @@ def run(out: pathlib.Path) -> None:
 
         step("огляд")
         w.click("Огляд")
-        until("Огляд бачить дім", lambda: "Home Assistant відповідає" in w.text(), 90)
+        until("Огляд бачить дім", lambda: sees_home(w), 90)
         w.shot(out / "3-overview.png")
 
         step("перезапуск застосунку")
@@ -192,7 +192,7 @@ def run(out: pathlib.Path) -> None:
         proc = start()
         until("ядро відповідає знову", lambda: home_step()["state"] == "done", 120, 1)
         window.append(w := Window())
-        until("Огляд після перезапуску", lambda: "Home Assistant відповідає" in w.text(), 90)
+        until("Огляд після перезапуску", lambda: sees_home(w), 90)
         crash = DATA / "state" / "core_crash.json"
         if crash.exists():
             raise Failed("ядро падало: " + crash.read_text(encoding="utf-8")[:2000])
@@ -222,6 +222,12 @@ def run(out: pathlib.Path) -> None:
         home.kill()
         if proc is not None and proc.poll() is None:
             proc.kill()
+
+
+def sees_home(w) -> bool:
+    """Чи каже «Огляд», що дім відповідає. Картка згорнута, поки в ній усе гаразд, — розгортаємо."""
+    w.js("[...document.querySelectorAll('button.card-head[aria-expanded=false]')].find(b => b.innerText.includes('Home Assistant'))?.click()")
+    return "Home Assistant відповідає" in w.text()
 
 
 def main() -> None:

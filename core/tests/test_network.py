@@ -352,6 +352,7 @@ check("кого не видно, той лишається знайомим, а 
 Other.blind = []; Other.people = {FP2: -60, mac_(1): -60, **{m: -60 for m in far}}; tick(); sec.tick(); tick(); sec.tick()
 check("точка повернулась: пачка її пристроїв — одна знахідка", len([k_ for k_ in sec.confirmed if k_.startswith("sec:new:batch:")]) == 1 and not any(k_ == "sec:new:" + m for k_ in sec.confirmed for m in far))
 Other.blind = ["r2"]; sec = guard("g2"); tick(); sec.tick(); check("без відліку неповний знімок відліком не стає", "other" not in sec._base and "simple" in sec._base and not sec.confirmed)
+said_ = [x["title"] for x in sec.describe()["gaps"]]; check("і про це сказано прямо, а не «жодного клієнта»", any("ще жодного разу не показав усіх" in x for x in said_) and not any("жодного клієнта" in x for x in said_))
 Other.whole = True; tick(); sec.tick(); check("перелік цілий, хоч і без точок, — відлік є", "other" in sec._base and not any("не всі" in x["title"] for x in sec.describe()["gaps"])); Other.whole = False
 Other.blind = []; Other.people = {FP2: -60}; tick()
 check("прогалину перекладено", i18n.tr("Роутер «A» зараз показує не всі пристрої: частина його точок не відповідає.", "en").startswith("The router “A” does not"))

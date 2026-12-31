@@ -229,6 +229,10 @@ check("Deco: клієнти", (c[low(PHONE)]["name"], c[low(PHONE)]["band"], c[l
 check("Deco: навантаження й інтернет", (dev[low(ROOT)]["cpu"], dev[low(ROOT)]["memory"]) == (7.0, 41.0) and s["wan"][0]["up"] is True)
 D.raw["device_list"]["device_list"][1]["inet_status"] = "offline"; check("Deco: інтернету немає", snap(r)["wan"][0]["up"] is False); D.raw["device_list"]["device_list"][1]["inet_status"] = "online"
 keep = D.raw["client_list"]; D.raw["client_list"] = {}; check("Deco: немає переліку — помилка", says(lambda: snap(r), "перелік клієнтів", base.RouterError)); D.raw["client_list"] = keep
+r = tplink.Deco(ud, "", D.password, now=now); keep = D.raw["client_list"]
+for bad_ in ({}, {"client_list": 5}):                    # помилка читання й незрозуміла форма
+    D.raw["client_list"] = bad_; says(lambda: snap(r), "", Exception); D.raw["client_list"] = keep; k = D.logins; clock[0] += 400
+    says(r.snapshot, "", Exception); check("Deco: після невдалого читання — теж не частіше ніж раз на 10 хв", D.logins == k); clock[0] += 201; r.snapshot(); check("Deco: далі входимо", D.logins == k + 1); clock[0] += 601
 r = tplink.Deco(ud, "", D.password, now=now); r.snapshot(); k = D.logins
 for _ in range(9): clock[0] += 60; r.snapshot()
 check("Deco: власника турбуємо не частіше ніж раз на 10 хв", D.logins == k); clock[0] += 61; r.snapshot(); check("Deco: і тоді входимо", D.logins == k + 1)

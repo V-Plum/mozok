@@ -399,6 +399,8 @@ class Security(Engine):
         for rec, _d, fresh in rows:
             if fresh is True and str(rec.get("id")) not in self._base:
                 gaps.append(f"Роутер «{_clip(rec.get('name') or rec.get('id'))}» не показав жодного клієнта: відліку знайомих пристроїв іще немає.")
+            elif fresh == "part" and str(rec.get("id")) not in self._base:
+                gaps.append(f"Роутер «{_clip(rec.get('name') or rec.get('id'))}» ще жодного разу не показав усіх пристроїв: про нові Mozok не попередить, доки мовчазна точка не відповість або її не приберуть із роутера.")
         slow = self._slow
         if slow is None or now - slow[0] >= (SLOW_EVERY if slow[3] else RETRY_SEC):
             try:

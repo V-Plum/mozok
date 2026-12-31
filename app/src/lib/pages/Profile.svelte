@@ -72,7 +72,10 @@
     const all: [string, string | string[]][] = [
       ["Home Assistant", s.home], [t("Роутери"), s.routers], [t("Копії"), s.backups], [t("Завдання"), s.jobs], [t("Доручення"), s.errands],
       [t("Сталі дозволи агентів"), s.rules], [t("Плагіни"), s.plugins], [t("Захищено від агентів"), s.protected ? String(s.protected) : ""],
-      [t("Сповіщення"), s.telegram ? "Telegram" : ""], [t("Ключі й паролі"), s.secrets ? String(s.secrets) : ""],
+      [t("Завдання, які агенти запускають без запиту"), s.free_jobs],
+      [t("Дозволи доручень"), s.errand_allow === "run" ? t("Лише в цьому запуску") : s.errand_allow === "errand" ? t("У всіх запусках доручення") : ""],
+      ["MQTT", s.mqtt], [t("Вимкнені перевірки"), s.checks], [t("Мережа: пристрої, чиї обриви не вважаються проблемою"), s.ignored],
+      [t("Сповіщення"), s.telegram ? "Telegram" + (s.chat ? " → " + s.chat : "") : ""], [t("Ключі й паролі"), s.secrets ? String(s.secrets) : ""],
     ];
     return all.map(([k, v]): [string, string[]] => [k, Array.isArray(v) ? v : v ? [v] : []]).filter(([, v]) => v.length);
   }
@@ -120,7 +123,7 @@
         {@render list(found)}
         <p class="muted">{t("Приймайте лише власний профіль: у ньому є команди й дозволи агентам.")}</p>
         <p class="muted">{t("Завдання, копії й доручення стоятимуть на паузі, плагіни будуть вимкнені. Закрийте Mozok на старому комп'ютері, перевірте теки й увімкніть потрібне.")}</p>
-        {#if found.rules.length}<label class="pick"><input type="checkbox" bind:checked={rules} /> <span>{t("Перенести й сталі дозволи: ці дії агенти виконуватимуть без запиту")}</span></label>{/if}
+        {#if found.rules.length || found.free_jobs.length}<label class="pick"><input type="checkbox" bind:checked={rules} /> <span>{t("Перенести й сталі дозволи: ці дії й завдання агенти виконуватимуть без запиту")}</span></label>{/if}
         <label class="pick"><input type="checkbox" bind:checked={closed} /> <span>{t("Mozok на старому комп'ютері закрито. Разом вони надсилали б ті самі сповіщення двічі й заважали один одному")}</span></label>
       {/if}
       {#if error}<p class="error" role="alert">{error}</p>{/if}
