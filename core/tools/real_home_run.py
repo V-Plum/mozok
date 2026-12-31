@@ -149,7 +149,7 @@ mqtt: {{enabled: false}}
     def approved(self, tool: str, **args) -> str:
         """Агент просить, людина дозволяє; повертає підсумок."""
         r = self.agent(tool, **args)
-        need(r.get("status") == "pending", f"{tool} мав чекати на дозвіл", r)
+        need(r.get("status") == "approval_required", f"{tool} мав чекати на дозвіл", r)
         d = self.api("POST", "/approvals/" + r["approval_id"], {"approve": True})
         need(d.get("state") == "done", f"{tool}: дозволено, але не вийшло", d)
         return d["result"]
@@ -182,7 +182,7 @@ def writing(home: Home, core: Core) -> None:
     r = core.agent("ha_config_save", kind="automation", config={**rule("turn_on"), "triggers": [{"trigger": "no_such_thing"}]})
     need(r.get("status") == "error", "негодящий текст мав не пройти", r)
     r = core.agent("ha_config_save", kind="automation", config=rule("turn_on"))
-    need(r.get("status") == "pending", "запис мав чекати на дозвіл", r)
+    need(r.get("status") == "approval_required", "запис мав чекати на дозвіл", r)
     need(home.ws({"type": "config/entity_registry/list"}) is not None and not any(e["platform"] == "automation" and e.get("original_name") == "A drives B"
          for e in home.ws({"type": "config/entity_registry/list"})), "автоматизація з'явилась без дозволу")
     d = core.api("POST", "/approvals/" + r["approval_id"], {"approve": True})
