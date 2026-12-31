@@ -527,8 +527,9 @@ export interface SetupInfo {
 }
 export interface HomeInfo {
   configured: boolean; url: string; kind: "os" | "supervised" | "container" | "core" | null; kind_title: string; name: string;
-  version: string; admin: boolean | null; own_token: boolean; supervisor: boolean; token_page: string; features: Features;
+  version: string; admin: boolean | null; own_token: boolean; login?: boolean; refused?: string; supervisor: boolean; token_page: string; features: Features;
 }
+export interface HomeLogin { state: "none" | "waiting" | "checking" | "done" | "error"; error: string; open?: string; url?: string; opened?: boolean }
 export interface FoundHome { url: string; name: string; version: string }
 export interface PluginRow {
   id: string; name: string; version: string; summary: string; author: string; has_code: boolean; trusted: boolean; enabled: boolean;

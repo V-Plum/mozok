@@ -91,8 +91,9 @@ The **Setup** page opens by itself until Home Assistant is connected, and is alw
 1. **Agent.** If [Claude Code](https://claude.com/claude-code) is installed and signed in, an agent walks you
    through the rest in a chat beside the wizard; the wizard can install it and sign you in. This is the one step
    that cannot be marked as skipped, but the other steps do not need it.
-2. **Home Assistant.** Enter its address and a long-lived access token of an administrator account (Home Assistant → your profile → Security →
-   Long-lived access tokens). The token goes into Windows Credential Manager; the app never shows it again.
+2. **Home Assistant.** Mozok finds it on your network and opens its own sign-in page in the browser: sign in as an
+   administrator and allow access. Or paste a long-lived access token (Home Assistant → your profile → Security).
+   The access is kept in Windows Credential Manager; the app never shows it.
 3. **Virtual machine** (optional). If Home Assistant runs in VMware Workstation on this PC, Mozok can watch the
    machine itself — or create one with the official Home Assistant OS image.
 4. **What is dangerous to switch.** Mozok suggests gate relays, pumps, locks and the like; tick what agents must

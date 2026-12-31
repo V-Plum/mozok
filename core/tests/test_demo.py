@@ -243,6 +243,8 @@ try:
     check("the demo core sees the made-up home and says it has no agents", st == 200 and homeinfo["name"] == "Demo home" and homeinfo["features"]["agents"] is False)
     st, lan = api("GET", "/api/v1/network")
     check("the network page shows the made-up router, and no real kind of router can be connected", st == 200 and len(lan["routers"][0]["devices"]) == 4 and [x["id"] for x in lan["types"]] == ["demo"] and homeinfo["features"]["network"] is True)
+    a_, b_, c_ = api("GET", "/api/v1/home/login"), api("POST", "/api/v1/home/login", {"url": "http://127.0.0.1:1"}), api("POST", "/api/v1/home/login", {"cancel": True})
+    check("browser sign-in route: state, a clear refusal where the address comes from the environment, cancel", a_ == (200, {"state": "none", "error": ""}) and b_[0] == 400 and "HA_URL" in b_[1]["error"] and c_ == a_)
     codes = [api("POST", "/api/v1/chats", {"create": {"title": "x"}}), api("POST", "/api/v1/updates/review", {"id": "update.zigbee2mqtt_update"}),
              api("GET", "/api/v1/mcp"), api("POST", "/api/v1/agents", {"open": {}}), api("POST", "/api/v1/errands", {"create": {}})]
     check("everything that would start Claude Code or the terminal host is refused", all(c == 403 and b.get("code") == "agents_off" for c, b in codes))

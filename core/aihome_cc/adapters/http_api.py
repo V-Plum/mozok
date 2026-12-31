@@ -1677,15 +1677,37 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             body = {}
         try:
             if body.get("forget") is True:
+                await run_in_threadpool(ha_login.cancel)
                 await run_in_threadpool(link.forget)
                 facade.journal.add(r.state.actor, "home.connect", True, "Home Assistant від'єднано")
             else:
+                await run_in_threadpool(ha_login.cancel)
                 info = await run_in_threadpool(link.connect, str(body.get("url") or ""), body.get("token") if isinstance(body.get("token"), str) else None)
                 facade.journal.add(r.state.actor, "home.connect", True, f"Під'єднано Home Assistant {info['version']}")
                 facade.run_engine_now("watchdog")
         except home_mod.HomeError as e:
             return _Json({"error": str(e)}, status_code=400)
         return await home_get(r)
+
+    from ..ha_login import Login
+
+    def _logged_in(actor: str, info: dict) -> None:
+        facade.journal.add(actor, "home.connect", True, f"Під'єднано Home Assistant {info['version']}")
+        facade.run_engine_now("watchdog")
+    ha_login = Login(link, done=_logged_in)
+
+    async def home_login(r):
+        """{"url"} — відкрити вхід у браузері цього комп'ютера; {"cancel": true} — більше не чекати. GET — як справи."""
+        if r.method == "GET":
+            return _Json(ha_login.status())
+        body = await _body(r)
+        if body.get("cancel") is True:
+            await run_in_threadpool(ha_login.cancel)
+            return _Json(ha_login.status())
+        try:
+            return _Json(await run_in_threadpool(ha_login.start, str(body.get("url") or ""), lang_of(r), r.state.actor))
+        except home_mod.HomeError as e:
+            return _Json({"error": str(e)}, status_code=400)
 
     # ---- мережа (AH-181) ----
     async def _net(fn, *a):
@@ -2172,6 +2194,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         Route("/api/v1/home", v1(home_get), methods=["GET"]),
         Route("/api/v1/home/find", v1(home_find, "local"), methods=["POST"]),
         Route("/api/v1/home", v1(home_connect, "local"), methods=["POST"]),
+        Route("/api/v1/home/login", v1(home_login, "local"), methods=["GET", "POST"]),
         Route("/api/v1/skills", v1(skills_get), methods=["GET"]),
         Route("/api/v1/skills", v1(skills_set, "local"), methods=["POST"]),
         Route("/api/v1/protect", v1(protect_get), methods=["GET"]),
