@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-update-skipped"
+description = "Enables the update_skipped command without any pre-configured scope."
+commands.allow = ["update_skipped"]
+
+[[permission]]
+identifier = "deny-update-skipped"
+description = "Denies the update_skipped command without any pre-configured scope."
+commands.deny = ["update_skipped"]
