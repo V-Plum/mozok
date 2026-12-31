@@ -61,7 +61,7 @@ def lost(provider: str, claude: dict, codex: dict) -> bool:
     """Агент цієї розмови вийшов з облікового запису або зник, а інший готовий: далі вона не піде, потрібна нова. Коли CLI лише
     не відповів чи ще не відповів, розмова лишається."""
     mine = codex if provider == "codex" else claude
-    return not mine["signed_in"] and not mine.get("checking") and not mine.get("note") and bool(step(claude, codex)["ready"])
+    return not mine["signed_in"] and not mine.get("checking") and not mine.get("note") and not mine.get("silent") and bool(step(claude, codex)["ready"])
 
 
 def preflight(claude: dict, codex: dict) -> dict:
@@ -70,6 +70,8 @@ def preflight(claude: dict, codex: dict) -> dict:
     if claude["installed"]:
         return {"state": "info", "detail": "Встановлено, лишилось увійти: це перший крок майстра. У свій обліковий запис Claude ви входите самі, сторінка відкриється в браузері.",
                 "fix": {"label": "Увійти", "action": "terminal", "params": {"what": "claude_login"}, "step": "agent"}}
+    if codex.get("checking"):
+        return {"state": "info", "detail": "Перевіряю…"}
     if codex["installed"]:
         return {"state": "info", "detail": "Codex встановлено, лишилось увійти: це перший крок майстра. У свій обліковий запис ChatGPT ви входите самі.",
                 "fix": {"label": "Увійти", "action": "terminal", "params": {"what": "codex_login"}, "step": "agent"}}

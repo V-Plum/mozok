@@ -37,6 +37,7 @@
   const agentReady = $derived(step("agent")?.state === "done");
 
   let seenFocus: string | null = null;
+  let signingIn = false;
   const readyIn = (d: SetupInfo): string[] => { const r = d.steps.find((s) => s.id === "agent")?.ready; return Array.isArray(r) ? r : []; };
   function apply(next: SetupInfo) {
     const was = opened ? step(opened) : undefined, now = next.steps.find((s) => s.id === opened);
@@ -45,7 +46,7 @@
     else if (was && !settled(was) && settled(now)) opened = next.next;                              // крок щойно завершився
     seenFocus = next.focus;
     const ready2 = readyIn(next), had = data ? readyIn(data) : ready2;      // агент увійшов — його термінал більше не потрібен; чужого не чіпаємо
-    if (next.terminal && next.terminal_for && ready2.includes(next.terminal_for) && !had.includes(next.terminal_for)) setupDo("terminal_close").catch(() => {});
+    if (next.terminal && next.terminal_for && signingIn && ready2.includes(next.terminal_for) && !had.includes(next.terminal_for)) setupDo("terminal_close").catch(() => {});
     data = next;
   }
   let gen = 0; // відповідь, що запізнилась після дії, не повертає старий стан
@@ -79,6 +80,7 @@
 
   // ---- агент ----
   async function terminal(id: Id, what: string) {
+    signingIn = what.endsWith("_login");           // встановлення саме каже, коли закінчило: його термінал не закриваємо
     if (!(await go(id, "terminal", { what }, true))) return;
     host = (await agents().catch(() => null))?.host.url ?? "";
   }

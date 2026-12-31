@@ -181,7 +181,14 @@ ha_runs["login"] = {"loggedIn": True}; s._memo.clear(); check("готові об
 s._cli_at.clear(); s.describe(); check("ніхто не входить — питаємо рідко", cx.asked[-1] == 300)
 do("chat", provider="codex"); check("обрали Codex", f.chats.chats["c1"].meta["provider"] == "codex")
 cx.told = False; cx.ready = False; check("CLI ще мовчить — розмова на місці", s.describe()["chat"] == "c1"); cx.told = True; cx.problem = "Codex не відповів на запит про вхід і моделі."; check("…і коли він не відповів", s.describe()["chat"] == "c1"); cx.problem = ""
-check("з Codex вийшли, Claude Code готовий: майстер пропонує почати знову", s.describe()["chat"] is None); do("chat"); check("…і починає", f.chats.chats["c1"].meta["provider"] == "claude"); cx.ready = True; f.chats.chats.clear()
+check("з Codex вийшли, Claude Code готовий: майстер пропонує почати знову", s.describe()["chat"] is None); do("chat"); check("…і починає", f.chats.chats["c1"].meta["provider"] == "claude"); cx.ready = True
+run_ok, s._run = s._run, lambda argv, **k: (_ for _ in ()).throw(subprocess.TimeoutExpired(argv, 30)); s._memo.clear(); check("Claude Code раз не відповів — його розмова на місці", s.describe()["chat"] == "c1")
+s._run, ha_runs["login"] = run_ok, {"loggedIn": False}; s._memo.clear(); check("а з облікового запису вийшли — нова", s.describe()["chat"] is None)
+asked = []; s._run = lambda argv, **k: asked.append(argv) or run_ok(argv, **k); f.agents_on = False; s._memo.clear(); n_cx = len(cx.asked)
+check("агентів вимкнено — жодного CLI не питаємо", s._chat() == "c1" and asked == [] and len(cx.asked) == n_cx); del f.agents_on; s._run = run_ok
+none = {"installed": False, "signed_in": False}
+check("перевірка перед початком теж не каже «увійдіть» завчасно", "fix" not in o.setup_agent.preflight(none, {**none, "installed": True, "checking": True}))
+ha_runs["login"] = {"loggedIn": True}; s._memo.clear(); f.chats.chats.clear()
 do("chat"); check("не обирали — Claude Code", f.chats.chats["c1"].meta["provider"] == "claude"); f.chats.chats.clear(); f.chats.codex = None
 s._memo.clear()
 check("агент готовий → далі дім", s.describe()["next"] == "home")

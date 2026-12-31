@@ -208,7 +208,8 @@ def writing(home: Home, core: Core) -> None:
     core.api("POST", "/ha/changes/restore", {"id": last["id"], "base": undo["base"]})
     need(works(home, True), "після повернення працює не попередній текст")
     core.approved("ha_config_delete", kind="automation", id=cid)
-    need(home.config(cid) is None and not home.rules(), "видалену автоматизацію Home Assistant досі має")
+    need(home.config(cid) is None, "видалену автоматизацію Home Assistant досі має")
+    wait("видалена автоматизація зникла", lambda: not home.rules(), 10)
     need(not works(home, True), "видалена автоматизація досі працює")
     last = core.api("GET", "/ha/changes")["items"][0]
     undo = core.api("GET", "/ha/changes?id=" + urllib.parse.quote(last["id"]))["undo"]

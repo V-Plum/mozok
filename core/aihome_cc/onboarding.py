@@ -145,11 +145,11 @@ class Onboarding:
                 return {"installed": False, "signed_in": False, "plan": ""}
             try:
                 r = self._run([exe, "auth", "status"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, creationflags=NO_WINDOW)
-                d = json.loads(r.stdout or "{}")
+                d = json.loads(r.stdout)
             except (OSError, ValueError, subprocess.TimeoutExpired):
                 d = {}
-            return {"installed": True, "signed_in": bool(d.get("loggedIn")), "plan": str(d.get("subscriptionType") or "")}
-        return self._cached("login", lambda v: 600 if v["signed_in"] else 60 if self._codex_ok and not self._busy_with("claude") else 6, ask)
+            return {"installed": True, "silent": not d, "signed_in": bool(d.get("loggedIn")), "plan": str(d.get("subscriptionType") or "")}
+        return self._cached("login", lambda v: 600 if v["signed_in"] else 60 if self._codex_ok and not v.get("silent") and not self._busy_with("claude") else 6, ask)
 
     def _no_agents(self) -> bool:
         """Агентів вимкнено в config.yaml (і це не демо з вигаданим агентом): кроки про них робити нема чого."""
@@ -171,7 +171,7 @@ class Onboarding:
     def _chat(self) -> str | None:
         """Розмова майстра, якщо її є кому вести."""
         c = self.facade.chats.chats.get(self.saved.get("chat"))
-        if c is None or setup_agent.lost(c.meta.get("provider") or "claude", self._login(), self._codex()):
+        if c is None or not self._no_agents() and setup_agent.lost(c.meta.get("provider") or "claude", self._login(), self._codex()):
             return None
         return self.saved["chat"]
 
