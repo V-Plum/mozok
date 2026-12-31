@@ -185,7 +185,7 @@ class JobRegistry:
         self._lock = threading.Lock()
         self._defs: dict[str, dict] = {}
         self._defs_mtime = None
-        self.vet = None                            # чому цих завдань не можна запускати (Linux, os_trust.py)
+        self.vet = None                            # чому цього завдання не можна запускати (Linux, os_trust.py)
         self._extra: dict[str, dict] = {}          # завдання плагінів (AH-159)
         self._running: dict[str, float] = {}       # id → час старту
         self._win: dict[str, dict] = {}            # назва задачі → останній стан
@@ -291,6 +291,9 @@ class JobRegistry:
             raise JobError("Стан завдань зіпсовано, а jobs.yaml не читається. Спершу виправте jobs.yaml.")
 
     # ---- визначення ----
+    def _doubt(self, d: dict) -> str:
+        return self.vet(d) if self.vet is not None else ""
+
     def definitions(self) -> list[dict]:
         return list(self._defs.values())
 
@@ -304,11 +307,10 @@ class JobRegistry:
         try:
             raw = yaml.safe_load(self._defs_path.read_text(encoding="utf-8")) or {}
             defs = read_defs(raw.get("jobs") or [])
-            why = self.vet(list(defs.values())) if self.vet is not None else ""
-            if why:                               # AH-321: чужий код не запускаємо; лишаються попередні завдання
-                self.log.error("завдання: jobs.yaml не застосовано. %s", why)
-                self._defs_mtime = mtime
-                return
+            for jid, why in [(j, self._doubt(d)) for j, d in defs.items()]:
+                if why:                           # AH-321: чужий код не запускаємо; решта завдань діє
+                    self.log.error("завдання «%s» не взято: %s", jid, why)
+                    self._told.append((False, f"Завдання «{defs.pop(jid)['title']}» не запускається. {why}"))
             for jid, d in defs.items():
                 if d["kind"] == "native" and d.get("start_paused") and jid not in self._st:      # нове завдання, яке вмикає людина
                     self._st[jid] = {"paused": True}
@@ -334,6 +336,8 @@ class JobRegistry:
             d.setdefault("risk", "confirm")
             if not d.get("title") or d["category"] not in CATEGORIES or d["risk"] not in RISKS:
                 raise ValueError(f"{jid}: немає title або невідома category чи risk")
+            if self._doubt(d):
+                raise ValueError(self._doubt(d))
             if d.get("start_paused") and jid not in self._st:
                 self._st[jid] = {"paused": True}
             self._extra[jid] = d

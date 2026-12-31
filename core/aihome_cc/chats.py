@@ -74,6 +74,7 @@ class Chat(ChatProcess, ChatStream, ChatSend, ChatAsk):
         self.halting = None               # процес, якому надіслано прохання перервати хід (чекаємо на підсумок)
         self.pending: dict[str, dict] = {}      # req → {event, allow, message, done}
         self.proc: subprocess.Popen | None = None
+        self.asking = 0
         self.key = ""
         self.errand_run = False
         self.last_io = 0.0
@@ -223,6 +224,7 @@ class ChatRegistry:
         self.rate_limit = None
         self._lock = threading.Lock()
         self.chats: dict[str, Chat] = {}
+        self.asking = 0                      # запитів дозволу, що саме чекають (AH-321)
         try:
             for meta in json.loads(self._stored()):
                 if meta.get("allow"):
@@ -294,6 +296,16 @@ class ChatRegistry:
         if self.kit is not None:
             self.kit.make_ready()
         return self.place.spawn(argv, cwd)
+
+    def look(self) -> None:
+        """Перед рішенням «запускати чи ні»: сторінкам вистачає недавнього стану служби агентів, а тут потрібен теперішній."""
+        if self.place is not None:
+            try:
+                self.place.look()
+            except OSError as e:
+                raise ChatError(str(e)) from e
+            if self.codex is not None:
+                self.codex.forget()
 
     def is_folder(self, path: str) -> bool:
         """Чи є така тека для агента. Коли він живе окремо, ядро в його теки не заглядає — питає службу."""
@@ -387,6 +399,7 @@ class ChatRegistry:
             raise ChatError("Ролі поки що мають лише розмови з Claude Code.")
         if role and (_pick(mode, MODES) or "manual") not in ROLE_MODES:
             raise ChatError(ROLE_MODE)
+        self.look()
         if provider == "codex":
             if self.codex is None or not self.codex.exe():
                 raise ChatError("Codex не знайдено на цьому комп'ютері.")

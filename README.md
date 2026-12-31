@@ -64,8 +64,8 @@ The screenshots show a made-up home from the demo mode (see [Try it without Home
   installer carries its own. On Windows 10 the installer downloads Microsoft WebView2 if it is missing.
 - Home Assistant reachable from this PC on your home network. If you do not have one yet, the setup wizard can
   create a Home Assistant OS virtual machine in VMware Workstation.
-- For agents (optional): [Claude Code](https://claude.com/claude-code) installed and signed in with your own
-  subscription.
+- For agents (optional): [Claude Code](https://claude.com/claude-code) or [Codex](https://developers.openai.com/codex/cli)
+  installed and signed in with your own subscription.
 - For backups with history (optional): [restic](https://restic.net/) — `winget install restic.restic`.
 
 ## Install
@@ -94,8 +94,8 @@ Home Assistant restarts).
 
 The **Setup** page opens by itself until Home Assistant is connected, and is always available from Settings.
 
-1. **Agent.** If [Claude Code](https://claude.com/claude-code) is installed and signed in, an agent walks you
-   through the rest in a chat beside the wizard; the wizard can install it and sign you in. This is the one step
+1. **Agent.** If Claude Code or Codex is installed and signed in, an agent walks you through the rest in a chat
+   beside the wizard; one of the two is enough, and the wizard can install it and open its sign-in. This is the one step
    that cannot be marked as skipped, but the other steps do not need it.
 2. **Home Assistant.** Mozok finds it on your network and opens its own sign-in page in the browser: sign in as an
    administrator and allow access. Or paste a long-lived access token (Home Assistant → your profile → Security).
@@ -125,9 +125,9 @@ really stand.
 - **Local by default.** The core listens on `127.0.0.1` only and requires a token that the window reads from your
   user profile. There is no cloud service of ours and no telemetry. The app contacts the internet only for: GitHub
   (its own updates), Telegram (if you set it up), the notification service of the phone's browser (Google, Apple, Mozilla or Microsoft, if
-  you turn notifications on there; the text is encrypted), your agent's provider (Claude Code), a speech service if you
+  you turn notifications on there; the text is encrypted), your agent's provider (Claude Code or Codex), a speech service if you
   choose a cloud one for voice (Google or OpenAI — the recording goes there), and one-time downloads you start
-  yourself (the Home Assistant OS image, the Whisper model, the Claude Code and Bun installers).
+  yourself (the Home Assistant OS image, the Whisper model, the Claude Code, Codex and Bun installers).
 - **Home network access is off by default.** When you turn it on, the app opens a second port for devices on your
   LAN. Each device is paired with a one-time code, and you choose its level when you issue the code: **view**
   (state only), **actions** (also runs actions and updates, approves agents' requests one at a time; setting up backups, "always allow" and lifting

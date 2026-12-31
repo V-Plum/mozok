@@ -95,7 +95,7 @@ def spawn(argv, cwd):
 
 # ---- відомості про Codex ----
 cli = C.CodexCli(log, exe=lambda: "codex.exe", spawn=lambda argv: Server(argv), background=False)
-check("до першого запиту нічого не вигадано", cli.describe() == {"available": True, "ready": False, "problem": "", "models": [], "efforts": [], "limits": None})
+check("до першого запиту нічого не вигадано", cli.describe() == {"available": True, "asked": False, "ready": False, "problem": "", "models": [], "efforts": [], "limits": None})
 cli.refresh(); d = cli.describe()
 check("моделі, зусилля, ліміти", d["ready"] and [m["id"] for m in d["models"]] == ["m-big", "m-small"] and d["efforts"] == ["low", "ultra"] and [(i["id"], i["used"], i["expired"]) for i in d["limits"]["items"]] == [("five_hour", 12, False), ("seven_day", 5, False)])
 check("пошти власника у відомостях немає", "example.test" not in json.dumps(d) and "example.test" not in str(cli._state))
@@ -505,6 +505,8 @@ if NT: wrap = npm / "codex.cmd"; wrap.write_text("")
 else: (package / "bin").mkdir(parents=True); (package / "bin" / "codex.js").write_text(""); (npm / "bin").mkdir(); wrap = npm / "bin" / "codex"; wrap.symlink_to(package / "bin" / "codex.js")
 HOME = "USERPROFILE" if NT else "HOME"; real_home, os.environ[HOME], which = os.environ.get(HOME), str(home), agents.shutil.which
 agents.shutil.which = lambda n: None; check("з розширення VS Code — найновіша версія", "26.10.1" in (agents.codex_exe() or ""))
+own = home / ("AppData/Local/Programs/OpenAI/Codex/bin/codex.exe" if NT else ".local/bin/codex"); own.parent.mkdir(parents=True, exist_ok=True); own.write_text("")
+check("щойно встановлений, якого ще немає в PATH ядра", pathlib.Path(agents.codex_exe() or "") == own); own.unlink()
 agents.shutil.which = lambda n: str(wrap)
 check("npm без самого Codex: терміналові — обгортка, розмові — Codex з розширення", agents.codex_exe(wrapper=True) == str(wrap) and "26.10.1" in agents.codex_exe())
 (inner / CODEX).write_text(""); (inner / CODEX).chmod(0o755); check("npm із самим Codex — він", agents.codex_exe() == str(inner / CODEX)); agents.shutil.which = which; os.environ.update({HOME: real_home} if real_home else {})

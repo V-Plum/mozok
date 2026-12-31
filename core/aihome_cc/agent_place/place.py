@@ -70,6 +70,14 @@ class Recent:
         self._known.wait(self.FIRST)
         return self._got
 
+    def now(self):
+        """Для рішень, а не для сторінок: спитати зараз. OSError — відповіді немає."""
+        self._got = self._ask()
+        with self._lock:
+            self._at = time.monotonic()
+        self._known.set()
+        return self._got
+
     def _refresh(self) -> None:
         try:
             self._got = self._ask()
@@ -126,10 +134,10 @@ class Place:
         """Як ChatRegistry._spawn. claude і codex за назвою шукає служба: шлях до них ядру не потрібен."""
         return self._start(argv, cwd)
 
-    def _start(self, argv: list[str], cwd: str) -> RemoteProcess:
+    def _start(self, argv: list[str], cwd: str, timeout: float | None = None) -> RemoteProcess:
         self._up()
         try:
-            return self.launcher.popen(argv, cwd, {"PYTHONIOENCODING": "utf-8"})
+            return self.launcher.popen(argv, cwd, {"PYTHONIOENCODING": "utf-8"}, timeout)
         except AgentsDown:
             self._down_until = time.monotonic() + DOWN
             raise
@@ -147,6 +155,10 @@ class Place:
 
     def codex(self) -> str | None:
         return "codex" if self._programs().get("codex") is True else None
+
+    def look(self) -> None:
+        """Перед запуском: де claude і codex насправді. OSError — служба не відповіла (це не «не встановлено»)."""
+        self._seen.now()
 
     def _programs(self) -> dict:
         got = self._seen.get()
@@ -181,7 +193,7 @@ class Place:
             fresh = self._helper is None or self._helper.poll() is not None
             if fresh:
                 self._helper = None
-                self._helper = self.launcher.popen([self._python, "-X", "utf8", "-m", "aihome_cc.agent_place.helper"], str(_code()), {"PYTHONIOENCODING": "utf-8"})
+                self._helper = self._start([self._python, "-X", "utf8", "-m", "aihome_cc.agent_place.helper"], str(_code()), max(0.1, until - time.monotonic()))
                 threading.Thread(target=lambda p: [None for _ in p.stderr], args=(self._helper,), daemon=True).start()
             p, mark = self._helper, secrets.token_hex(8)
             stopper = threading.Timer(max(0.1, until - time.monotonic()), p.abandon)      # не відповів — читання тоді закінчиться

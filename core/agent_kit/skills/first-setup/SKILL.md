@@ -42,8 +42,9 @@ then `mozok_setup_do` with `vm_pick`. When Home Assistant does not answer: check
 **alerts.** Telegram for problems at home. The person creates a bot with @BotFather, pastes the token into the window and sends the code it
 shows to the bot, a group or a channel. In a channel the bot must be an administrator. This step is optional.
 
-**assistant.** The person picks a name and uses a second bot, not the alerts bot. It needs Bun and the Telegram plugin; `missing` in the
-step says what to install. The first start opens a question in the terminal on the Agents page: the person answers it there.
+**assistant.** The person picks a name and uses a second bot, not the alerts bot. It works only through Claude Code, even when
+Codex leads this conversation, and needs Claude Code signed in, Bun and the Telegram plugin; `missing` in the step says what is left
+(`login` means signing in to Claude Code). The person installs and signs in from that step. The first start opens a question in the terminal on the Agents page: the person answers it there.
 
 ## Finish
 

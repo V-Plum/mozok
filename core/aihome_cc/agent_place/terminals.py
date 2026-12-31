@@ -176,7 +176,7 @@ class PlaceRegistry(AgentRegistry):
             self.make_ready()
             if tab["provider"] == "codex":
                 return ["codex"] + (self.kit.codex_args() if self.kit is not None else [])
-            known = self.place.yes("terminal", tab=tab["id"], session=tab["session"])
+            known = self.place.ask("terminal", tab=tab["id"], session=tab["session"]) is True      # відмова тут — запобіжник не працює: не запускаємо
             argv = ["claude", "--resume" if known else "--session-id", tab["session"], "--name", tab["title"], "--settings", self.place.terminal_file(tab["id"] + ".settings.json")]
             for flag, key in (("--model", "model"), ("--effort", "effort"), ("--permission-mode", "mode")):
                 if tab.get(key):
@@ -190,7 +190,22 @@ class PlaceRegistry(AgentRegistry):
         except OSError as e:                         # запобіжника чи токена на місці немає — не запускаємо
             raise AgentError(str(e)) from e
 
+    def close(self, tid: str) -> str:
+        """Служба мовчить — вкладку не забуваємо: інакше її процес працював би далі, а власник його вже не бачив би."""
+        self._tab(tid)
+        self._down_until = -1e9
+        self._call("/info")
+        return super().close(tid)
+
     # ---- стан сесій ----
+    def set_options(self, tid: str, model=None, effort=None, mode=None) -> list[str]:
+        """Чи сесія вільна, питаємо зараз: стан для сторінок міг застаріти, а працюючу перезапускати не можна."""
+        try:
+            self._states.now()
+        except OSError as e:
+            raise AgentError(str(e)) from e
+        return super().set_options(tid, model, effort, mode)
+
     def _read_state(self, key: str) -> dict | None:
         return (self._states.get() or {}).get(key)
 

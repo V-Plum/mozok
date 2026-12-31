@@ -18,6 +18,21 @@ class ChatAsk:
 
     def ask(self, tool: str, data, tool_id: str | None) -> dict:
         """Запит дозволу від CLI: показати картку й чекати відповіді власника (викликається з потоку запиту містка)."""
+        if self.reg.place is None:
+            return self._ask(tool, data, tool_id)
+        with self.reg._lock:                                 # кожен запит тримає потік до години: чужому користувачеві — не більше, ніж є місць
+            if self.asking >= 12 or self.reg.asking >= 40:
+                return {"allow": False, "message": "Забагато запитів дозволу водночас. Дочекайтесь відповіді на попередні."}
+            self.asking += 1
+            self.reg.asking += 1
+        try:
+            return self._ask(tool, data, tool_id)
+        finally:
+            with self.reg._lock:
+                self.asking -= 1
+                self.reg.asking -= 1
+
+    def _ask(self, tool: str, data, tool_id: str | None) -> dict:
         role = agent_roles.role_of(self.meta)
         why = None if tool.startswith(agent_guard.OWN_TOOLS) else agent_roles.cli_refusal(role, tool)      # другий рубіж ролі (AH-235); перший — хук
         if why:
@@ -51,8 +66,6 @@ class ChatAsk:
         if tool and not once and not asks and not plans and tool in self._temp():                     # тимчасовий дозвіл ще діє (AH-240)
             self.emit("auto", tool_id=tool_id, name=tool, temp=True)
             return {"allow": True, "message": ""}
-        if self.reg.place is not None and (len(self.pending) >= 12 or sum(len(c.pending) for c in list(self.reg.chats.values())) >= 40):      # кожна картка тримає потік
-            return {"allow": False, "message": "Забагато запитів дозволу водночас. Дочекайтесь відповіді на попередні."}
         req = uuid.uuid4().hex[:12]
         diff = self._diff(tool, data)
         short = dict(diff["diff"], lines=diff["diff"]["lines"][:80], more=diff["diff"]["more"] + max(0, len(diff["diff"]["lines"]) - 80)) if diff else None

@@ -42,14 +42,26 @@ said = ""; f.chmod(0o666); said = why(); f.chmod(0o644); check("the reason has E
 job = [{"command": ["python", "run.py"], "cwd": str(house / "sub")}]; near = house / "sub/near.py"; near.write_text("x")
 check("a job's folder with everything a script may import", bad(near, 0o666, None, defs=job) and why(None, defs=job) == "")
 job = [{"native": {"command": ["/usr/bin/env", str(f), 5]}}]; check("the folder of a script named by its path", bad(near, 0o666, None, defs=job) and why(None, defs=job) == "", why(None, defs=job))
+data = out / "data"; data.mkdir(); data.chmod(0o777); check("where a job writes its data is not code", why(None, defs=[{"command": ["/bin/cp", str(f), str(data), "-o", "/dev/null"]}]) == "", why(None, defs=[{"command": ["/bin/cp", str(f), str(data), "-o", "/dev/null"]}]))
+check("a program anyone may put into a shared folder", why(None, defs=[{"command": "/dev/shm/nobody-made-this"}]) != "")
+import grp, pwd
+class G: gr_mem = ["ghost"]
+real, grp.getgrgid = grp.getgrgid, lambda gid: G; O._private_group.cache_clear(); check("an unknown member of a group is a stranger", O._private_group(os.getgid()) is False); grp.getgrgid = real; O._private_group.cache_clear()
 check("odd jobs do no harm", why(None, defs=[{"command": None}, {"native": None}, {"command": [], "cwd": 5}, {"command": "/bin/sh"}]) == "")
 # ---- нові завдання на ходу ----
 import logging
 from aihome_cc import jobs as J
 log = logging.getLogger("t"); log.disabled = True
 defs = tmp / "jobs.yaml"; text = "jobs:\n  - {id: %s, title: A, kind: native, manual: true, command: [/bin/true]}\n"; defs.write_text(text % "one")
-reg = J.JobRegistry(log, defs=defs, state=tmp / "jobs.json", logs=tmp / "logs"); reg.vet = lambda d: "ні" if any(x.get("id") == "two" for x in d) else ""
-defs.write_text(text % "two"); os.utime(defs, (1, 1)); reg.reload(); check("jobs others could change are not taken", [d["id"] for d in reg.definitions()] == ["one"], reg.definitions())
-defs.write_text(text % "three"); os.utime(defs, (2, 2)); reg.reload(); check("good ones are", [d["id"] for d in reg.definitions()] == ["three"], reg.definitions())
+reg = J.JobRegistry(log, defs=defs, state=tmp / "jobs.json", logs=tmp / "logs"); reg.vet = lambda d: "ні" if d.get("id") == "two" else ""
+defs.write_text(text % "two" + (text % "good").split("\n", 1)[1]); os.utime(defs, (1, 1)); reg.reload(); check("a job others could change is not taken, the rest are", [d["id"] for d in reg.definitions()] == ["good"], reg.definitions())
+check("and the owner is told", any("не запускається" in t for _, t in reg.told()))
+try: reg.add_defs("p", [{"id": "two", "title": "A", "command": ["/bin/true"], "manual": True}]); reg.vet = None
+except ValueError: check("a plugin's job is checked too", False)
+reg.vet = lambda d: "ні"
+try: reg.add_defs("p", [{"id": "x", "title": "A", "command": ["/bin/true"], "manual": True}]); check("a plugin's job is checked too", False)
+except ValueError as e: check("a plugin's job is checked too", str(e) == "ні")
+reg.vet = None
+defs.write_text(text % "three"); os.utime(defs, (2, 2)); reg.reload(); check("good ones are", "three" in [d["id"] for d in reg.definitions()], reg.definitions())
 print(f"{ok} ok, {fail} fail")
 raise SystemExit(1 if fail else 0)

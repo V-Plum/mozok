@@ -74,10 +74,17 @@ def run(place, state: pathlib.Path, secrets: list[str], agent_uid: int) -> list:
     check("no answer means no", "лише у своїй теці" in c.ask("Write", {"file_path": place.work + "/ok.txt", "content": "x"}, "t4")["message"])
     place.launcher.path = kept
     check("the helper comes back by itself", settle(lambda: place.folder(place.work), 12))
-    c.pending.update({f"x{k}": {"done": False} for k in range(12)})
-    check("cards of one chat have a limit", "Забагато" in c.ask("Write", {"file_path": place.work + "/ok.txt", "content": "x"}, "t5")["message"])
-    for k in range(12):
-        c.pending.pop(f"x{k}")
+    c.meta.pop("errand")
+    import threading
+    said, big = [], "x" * 300_000
+    crowd = [threading.Thread(target=lambda: said.append(c.ask("Write", {"file_path": place.work + "/ok.txt", "content": big}, "t5")["message"])) for _ in range(48)]
+    kept_wait, reg.ask_wait = reg.ask_wait, 3.0
+    for t in crowd:
+        t.start()
+    for t in crowd:
+        t.join(30)
+    reg.ask_wait = kept_wait
+    check("many at once: only so many cards wait", len(said) == 48 and sum("Забагато" in m for m in said) == 36 and c.asking == reg.asking == 0, [m[:20] for m in said])
     kept_attach, place.attach = place.attach, lambda *_: (_ for _ in ()).throw(OSError("ні"))
     before = c.files_bytes()
     check("an attachment that did not get there is a plain refusal", "Вкладення не передано" in (no(c.send, "ще", "ui", files=[{"name": "a.txt", "type": "text/plain", "data": "eA=="}]) or "") and c.files_bytes() == before)

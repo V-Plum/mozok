@@ -5,7 +5,7 @@
 з того місця, де справи стоять насправді. Зберігаються лише рішення людини: що пропустити, чи сховати майстер.
 
 Токени вводять у поля Mozok і вони йдуть у сховище облікових даних Windows. Ні стан, ні інструменти агента їх не містять.
-Перший крок (агент) навмисно обходиться без ШІ: доки в Claude Code не ввійшли, допомагати нема кому.
+Перший крок (агент) навмисно обходиться без ШІ: доки в Claude Code чи Codex не ввійшли, допомагати нема кому.
 """
 from __future__ import annotations
 import json
@@ -20,7 +20,8 @@ import time
 from xml.sax.saxutils import escape
 
 from . import beat as beat_mod
-from . import ha_tools, paths
+from . import ha_tools, paths, safe_json, setup_agent
+from .agent_cli import codex_exe
 from .agents import AgentError, _claude_exe
 from .assistant import AssistantError, FOLDER
 from .extensions import ext
@@ -45,21 +46,8 @@ STEPS = {
     "alerts": ("Сповіщення в Telegram", "Окремий чат або канал для проблем удома. Без нього вони приходять у Home Assistant.", True),
     "assistant": ("Помічник у Telegram", "З ним можна говорити з телефону. Ім'я обираєте ви.", True),
 }
-# Встановлення відкриває видимий термінал з офіційною командою: людина бачить, що запускається.
-TERMINALS = {
-    "claude_install": ("Встановлення Claude Code", 'powershell.exe -NoProfile -NoExit -Command "irm https://claude.ai/install.ps1 | iex"'),
-    "claude_login": ("Вхід у Claude Code", None),
-    "bun_install": ("Встановлення Bun", 'powershell.exe -NoProfile -NoExit -Command "irm https://bun.sh/install.ps1 | iex"'),
-}
-# Те саме в Linux: після встановлення оболонка лишається відкритою, щоб людина побачила підсумок.
-TERMINALS_LINUX = {
-    "claude_install": "bash -c 'curl -fsSL https://claude.ai/install.sh | bash; exec bash'",
-    "bun_install": "bash -c 'curl -fsSL https://bun.sh/install | bash; exec bash'",
-}
-
-
 # Передстартова перевірка (AH-216): те, без чого кроки майстра впираються в незрозумілу помилку.
-PREFLIGHT = {"agent": "Claude Code", "ports": "Порти Mozok", "home": "Зв'язок із Home Assistant", "disk": "Місце на диску", "antivirus": "Антивірус"}
+PREFLIGHT = {"agent": "Агент", "ports": "Порти Mozok", "home": "Зв'язок із Home Assistant", "disk": "Місце на диску", "antivirus": "Антивірус"}
 DISK_BAD, DISK_WARN = 1 << 30, 5 << 30          # вільного місця на диску з даними, байт
 _RANK = {"ok": 0, "info": 0, "warn": 1, "bad": 2}
 _AV_SCRIPT = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
@@ -119,6 +107,9 @@ class Onboarding:
         self._lock = threading.Lock()
         self._memo: dict[str, tuple[float, object]] = {}
         self.terminal: str | None = None                # разовий термінал майстра (встановлення, вхід)
+        self.terminal_for = ""                          # чий він: claude, codex, bun
+        self._cli_at: dict[str, float] = {}             # коли людина востаннє бралася встановлювати чи входити
+        self._codex_ok = False
         self.focus: str | None = None                   # крок, який агент просить відкрити у вікні
         try:
             self.saved = json.loads(path.read_text(encoding="utf-8"))
@@ -158,12 +149,12 @@ class Onboarding:
                     out = self._run([exe, "auth", "status"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, creationflags=NO_WINDOW).stdout
                 else:
                     out = place.run([exe, "auth", "status"], "", 15)[1]
-                d = json.loads(out or "{}")
+                d = safe_json.loads(out)
             except (OSError, ValueError, subprocess.TimeoutExpired):
                 d = {}
             d = d if isinstance(d, dict) else {}
-            return {"installed": True, "signed_in": bool(d.get("loggedIn")), "plan": str(d.get("subscriptionType") or "")}
-        return self._cached("login", lambda v: 600 if v["signed_in"] else 6, ask)
+            return {"installed": True, "silent": not d, "signed_in": bool(d.get("loggedIn")), "plan": str(d.get("subscriptionType") or "")}
+        return self._cached("login", lambda v: 600 if v["signed_in"] else 60 if self._codex_ok and not v.get("silent") and not self._busy_with("claude") else 6, ask)
 
     def _place(self):
         """Служба агентів, коли вони живуть окремо від ядра (AH-321); інакше None."""
@@ -175,11 +166,23 @@ class Onboarding:
 
     def _agent(self) -> dict:
         if self._no_agents():
-            return {"state": "na", "detail": getattr(self.facade, "agents_why", "") or "Агентів вимкнено", "installed": False, "signed_in": False, "plan": ""}
-        v = self._login()
-        if v["signed_in"]:
-            return {"state": "done", "detail": "Claude Code готовий", **v}
-        return {"state": "todo", "detail": "Claude Code встановлено, лишилось увійти" if v["installed"] else "Claude Code ще не встановлено", **v}
+            return {"state": "na", "detail": getattr(self.facade, "agents_why", "") or "Агентів вимкнено", "installed": False, "signed_in": False, "plan": "", "ready": []}
+        return setup_agent.step(self._login(), self._codex())
+
+    def _codex(self) -> dict:
+        v = setup_agent.codex_state(self.facade.chats, self._busy_with("codex") or not self._login()["signed_in"])
+        self._codex_ok = v["signed_in"]
+        return v
+
+    def _busy_with(self, who: str) -> bool:
+        return time.time() - self._cli_at.get(who, 0) < 600
+
+    def _chat(self) -> str | None:
+        """Розмова майстра, якщо її є кому вести."""
+        c = self.facade.chats.chats.get(self.saved.get("chat"))
+        if c is None or not self._no_agents() and setup_agent.lost(c.meta.get("provider") or "claude", self._login(), self._codex()):
+            return None
+        return self.saved["chat"]
 
     def _home(self) -> dict:
         d = link.describe()
@@ -215,15 +218,7 @@ class Onboarding:
             return hit["value"], hit["has"]
 
     def _pf_agent(self) -> dict:
-        v = self._login()
-        if v["signed_in"]:
-            return {"state": "ok", "detail": "Встановлено, вхід виконано"}
-        # Нова установка починається саме з цього: це перший крок майстра, а не поломка.
-        if v["installed"]:
-            return {"state": "info", "detail": "Встановлено, лишилось увійти: це перший крок майстра. У свій обліковий запис Claude ви входите самі, сторінка відкриється в браузері.",
-                    "fix": {"label": "Увійти", "action": "terminal", "params": {"what": "claude_login"}, "step": "agent"}}
-        return {"state": "info", "detail": "Ще не встановлено: це перший крок майстра. Встановлення йде офіційною командою Anthropic у видимому терміналі й лише після вашого натискання.",
-                "fix": {"label": "Встановити Claude Code", "action": "terminal", "params": {"what": "claude_install"}, "step": "agent"}}
+        return setup_agent.preflight(self._login(), self._codex())
 
     def _pf_ports(self) -> dict:
         agents, bad, fix, used, starting = self.facade.agents, [], None, ["ядро"], time.time() - self._born < 90
@@ -301,7 +296,7 @@ class Onboarding:
         v, known = self._slowly("antivirus", lambda v: 900 if v else 60, self._antivirus)
         if not known:
             return {"state": "info", "detail": "Перевіряю, який антивірус зареєстровано у Windows…"}
-        advice = ("Якщо антивірус блокує Mozok чи Claude Code, додайте теку програми у винятки самі: "
+        advice = ("Якщо антивірус блокує Mozok чи агента, додайте теку програми у винятки самі: "
                   "Mozok цього не робить, бо виняток послаблює захист комп'ютера.")
         if not v or (not v["products"] and v["realtime"] is None):
             return {"state": "info", "detail": "Не вдалося дізнатись, який антивірус зареєстровано у Windows. " + advice}
@@ -360,9 +355,9 @@ class Onboarding:
         return self._cached("automation", 10, lambda: self._find_automation(cid))
 
     @staticmethod
-    def _find_automation(cid: str) -> str | None:
+    def _find_automation(cid: str) -> str | None:       # стани свіжі: у відкладених (до 20 с) щойно записаної ще немає
         try:
-            return next((s["state"] for s in link.states() if s["entity_id"].startswith("automation.") and str(s["attributes"].get("id")) == cid), None)
+            return next((s["state"] for s in link.states(0) if s["entity_id"].startswith("automation.") and str(s["attributes"].get("id")) == cid), None)
         except Exception:                       # noqa: BLE001 — HA мовчить: про це скаже крок «Home Assistant»
             return None
 
@@ -431,6 +426,8 @@ class Onboarding:
             return {"state": "na", "detail": "Агентів вимкнено", "missing": []}
         a = self.facade.assistant
         lack = a.missing()
+        if "claude" not in lack and not self._login()["signed_in"]:      # помічник живе лише в Claude Code, навіть коли майстра веде Codex
+            lack = ["login", *lack]
         if not a.ready():
             return {"state": "todo", "detail": "Ще не налаштовано", "missing": lack}
         name, extra = a.conf()["name"], {"missing": lack, "name": a.conf()["name"], "ready": True}
@@ -454,8 +451,8 @@ class Onboarding:
         left = [r["id"] for r in rows if r["state"] in ("todo", "error", "wait") and not (r["optional"] and r["state"] == "wait")]
         from .profile import cancelled, configured, pending
         return {"active": self.active(), "fresh": not configured(self.facade), "moving": pending(), "cancelled": cancelled(), "steps": rows, "next": left[0] if left else None, "left": len(left), "focus": self.focus,
-                "chat": self.saved.get("chat") if self.saved.get("chat") in self.facade.chats.chats else None, "pair": self.pair.public(),
-                "tested": self.saved.get("tested"), "terminal": self.terminal, "preflight": self.preflight()}
+                "chat": self._chat(), "pair": self.pair.public(),
+                "tested": self.saved.get("tested"), "terminal": self.terminal, "terminal_for": self.terminal_for, "preflight": self.preflight()}
 
     # ---- дії ----
     def do(self, action: str, p: dict, actor: str) -> str:
@@ -504,17 +501,15 @@ class Onboarding:
 
     def do_terminal(self, p, actor):
         what = p.get("what")
-        if what not in TERMINALS:
+        if what not in setup_agent.TERMINALS:
             raise SetupError("Такої команди немає.")
-        title, command = TERMINALS[what]
-        if not WINDOWS:
-            command = TERMINALS_LINUX.get(what)
         place = self._place()
+        title, windows, linux = setup_agent.TERMINALS[what]
+        command = windows if WINDOWS else linux
         if command is None:
-            exe = _claude_exe() if place is None else place.claude()
-            if not exe:
-                raise SetupError("Спершу встановіть Claude Code.")
-            command = f'"{exe}" auth login'
+            command = setup_agent.login_command(what, *((_claude_exe(), codex_exe(wrapper=True)) if place is None else (place.claude(), place.codex())), WINDOWS)
+            if not command:
+                raise SetupError("Спершу встановіть Codex." if what == "codex_login" else "Спершу встановіть Claude Code.")
         agents = self.facade.agents
         if self.terminal:                        # попередній разовий термінал уже не потрібен
             try:
@@ -523,6 +518,8 @@ class Onboarding:
                 pass
             self.terminal = None
         self.terminal = agents.open("custom", title=title, cwd=str(pathlib.Path.home()) if place is None else place.home, command=command, once=True)["id"]
+        self.terminal_for = what.split("_")[0]
+        self._cli_at[self.terminal_for] = time.time()
         return f"Відкрито термінал: {title}"
 
     def do_host_start(self, p, actor):
@@ -555,17 +552,18 @@ class Onboarding:
         return "Термінал закрито"
 
     def do_chat(self, p, actor):
-        """Розмова з агентом про налаштування: одна, її ж і продовжуємо."""
-        if not self._login()["signed_in"]:
-            raise SetupError("Спершу увійдіть у Claude Code.")
+        """Розмова з агентом про налаштування: одна, її ж і продовжуємо. provider — кого обрала людина, коли готові обидва."""
+        who = setup_agent.choose(self._login(), self._codex(), str(p.get("provider") or ""))
+        if who is None:
+            raise SetupError("Спершу увійдіть у Claude Code або Codex.")
         chats = self.facade.chats
         self._save(started=True, hidden=False)
-        if self.saved.get("chat") in chats.chats:
+        if self._chat():
             return "Розмову продовжено"
         place = self._place()
         if place is None:
             FOLDER.mkdir(parents=True, exist_ok=True)
-        c = chats.create(title="Mozok setup" if p.get("lang") == "en" else "Налаштування Mozok", cwd=str(FOLDER) if place is None else place.work)
+        c = chats.create(title="Mozok setup" if p.get("lang") == "en" else "Налаштування Mozok", cwd=str(FOLDER) if place is None else place.work, **({"provider": who} if who != "claude" else {}))
         self._save(chat=c.meta["id"])
         return "Розмову з агентом почато"
 

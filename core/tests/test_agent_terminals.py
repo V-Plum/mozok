@@ -60,6 +60,28 @@ http = lambda body, code=200: f"HTTP/1.1 {code} OK\r\nContent-Length: {len(body.
 try:
     for row in place_terminal.run(place, state, kit, ["canary-1"], os.getuid()): check(*row)
     for row in place_terminal.run(place, state, kit, [], os.getuid(), restarted=True): check(*row)
+    # ---- запобіжник не працює або служба мовчить: Claude не запускаємо, вкладку не забуваємо ----
+    real = place.ask
+    def broken(do, **a):
+        if do == "terminal": raise P.PlaceError("запобіжник ключів не працює")
+        return real(do, **a)
+    reg = place_terminal.registry(place, state, kit); place.ask = broken
+    try: reg.open("claude", "X"); check("no guard, no session", False)
+    except T.AgentError as e: check("no guard, no session", "запобіжник" in str(e) and not reg._tabs, e)
+    place.ask = real
+    bad = home / "mozok/state/agents/t9.json"; bad.write_text('{"effort": "\\ud800", "version": "2"}'); got = place.ask("terminal_states", tabs=["t9"]); check("half an emoji in a state file stops nobody", got["t9"]["version"] == "2", got); bad.unlink()
+    reg = place_terminal.registry(place, state, kit); s = reg.open("shell", "S"); sock, place.launcher.path = place.launcher.path, "/no/such/launch.sock"
+    try: reg.close(s["id"]); check("a tab is not forgotten while the service is silent", False)
+    except T.AgentError: check("a tab is not forgotten while the service is silent", len(reg._tabs) == 1)
+    place.launcher.path = sock; reg.close(s["id"]); check("and closes when it is back", not reg._tabs and reg._call("/sessions")["sessions"] == [])
+    d = pathlib.Path(tempfile.mkdtemp()); srv = socket.socket(socket.AF_UNIX); srv.bind(str(d / "host.sock")); srv.listen(8)
+    def drip():
+        c, _ = srv.accept()
+        try:
+            for b in b"HTTP/1.1 200 OK\r\nContent-Length: 900\r\n\r\n" + b" " * 900: c.sendall(bytes([b])); time.sleep(0.2)
+        except OSError: pass
+    threading.Thread(target=drip, daemon=True).start(); t0 = time.time()
+    check("a reply byte by byte is cut", place_terminal.registry(P.Place(log, str(d / "launch.sock"), str(home)), d, kit).host_info() is None and time.time() - t0 < 4, time.time() - t0)
     for reply in (b"", b"garbage\r\n\r\n", http("[]"), http("{}"), http('{"version": "1"}'), http('{"version": 99}'), http("[" * 200000), http('"' + "x" * 2_000_000 + '"'), http('{"error": {"a": 1}}', 500)):
         q = lying(reply); d = q.describe()
         check(f"a host saying {reply[:60]} is no host", d["host"]["ok"] is False and q.restore_after_host_start() == 0)

@@ -1,0 +1,52 @@
+name: Real home
+# The core against a real, freshly created Home Assistant: connecting, an automation written by an agent with a
+# person's permission, undo, and the heartbeat alarm (core/tools/real_home_run.py). About 15 minutes, mostly waiting
+# for the alarm, so it runs only when the parts it covers change, and weekly with the newest Home Assistant.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 4 * * 1"
+  push:
+    branches: ["**"]            # without it every release tag would start this too
+    paths:
+      - .github/workflows/real-home.yml
+      - core/tools/real_home_run.py
+      - core/aihome_cc/beat.py
+      - core/aihome_cc/onboarding.py
+      - core/aihome_cc/home.py
+      - core/aihome_cc/core.py
+      - core/aihome_cc/lifecycle.py
+      - core/aihome_cc/agent_gateway.py
+      - core/aihome_cc/gateway_parts.py
+      - core/aihome_cc/adapters/http_shared.py
+      - core/aihome_cc/adapters/http_home.py
+      - core/aihome_cc/adapters/http_setup.py
+      - core/aihome_cc/adapters/http_approvals.py
+      - core/aihome_cc/ha_tools.py
+      - core/aihome_cc/ha_changes.py
+      - core/requirements-linux.lock
+permissions:
+  contents: read
+concurrency:
+  group: real-home-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  home:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: core/requirements-linux.lock
+      - name: Install
+        run: python -m pip install --no-deps --require-hashes --only-binary=":all:" -r core/requirements-linux.lock
+      - name: Home Assistant
+        run: docker run -d --name home --network host ghcr.io/home-assistant/home-assistant:stable
+      - name: Mozok and the home
+        run: python -X utf8 core/tools/real_home_run.py http://127.0.0.1:8123
+      - name: Log of Home Assistant
+        if: failure()
+        run: docker logs --tail 150 home

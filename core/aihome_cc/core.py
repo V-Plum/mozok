@@ -107,12 +107,14 @@ class AppCore:
         self.facade.agents_why = agent_place.refusal(bool(OWNER_KEY))          # AH-321: на Linux — лише окремим користувачем
         if not self.facade.agents_why and agent_place.separate():              # ...і лише коли він не може підмінити код, який запускає ядро
             from . import os_trust
-            self.facade.agents_why = os_trust.refusal((paths.CODE, sys.prefix, paths.HOUSE, paths.DATA), self.facade.jobs.definitions())
-            self.facade.jobs.vet = lambda defs: os_trust.refusal((), defs)      # нові завдання — з тією самою перевіркою
+            self.facade.agents_why = os_trust.refusal((paths.CODE, sys.prefix, sys.base_prefix if sys.base_prefix not in ("/usr", "/usr/local") else None, paths.HOUSE, paths.DATA), self.facade.jobs.definitions())
         self.facade.agents_on = bool(self.config.get("agents.enabled", True)) and not self.facade.agents_why
         if self.facade.agents_why:
             self.log.warning("агентів вимкнено: %s", self.facade.agents_why)
         place = agent_place.current(self.log) if self.facade.agents_on else None
+        if place is not None:
+            from .os_trust import refusal
+            self.facade.jobs.vet = lambda d: refusal((), [d])                  # завдання, додані на ходу, — з тією самою перевіркою
         if place is None:
             self.facade.agents = AgentRegistry(self.log, self.config.get("agents.host_port", 8791), spawn_host=self.facade.agents_on)
         else:

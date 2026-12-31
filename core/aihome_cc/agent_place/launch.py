@@ -28,7 +28,7 @@ class RemoteProcess:
         self.args, self.pid, self.returncode = args, pid, None
         self._sock, self._ended, self._lock = sock, threading.Event(), threading.Lock()
         self._end, self._killed = pipes.End(), False
-        self.stdin = pipes.Writer(fds[0], self._end)
+        self.stdin = pipes.Writer(fds[0], self._end, self.kill)
         self.stdout, self.stderr = (pipes.Reader(fd, self._end, self.kill) for fd in fds[1:])
         threading.Thread(target=self._wait_exit, daemon=True, name=f"agent-{pid}").start()
 
@@ -110,16 +110,17 @@ class AgentLauncher:
     def __init__(self, path: str):
         self.path = path
 
-    def popen(self, argv: list[str], cwd: str = "", env: dict | None = None) -> RemoteProcess:
+    def popen(self, argv: list[str], cwd: str = "", env: dict | None = None, timeout: float | None = None) -> RemoteProcess:
         """env — лише додаткові змінні з wire.ENV_ALLOWED: оточення ядра агентові не передається."""
         extra = {str(k): str(v) for k, v in (env or {}).items()}
         if set(extra) - wire.ENV_ALLOWED:
             raise ValueError("Ця змінна оточення не для агентів: " + ", ".join(sorted(set(extra) - wire.ENV_ALLOWED)))
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         fds: list[int] = []
-        until = time.monotonic() + CONNECT
+        limit = CONNECT if timeout is None else min(CONNECT, timeout)
+        until = time.monotonic() + limit
         try:
-            sock.settimeout(CONNECT)
+            sock.settimeout(limit)
             try:
                 sock.connect(self.path)
                 wire.send(sock, {"argv": list(argv), "cwd": cwd, "env": extra})
@@ -131,7 +132,8 @@ class AgentLauncher:
             if len(fds) != 3 or not all(stat.S_ISFIFO(os.fstat(fd).st_mode) for fd in fds) or not isinstance(got.get("pid"), int):
                 raise AgentsDown("Служба агентів відповіла не те.")
             sock.settimeout(None)
-            return RemoteProcess(sock, got["pid"], fds, list(argv))
+            ours, fds = fds, []               # далі за них відповідає процес
+            return RemoteProcess(sock, got["pid"], ours, list(argv))
         except BaseException:
             sock.close()
             for fd in fds:

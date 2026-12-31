@@ -28,10 +28,11 @@ def _private_group(gid: int) -> bool:
     import grp
     import pwd
     me = {0, os.getuid()}
+    known = {u.pw_name: u.pw_uid for u in pwd.getpwall()}
     try:
-        members = {pwd.getpwnam(n).pw_uid for n in grp.getgrgid(gid).gr_mem}
-    except KeyError:
-        members = set()
+        members = {known.get(n, -1) for n in grp.getgrgid(gid).gr_mem}      # невідоме ім'я — чужий
+    except KeyError:                          # групи з таким номером немає: чия вона буде, невідомо
+        return gid == os.getgid()
     return members <= me and all(u.pw_uid in me for u in pwd.getpwall() if u.pw_gid == gid)
 
 
@@ -39,6 +40,8 @@ def _check(path: str, st: os.stat_result, parent: bool = False) -> None:
     mode = st.st_mode
     if st.st_uid not in (0, os.getuid()):
         raise _others_write(path)
+    if stat.S_ISCHR(mode):                    # /dev/null: писати туди може кожен, а коду там немає
+        return
     if stat.S_ISLNK(mode):                    # права посилання нічого не значать, лише його власник і тека, де воно лежить
         return
     if mode & stat.S_IWOTH and not (parent and mode & stat.S_ISVTX):      # /tmp над текою: чужого там не перейменувати
@@ -65,6 +68,7 @@ def _walk(path: str) -> str | None:
         try:
             st = os.lstat(step)
         except (FileNotFoundError, NotADirectoryError):
+            _check(at, os.lstat(at))          # уже не «тека над»: у спільній (/dev/shm) файл із такою назвою створить будь-хто
             return None
         _check(step, st, bool(todo))
         if stat.S_ISLNK(st.st_mode):
@@ -113,8 +117,17 @@ def check(path: pathlib.Path | str, seen: set[str] | None = None) -> None:
         raise Doubt(f"Mozok не може перевірити, хто змінює код, який він запускає: не читається {getattr(e, 'filename', None) or path}.") from e
 
 
+def _is_script(path: str) -> bool:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return False
+    return stat.S_ISREG(st.st_mode) and (path.endswith((".py", ".sh", ".js", ".mjs", ".ts", ".pl", ".rb")) or bool(st.st_mode & 0o111))
+
+
 def programs(defs: list[dict]) -> list[str]:
-    """Що перевірити для завдань: самі програми, а для сценаріїв і робочих тек — теки цілком (сусідні модулі теж код)."""
+    """Що перевірити для завдань: самі програми, а для сценаріїв і робочих тек — теки цілком (сусідні модулі теж код).
+    Решта слів команди — дані (куди писати копію, який журнал читати), і бути чужими їм можна."""
     out = []
     for d in defs:
         for part in (d, d.get("native") if isinstance(d.get("native"), dict) else {}):
@@ -125,8 +138,10 @@ def programs(defs: list[dict]) -> list[str]:
                 out.append(cwd)
             for k, w in enumerate(words):
                 full = w if w.startswith("/") else os.path.join(cwd, w) if cwd and "/" in w else ""
-                if full:
-                    out.append(os.path.dirname(full) if k and os.path.isfile(full) and os.path.dirname(full) != "/" else full)
+                if full and k == 0:
+                    out.append(full)
+                elif full and _is_script(full):
+                    out.append(os.path.dirname(full) if os.path.dirname(full) != "/" else full)
     return list(dict.fromkeys(out))
 
 

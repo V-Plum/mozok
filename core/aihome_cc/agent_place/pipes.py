@@ -131,13 +131,24 @@ class Reader(_End):
 
 
 class Writer(_End):
-    """Ввід процесу."""
+    """Ввід процесу. Не забрав рядок вчасно — процес зупинено: до недописаного рядка приклеївся б наступний."""
+
+    def __init__(self, fd: int, end: End, stuck):
+        super().__init__(fd, end)
+        self._stuck = stuck
+
+    def _shut(self) -> None:
+        super()._shut()
+        self._stuck = None
 
     def write(self, text: str, timeout: float | None = None) -> None:
         raw, end = memoryview(text.encode("utf-8", "replace")), time.monotonic() + (WRITE if timeout is None else timeout)
         with self._lock:
             while raw:
                 if self._fd < 0 or self._end.over or not self._ready(select.POLLOUT, end - time.monotonic()) or self._end.over:
+                    if self._stuck is not None:
+                        self._stuck()
+                    self._shut()
                     raise BrokenPipeError("Агент не забирає повідомлення.")
                 try:
                     raw = raw[os.write(self._fd, raw[:CHUNK]):]

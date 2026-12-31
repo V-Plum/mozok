@@ -57,6 +57,7 @@ class ChatProcess:
         # Процес, запущений як доручення, лишається ним до свого кінця: власник, що написав у розмову посеред ходу,
         # знімає позначку з розмови, але вже запущений хід не має від цього отримати ширші права.
         self.errand_run = bool(self.meta.get("errand"))
+        self.reg.look()
         try:
             argv = self.argv()
         except OSError as e:

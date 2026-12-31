@@ -81,7 +81,7 @@ class HA:
     def configured(self): return self.on
     def describe(self): return {"configured": self.on, "admin": self.admin, "kind_title": "Home Assistant OS", "version": "2026.12", "url": "http://ha.test:8123"}
     admin = True
-    def states(self, *a): return self.autos
+    def states(self, age=20): return self.autos if age < 1 else []      # відкладений перелік щойно записаної ще не має
     def request(self, m, p, body=None, timeout=20):
         if self.down: raise OSError("down")
         self.posts.append((m, p, body))
@@ -142,13 +142,14 @@ class Ag:
     def open(self, prov, **k): terms.append(k); return {"id": f"t{len(terms)}"}
     def close(self, tid): closed.append(tid)
 class Chats:
-    chats = {}
-    def create(self, title, cwd): c = types.SimpleNamespace(meta={"id": "c1", "title": title}); self.chats["c1"] = c; return c
+    chats, codex = {}, None
+    def create(self, title, cwd, provider="claude"): c = types.SimpleNamespace(meta={"id": "c1", "title": title, "provider": provider}); self.chats["c1"] = c; return c
 f = types.SimpleNamespace(config=conf, journal=types.SimpleNamespace(add=lambda *a, **k: journal.append(a)), telemetry=lambda: tele, telegram=Tg(), agents=Ag(), chats=Chats(),
                           mqtt_connected=lambda: False, beat=bt, run_engine_now=lambda n: None)
 f.kit = skills.AgentKit(types.SimpleNamespace(get=lambda k, d=None: d), log, "http://127.0.0.1:1", is_registered=lambda: False)
 kr = Kr(); f.assistant = asst.Assistant(f, log, lambda: kr)
 o._claude_exe = asst._claude_exe = lambda: r"C:\claude.exe"
+o.codex_exe = lambda wrapper=False: None
 o.WINDOWS = True               # заступники нижче — для Windows; на Linux ці кроки зникають (перевірка — наприкінці)
 f.setup = s = o.Onboarding(f, log, v.Vmware(vm_dir, vmrun, str(T / "ad")), run, T / "state" / "setup.json"); s.pair = tg_pair.Pairing(api, lambda: clock[0])
 st = lambda i: next(x for x in s.describe()["steps"] if x["id"] == i)
@@ -158,7 +159,38 @@ check("пошта з auth status назовні не йде", "example.com" not 
 check("без входу розмови немає", refused(do, "chat", part="увійдіть"))
 do("terminal", what="claude_login"); check("вхід — видимий термінал з офіційною командою", terms[-1]["command"] == '"C:\\claude.exe" auth login' and terms[-1]["once"])
 check("чужа команда в термінал", refused(do, "terminal", what="format c:"))
-ha_runs["login"] = {"loggedIn": True}; s._memo.clear()
+class Codex:                    # AH-190: другий можливий агент
+    have, ready, asked, told, problem = False, False, [], True, ""
+    def describe(self, retry=300): self.asked.append(retry); return {"available": self.have, "ready": self.ready, "asked": self.told, "problem": self.problem}
+cx = f.chats.codex = Codex()
+check("Codex: входу без встановлення немає", refused(do, "terminal", what="codex_login", part="встановіть Codex"))
+do("terminal", what="codex_install"); check("Codex: офіційна команда у видимому терміналі", "chatgpt.com/codex/install.ps1" in terms[-1]["command"] and terms[-1]["once"])
+cx.have, o.codex_exe = True, lambda wrapper=False: r"C:\codex.exe"; do("terminal", what="codex_login")
+check("Codex: вхід своєю командою", terms[-1]["command"] == '"C:\\codex.exe" login' and st("agent")["codex"]["installed"] and st("agent")["state"] == "todo" and cx.asked[-1] < 60)
+check("Codex: на сервері без браузера — код для сторінки", o.setup_agent.login_command("codex_login", None, "/x/codex", False) == '"/x/codex" login --device-auth')
+cx.ready = True; check("досить самого Codex", st("agent")["state"] == "done" and st("agent")["detail"] == "Codex готовий" and s.describe()["next"] == "home" and s._pf_agent()["state"] == "ok")
+cx.ready = False; from aihome_cc.codex_cli import NO_LOGIN
+cx.told = False; check("Codex ще не відповів — «не ввійшли» не кажемо", st("agent")["detail"] == "Перевіряю…" and st("agent")["codex"]["checking"]); cx.told = True
+cx.problem = NO_LOGIN; check("просто не ввійшли: кнопка каже все сама", st("agent")["codex"]["note"] == "")
+cx.problem = "Codex увійшов не через ChatGPT. Mozok працює з Codex лише під підпискою, без ключів API."; note_en = i18n.localize(st("agent"), "en")["codex"]["note"]
+check("інша причина — мовою людини", note_en.startswith("Codex is not signed in through ChatGPT")); cx.problem = ""; cx.ready = True
+check("помічник у Telegram потребує саме Claude Code — і крок це каже", st("assistant")["missing"][0] == "login")
+check("кого просять, той і мусить бути готовий", refused(do, "chat", provider="claude", part="увійдіть") and refused(do, "chat", provider="x"))
+do("chat"); check("розмову веде Codex", f.chats.chats["c1"].meta["provider"] == "codex"); f.chats.chats.clear()
+ha_runs["login"] = {"loggedIn": True}; s._memo.clear(); check("готові обидва", st("agent")["ready"] == ["claude", "codex"] and cx.asked[-1] < 60)
+s._cli_at.clear(); s.describe(); check("ніхто не входить — питаємо рідко", cx.asked[-1] == 300)
+do("chat", provider="codex"); check("обрали Codex", f.chats.chats["c1"].meta["provider"] == "codex")
+cx.told = False; cx.ready = False; check("CLI ще мовчить — розмова на місці", s.describe()["chat"] == "c1"); cx.told = True; cx.problem = "Codex не відповів на запит про вхід і моделі."; check("…і коли він не відповів", s.describe()["chat"] == "c1"); cx.problem = ""
+check("з Codex вийшли, Claude Code готовий: майстер пропонує почати знову", s.describe()["chat"] is None); do("chat"); check("…і починає", f.chats.chats["c1"].meta["provider"] == "claude"); cx.ready = True
+run_ok, s._run = s._run, lambda argv, **k: (_ for _ in ()).throw(subprocess.TimeoutExpired(argv, 30)); s._memo.clear(); check("Claude Code раз не відповів — його розмова на місці", s.describe()["chat"] == "c1")
+s._run, ha_runs["login"] = run_ok, {"loggedIn": False}; s._memo.clear(); check("а з облікового запису вийшли — нова", s.describe()["chat"] is None)
+asked = []; s._run = lambda argv, **k: asked.append(argv) or run_ok(argv, **k); f.agents_on = False; s._memo.clear(); n_cx = len(cx.asked)
+check("агентів вимкнено — жодного CLI не питаємо", s._chat() == "c1" and asked == [] and len(cx.asked) == n_cx); del f.agents_on; s._run = run_ok
+none = {"installed": False, "signed_in": False}
+check("перевірка перед початком теж не каже «увійдіть» завчасно", "fix" not in o.setup_agent.preflight(none, {**none, "installed": True, "checking": True}))
+ha_runs["login"] = {"loggedIn": True}; s._memo.clear(); f.chats.chats.clear()
+do("chat"); check("не обирали — Claude Code", f.chats.chats["c1"].meta["provider"] == "claude"); f.chats.chats.clear(); f.chats.codex = None
+s._memo.clear()
 check("агент готовий → далі дім", s.describe()["next"] == "home")
 check("агента пропустити не можна", refused(do, "skip", step="agent", part="потрібен"))
 do("chat"); do("chat"); check("розмова одна", list(f.chats.chats) == ["c1"] and s.describe()["chat"] == "c1")
@@ -202,7 +234,7 @@ check("токен — у середовищі, не в командному ря
 check("жива сесія без каналу — ще не готово", st("assistant")["state"] == "todo" and "термінал" in st("assistant")["detail"])
 (asst.CHANNEL / "bot.pid").write_text(str(__import__("os").getpid())); check("канал слухає → готово", st("assistant")["state"] == "done" and st("assistant")["detail"] == "Дживс працює")
 (asst.CHANNEL / "bot.pid").write_text("4194300"); check("мертвий pid не рахується", st("assistant")["state"] == "todo")
-do("terminal", what="bun_install"); check("попередній разовий термінал закрито", closed == ["t1"] and s.describe()["terminal"] == "t2")
+do("terminal", what="bun_install"); check("попередній разовий термінал закрито", closed[-1] == f"t{len(terms) - 1}" and s.describe()["terminal"] == f"t{len(terms)}")
 f.agents.alive, f.agents.paused = False, True; check("на паузі не піднімаємо", asst.AssistantEngine(f, log).tick()["alive"] is False and not f.agents.alive); f.agents.paused = False
 
 # ---- інструменти агента ----
@@ -236,10 +268,11 @@ def note(row):
     seen_uk.extend(x for x in (row.get("title"), row.get("detail"), row.get("note"), (row.get("fix") or {}).get("label")) if x); return row
 reset(); ha_runs["login"] = {"loggedIn": False}; o._claude_exe = lambda: None
 a = note(pf("agent"))
-check("preflight: no CLI on a new install is the first step, not a failure; the official install is offered and nothing is installed by the check",
-      a["state"] == "info" and "перший крок" in a["detail"] and a["fix"]["action"] == "terminal" and a["fix"]["params"] == {"what": "claude_install"} and a["fix"]["step"] == "agent" and len(terms) == n_terms)
+check("preflight: no CLI on a new install is the first step, not a failure; the step with both agents is offered and nothing is installed by the check",
+      a["state"] == "info" and "перший крок" in a["detail"] and "action" not in a["fix"] and a["fix"]["step"] == "agent" and len(terms) == n_terms)
 o._claude_exe = lambda: r"C:\claude.exe"; reset(); a = note(pf("agent"))
 check("preflight: CLI without sign-in — the person signs in themself", a["state"] == "info" and a["fix"]["params"] == {"what": "claude_login"} and "самі" in a["detail"])
+o._claude_exe = lambda: None; f.chats.codex = cx; cx.have, cx.ready = True, False; reset(); a = note(pf("agent")); check("preflight: Codex without sign-in", a["fix"]["params"] == {"what": "codex_login"}); f.chats.codex = None; o._claude_exe = lambda: r"C:\claude.exe"
 ha_runs["login"] = {"loggedIn": True}; reset()
 check("preflight: signed in", note(pf("agent"))["state"] == "ok" and "fix" not in pf("agent") and "example.com" not in json.dumps(s.preflight(), ensure_ascii=False))
 f.agents.port, f.agents.host_info, started = 18791, (lambda: None), []
