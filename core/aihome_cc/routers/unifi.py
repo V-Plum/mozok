@@ -32,7 +32,7 @@ class UniFi(Router):
         self._csrf = ""
         self._in = False
         self._hold = (0.0, "")            # до якого часу не входити й чому
-        self._slow: tuple[float, list, list] | None = None
+        self._slow: tuple | None = None
 
     @classmethod
     def detect(cls, url: str) -> bool:
@@ -107,14 +107,27 @@ class UniFi(Router):
         gw = next((d for d in self._raw_devices() if KINDS.get(d.get("type")) == "gateway"), {})
         return {"name": gw.get("name") or info.get("name") or "UniFi", "model": gw.get("model") or "", "version": str(info.get("version") or "")}
 
+    def _forwards(self) -> list[dict] | None:
+        """Переадресація портів з інтернету (лише читання). None — прочитати не вдалося: це «не знаю», а не «немає»."""
+        try:
+            rows = self._api("/rest/portforward")
+        except RouterError:
+            return None
+        if not isinstance(rows, list):
+            return None
+        return [{"name": str(x.get("name") or ""), "port": str(x.get("dst_port") or ""), "to_ip": str(x.get("fwd") or ""),
+                 "to_port": str(x.get("fwd_port") or x.get("dst_port") or ""), "proto": str(x.get("proto") or ""), "enabled": bool(x.get("enabled", True))}
+                for x in rows if isinstance(x, dict)]
+
     def snapshot(self) -> dict:
         devs, stas = self._raw_devices(), self._api("/stat/sta")
         if self._slow is None or self._now() - self._slow[0] > 600:      # закріплення й назви каналів інтернету міняються рідко
-            self._slow = (self._now(), self._api("/rest/user"), self._api("/rest/networkconf"))
+            self._slow = (self._now(), self._api("/rest/user"), self._api("/rest/networkconf"), self._forwards())
         users = {mac(u.get("mac")): u for u in self._slow[1]}
         clients = [self._client(c, users.get(mac(c.get("mac"))) or {}) for c in stas]
         here = {c["id"] for c in clients}
         return {"devices": [self._dev(d) for d in devs if d.get("adopted", True)], "clients": clients, "wan": self._wan(devs),
+                "forwards": self._slow[3],
                 "known": [{"id": m, "name": u.get("name") or u.get("hostname") or m, "pinned": self._pin(u)}
                           for m, u in users.items() if m and m not in here]}
 

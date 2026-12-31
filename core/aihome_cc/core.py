@@ -195,6 +195,10 @@ class AppCore:
         self.facade.voice = voice_mod.Voice(self.facade, self.log)                # AH-196: голосові звернення
         network_mod.register(self.facade.checks, self.facade.network)
         self.engines.append(self.facade.network)
+        from . import security as security_mod                                    # AH-204: вартовий безпеки дому — лише читає й показує
+        self.facade.security = security_mod.Security(self.facade, self.log)
+        security_mod.register(self.facade.checks, self.facade.security)
+        self.engines.append(self.facade.security)
         self.facade.plugins = Plugins(self.facade, self.log, seal=self.seal)          # AH-159: останніми — їм потрібен увесь фасад
         self.facade.plugins.load_all()
         self.engines += self.facade.plugins.engines

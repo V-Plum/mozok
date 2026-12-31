@@ -13,6 +13,8 @@
               retries (%), pinned (id пристрою|None), network, ssid, vendor, blocked}]
   wan     — [{id, name, up, ip, latency (мс), availability (%), speed}]
   known   — [{id, name, pinned}] — клієнти, які зараз не на зв'язку (не обов'язково)
+  forwards — [{name, port, to_ip, to_port, proto, enabled}] — переадресація портів з інтернету (не обов'язково; AH-204).
+             Ключа немає або None — роутер цього не показує: тоді Mozok каже «не знаю», а не «нічого не відкрито»
 Невідоме значення — None: вигадувати не треба. Подія — {at, kind: connected|disconnected|roamed|device|other, client,
 name, device, to, signal, band, lasted, text}.
 """

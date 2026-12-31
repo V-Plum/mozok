@@ -373,6 +373,13 @@ export async function networkReconnect(client: string): Promise<string> {
 export async function networkIgnore(client: string, ignore: boolean, comment = ""): Promise<import("./types").NetInfo> {
   return call("/api/v1/network/ignore", { client, ignore, comment });
 }
+/** Вартовий безпеки дому (AH-204): лише читає; «знаю цей пристрій» прибирає знахідку. */
+export async function security(): Promise<import("./types").SecurityInfo> {
+  return call("/api/v1/security");
+}
+export async function securityKnown(device: string): Promise<import("./types").SecurityInfo> {
+  return call("/api/v1/security/known", { device });
+}
 export async function networkRestart(router: string, device: string): Promise<string> {
   return (await call<{ result: string }>("/api/v1/network/restart", { router, device })).result;
 }

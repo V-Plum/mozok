@@ -1646,6 +1646,20 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             return facade.network.describe()
         return await _net(go)
 
+    async def security_get(_r):
+        """Вартовий безпеки дому (AH-204): знахідки й те, чого перевірити не вдалося. Лише читання."""
+        sec = getattr(facade, "security", None)
+        return _Json(await run_in_threadpool(sec.describe) if sec else {"findings": [], "gaps": [], "at": None, "new": 0, "settle_days": 0})
+
+    async def security_known(r):
+        """«Знаю цей пристрій»: {"device": mac | "all"}. Нічого не блокує й не дозволяє — лише прибирає знахідку."""
+        from ..security import SecurityError
+        b = await _body(r)
+        try:
+            return _Json(await run_in_threadpool(facade.security.know, str(b.get("device") or ""), r.state.actor))
+        except SecurityError as e:
+            return _Json({"error": str(e)}, status_code=400)
+
     async def network_restart(r):
         """Перезапуск точки чи комутатора: {"router","device"}; лише з вікна, після введення назви."""
         b = await _body(r)
@@ -2057,6 +2071,8 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         Route("/api/v1/network/reconnect", v1(network_reconnect, "act"), methods=["POST"]),
         Route("/api/v1/network/restart", v1(network_restart, "local"), methods=["POST"]),
         Route("/api/v1/network/ignore", v1(network_ignore, "act"), methods=["POST"]),
+        Route("/api/v1/security", v1(security_get), methods=["GET"]),
+        Route("/api/v1/security/known", v1(security_known, "act"), methods=["POST"]),
         Route("/api/v1/voice", v1(voice_get), methods=["GET"]),
         Route("/api/v1/voice", v1(voice_set, "act"), methods=["POST"]),
         Route("/api/v1/voice/turn", v1(voice_turn_new, "agents"), methods=["POST"]),      # звернення голосом — це хід агента

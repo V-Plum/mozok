@@ -1619,4 +1619,11 @@ export const EN: Record<string, string> = {
   "повертатись уже нема до чого": "there is nothing to go back to any more",
   "невідома помилка": "unknown error",
   "Це сталося одразу після оновлення — можна повернути попередню версію кнопкою нижче.": "This happened right after an update — you can go back to the previous version with the button below.",
+  "Безпека дому": "Home security",
+  "Зауважень немає.": "No remarks.",
+  "Знаю цей пристрій": "I know this device",
+  "Знаю всі ({n})": "I know them all ({n})",
+  "Mozok нічого не блокує: незнайомий пристрій вимикають у роутері. Непозначений пристрій за {n} днів стає знайомим сам.": "Mozok blocks nothing: an unknown device is turned off in the router. An unmarked device becomes known by itself in {n} days.",
+  "Сховати перевірене": "Hide what was checked",
+  "Перевірено без зауважень: {n}": "Checked without remarks: {n}",
 };

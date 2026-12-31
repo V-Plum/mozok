@@ -9,6 +9,7 @@
   import Button from "$lib/ui/Button.svelte";
   import Dialog from "$lib/ui/Dialog.svelte";
   import Dot from "$lib/ui/Dot.svelte";
+  import SecurityCard from "$lib/ui/SecurityCard.svelte";
   import Seg from "$lib/ui/Seg.svelte";
 
   let { toast }: { toast: (ok: boolean, text: string) => void } = $props();
@@ -192,6 +193,7 @@
   <p class="muted empty">{failed || (core.online ? t("Завантажую…") : t("Ядро не відповідає"))}</p>
 {:else if !info.routers.length}
   <p class="muted empty">{t("Роутер не під'єднано. Це робиться в «Налаштуваннях».")}</p>
+  <SecurityCard {toast} />
 {:else}
   {#each info.routers as r (r.id)}
     <article class="card glass-2 rise">
@@ -206,6 +208,8 @@
       </ul>
     </article>
   {/each}
+
+  <SecurityCard {toast} />
 
   <article class="card glass-2 rise" style:--i={1}>
     <h3>{t("Часто відпадають")}</h3>
