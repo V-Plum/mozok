@@ -758,6 +758,7 @@
   .think i:nth-child(3) { animation-delay: 0.4s; }
   .newform, .hello { padding: var(--s5); display: grid; gap: var(--s3); max-width: 520px; }
   .hello { margin: auto; text-align: center; justify-items: center; }
+  /* Телефон: одна колонка, компактна шапка, аркуші замість списку й параметрів */
   .pick { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--s2); min-height: 44px; padding: 0; border: 0; background: none; text-align: left; }
   .pick h3 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .arrow.down { transform: rotate(90deg); color: var(--muted); flex: none; }
