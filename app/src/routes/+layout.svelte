@@ -1,6 +1,7 @@
 <script lang="ts">
   import "../app.css";
   import Connect from "$lib/pages/Connect.svelte";
+  import ContextMenu from "$lib/ui/ContextMenu.svelte";
   import { inShell, isClient, loadMode, shell } from "$lib/shell.svelte";
   let { children } = $props();
 
@@ -18,6 +19,7 @@
     || shell.mode.role === "server");
 </script>
 
+<ContextMenu />
 {#if ready}
   <!-- Вибір ролі на сервері лягає поверх застосунку: той далі тримає ядро, трей і сповіщення. -->
   {#if app}{@render children()}{/if}

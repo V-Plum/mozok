@@ -6,6 +6,7 @@ mod mode;
 mod supervisor;
 mod voice;
 mod wake;
+mod webview;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -268,6 +269,7 @@ pub fn run() {
             let place = supervisor::CorePlace::find(mode.core_dir(), app.path().resource_dir().ok());
             app.manage(supervisor::Supervisor::new(place));
             app.manage(mode);
+            webview::start(app.handle().clone());
             memory::start(app.handle().clone());
             // Голос (AH-196): мікрофон відкривається лише на час репліки.
             let kws = app.path().resource_dir().ok().map(|d| d.join("kws"));

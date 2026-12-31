@@ -5,12 +5,25 @@
   import { Terminal } from "@xterm/xterm";
   import "@xterm/xterm/css/xterm.css";
   import { agentSocket } from "$lib/core.svelte";
+  import { N } from "$lib/i18n.svelte";
+  import { canPaste, copyText, menu, type MenuItem } from "$lib/menu";
   import { prefs } from "$lib/prefs.svelte";
 
   let { id, url, onexit, focus = true }: { id: string; url: string; onexit?: () => void; focus?: boolean } = $props();
   let box: HTMLDivElement;
   let linked = $state(false);
   let term: Terminal | null = null;
+
+  // Права кнопка в терміналі: те саме, що вміють клавіші (AH-250).
+  function items(): MenuItem[] {
+    const tm = term;
+    if (!tm) return [];
+    const sel = tm.getSelection();
+    const out: MenuItem[] = [{ label: N("Копіювати"), disabled: !sel, run: async () => { await copyText(sel); tm.clearSelection(); tm.focus(); } }];
+    if (canPaste()) out.push({ label: N("Вставити"), disabled: !linked, run: async () => { const text = await navigator.clipboard.readText(); if (text) tm.paste(text); tm.focus(); } });
+    out.push({ label: N("Виділити все"), run: () => tm.selectAll() });
+    return out;
+  }
 
   function palette() {
     const forced = document.documentElement.dataset.theme;
@@ -50,7 +63,7 @@
       if (e.type !== "keydown" || !e.ctrlKey || e.altKey) return true;
       if (e.key.toLowerCase() === "v") return false;
       if (e.key.toLowerCase() === "c" && tm.hasSelection()) {
-        navigator.clipboard.writeText(tm.getSelection()).catch(() => {});
+        copyText(tm.getSelection()).catch(() => {});
         tm.clearSelection();
         return false;
       }
@@ -68,7 +81,7 @@
 </script>
 
 <!-- Відступи — на зовнішньому блоці: xterm рахує рядки за висотою свого контейнера разом із його відступами -->
-<div class={["term", { off: !linked }]}><div class="screen" bind:this={box}></div></div>
+<div class={["term", { off: !linked }]} {@attach menu(items)}><div class="screen" bind:this={box}></div></div>
 
 <style>
   /* Непрозора «шибка»: текст TUI має читатись незалежно від скла навколо. Висоту задає сторінка (--term-h). */

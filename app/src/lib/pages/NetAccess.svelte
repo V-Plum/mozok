@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { copyText } from "$lib/menu";
   // Налаштування → Доступ із мережі. У вікні застосунку — керування; у браузері — лише «цей пристрій».
   import { onMount } from "svelte";
   import { slide } from "svelte/transition";
@@ -22,7 +23,7 @@
   // Адреси за IP і за ім'ям комп'ютера (ім'я працює, якщо домашня мережа його знає).
   const urls = $derived(info ? [...info.urls, `http://${info.host.toLowerCase()}:${info.port}`] : []);
   function copy(u: string) {
-    navigator.clipboard.writeText(u).then(
+    copyText(u).then(
       () => toast(true, t("Адресу скопійовано.")),
       () => toast(false, t("Не вдалося скопіювати.")),
     );

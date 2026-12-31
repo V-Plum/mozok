@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { copyText } from "$lib/menu";
   // Розмови з агентом (AH-174): власна оболонка замість термінала. Ядро веде Claude Code у режимі потоку,
   // сюди приходять готові події: текст, виклики інструментів, запити дозволів, підсумок ходу.
   import { onMount, tick } from "svelte";
@@ -337,7 +338,7 @@
     const btn = (e.target as HTMLElement).closest<HTMLButtonElement>("button.copy");
     if (!btn) return;
     const code = btn.parentElement?.querySelector("code")?.textContent ?? "";
-    navigator.clipboard.writeText(code).then(() => {
+    copyText(code).then(() => {
       btn.textContent = t("скопійовано");
       setTimeout(() => (btn.textContent = t("копіювати")), 1400);
     }).catch(() => toast(false, t("Не вдалося скопіювати.")));

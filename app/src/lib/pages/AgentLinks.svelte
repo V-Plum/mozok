@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { copyText } from "$lib/menu";
   // Налаштування → агенти з інших комп'ютерів (AH-169): MCP Mozok по HTTP у домашній мережі.
   // Лише у вікні застосунку: токен під'єднання показується один раз.
   import { onMount } from "svelte";
@@ -56,7 +57,7 @@
   }
   function copy() {
     if (!fresh) return;
-    navigator.clipboard.writeText(fresh.command).then(
+    copyText(fresh.command).then(
       () => toast(true, t("Команду скопійовано.")),
       () => toast(false, t("Не вдалося скопіювати.")),
     );
