@@ -71,6 +71,7 @@ def guard(**a):
     except pl.PluginError: return True
 check("dangerous domains refused", all(guard(service=s) for s in ("lock.unlock", "cover.open_cover", "valve.open_valve", "alarm_control_panel.alarm_disarm", "siren.turn_on", "nodot")))
 check("dangerous targets refused through generic services", guard(service="homeassistant.toggle", data={"entity_id": "cover.gate"}) and guard(service="homeassistant.turn_on", target={"entity_id": ["light.a", "lock.b"]}) and guard(service="light.turn_on", data={"entity_id": "all"}))
+check("all in any letter case is refused", guard(service="switch.turn_on", data={"entity_id": "ALL"}) and guard(service="switch.turn_on", target={"entity_id": [" All "]}))
 check("areas and system services refused", guard(service="light.turn_on", target={"area_id": "k"}) and guard(service="homeassistant.restart") and not guard(service="light.turn_on", data={"entity_id": "light.a"}))
 
 put("batteries", GOOD + "\n# правка\n"); f, p = load()
@@ -122,4 +123,14 @@ for ex in (_env.CORE.parent / "docs" / "examples").iterdir():
     shutil.copytree(ex, paths.PLUGINS / ex.name); p.set_enabled(ex.name, True, "ui")
 f, p = load(); pl.link.states = lambda max_age=20: [S("light.a", "on")]
 check("documentation examples load", p.loaded["low_batteries"]["error"] is None and p.loaded["hello_code"]["error"] is None and f.checks.get("hello_many").run(None, {}, True) == [])
+# ---- AH-268: список «не чіпати» діє й на дії плагінів, у момент виклику ----
+from aihome_cc import ha_tools
+sent = []
+pl.link.request = lambda m, path, body=None, timeout=20: sent.append(path)
+ha_tools._states = lambda: [S("light.a", "on")]; ha_tools._registry = lambda: {}
+f.protect = types.SimpleNamespace(patterns=lambda: [])
+r1 = f.actions.run("batteries.lamp", "ui")
+f.protect = types.SimpleNamespace(patterns=lambda: ["light.a"])
+r2 = f.actions.run("batteries.lamp", "ui")
+check("a plugin action runs until the owner protects its entity, then it is refused and nothing is sent", r1["ok"] and sent == ["/api/services/light/turn_on"] and not r2["ok"] and "захистив" in str(r2))
 print(f"{ok} ok, {fail} fail")

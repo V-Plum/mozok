@@ -134,7 +134,7 @@ def service_guard(a: dict) -> None:
         raise PluginError(f"дія «{a.get('id')}»: service має вигляд домен.послуга")
     ids = data.get("entity_id") or []
     ids = [x.strip() for x in ids.split(",")] if isinstance(ids, str) else list(ids)
-    if dom in FORBIDDEN or any(str(i).partition(".")[0] in FORBIDDEN or str(i) == "all" for i in ids):
+    if dom in FORBIDDEN or any(str(i).partition(".")[0].strip().lower() in FORBIDDEN or str(i).strip().lower() == "all" for i in ids):
         raise PluginError(f"дія «{a.get('id')}»: замки, ворота, клапани, сигналізація й сирени описом не вмикаються")
     if dom == "homeassistant" and str(a["service"]).partition(".")[2] not in ("turn_on", "turn_off", "toggle", "update_entity", "reload_config_entry"):
         raise PluginError(f"дія «{a.get('id')}»: службові дії Home Assistant виконує сам Mozok")
@@ -338,6 +338,13 @@ class Plugins:
             risk = "confirm"                  # що саме робить скрипт, звідси не видно: лише за підтвердженням
 
         def run(_params):
+            from . import ha_tools
+            both = {**(a.get("data") or {}), **(a.get("target") or {})}
+            eids = both.get("entity_id") or []
+            eids = [x.strip() for x in eids.split(",") if x.strip()] if isinstance(eids, str) else [str(x) for x in eids]
+            why = ha_tools.call_problem(api.facade, str(a["service"]), eids, a.get("data") or {})
+            if why:                           # список власника діє і на дії плагінів, навіть рівня safe
+                raise ActionError(why)
             try:
                 link.request("POST", f"/api/services/{dom}/{srv}", {**(a.get("data") or {}), **(a.get("target") or {})}, timeout=60)
             except (HomeError, OSError) as e:

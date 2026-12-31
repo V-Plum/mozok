@@ -213,6 +213,130 @@ nocall("чужий домен", "домени різні", service="light.turn_o
 check("правило лише для буденного", h.mcp_rule("ha_call", p[0], "", "") and h.mcp_rule("ha_call", {"service": "script.turn_on", "entities": ["script.night"]}, "", "") is None
       and h.mcp_rule("ha_config_save", {}, "", "") is None)
 
+# --- AH-268: до закритого власником не дістатись в обхід — через «all», зону, мітку, шаблон, змінні скрипта
+REGX = {"config/area_registry/list": [{"area_id": "hall", "name": "Хол", "floor_id": "f1", "labels": []}, {"area_id": "tech", "name": "Технічна", "floor_id": "f0", "labels": ["danger"]}],
+        "config/device_registry/list": [{"id": "d", "area_id": "hall", "name": "Lamp"}, {"id": "dboil", "area_id": "tech", "name": "Boiler", "labels": ["heavy"]}],
+        "config/entity_registry/list": [{"entity_id": "light.hall", "device_id": "d", "platform": "mqtt", "unique_id": "u"}, {"entity_id": "script.night", "unique_id": "night"},
+                                        {"entity_id": "switch.boiler", "unique_id": "b", "id": "regboiler", "device_id": "dboil"}, {"entity_id": "switch.lamp", "unique_id": "l", "area_id": "hall"},
+                                        {"entity_id": "switch.boiler_aux", "unique_id": "ba", "labels": ["own"]}, {"entity_id": "light.tech", "unique_id": "lt", "area_id": "tech"},
+                                        {"entity_id": "lock.door", "unique_id": "ld", "id": "0123456789abcdef0123456789abcdef"}]}
+ws0 = ha.ws
+ha.ws = lambda *cmds: [REGX[c["type"]] if c["type"] in REGX else ws0(c)[0] for c in cmds]
+h._REG = None
+def fine(name, part, *actions, **kw):
+    try: p = h.mcp_plan(fac, "ha_config_save", {"kind": "automation", "config": cfg(*actions, **kw)}); check("можна: " + name, part in p[4])
+    except h.HaToolError as e: check("можна: %s (відмова: %s)" % (name, e), False)
+SW = "switch.turn_off"
+bad("усі вимикачі через all", "закрите", {"action": SW, "target": {"entity_id": "all"}})
+bad("all у старому записі", "закрите", {"service": SW, "entity_id": "all"})
+bad("all у data", "закрите", {"action": SW, "data": {"entity_id": ["switch.lamp", "ALL"]}})
+bad("all через homeassistant", "для всіх", {"action": "homeassistant.turn_off", "target": {"entity_id": "all"}})
+fine("усе світло через all", "light.turn_off", {"action": "light.turn_off", "target": {"entity_id": "all"}})
+bad("зона із закритим вимикачем", "закрите", {"action": SW, "target": {"area_id": "tech"}})
+bad("зона списком", "закрите", {"action": SW, "target": {"area_id": ["hall", "tech"]}})
+bad("зона в data", "закрите", {"action": SW, "data": {"area_id": "tech"}})
+bad("зона в data_template", "закрите", {"action": SW, "data_template": {"area_id": "tech"}})
+bad("поверх", "закрите", {"action": SW, "target": {"floor_id": "f0"}})
+bad("мітка зони", "закрите", {"action": SW, "target": {"label_id": "danger"}})
+bad("мітка пристрою", "закрите", {"action": SW, "target": {"label_id": "heavy"}})
+bad("мітка сутності", "закрите", {"action": SW, "target": {"label_id": "own"}})
+bad("пристрій", "закрите", {"action": SW, "target": {"device_id": "dboil"}})
+fine("зона без закритого", "зону", {"action": SW, "target": {"area_id": "hall"}})
+fine("світло в зоні, де закрито лише вимикач", "зону", {"action": "light.turn_off", "target": {"area_id": "tech"}})
+ha.ws = lambda *cmds: (_ for _ in ()).throw(OSError("ws down")); h._REG = None
+bad("реєстр не відповідає — зона не вгадується", "не відповідає", {"action": SW, "target": {"area_id": "hall"}})
+ha.ws = lambda *cmds: [REGX[c["type"]] if c["type"] in REGX else ws0(c)[0] for c in cmds]; h._REG = None
+TPL = {"action": "switch.turn_on", "target": {"entity_id": "{{ states('input_text.x') }}"}}
+bad("ціль-шаблон у домені, де є закрите", "шаблон", TPL)
+bad("зона шаблоном", "шаблон", {"action": SW, "target": {"area_id": "{{ a }}"}})
+bad("шаблон у data_template", "шаблон", {"action": "switch.turn_on", "data_template": {"entity_id": "{{ x }}"}})
+bad("ціль цілком шаблоном", "шаблон", {"action": "switch.turn_on", "target": "{{ t }}"})
+fine("ціль-шаблон у домені без закритого", "шаблон", {"action": "light.turn_on", "target": {"entity_id": "{{ x }}"}})
+ha.conf[("automation", "7")] = {"id": "7", "alias": "Людська", "triggers": base["triggers"], "actions": [TPL]}
+try: p = P("ha_config_save", kind="automation", id="7", config={"alias": "Людська 2", "triggers": base["triggers"], "actions": [TPL, base["actions"][0]]}); check("дію з шаблоном, яку написала людина, агент лишає — із застереженням", "шаблон" in p[4])
+except h.HaToolError as e: check("дію з шаблоном, яку написала людина, агент лишає (%s)" % e, False)
+check("але змінити в ній шаблон не може", refused(h.mcp_plan, fac, "ha_config_save", {"kind": "automation", "id": "7", "config": {"alias": "Людська", "triggers": base["triggers"],
+      "actions": [{"action": "switch.turn_on", "target": {"entity_id": "{{ 'switch.' ~ 'boiler' }}"}}]}}, part="шаблон"))
+bad("data_template із воротами", "ворота", {"action": "homeassistant.turn_on", "data_template": {"entity_id": "cover.gate"}})
+bad("data_template із закритим", "захистив", {"action": "switch.turn_on", "data_template": {"entity_id": "switch.boiler"}})
+bad("service_template", "service_template", {"service_template": "{{ 'lock.unlock' }}", "entity_id": "lock.door"})
+bad("service_template поруч з умовою", "service_template", {"condition": "state", "service_template": "lock.unlock"})
+bad("закрите у змінних скрипта", "захистив", {"action": "script.night", "data": {"target": "switch.boiler"}})
+bad("ворота у змінних script.turn_on", "ворота", {"action": "script.turn_on", "target": {"entity_id": "script.night"}, "data": {"variables": {"what": ["light.hall", "cover.gate"]}}})
+bad("дія пристрою з невідомою сутністю", "немає в реєстрі", {"device_id": "d", "domain": "switch", "type": "turn_on", "entity_id": "nope"})
+ha.conf[("script", "any")] = {"alias": "Будь-що", "sequence": [{"action": "switch.turn_on", "target": {"entity_id": "{{ target }}"}}]}
+bad("скрипт, що вмикає будь-що за параметром", "шаблон", {"action": "script.any", "data": {"target": "x"}})
+nocall("скрипт, що вмикає будь-що за параметром", "шаблон", service="script.any")
+ha.conf[("automation", "9")] = {"id": "9", "alias": "Гріти", "triggers": base["triggers"], "actions": [{"action": "switch.turn_on", "target": {"entity_id": "switch.boiler"}}]}
+bad("увімкнути автоматизацію, що чіпає закрите", "захистив", {"action": "automation.turn_on", "target": {"entity_id": "automation.x9"}})
+nocall("увімкнути автоматизацію, що чіпає закрите", "захистив", service="automation.turn_on", entities="automation.x9")
+nocall("перемкнути її ж", "захистив", service="automation.toggle", entities="automation.x9")
+try: P("ha_call", service="automation.turn_on", entities="automation.x1"); P("ha_call", service="automation.turn_off", entities="automation.x9"); check("звичайну автоматизацію ввімкнути можна, а ту — вимкнути", True)
+except h.HaToolError as e: check("звичайну автоматизацію ввімкнути можна (%s)" % e, False)
+check("дії плагінів: закрите, вкладене й невидиме", "захистив" in (h.call_problem(fac, "switch.turn_on", ["switch.boiler"], {}) or "") and "шаблон" in (h.call_problem(fac, "script.turn_on", ["script.any"], {}) or "")
+      and "захистив" in (h.call_problem(fac, "script.night", [], {"x": "switch.boiler_2"}) or "") and h.call_problem(fac, "light.turn_on", ["light.hall"], {}) is None
+      and h.call_problem(fac, "Script.Turn_On", ["script.night"], {}) is None)
+st0 = h._states; h._states = lambda: (_ for _ in ()).throw(OSError("down"))
+check("дії плагінів: без Home Assistant — відмова, а не вгадування", "не відповів" in (h.call_problem(fac, "switch.turn_on", ["switch.lamp"], {}) or ""))
+h._states = st0
+# другий прохід рецензента
+bad("номер закритої сутності в реєстрі замість id", "захистив", {"action": "switch.turn_on", "target": {"entity_id": "regboiler"}})
+bad("номер у реєстрі в списку", "захистив", {"action": "switch.turn_on", "target": {"entity_id": ["switch.lamp", "regboiler"]}})
+bad("номер замка в реєстрі через homeassistant", "замки", {"action": "homeassistant.turn_on", "target": {"entity_id": "0123456789abcdef0123456789abcdef"}})
+bad("щось, що не є id сутності", "не id", {"action": "switch.turn_on", "target": {"entity_id": "zzz"}})
+bad("склад сцени шаблоном", "шаблон", {"action": "scene.apply", "data": {"entities": "{{ {'switch.boi' ~ 'ler': 'on'} }}"}})
+bad("ключ у складі сцени шаблоном", "шаблон", {"action": "scene.apply", "data": {"entities": {"{{ 'cover.' ~ 'gate' }}": "open"}}})
+bad("група з новим складом", "не додає", {"action": "group.set", "data": {"object_id": "g", "entities": "{{ x }}"}})
+bad("служба інтеграції із зоною", "не додає", {"action": "nuki.lock_n_go", "target": {"area_id": "hall"}})
+bad("розмова замість дії", "не додає", {"action": "conversation.process", "data": {"text": "open the gate"}})
+fine("запис у журнал про замок", "light.turn_on", {"action": "logbook.log", "data": {"name": "Двері", "message": "x", "entity_id": "{{ trigger.entity_id }}"}}, base["actions"][0])
+NUKI = {"action": "nuki.lock_n_go", "target": {"area_id": "hall"}}
+GEN = {"action": "script.any", "data": {"target": "switch.lamp"}}
+ha.conf[("automation", "8")] = {"id": "8", "alias": "Людська 8", "triggers": base["triggers"], "variables": {"x": "switch.lamp"}, "actions": [GEN, NUKI, TPL]}
+def no8(part, **kw): return refused(lambda: save8(**kw), part=part)
+def save8(**kw): return h.mcp_plan(fac, "ha_config_save", {"kind": "automation", "id": "8", "config": {"alias": "Людська 8б", "triggers": base["triggers"], "variables": {"x": "switch.lamp"}, "actions": [GEN, NUKI, TPL], **kw}})
+try: p = save8(); check("текст людини з невидимими діями агент може правити в іншому місці — із застереженнями", "інтеграції" in p[4] and "раніше" in p[4])
+except h.HaToolError as e: check("текст людини з невидимими діями можна правити (%s)" % e, False)
+check("але не змінні, від яких залежить ціль-шаблон", no8("змінні", variables={"x": "switch.boiler"}) and no8("змінні", variables={"x": "{{ 'switch.' ~ 'boiler' }}"}))
+check("ні дані скрипта, що вмикає будь-що", no8("шаблон", actions=[{"action": "script.any", "data": {"target": "{{ 'switch.' ~ 'boiler' }}"}}, NUKI, TPL]))
+check("і другий, новий виклик того самого скрипта не проходить слідом за старим", no8("шаблон", actions=[GEN, {"action": "script.any", "data": {"target": "{{ t }}"}}, NUKI, TPL]))
+check("і ціль служби інтеграції", no8("не додає", actions=[GEN, {"action": "nuki.lock_n_go", "target": {"area_id": "tech"}}, TPL]))
+bad("дія пристрою через zwave_js без сутності", "звідси не видно", {"device_id": "d", "domain": "zwave_js", "type": "set_value", "command_class": 98})
+bad("дія пристрою, на якому є закрите", "закрите", {"device_id": "dboil", "domain": "mobile_app", "type": "notify", "message": "x"})
+bad("domain не рядком — відмова, а не збій", "рядком", {"device_id": "d", "domain": ["a"], "type": "x"})
+bad("увімкнути ту автоматизацію через homeassistant", "захистив", {"action": "homeassistant.turn_on", "target": {"entity_id": "automation.x9"}})
+nocall("увімкнути ту автоматизацію через homeassistant", "захистив", service="homeassistant.turn_on", entities="automation.x9")
+check("дії плагінів: all у будь-якому регістрі, номер у реєстрі, вмикання автоматизації", all(h.call_problem(fac, *a) for a in (("switch.turn_on", ["ALL"], {}), ("switch.turn_on", ["regboiler"], {}),
+      ("homeassistant.turn_on", ["automation.x9"], {}), ("homeassistant.toggle", [" Automation.X9 "], {}))))
+many = ha.states_; ha.states_ = many + [st("light.l%d" % i, "on") for i in range(90)]
+fine("дев'яносто ламп через all — не «вкладені виклики»", "light.turn_off", {"action": "light.turn_off", "target": {"entity_id": "all"}})
+ha.states_ = many
+fine("подія — із застереженням", "слухати", {"event": "my_event", "event_data": {"a": 1}}, base["actions"][0])
+conf["ha.protected"].append("*.gate_relay*")
+fine("запис на кшталт *.назва* не закриває шаблони в усіх доменах", "шаблон", {"action": "light.turn_on", "target": {"entity_id": "{{ trigger.entity_id }}"}})
+conf["ha.protected"].remove("*.gate_relay*")
+check("сцена зі скриптом, що вмикає будь-що, не зберігається", refused(h.mcp_plan, fac, "ha_config_save", {"kind": "scene", "config": {"name": "С", "entities": {"light.hall": "on", "script.any": "on"}}}, part="шаблон")
+      and refused(h.mcp_plan, fac, "ha_config_save", {"kind": "scene", "config": {"name": "С", "entities": {"switch.boiler": "on"}}}, part="захистив"))
+check("шаблон-заготовка (blueprint) із зоною чи номером закритого на вході", refused(h.mcp_plan, fac, "ha_config_save", {"kind": "automation", "config": {"alias": "B", "use_blueprint": {"path": "x.yaml", "input": {"where": {"area_id": "tech"}}}}}, part="захистив")
+      and refused(h.mcp_plan, fac, "ha_config_save", {"kind": "automation", "config": {"alias": "B", "use_blueprint": {"path": "x.yaml", "input": {"door": "0123456789abcdef0123456789abcdef"}}}}, part="замки"))
+# третій прохід
+MQ = {"action": "mqtt.publish", "data": {"topic": "home/log", "payload": "x"}}
+LOOP = {"repeat": {"for_each": ["switch.lamp"], "sequence": [{"action": "switch.turn_on", "target": {"entity_id": "{{ repeat.item }}"}}]}}
+ha.conf[("automation", "8")] = {"id": "8", "alias": "Людська 8", "triggers": base["triggers"], "actions": [MQ, LOOP]}
+def save8(**kw): return h.mcp_plan(fac, "ha_config_save", {"kind": "automation", "id": "8", "config": {"alias": "Людська 8в", "triggers": base["triggers"], "actions": [MQ, LOOP], **kw}})
+try: save8(); check("текст із mqtt.publish і циклом людини правити можна", True)
+except h.HaToolError as e: check("текст із mqtt.publish і циклом людини правити можна (%s)" % e, False)
+check("другий mqtt.publish з іншою темою — це вже нова дія", no8("недоступна", actions=[MQ, {"action": "mqtt.publish", "data": {"topic": "zigbee2mqtt/Relay/set", "payload": "ON"}}, LOOP]))
+check("і перелік, яким ходить цикл з ціллю-шаблоном, агент не міняє", no8("змінні", actions=[MQ, {"repeat": {"for_each": ["switch.lamp", "switch.boiler"], "sequence": LOOP["repeat"]["sequence"]}}]))
+big = ha.states_; ha.states_ = big + [st("light.l%d" % i, "on") for i in range(70)] + [st("light.everything", "on", entity_id=["light.l%d" % i for i in range(70)])]
+fine("група із сімдесяти ламп", "light.turn_off", {"action": "light.turn_off", "target": {"entity_id": "light.everything"}})
+check("і для дії плагіна", h.call_problem(fac, "light.turn_off", ["light.everything"], {}) is None)
+ha.states_ = big
+fine("прогноз погоди у змінну", "light.turn_on", {"action": "weather.get_forecasts", "target": {"entity_id": "weather.home"}, "data": {"type": "daily"}, "response_variable": "w"}, base["actions"][0])
+del ha.conf[("automation", "8")]
+for k in (("automation", "7"), ("automation", "9"), ("script", "any")): del ha.conf[k]
+ha.ws = ws0; h._REG = None
+
 # --- через шлюз: схвалення й зафіксовані параметри
 tmp = pathlib.Path(tempfile.mkdtemp())
 gw = g.AgentGateway(fac, logging.getLogger("t"), g.Approvals(tmp / "a.json"), g.Rules(tmp / "r.json"))
