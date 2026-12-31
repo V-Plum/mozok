@@ -2,7 +2,8 @@
 
     python stage.py           # зібрати target/stage/{python,core}; незмінне не перебудовується
     python stage.py --lock    # перезняти точні версії з core/requirements.txt: на Windows — core/requirements.lock,
-                              # на Linux (x86_64) — core/requirements-linux.lock; pip знає залежності лише своєї системи
+                              # на Linux (x86_64) — core/requirements-linux.lock (спільні пакети — тих самих версій,
+                              # що у Windows, тож спершу Windows); pip знає залежності лише своєї системи
 
 Python — офіційний embeddable-архів, залежності — лише з requirements.lock зі звіркою SHA-256. Python
 ізольований (python313._pth): ні системного Python, ні PYTHONPATH користувача він не бачить.
@@ -81,9 +82,11 @@ def relock() -> None:
         sys.exit("Перезнімати треба Python 3.13: набір коліс залежить від версії.")
     with tempfile.TemporaryDirectory() as tmp:
         venv.create(tmp, with_pip=True)
-        rep = pathlib.Path(tmp) / "r.json"
+        rep, same = pathlib.Path(tmp) / "r.json", pathlib.Path(tmp) / "same.txt"
+        lines = [] if win else (CORE / "requirements.lock").read_text(encoding="utf-8").splitlines()
+        same.write_text("\n".join(x.split(" --hash")[0] for x in lines if not x.startswith("#")), encoding="utf-8")
         subprocess.run([str(pathlib.Path(tmp) / ("Scripts/python.exe" if win else "bin/python")), "-m", "pip", "install", "--quiet", "--dry-run",
-                        "--ignore-installed", "--only-binary=:all:", "--report", str(rep), "-r", str(CORE / "requirements.txt")], check=True)
+                        "--ignore-installed", "--only-binary=:all:", "--report", str(rep), "-c", str(same), "-r", str(CORE / "requirements.txt")], check=True)
         rows = json.loads(rep.read_text(encoding="utf-8"))["install"]
     where = "вбудованого Python 3.13 (win_amd64)" if win else "Python 3.13 у Linux (x86_64)"
     text = f"# Точне дерево залежностей ядра для {where}. Не правити руками: python stage.py --lock\n"
