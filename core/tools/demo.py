@@ -159,6 +159,8 @@ def start(port: int = 8797, lang: str = "uk", data: pathlib.Path | None = None, 
     """Запускає заступника й ядро. Повертає (процес ядра, функція зупинки, тека даних, токен)."""
     import demo_home
     home_port = port + 1
+    if not 1024 < port < 65530 or set(range(port, port + 3)) & set(range(8787, 8792)):
+        raise SystemExit("Порти 8787–8791 належать справжньому Mozok: оберіть інший --port (демо займає три порти поспіль).")
     data = pathlib.Path(data).resolve() if data else pathlib.Path(tempfile.mkdtemp(prefix="mozok-demo-"))
     # Лише порожня тека або тека попереднього демо: чужі дані демо не перезаписує.
     if data.exists() and any(data.iterdir()) and not (data / MARK).is_file():

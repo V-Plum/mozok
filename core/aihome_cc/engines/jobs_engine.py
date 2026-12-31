@@ -23,7 +23,7 @@ class JobsEngine(Engine):
         reg.refresh_windows()
         if reg.services is not None:           # AH-177: постійні служби під наглядом ядра
             reg.services.sync(reg.service_defs())
-        if getattr(self.facade, "errands", None) is not None:      # AH-203: доручення агентам за розкладом
+        if getattr(self.facade, "errands", None) is not None and getattr(self.facade, "agents_on", True):      # AH-203: доручення агентам за розкладом
             try:
                 self.facade.errands.tick()
             except Exception as e:      # noqa: BLE001

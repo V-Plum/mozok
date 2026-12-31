@@ -118,6 +118,9 @@ check("a relative path, a folder without the mark or without settings does not",
 check("the real Mozok's ports, agents left on, or the real terminal host port do not", all(demo.refusal(folder(x)) for x in (
     good.replace("port: 8797", "port: 8787"), good.replace("enabled: false\n  host_port", "enabled: true\n  host_port"), good.replace("host_port: 8799", "host_port: 8791"),
     good.replace("host: 127.0.0.1", "host: 0.0.0.0"), "", "http: [")))
+for bad_port in (8787, 8786, 8789, 8791, 80):
+    try: demo.start(bad_port, "en", pathlib.Path(tempfile.mkdtemp(dir=t0))); check(f"port {bad_port} is refused", False)
+    except SystemExit as e: check(f"port {bad_port} is refused", "8787" in str(e))
 mine = pathlib.Path(tempfile.mkdtemp(dir=t0)); (mine / "precious.txt").write_text("real data", encoding="utf-8")
 try: demo.start(8797, "en", mine); check("a folder with someone's data is not taken for the demo", False)
 except SystemExit as e: check("a folder with someone's data is not taken for the demo", "не порожня" in str(e) and not (mine / "config.yaml").exists())
@@ -149,6 +152,15 @@ try:
              api("GET", "/api/v1/mcp"), api("POST", "/api/v1/agents", {"open": {}}), api("POST", "/api/v1/errands", {"create": {}})]
     check("everything that would start Claude Code or the terminal host is refused", all(c == 403 and b.get("code") == "agents_off" for c, b in codes))
     check("...and nothing listens on the demo's terminal host port", not demo.busy(port + 2))
+    codes = [api("POST", "/api/v1/setup", {"action": a_}) for a_ in http_api.AGENT_SETUP]
+    check("wizard steps that would start an agent or write to its settings are refused too", all(c == 403 and b.get("code") == "agents_off" for c, b in codes))
+    req_ = urllib.request.Request(f"http://127.0.0.1:{port}/api/v1/chats", method="POST", data=b"{}", headers={"Content-Type": "application/json"})
+    try: urllib.request.urlopen(req_, timeout=10); bare = 0
+    except urllib.error.HTTPError as e: bare = e.code
+    check("without the token the answer is still 'unauthorized', not a hint about agents", bare == 401)
+    engines_ = (data / "logs").glob("*.log")
+    log_ = "".join(f_.read_text(encoding="utf-8", errors="replace") for f_ in engines_)
+    check("the assistant engine is not started without agents", "'assistant'" not in log_ and "'jobs' стартував" in log_)
     st, upd = api("GET", "/api/v1/updates")
     check("updates come from the made-up home", st == 200 and sum(1 for x in upd["items"] if x["available"]) == 4)
     check("seeding through the core's own API works: two copies made in the demo folder", demo_seed.warm(port, token, data, "en") == [] and (data / "demo-copies" / "mirror").is_dir()

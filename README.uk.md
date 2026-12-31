@@ -14,7 +14,7 @@ Home Assistant і його панелі: він стоїть поруч і бе�
 
 ![Огляд: стан дому, енергія, цей комп'ютер](docs/screens/overview-light-uk.png)
 
-![Оновлення: що чекає, примітки до випуску, розбір агентом](docs/screens/updates-light-uk.png)
+![Оновлення: що чекає і примітки до випуску](docs/screens/updates-light-uk.png)
 
 ![Бекапи: копії за розкладом, відновлення, перевірка відновлення](docs/screens/backups-light-uk.png)
 

@@ -64,6 +64,7 @@ AGENTS_OFF = "Агентів у цьому Mozok вимкнено (agents.enable
 # Без агентів (agents.enabled: false): усе, що запускає Claude Code, хост терміналів чи читає їхні налаштування.
 AGENT_WRITES = ("/api/v1/agents", "/api/v1/chats", "/api/v1/errands", "/api/v1/mentions", "/api/v1/updates/review", "/api/v1/voice/turn")
 AGENT_ALL = ("/api/v1/mcp",)
+AGENT_SETUP = ("assistant_plugin", "terminal", "host_start", "chat")     # кроки майстра, що запускають агента чи пишуть у його налаштування
 
 
 def agent_path(path: str, method: str) -> bool:
@@ -390,8 +391,6 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         local — лише вікно застосунку на самому комп'ютері. unsigned — обробник сам вирішує, коли потрібен
         підпис власника (лише перезапуск ядра)."""
         async def wrapped(request):
-            if not getattr(facade, "agents_on", True) and agent_path(request.url.path, request.method):
-                return deny(i18n.tr(AGENTS_OFF, lang_of(request)), "agents_off")
             if lan:
                 sess = session_of(request)
                 if sess is None:
@@ -412,6 +411,8 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
                         and not await owner_ok(request)):
                     return deny(i18n.tr(OWNER_ONLY, lang_of(request)), "owner_key")
                 request.state.actor = "ui"
+            if not getattr(facade, "agents_on", True) and agent_path(request.url.path, request.method):
+                return deny(i18n.tr(AGENTS_OFF, lang_of(request)), "agents_off")
             resp = await handler(request)
             lang = lang_of(request)
             if lang != "uk" and isinstance(resp, _Json) and resp.raw is not None:
@@ -1709,6 +1710,8 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             if isinstance(body.get("telegram"), dict):
                 return _Json(await run_in_threadpool(facade.setup.telegram, body["telegram"], r.state.actor))
             p = body.get("params")
+            if not getattr(facade, "agents_on", True) and str(body.get("action") or "") in AGENT_SETUP:
+                return deny(i18n.tr(AGENTS_OFF, lang_of(r)), "agents_off")
             text = await run_in_threadpool(facade.setup.do, str(body.get("action") or ""), p if isinstance(p, dict) else {}, r.state.actor)
         except ERRORS as e:
             return _Json({"error": str(e)}, status_code=400)

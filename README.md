@@ -15,7 +15,7 @@ replace Home Assistant or its dashboards: it sits beside it and takes care of th
 
 ![Overview: the state of the home, energy, this computer](docs/screens/overview-dark-en.png)
 
-![Updates: what is waiting, release notes, a review by the agent](docs/screens/updates-dark-en.png)
+![Updates: what is waiting and release notes](docs/screens/updates-dark-en.png)
 
 The screenshots show a made-up home from the demo mode (see [Try it without Home Assistant](#try-it-without-home-assistant)).
 

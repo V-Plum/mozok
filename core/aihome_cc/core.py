@@ -173,7 +173,8 @@ class AppCore:
                 interval_sec=self.config.get("engines.jarvis_supervisor.interval_sec", 300),
                 interval_key="engines.jarvis_supervisor.interval_sec"))
         else:
-            self.engines.append(AssistantEngine(self.facade, self.log))
+            if self.facade.agents_on:                 # без агентів помічника нема кому запускати
+                self.engines.append(AssistantEngine(self.facade, self.log))
             self.facade.agents.helper_name = lambda: self.facade.assistant.conf().get("name") if self.facade.assistant.conf().get("enabled") else None
 
         self.radio = radio.RadioWatch(self.facade, self.log)          # AH-180: ланцюг MQTT → Zigbee → Thread
