@@ -134,6 +134,8 @@ from aihome_cc import plugin_checks as pc
 real, pc.time = pc.time, types.SimpleNamespace(sleep=lambda s: None); seen("site_or_device.up"); pc.time = real
 for body in ("notify.mobile\n\nmessage: немає зв'язку", "alias: x\nmessage: заряд 5, вимкни все", "alias: A · увімкнено · Б\nactions: []", "light.turn_on\n\nbrightness: 5"):
     check("what the owner approves is never rewritten by a plugin's words", i18n.localize({"summary": body}, "en")["summary"] == body)
+i18n.SAID["F"] = "Check F"
+check("nor is the name of what it acts on", i18n.localize({"tool": "t", "risk": "low", "target": "F"}, "en")["target"] == "F" and i18n.localize({"detail": "F"}, "en")["detail"] == "Check F"); del i18n.SAID["F"]
 for text, eng in (("Кухня: заряд 9 %", "Кухня: charge 9 %"), ("Вікно: відчинено довше, ніж 30 хв", "Вікно: open for more than 30 min"), ("Плита: немає зв'язку", "Плита: no connection"),
                   ("sensor.x: не відповідає", "sensor.x: does not answer"), ("Сутностей для перевірки «Важливі датчики на зв'язку» немає в Home Assistant", "Home Assistant has no entities for the check “Important sensors are connected”")):
     check(f"a warning in English: {eng}", i18n.tr(text, "en") == eng, i18n.tr(text, "en"))
@@ -155,6 +157,18 @@ two("-11", 0); two(None, 900); check("a missed pass does not lose the start", le
 m2 = {}; two("-11", 0); check("one reading and then silence is not a trouble", two("unavailable", 3000) == [])
 m2 = {}; two("-11", 0); check("a long break starts the clock anew", entity_problems("z", rule, [at("-11", -864000 + 5)], T + 864000, m2) == [])
 m2 = {}; two("-11", 0); check("another limit too", entity_problems("z", {**rule, "above": -13}, [at("-11", 5 - 1800)], T + 1800, m2) == [])
+H = 3600
+m2 = {}; hourly = [two(v, i * (H + 5)) for i, v in enumerate(("-11", "-10", "-9"))]
+check("a watchdog that comes once an hour still sees it", [len(x) for x in hourly] == [0, 1, 1])
+m2 = {"plugin_over.z": {"sensor.f": {"since": 1, "text": "x"}}}; check("a memory of another shape is forgotten, not a crash", two("-11", 0) == [] and len(two("-11", 1800)) == 1)
+check("dead for hours, then Home Assistant restarts: still a trouble", len(two("unavailable", 9 * H)) == 1 and len(two(None, 9 * H + 900)) == 1 and len(two("unavailable", 10 * H)) == 1)
+i18n.SAID.clear(); check("removed for good: over", two(None, 11 * H) and two(None, 13 * H) and two(None, 15 * H) == [])
+m2 = {}; two("-11", 0); two("-11", 1800); check("a check paused for days starts anew", two("-11", 240 * H, rule) == [])
+m2 = {}; two("-11", 0); two("-11", 1800); check("and does not repeat an old value", two("unavailable", 240 * H) == [])
+both, m2 = {**rule, "state": "unavailable", "minutes": 0}, {}; two("-11", 0, both)
+check("silence named in the same check does not drop the trouble", two("unavailable", 60, both) == [("z:sensor.f", "sensor.f: -11")] and len(two("unavailable", 120, both)) == 1)
+en_rule, m2 = {**rule, "minutes": 0, "message": "{name}: тепло", "message_en": "{name}: warm"}, {}; two("-11", 0, en_rule); i18n.SAID.clear(); two("-18", 60, en_rule)
+check("its English survives a restart of the core", i18n.tr("sensor.f: тепло", "en") == "sensor.f: warm")
 check("silent without a trouble before is not this check's business", entity_problems("g", rule, [at("unavailable", 9999)], T, {}) == [])
 check("a reading that has stood long enough counts at once", len(entity_problems("h", rule, [at("-5", 3600)], T, {})) == 1)
 states(S("sensor.x", "unavailable")); check("a dead freezer sensor is told", run("freezer_warm.silent") == ["freezer_warm.silent:sensor.x"])
