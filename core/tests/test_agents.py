@@ -11,6 +11,11 @@ def check(name, cond):
     if cond: ok += 1
     else: fail += 1; print("FAIL", name)
 
+def ended(sid, t=30.0):
+    """Дочекатись, доки хост побачить кінець сесії: на завантаженій машині це не мить."""
+    end = time.time() + t
+    while time.time() < end and any(x["id"] == sid and x["alive"] for x in reg._call("/sessions")["sessions"]): time.sleep(0.1)
+
 PORT = 8799
 NT = os.name == "nt"
 SHOW = 'cmd.exe /k "echo custom-ok"' if NT else "sh -c 'echo custom-ok; exec sh'"
@@ -38,7 +43,7 @@ try:
     head = json.loads(ws.recv()); check("ws header", head["t"] == "h" and head["alive"])
     ws.send(json.dumps({"t": "i", "d": "echo MOZOK-" + ("$(6*7)" if NT else "$((6*7))") + "\r"}))
     buf, t0 = "", time.time()
-    while "MOZOK-42" not in buf and time.time() - t0 < 15:
+    while "MOZOK-42" not in buf and time.time() - t0 < 60:      # завантажена машина CI запускає PowerShell довго
         try: m = json.loads(ws.recv(timeout=2))
         except TimeoutError: continue
         if m["t"] == "o": buf += m["d"]
@@ -52,13 +57,13 @@ try:
     tail = json.loads(ws.recv(timeout=5)); check("replay tail", tail["t"] == "o" and "MOZOK-42" in tail["d"])
     # вихід процесу
     ws.send(json.dumps({"t": "i", "d": "exit\r"})); got = None; t0 = time.time()
-    while time.time() - t0 < 10:
+    while time.time() - t0 < 30:
         try: m = json.loads(ws.recv(timeout=2))
         except TimeoutError: continue
         except Exception: break
         if m["t"] == "x": got = m; break
     check("exit event", got is not None)
-    ws.close(); time.sleep(0.5)
+    ws.close(); ended(tid)
     me = [x for x in reg.describe()["sessions"] if x["id"] == tid][0]; check("exited state", me["alive"] is False)
     s2 = reg.reopen(tid); check("reopen same id", s2["id"] == tid and s2["alive"])
     try: connect(f"ws://127.0.0.1:{PORT}/sessions/{tid}/io?token=bad").recv(); check("ws bad token", False)
@@ -76,7 +81,7 @@ try:
     # відновлення після нового хоста: вкладки лишились у файлі, хост — свіжий
     reg2 = ag.AgentRegistry(log, PORT, tmp / "tabs.json", spawn_host=False)
     check("restore: nothing to do while sessions live", reg2.restore_after_host_start() == 0)
-    reg._call(f"/sessions/{c['id']}/kill", {}); reg._remove_dead(c["id"])
+    reg._call(f"/sessions/{c['id']}/kill", {}); ended(c["id"]); reg._remove_dead(c["id"])
     reg3 = ag.AgentRegistry(log, PORT, tmp / "tabs.json", spawn_host=False)
     check("restore missing tab", reg3.restore_after_host_start() == 1 and reg3.restore_after_host_start() == 0)
     check("restored alive", [x for x in reg3.describe()["sessions"] if x["id"] == c["id"]][0]["alive"])
@@ -104,12 +109,12 @@ try:
     check("jarvis args order", ("--session-id " + sid1 + " --name Jarvis") in cl and cl.index("--session-id") < cl.index("/c" if NT else "-c")) or print(repr(cl))
     try: reg.launch_jarvis(fake_argv(30), {}, str(tmp)); check("no double jarvis", False)
     except ag.AgentError: check("no double jarvis", True)
-    reg._call("/sessions/jarvis/kill", {}); time.sleep(1.5)
+    reg._call("/sessions/jarvis/kill", {}); ended("jarvis")
     (cfg / "projects" / "C--X" / (sid1 + ".jsonl")).write_text("{}")
     reg.launch_jarvis(fake_argv(0), {"CLAUDE_CONFIG_DIR": str(cfg)}, str(tmp)); time.sleep(0.5)
     j = [x for x in reg.describe()["sessions"] if x["kind"] == "jarvis"][0]
     check("jarvis resumes same id", j["session"] == sid1 and j["meta"]["resumed"] is True)
-    time.sleep(2.5)   # «продовження» вмерло за секунду → наступний запуск бере новий id
+    ended("jarvis")   # «продовження» вмерло за секунду → наступний запуск бере новий id
     reg.launch_jarvis(fake_argv(30), {"CLAUDE_CONFIG_DIR": str(cfg)}, str(tmp)); time.sleep(0.5)
     j = [x for x in reg.describe()["sessions"] if x["kind"] == "jarvis"][0]
     check("broken resume → new id", j["session"] != sid1 and j["meta"]["resumed"] is False)

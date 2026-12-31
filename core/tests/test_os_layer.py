@@ -82,11 +82,11 @@ plain = lambda root: {k: v for k, v in tree(root).items() if not k.startswith("t
 put("a.txt", "three"); shutil.rmtree(A / "порожня"); put("порожня", "now a file"); (A / "глибоко/ще/b.txt").unlink(); put("глибоко/ще/b.txt/c", "now a folder")
 check("mirror: a change, a file in place of a folder and the other way round", sync()[1] == [] and plain(A) == plain(B) and tree(B)["a.txt"] == "three" and tree(B)["порожня"] == "now a file")
 # Файл змінився, поки його копіювали: наступний запуск має це побачити
-(A / "live").write_text("one1"); real_copy = shutil.copyfile
+(A / "live").write_text("one1"); time.sleep(0.05); real_copy = shutil.copyfile
 def late(a, b, **k):
     real_copy(a, b, **k)
     if str(a).endswith("live"): pathlib.Path(a).write_text("two2")
-shutil.copyfile = late; sync(); shutil.copyfile = real_copy
+shutil.copyfile = late; sync(); shutil.copyfile = real_copy; time.sleep(0.05)
 check("mirror: a file rewritten while it was being copied is copied again", (B / "live").read_text() == "one1" and sync()[1] == [] and (B / "live").read_text() == "two2")
 (A / "live").write_text("tri3"); check("mirror: ...and one rewritten a moment later, with the same size", sync()[1] == [] and (B / "live").read_text() == "tri3")
 (A / "gone").write_text("x"); p_ = mc.plan(str(A), str(B), EX); (A / "gone").unlink()
