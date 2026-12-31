@@ -89,22 +89,22 @@ try:
     ag._JARVIS_STATE = tmp / "jarvis.json"
     # заступник claude.exe: cmd терпить невідомі аргументи перед /c; друкує свій рядок запуску й чекає
     def fake_argv(sec): return ["cmd.exe", "/d", "/c", f"wmic process where processid=%RANDOM% get name >nul 2>&1 & echo started & ping -n {int(sec)+1} 127.0.0.1 >nul"]
-    reg.launch_jarvis(fake_argv(30), {"CLAUDE_CONFIG_DIR": str(cfg)}, str(tmp)); time.sleep(1.5)
+    reg.launch_jarvis(fake_argv(30), {"CLAUDE_CONFIG_DIR": str(cfg)}, str(tmp), title="Jarvis"); time.sleep(1.5)
     j = [x for x in reg.describe()["sessions"] if x["kind"] == "jarvis"][0]
     sid1 = j["session"]; check("jarvis session id", j["alive"] and uuid.UUID(sid1) and j["meta"]["resumed"] is False)
     import subprocess as sp
     cl = sp.run(["powershell", "-NoProfile", "-Command", f"(Get-CimInstance Win32_Process -Filter 'ProcessId={j['pid']}').CommandLine"],
                 capture_output=True, text=True, creationflags=0x08000000).stdout
     check("jarvis args order", ("--session-id " + sid1 + " --name Jarvis") in cl and cl.index("--session-id") < cl.index("/c")) or print(repr(cl))
-    try: reg.launch_jarvis(fake_argv(30), {}, str(tmp)); check("no double jarvis", False)
+    try: reg.launch_jarvis(fake_argv(30), {}, str(tmp), title="Jarvis"); check("no double jarvis", False)
     except ag.AgentError: check("no double jarvis", True)
     reg._call("/sessions/jarvis/kill", {}); time.sleep(1.5)
     (cfg / "projects" / "C--X" / (sid1 + ".jsonl")).write_text("{}")
-    reg.launch_jarvis(fake_argv(0), {"CLAUDE_CONFIG_DIR": str(cfg)}, str(tmp)); time.sleep(0.5)
+    reg.launch_jarvis(fake_argv(0), {"CLAUDE_CONFIG_DIR": str(cfg)}, str(tmp), title="Jarvis"); time.sleep(0.5)
     j = [x for x in reg.describe()["sessions"] if x["kind"] == "jarvis"][0]
     check("jarvis resumes same id", j["session"] == sid1 and j["meta"]["resumed"] is True)
     time.sleep(2.5)   # «продовження» вмерло за секунду → наступний запуск бере новий id
-    reg.launch_jarvis(fake_argv(30), {"CLAUDE_CONFIG_DIR": str(cfg)}, str(tmp)); time.sleep(0.5)
+    reg.launch_jarvis(fake_argv(30), {"CLAUDE_CONFIG_DIR": str(cfg)}, str(tmp), title="Jarvis"); time.sleep(0.5)
     j = [x for x in reg.describe()["sessions"] if x["kind"] == "jarvis"][0]
     check("broken resume → new id", j["session"] != sid1 and j["meta"]["resumed"] is False)
     reg._call("/sessions/jarvis/kill", {})

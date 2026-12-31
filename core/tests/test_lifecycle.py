@@ -338,18 +338,16 @@ class FakeJobs:
     def __init__(self, mode): self._mode = mode
     def mode(self, jid): return self._mode
     def run_now(self, jid, force=False): ran.append((jid, force)); return "ok"
-real_run, calls = ha_ops.subprocess.run, []
-ha_ops.subprocess.run = lambda cmd, **k: (calls.append(cmd), types.SimpleNamespace(returncode=0))[1]
 ha_ops.jobs_registry = FakeJobs("native")
 ha_ops._pc_reboot()
-check("PC reboot: core job when migrated, no schtasks", ran == [("planned_reboot", True)] and calls == [])
-ha_ops.jobs_registry = FakeJobs("wintask")
-ha_ops._pc_reboot()
-check("PC reboot: Windows task until migrated", len(ran) == 1 and calls and calls[0][:2] == ["schtasks", "/run"])
+check("PC reboot: the job registry decides who runs it", ran == [("planned_reboot", True)])
+def _no(jid, force=False): raise RuntimeError("немає задачі")
+for broken in (types.SimpleNamespace(run_now=_no), None):
+    ha_ops.jobs_registry = broken
+    try: ha_ops._pc_reboot(); said = ""
+    except ha_ops.OpsError as e: said = str(e)
+    check("PC reboot: a job that did not start is an error, not silence", "не стартувало" in said)
 ha_ops.jobs_registry = None
-ha_ops._pc_reboot()
-check("PC reboot: no registry (tests) → Windows task", len(calls) == 2)
-ha_ops.subprocess.run = real_run
 
 # ---- хост терміналів під оболонкою ----
 src = pathlib.Path(sys.modules["aihome_cc.jobs"].__file__).with_name("agents.py").read_text(encoding="utf-8")

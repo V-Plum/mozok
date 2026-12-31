@@ -9,6 +9,7 @@ from __future__ import annotations
 import time
 
 from .checks import GROUPS
+from .extensions import ext
 from .jobs import STARTUP_GRACE
 
 _RANK = {"ok": 0, "unknown": 1, "warn": 2, "crit": 3}
@@ -16,7 +17,7 @@ _RANK = {"ok": 0, "unknown": 1, "warn": 2, "crit": 3}
 ENGINE_TITLES = {
     "watchdog": "Вартовий",
     "collector": "Колектор подій",
-    "jarvis_supervisor": "Нагляд за Jarvis", "assistant": "Нагляд за помічником",
+    "assistant": "Нагляд за помічником",
     "jobs": "Завдання й пастки",
     "radio": "Zigbee, Thread і MQTT",
     "network": "Мережа",
@@ -99,6 +100,29 @@ def _incident(facade) -> dict | None:
         return None
 
 
+def _helper_item(tel: dict, warming: bool) -> dict | None:
+    """Рядок помічника: під власним наглядачем дому (extensions.helper) або під вбудованим; None — помічника немає."""
+    if ext.helper is not None:
+        name, t = ext.helper.name, tel.get(ext.helper.engine) or {}
+        up, age = t.get("alive"), t.get("heartbeat_age_min")
+        # «Запускається» каже сам наглядач (щойно піднімав сесію) або ще не було жодної перевірки.
+        held = bool(t.get("paused")) and not up
+        start = not up and not held and (bool(t.get("launching")) or (warming and up is None))
+        return _item("agents:jarvis",
+                     f"{name} працює" if up else f"{name} на паузі" if held else f"{name} запускається" if start else
+                     f"{name} не запущений" if up is False else f"{name}: ще не перевірено",
+                     "ok" if up else "unknown" if held or start else "warn" if up is False else "unknown",
+                     "файл аварійної паузи на місці" if held else
+                     f"остання дія {round(age)} хв тому" if age is not None and not start else "")
+    t = tel.get("assistant") or {}
+    if not t.get("configured"):
+        return None
+    up = t.get("alive")
+    late = not up and not t.get("paused") and not t.get("error") and warming
+    return _item("agents:jarvis", f"{t['name']} працює" if up else f"{t['name']} запускається" if late else f"{t['name']} не запущений",
+                 "ok" if up or t.get("paused") else "unknown" if late else "warn", t.get("error") or "")
+
+
 def build(facade) -> dict:
     status = facade.status()
     tel = facade.telemetry()
@@ -140,28 +164,10 @@ def build(facade) -> dict:
     if hold and ha and ha[0]["id"] == "ha:reachable" and ha[0]["state"] != "ok":
         ha[0] = _item("ha:reachable", hold["title"], "unknown", "")
 
-    jv = tel.get("jarvis_supervisor") or {}
-    jv_alive = jv.get("jarvis_alive")
-    age = jv.get("heartbeat_age_min")
     # Одразу після старту ядра те, що ще не піднялось, — «запускається», а не проблема.
     up_s = status.get("uptime_sec")
     warming = up_s is not None and up_s < STARTUP_GRACE
-    # Jarvis: «запускається» каже сам наглядач (щойно піднімав сесію) або ще не було жодної перевірки.
-    jv_held = bool(jv.get("paused")) and not jv_alive
-    jv_start = not jv_alive and not jv_held and (bool(jv.get("launching")) or (warming and jv_alive is None))
-    jarvis = _item("agents:jarvis",
-                   "Jarvis працює" if jv_alive else "Jarvis на паузі" if jv_held else "Jarvis запускається" if jv_start else
-                   "Jarvis не запущений" if jv_alive is False else "Jarvis ще не перевірено",
-                   "ok" if jv_alive else "unknown" if jv_held or jv_start else "warn" if jv_alive is False else "unknown",
-                   "файл аварійної паузи на місці" if jv_held else
-                   f"остання дія {round(age)} хв тому" if age is not None and not jv_start else "")
-
-    helper = tel.get("assistant") or {}
-    if helper.get("configured"):
-        up = helper.get("alive")
-        late = not up and not helper.get("paused") and not helper.get("error") and warming
-        jarvis = _item("agents:jarvis", f"{helper['name']} працює" if up else f"{helper['name']} запускається" if late else f"{helper['name']} не запущений",
-                       "ok" if up or helper.get("paused") else "unknown" if late else "warn", helper.get("error") or "")
+    helper = _helper_item(tel, warming)
 
     col = tel.get("collector") or {}
     engines = []
@@ -189,7 +195,7 @@ def build(facade) -> dict:
           for gid, title in GROUPS.items() if gid == "ha" or by_group.get(gid)],
         _group("jobs", "Завдання", job_items(facade.jobs) + [
             _item(p["id"], p["title"], "warn", p["detail"]) for p in (facade.errands.problems() if getattr(facade, "errands", None) else [])]),
-        *([_group("agents", "Агенти", [jarvis])] if "jarvis_supervisor" in tel or helper.get("configured") else []),
+        *([_group("agents", "Агенти", [helper])] if helper else []),
         *([_group("data", "Дані", data,
                [{"label": "подій/с", "value": round(float(col["in_per_sec"]), 1)}]
                if col.get("in_per_sec") is not None else ())] if data else []),

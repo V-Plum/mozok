@@ -5,11 +5,10 @@
     у файли, логи, журнал і відповіді API він не потрапляє — назовні йде лише «…хвіст» із 4 знаків;
   • чат і маршрут — state/telegram.json (не секрет).
 
-Поки в застосунку нічого не задано, діє СТАРЕ джерело — watchdog\\config.json (source="legacy"),
-і поведінка сповіщень не міняється.
+Поки в застосунку нічого не задано, діють запасні токен і чат із плагіна дому (extensions.telegram; source="legacy").
 
 Маршрут:
-  ha     — як було: через Home Assistant (script.health_notify), напряму лише коли HA лежить;
+  ha     — через Home Assistant, напряму лише коли HA лежить;
   direct — усе одразу в чат Telegram, без Home Assistant.
 """
 from __future__ import annotations
@@ -22,7 +21,7 @@ import urllib.parse
 import urllib.request
 
 from . import paths
-from . import secrets as legacy
+from .extensions import ext
 
 ROUTES = ("ha", "direct")
 _SERVICE = "Mozok"
@@ -74,12 +73,12 @@ class TelegramSettings:
             return None
 
     def creds(self) -> tuple[str | None, str | None, str]:
-        """(токен, чат, джерело): app — задано в застосунку, legacy — старий конфіг, none — немає."""
+        """(токен, чат, джерело): app — задано в застосунку, legacy — запасне з плагіна дому, none — немає."""
         token = self._app_token()
         if token and self._conf["chat_id"]:
             return token, self._conf["chat_id"], "app"
         if self._use_legacy:
-            lt, lc = legacy.telegram()
+            lt, lc = ext.telegram_creds()
             if lt and lc:
                 return lt, lc, "legacy"
         return None, None, "none"
@@ -127,7 +126,7 @@ class TelegramSettings:
                     raise TelegramError("Не вдалося зберегти токен у сховищі облікових даних Windows.")
                 self._conf["bot"] = bot
             elif chat_id is not None and not self._app_token():
-                raise TelegramError("Щоб змінити чат, вкажіть і токен бота: старий токен лежить у файлі вартового, "
+                raise TelegramError("Щоб змінити чат, вкажіть і токен бота: нинішній токен дає плагін дому, "
                                     "а нові налаштування зберігаються окремо.")
             if chat_id is not None:
                 self._conf["chat_id"] = chat_id

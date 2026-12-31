@@ -604,7 +604,7 @@ check("english: plans (dialog title and target)", not any(cyr(p_["title"]) or cy
 for fn, a_ in ((ops.plan_update, ("update.lock_firmware",)), (ops.plan_update, ("update.fresh",)), (ops.plan_update, ("update.nope",)), (ops.plan_restart, ("addon", "x")), (ops.plan_restart, ("entry", "x")), (ops.plan_restart, ("boom",))):
     try: fn(*a_)
     except o.OpsError as e: check("english: refusal " + str(e)[:30], not cyr(i18n.tr(str(e), "en")))
-for text in (o.INTERRUPTED_NOT_SENT, o.INTERRUPTED_UNKNOWN, o.INTERRUPTED_PC, "Вікно тиші не ввімкнулось: boom", "Задача планового перезапуску не стартувала.", "Не дочекався: додаток запущено (понад 5 хв).",
+for text in (o.INTERRUPTED_NOT_SENT, o.INTERRUPTED_UNKNOWN, o.INTERRUPTED_PC, "Вікно тиші не ввімкнулось: boom", "Завдання планового перезапуску не стартувало: boom", "Не дочекався: додаток запущено (понад 5 хв).",
              "Недоступних сутностей: ? (було 5) — далі не чекаю", "Варто глянути: 3", "Розпочато: Перезапустити додаток — Zigbee2MQTT", "щотижня, нд о 05:30",
              "Home Assistant відповів 500: AppManager.update blocked", "Конфігурація з помилками, перезапуск скасовано: bad\nyaml"):
     check("english: " + text[:40], not cyr(i18n.tr(text, "en")))

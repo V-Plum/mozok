@@ -16,6 +16,7 @@ Windows-машина не відкриває портів назовні.
 from __future__ import annotations
 import json
 
+from ..extensions import ext
 from ..facade import ServiceFacade
 from .. import secrets as secrets_mod
 
@@ -248,16 +249,17 @@ class MqttAdapter:
             "name": "Collector Events", "state_topic": self.t_state("collector/events"),
             "availability": avail, "unit_of_measurement": "под", "icon": "mdi:database-import",
         })
-        # Jarvis-супервізія
-        disc("binary_sensor", "jarvis_alive", {
-            "name": "Jarvis Alive", "device_class": "connectivity",
-            "state_topic": self.t_state("jarvis/alive"),
-            "payload_on": "online", "payload_off": "offline", "availability": avail,
-        })
-        disc("sensor", "jarvis_heartbeat_age", {
-            "name": "Jarvis Heartbeat Age", "state_topic": self.t_state("jarvis/heartbeat_age"),
-            "availability": avail, "unit_of_measurement": "хв", "icon": "mdi:heart-pulse",
-        })
+        # Помічник під власним наглядачем дому; ідентифікатори й теми сталі, назву дає плагін
+        if ext.helper is not None:
+            disc("binary_sensor", "jarvis_alive", {
+                "name": f"{ext.helper.name} Alive", "device_class": "connectivity",
+                "state_topic": self.t_state("jarvis/alive"),
+                "payload_on": "online", "payload_off": "offline", "availability": avail,
+            })
+            disc("sensor", "jarvis_heartbeat_age", {
+                "name": f"{ext.helper.name} Heartbeat Age", "state_topic": self.t_state("jarvis/heartbeat_age"),
+                "availability": avail, "unit_of_measurement": "хв", "icon": "mdi:heart-pulse",
+            })
 
         # ── КЕРУВАННЯ (command_topic → фасад; стани публікуємо retain) ──
         def cset(key):  # command-топік для set_config
@@ -311,11 +313,11 @@ class MqttAdapter:
         if col:
             self.client.publish(self.t_state("collector/rate"), str(col.get("in_per_sec", 0)))
             self.client.publish(self.t_state("collector/events"), str(col.get("events_in", 0)))
-        jv = tel.get("jarvis_supervisor", {})
-        if jv:
+        helper = tel.get(ext.helper.engine, {}) if ext.helper else {}
+        if helper:
             self.client.publish(self.t_state("jarvis/alive"),
-                                "online" if jv.get("jarvis_alive") else "offline")
-            age = jv.get("heartbeat_age_min")
+                                "online" if helper.get("alive") else "offline")
+            age = helper.get("heartbeat_age_min")
             if age is not None:
                 self.client.publish(self.t_state("jarvis/heartbeat_age"), str(age))
 

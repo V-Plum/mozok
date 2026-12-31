@@ -18,7 +18,7 @@ const NAMES: Record<string, () => string> = {
   "agents.options": () => t("Параметри вкладки агента"),
   "agents.send": () => t("Повідомлення агентові"),
   "agents.terminal": () => t("Термінал агента"),
-  "agents.jarvis": () => t("Керування Jarvis"),
+  "agents.jarvis": () => t("Керування помічником"),
   "backups.restore": () => t("Відновлення з копії"),
   "checks.pause": () => t("Пауза перевірки"),
   "jobs.pause": () => t("Пауза завдання"),

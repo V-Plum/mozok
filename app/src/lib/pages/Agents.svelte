@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Агенти: Jarvis і вкладки власника. Сесії живуть у хості терміналів (окремий процес ядра),
+  // Агенти: помічник і вкладки власника. Сесії живуть у хості терміналів (окремий процес ядра),
   // вікно лише під'єднується — закриття вікна чи перезапуск ядра їх не зупиняє.
   import { onMount } from "svelte";
   import { slide } from "svelte/transition";
@@ -27,7 +27,7 @@
   let now = $state(Date.now() / 1000);
 
   const current = $derived(info?.sessions.find((s) => s.id === active) ?? null);
-  const helper = $derived(info?.jarvis.name ?? "Jarvis"); // помічник із Telegram: у кожному домі своє ім'я
+  const helper = $derived(info?.jarvis.name ?? t("Помічник")); // помічник із Telegram: у кожному домі своє ім'я
   const tabs = $derived(info?.sessions.filter((s) => s.kind === "tab").length ?? 0);
 
   function when(ts: number): string {
@@ -150,12 +150,12 @@
         ? t("Процес зупиниться, вкладка зникне. Розмова лишиться в історії Claude Code.")
         : t("Процес зупиниться, вкладка зникне."), run);
   }
-  function restartJarvis() {
+  function restartHelper() {
     confirm(t("Перезапустити {name}", { name: helper }), helper,
       t("Сесія зупиниться й підніметься знову з тією самою розмовою. Хвилину {name} не відповідатиме в Telegram.", { name: helper }),
       () => act(() => agentAction("jarvis", { restart: true }), t("{name} перезапускається.", { name: helper })));
   }
-  function pauseJarvis(paused: boolean) {
+  function pauseHelper(paused: boolean) {
     if (!paused) return void act(() => agentAction("jarvis", { paused: false }), t("{name} увімкнено, підніметься за хвилину.", { name: helper }));
     confirm(t("Зупинити {name}", { name: helper }), helper,
       t("Стоп-кран: сесія зупиниться й не підніматиметься, поки ви її не ввімкнете. У Telegram {name} мовчатиме.", { name: helper }),
@@ -286,8 +286,8 @@
           </span>
         </div>
         {#if current.kind === "jarvis"}
-          <Button kind="ghost" {busy} onclick={restartJarvis}>{t("Перезапустити")}</Button>
-          <Button kind="ghost" {busy} onclick={() => pauseJarvis(true)}>{t("Стоп-кран")}</Button>
+          <Button kind="ghost" {busy} onclick={restartHelper}>{t("Перезапустити")}</Button>
+          <Button kind="ghost" {busy} onclick={() => pauseHelper(true)}>{t("Стоп-кран")}</Button>
         {:else}
           {#if !current.alive}
             <Button {busy} onclick={() => act(() => agentAction(current.id, { reopen: true }))}>{t("Відкрити знову")}</Button>
@@ -364,7 +364,7 @@
       {#if info.jarvis.paused}
         <div class="row">
           <p class="grow">{t("{name} зупинено стоп-краном і сам не підніметься.", { name: helper })}</p>
-          <Button {busy} onclick={() => pauseJarvis(false)}>{t("Увімкнути {name}", { name: helper })}</Button>
+          <Button {busy} onclick={() => pauseHelper(false)}>{t("Увімкнути {name}", { name: helper })}</Button>
         </div>
       {:else}
         <p class="muted">{t("{name} зараз не в застосунку: він працює в окремому вікні консолі або ще піднімається.", { name: helper })}</p>

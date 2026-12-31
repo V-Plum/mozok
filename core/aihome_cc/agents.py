@@ -1,15 +1,15 @@
 """Агенти (AH-157): провайдери, вкладки власника й зв'язок із хостом терміналів.
 
 Ядро саме сесій не тримає — їх тримає окремий процес `ptyhost.py`, щоб перезапуск ядра не вбивав
-Jarvis і вкладки. Тут: хто такі провайдери (Claude Code, Codex, PowerShell, своя команда), які
+помічник і вкладки. Тут: хто такі провайдери (Claude Code, Codex, PowerShell, своя команда), які
 вкладки відкрив власник (state/agent_tabs.json), підняття хоста, відновлення вкладок після
-перезапуску комп'ютера і запуск Jarvis у хості замість окремого вікна консолі.
+перезапуску комп'ютера і запуск помічника в хості замість окремого вікна консолі.
 
 Сталі сесії (вимога власника 25.12.2026): кожна сесія має свій id розмови (UUID) і назву, що не
 міняються. Перший запуск — `claude --session-id <uuid> --name <назва>`, кожен наступний (після
 перезавантаження, перезапуску наглядачем) — `claude --resume <uuid>`: та сама розмова з тим самим
-контекстом. Так інші сесії (Jarvis через ListAgents / SendMessage) завжди знають, хто є хто.
-Це стосується й Jarvis: його id лежить у state/agent_jarvis.json.
+контекстом. Так інші сесії (через ListAgents / SendMessage) завжди знають, хто є хто.
+Це стосується й помічника: його id лежить у state/agent_jarvis.json.
 
 Агент працює під підпискою власника: запускається офіційний CLI, вхід робить він сам.
 Жодних API-ключів і власного OAuth тут немає.
@@ -34,12 +34,14 @@ import uuid
 
 from . import OWNER_KEY, owner as owner_mod, paths
 from . import agent_guard, agent_roles, agent_status, ptyhost
+from .extensions import ext
 
 _TABS = paths.STATE / "agent_tabs.json"
+# Ідентифікатори помічника сталі: під ними живуть його розмова й дозволи, хоч би яке ім'я він мав.
 _JARVIS_STATE = paths.STATE / "agent_jarvis.json"
 JARVIS_ID = "jarvis"
 # Стоп-кран: у домі зі своїм наглядачем — його файл, інакше — у теці даних Mozok.
-JARVIS_KILL = paths.house("watchdog", "jarvis_m2.KILL") if paths.house("watchdog").is_dir() else paths.STATE / "assistant.paused"
+PAUSE_FILE = paths.STATE / "assistant.paused"
 DEFAULT_CWD = str(paths.HOUSE or pathlib.Path.home())
 MAX_TABS = 8
 
@@ -191,7 +193,7 @@ def status_settings(key: str, base: dict | None = None, directory: pathlib.Path 
     """Файл налаштувань для `--settings`: рядок стану й хуки, що ведуть state/agents/<ключ>.json.
 
     Діє лише на цю сесію; спільний .claude\\settings.json не чіпаємо, його хуки працюють далі.
-    `base` — налаштування, які сесія вже мала у своєму файлі (Jarvis): доповнюємо, не затираємо.
+    `base` — налаштування, які сесія вже мала у своєму файлі (помічник): доповнюємо, не затираємо.
     """
     exe = pathlib.Path(sys.executable).with_name("python.exe")
     cmd = f'"{exe if exe.exists() else sys.executable}" "{pathlib.Path(agent_status.__file__).resolve()}"'
@@ -351,8 +353,8 @@ class AgentRegistry:
             return info
         with self._lock:
             # Щойно пробували — процеси не плодимо, але й не здаємось: хост міг іще не встигнути піднятись.
-            # Без цього другий, хто спитав на старті (наглядач Jarvis), діставав «не працює» й запускав
-            # Jarvis запасним шляхом — у вікні консолі (26.12.2026).
+            # Без цього другий, хто спитав на старті (наглядач помічника), діставав «не працює» й запускав
+            # його запасним шляхом — у вікні консолі (26.12.2026).
             fresh = time.time() - self._last_spawn < 20
             if not fresh:
                 self._last_spawn = time.time()
@@ -587,9 +589,9 @@ class AgentRegistry:
                 self.log.info("агенти: відновлено вкладок: %d", done)
             return done
 
-    # ---- Jarvis ----
-    def launch_jarvis(self, argv: list[str], env: dict, cwd: str, title: str = "Jarvis") -> None:
-        """Запуск Jarvis у хості терміналів. Кидає виняток — наглядач піде запасним шляхом (консоль)."""
+    # ---- помічник ----
+    def launch_jarvis(self, argv: list[str], env: dict, cwd: str, title: str) -> None:
+        """Запуск помічника в хості терміналів. Кидає виняток — наглядач піде запасним шляхом (консоль)."""
         if not self.ensure_host():
             raise AgentError("хост терміналів не працює")
         try:
@@ -605,19 +607,19 @@ class AgentRegistry:
             old = None
         if (session and old and not old["alive"] and old["meta"].get("resumed")
                 and (old["ended"] or 0) - old["started"] < 60):
-            self.log.warning("агенти: розмова Jarvis %s не продовжилась — починаю нову", session)
+            self.log.warning("агенти: розмова помічника %s не продовжилась — починаю нову", session)
             session = None
         if session is None:
             session = str(uuid.uuid4())
             _JARVIS_STATE.write_text(json.dumps({"session": session, "created": time.time()}), encoding="utf-8")
         args, resumed = claude_session_args(session, title, env.get("CLAUDE_CONFIG_DIR"))
         argv = list(argv)
-        try:      # рядок стану й хуки збирача — доповненням до власного файла налаштувань Jarvis
+        try:      # рядок стану й хуки збирача — доповненням до власного файла налаштувань помічника
             i = argv.index("--settings")
             base = json.loads(pathlib.Path(argv[i + 1]).read_text(encoding="utf-8"))
             argv[i + 1] = status_settings(JARVIS_ID, base if isinstance(base, dict) else {}, self._status_dir)
         except (ValueError, IndexError, OSError) as e:
-            self.log.warning("агенти: стан Jarvis не збиратиметься (%r)", e)
+            self.log.warning("агенти: стан помічника не збиратиметься (%r)", e)
         try:
             self._call(f"/sessions/{JARVIS_ID}/remove", {})      # стару завершену сесію прибрати
         except AgentError:
@@ -626,39 +628,36 @@ class AgentRegistry:
                                  "cwd": cwd, "env": dict(env, MOZOK_AGENT=title), "cols": 140, "rows": 40,
                                  "meta": {"provider": "claude", "permanent": True, "session": session,
                                           "resumed": resumed}})
-        self.log.info("агенти: Jarvis у хості терміналів, розмова %s (%s)", session,
+        self.log.info("агенти: %s у хості терміналів, розмова %s (%s)", title, session,
                       "продовжено" if resumed else "нова")
 
     def stop_jarvis(self) -> list[str]:
-        """Зупинити процес Jarvis, де б він не працював (хост чи стара консоль). Підніме наглядач."""
-        if not paths.house("watchdog", "jarvis_mark2_supervisor.py").is_file():
-            try:
-                self._call(f"/sessions/{JARVIS_ID}/kill", {})
-            except AgentError:
-                pass
-            return []
-        wd = str(paths.house("watchdog"))
-        if wd not in sys.path:
-            sys.path.insert(0, wd)
-        import jarvis_mark2_supervisor as js
-        pids = js.session_pids()
-        js.kill_pids(pids)
-        js.touch_hb()
-        return pids
+        """Зупинити процес помічника, де б він не працював. Підніме наглядач."""
+        if ext.helper is not None:
+            return list(ext.helper.stop() or [])
+        try:
+            self._call(f"/sessions/{JARVIS_ID}/kill", {})
+        except AgentError:
+            pass
+        return []
 
     def jarvis_alive(self) -> bool:
         return any(s["id"] == JARVIS_ID and s["alive"] for s in self._call("/sessions")["sessions"])
 
-    helper_name = staticmethod(lambda: "Jarvis")         # AH-183: ім'я помічника; None — його не налаштовано
+    helper_name = staticmethod(lambda: ext.helper.name if ext.helper else None)      # AH-183: ім'я помічника; None — його не налаштовано
+
+    @staticmethod
+    def _pause_file() -> pathlib.Path:
+        return ext.helper.pause_file if ext.helper else PAUSE_FILE
 
     def jarvis_paused(self) -> bool:
-        return JARVIS_KILL.exists()
+        return self._pause_file().exists()
 
     def set_jarvis_paused(self, paused: bool) -> None:
         if paused:
-            JARVIS_KILL.write_text("пауза з застосунку Mozok\n", encoding="utf-8")
+            self._pause_file().write_text("пауза з застосунку Mozok\n", encoding="utf-8")
         else:
-            JARVIS_KILL.unlink(missing_ok=True)
+            self._pause_file().unlink(missing_ok=True)
 
     # ---- для інтерфейсу ----
     def describe(self) -> dict:
