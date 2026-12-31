@@ -142,6 +142,11 @@ check("errand, as a hook: a folder with a space and a trailing slash still arriv
 check("errand, as a hook: the key guard still works", erun({"tool_name": "Read", "tool_input": {"file_path": REAL + "/" + TOKEN}})[0] == 2)
 check("an ordinary conversation's hook knows nothing of folders", run({"tool_name": "Edit", "tool_input": {"file_path": str(tmp / "other" / "a.txt")}})[0] == 0)
 pe, pe2 = pathlib.Path(agents.guard_settings(tmp, str(work))), pathlib.Path(agents.guard_settings(tmp, str(tmp / "other")))
+check("errand settings make every shell command ask, whatever the user allowed beforehand; a plain chat is left alone",
+      json.loads(pe.read_text(encoding="utf-8"))["permissions"] == {"ask": ["Bash", "PowerShell", "Monitor"]}
+      and "permissions" not in json.loads(pathlib.Path(agents.guard_settings(tmp)).read_text(encoding="utf-8"))
+      and json.loads(pathlib.Path(agents.guard_settings(tmp, str(work), str(tmp / "undo"), "c1")).read_text(encoding="utf-8"))["permissions"]["ask"][0] == "Bash"
+      and "permissions" not in json.loads(pathlib.Path(agents.guard_settings(tmp, None, str(tmp / "undo"), "c1")).read_text(encoding="utf-8")))
 check("errands: each folder has its own settings file, the ordinary one is untouched", pe != pe2 and pe != path and pe.parent == tmp
       and "--errand" in pe.read_text(encoding="utf-8") and "--errand" not in pathlib.Path(agents.guard_settings(tmp)).read_text(encoding="utf-8"))
 check("errands: those files are themselves out of an agent's reach", g.blocked({"file_path": str(agents.paths.STATE / "agent_chats" / pe.name)}, str(agents.paths.STATE)))

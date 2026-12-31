@@ -109,6 +109,11 @@ def guard_selftest() -> str | None:
     return None if p.returncode == 2 else f"код {p.returncode}: {p.stderr.decode('utf-8', 'replace')[:200]}"
 
 
+# Інструменти CLI, що виконують команди оболонки. Правило «питати» у файлі налаштувань доручення переважає правило
+# «дозволяти» з налаштувань користувача (перевірено наживо: core/tools/errand_ask_live.py, Claude Code 2.1.358).
+ERRAND_ASK = ("Bash", "PowerShell", "Monitor")
+
+
 def guard_settings(directory: pathlib.Path | None = None, errand_root: str | None = None, undo_dir: str | None = None, chat: str = "") -> str:
     """Файл `--settings` лише із запобіжником — для розмов, яким рядок стану не потрібен.
     Доручення має свій файл (за текою): його хук знає, де дорученню можна правити. Розмова з копіями перед правками
@@ -125,7 +130,10 @@ def guard_settings(directory: pathlib.Path | None = None, errand_root: str | Non
     if undo_dir:                        # після правки, що відбулась, — відбиток того, що агент лишив (AH-225)
         after = f'"{_py()}" "{pathlib.Path(agent_guard.__file__).resolve()}" "{paths.STATE}" --undo-after ' + base64.urlsafe_b64encode(str(undo_dir).encode("utf-8")).decode("ascii")
         hooks["PostToolUse"] = [{"matcher": "|".join(sorted(agent_guard.WRITERS)), "hooks": [{"type": "command", "timeout": 5, "command": after}]}]
-    text = json.dumps({"hooks": hooks}, ensure_ascii=False)
+    cfg: dict = {"hooks": hooks}
+    if errand_root:                     # AH-276: кожна команда оболонки в дорученні йде на запит дозволу, навіть якщо
+        cfg["permissions"] = {"ask": list(ERRAND_ASK)}      # користувач у власних налаштуваннях Claude Code дозволив її наперед
+    text = json.dumps(cfg, ensure_ascii=False)
     with _GUARD_LOCK:                   # кілька розмов стартують разом: CLI не має побачити файл наполовину записаним
         try:
             same = path.read_text(encoding="utf-8") == text
