@@ -45,7 +45,7 @@ def settle(cond, t=2.0):
     return cond()
 
 reg = ch.ChatRegistry(log, state=tmp, exe=lambda: "claude.exe", spawn=spawn, ask_wait=0.4, reaper=False)
-check("brief cuts long strings and deep lists", ch.brief({"a": "x" * 700, "b": list(range(40))})["a"].endswith("(+100)") and len(ch.brief({"b": list(range(40))})["b"]) == 24)
+check("brief cuts long strings and deep lists", ch.brief({"a": "x" * 700, "b": list(range(40))})["a"].endswith("(+100)") and len(ch.brief({"b": list(range(40))})["b"]) == 25 and ch.brief(list(range(40)))[-1] == "… (+16)" and ch.brief({str(k): k for k in range(30)})["…"] == "+6" and len(ch.brief(list(range(24)))) == 24)
 check("result_text joins blocks", ch.result_text([{"type": "text", "text": "a"}, {"type": "image"}, {"type": "text", "text": "b"}]) == "a\n[image]\nb")
 try: reg.create(cwd=str(tmp / "nope")); check("missing folder refused", False)
 except ch.ChatError: check("missing folder refused", True)

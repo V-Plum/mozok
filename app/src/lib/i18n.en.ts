@@ -1910,6 +1910,9 @@ export const EN: Record<string, string> = {
   "Тут можна розмовляти з агентом про дім. Він працює через Claude Code або Codex: котрийсь із них треба встановити на цьому комп'ютері й увійти у свій обліковий запис.": "Here you can talk to an agent about the home. It runs through Claude Code or Codex: one of them has to be installed on this computer and signed in to your account.",
   "Агент працює через {cli} під вашою підпискою; правила й сервери MCP — ті самі, що в його терміналі.": "The agent runs through {cli} under your subscription; rules and MCP servers are the same as in its terminal.",
   "Codex: доступ до мережі": "Codex: network access",
-  "Codex: запис у всю теку": "Codex: writing to the whole folder",
+  "Codex: запис у будь-яку теку": "Codex: writing to any folder",
+  "Codex: ввід у запущену програму": "Codex: input to a running program",
+  "Правки й команди в теці без запиту": "Edits and commands in the folder without asking",
+  "Mozok зараз не має свіжих даних про ліміт підписки: Codex надсилає їх під час ходу. Межа ліміту може спрацювати запізно або не спрацювати. Межі часу й кроків діють завжди.": "Mozok has no fresh data on the subscription limit right now: Codex sends it during a turn. The limit cap may act late or not at all. Time and step caps always act.",
   "Codex: ширші права": "Codex: wider rights",
 };

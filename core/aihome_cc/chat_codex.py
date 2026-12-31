@@ -7,7 +7,8 @@
 Правила, які тримає цей файл:
 - вхід — лише через ChatGPT; ключів API немає ні в оточенні, ні в налаштуваннях процесу;
 - без запобіжника Mozok (codex_guard.py) розмова не починається. Codex виконує лише хуки, яким довіряють, тож довіра
-  дається рівно нашому — за відбитком, який назвав сам Codex. Не спрацював у ході — хід зупиняється;
+  дається рівно нашому — за відбитком, який назвав сам Codex. Не спрацював у ході або команда пішла без його
+  відповіді — процес зупиняється;
 - назва інструмента, для якого власник натискає «завжди дозволяти», стала й означає рівно те, що на кнопці: мережа,
   запис у цілу теку й розширені права — окремі назви, а не «Bash» чи «Edit»;
 - незнайомий запит від Codex дістає відмову.
@@ -17,6 +18,7 @@
 """
 from __future__ import annotations
 import base64
+import collections
 import itertools
 import json
 import os
@@ -26,7 +28,7 @@ import secrets
 import threading
 import time
 
-from . import codex_guard, difftext, paths
+from . import agent_guard, codex_guard, difftext, paths
 from .agents import DEFAULT_CWD, _py
 from .chats import QUESTION_TOOL, TEXT_CAP, Chat, ChatError, _count, brief, result_text
 from .codex_cli import CLIENT, login_problem
@@ -39,10 +41,17 @@ RULES = {                     # режим Mozok → (пісочниця, кол
     "plan": ("read-only", "never", "user"),
     "auto": ("workspace-write", "on-request", "auto_review"),
 }
-NETWORK_TOOL, FOLDER_TOOL, RIGHTS_TOOL = "CodexNetwork", "CodexFolderWrite", "CodexPermissions"
+NETWORK_TOOL, FOLDER_TOOL, RIGHTS_TOOL, INPUT_TOOL = "CodexNetwork", "CodexFolderWrite", "CodexPermissions", "CodexInput"
 REFUSED = "Власник відмовив у цій дії."
 _SHELL = re.compile(r'^\s*(?:"([^"]+)"|(\S+))(?:\s+-(?:NoProfile|NoLogo|NonInteractive))*\s+-(?:Command|c|lc)\s+(.+)$', re.S | re.I)
+_KNOWN_SHELL = re.compile(r"^(?:[a-z]:/windows/(?:system32|syswow64)/windowspowershell/v1\.0|[a-z]:/program files/powershell/\d+(?:-preview)?"
+                          r"|[a-z]:/program files/git/(?:usr/)?bin|/bin|/usr/bin|/usr/local/bin|/opt/homebrew/bin)$", re.I)
+_GONE = re.compile(r"no rollout found|(?:thread|conversation|session)\b.{0,80}\bnot found", re.I | re.S)
 _PLAN = {"inProgress": "in_progress", "completed": "completed", "pending": "pending"}
+
+
+class Silent(ChatError):
+    """Codex не відповів вчасно: чи взяв він запит, невідомо — повторювати наосліп не можна."""
 
 
 class _Edits(dict):
@@ -54,7 +63,10 @@ def shell_of(command) -> tuple[str, str]:
     """(назва інструмента, сама команда) — без обгортки «powershell.exe -Command …», якщо її видно однозначно."""
     text = command if isinstance(command, str) else " ".join(map(str, command)) if isinstance(command, list) else ""
     m = _SHELL.match(text)
-    exe = os.path.basename((m.group(1) or m.group(2)).replace("\\", "/")).lower() if m else ""
+    full = re.sub(r"[\\/]+", "/", m.group(1) or m.group(2)) if m else ""      # Codex подвоює «\\» у шляху
+    exe, folder = os.path.basename(full).lower(), os.path.dirname(full)
+    if folder and not _KNOWN_SHELL.match(folder):       # «powershell.exe» із чужої теки — не оболонка, а невідома програма: показуємо як є
+        m = None
     name = "PowerShell" if exe in ("powershell.exe", "powershell", "pwsh.exe", "pwsh") else "Bash"
     if not m or not (name == "PowerShell" or exe in ("bash", "sh", "zsh", "bash.exe", "sh.exe")):
         return ("PowerShell" if os.name == "nt" else "Bash"), text
@@ -97,6 +109,9 @@ class CodexChat(Chat):
         self._subs: dict[str, str] = {}         # розмова підагента → id виклику, що її відкрив
         self._out = 0                           # токенів відповіді за хід
         self._why = ""                          # остання остаточна помилка ходу
+        self._gone: collections.deque = collections.deque(maxlen=64)      # ходи, що вже скінчились: запізніла відповідь їх не оживить
+        self._guarded: collections.deque = collections.deque(maxlen=512)  # виклики, на які запобіжник відповів
+        self._sub_turns: dict[str, str] = {}    # розмова підагента → його хід, що триває
 
     # ---- запуск ----
     def argv(self) -> list[str]:
@@ -127,6 +142,9 @@ class CodexChat(Chat):
             with self.lock:
                 self._turn_id, self._thread, self._ready = "", "", None
                 self._items, self._subs, self._said, self._why = {}, {}, {}, ""
+                self._sub_turns = {}
+                self._gone.clear()
+                self._guarded.clear()
             super().start()
             proc = self.proc
             try:
@@ -149,26 +167,36 @@ class CodexChat(Chat):
         trust = self._trust(self._call(proc, "hooks/list", {"cwds": [cwd]}, HANDSHAKE))
         sandbox, when, who = RULES.get(self.meta.get("mode") or "manual", RULES["manual"])
         params = {"cwd": cwd, "sandbox": sandbox, "approvalPolicy": when, "approvalsReviewer": who, "modelProvider": "openai",
-                  "config": {"hooks.state": trust}, **({"model": self.meta["model"]} if self.meta.get("model") else {})}
+                  # мережу й зайві теки, дозволені у власних налаштуваннях Codex, розмова Mozok не успадковує
+                  "config": {"hooks.state": trust, "sandbox_workspace_write.network_access": False, "sandbox_workspace_write.writable_roots": []}, **({"model": self.meta["model"]} if self.meta.get("model") else {})}
         old = self.meta.get("thread")
         if old:
-            got = self._call(proc, "thread/resume", {**params, "threadId": old, "excludeTurns": True}, HANDSHAKE)
+            try:
+                got = self._call(proc, "thread/resume", {**params, "threadId": old, "excludeTurns": True}, HANDSHAKE)
+            except ChatError as e:
+                if not _GONE.search(str(e)):
+                    raise
+                raise ChatError("У Codex цієї розмови вже немає, продовжити її не можна. Зробіть від неї гілку: нова розмова почнеться з переказу.") from e
         else:
             got = self._call(proc, "thread/start", params, HANDSHAKE)
         thread = (got.get("thread") or {}).get("id") if isinstance(got, dict) else None
         if not isinstance(thread, str) or not thread:
             raise ChatError("Codex не відкрив розмову.")
         # тіснішу пісочницю, ніж просили (вимога організації), приймаємо; ширшу — ні
-        box = (got.get("sandbox") or {}).get("type")
-        if box not in ("readOnly", {"workspace-write": "workspaceWrite"}.get(sandbox)) or got.get("approvalPolicy") != when or got.get("approvalsReviewer") != who \
+        limits = got.get("sandbox") or {}
+        box = limits.get("type")
+        if limits.get("networkAccess") not in (None, False) or not all(isinstance(r, str) and self._own_root(r, cwd) for r in limits.get("writableRoots") or []) \
+                or box not in ("readOnly", {"workspace-write": "workspaceWrite"}.get(sandbox)) or got.get("approvalPolicy") != when or got.get("approvalsReviewer") != who \
                 or got.get("modelProvider") != "openai":
             raise ChatError("Codex не прийняв режим дозволів Mozok (його змінюють власні налаштування Codex); розмову не почато.")
         with self.lock:
             self._thread = thread
             self.info.update(model=got.get("model"), mode=self.meta.get("mode"), commands=[], mcp=self.info.get("mcp") or [])
-        if thread != old:
-            self.meta.update(thread=thread, started=True)
-            self.reg.save()
+
+    @staticmethod
+    def _own_root(root: str, cwd: str) -> bool:
+        """Тека, у яку пісочниця пускає писати: у межах теки розмови або власна тека пам'яті Codex."""
+        return agent_guard.inside(root, cwd) or agent_guard.inside(root, str(pathlib.Path.home() / ".codex" / "memories"))
 
     def _trust(self, listed) -> dict:
         """Довіра рівно нашим двом хукам. Немає хоч одного — запобіжника немає, розмови теж."""
@@ -181,10 +209,11 @@ class CodexChat(Chat):
         return {h["key"]: {"trusted_hash": h["currentHash"]} for h in ours}
 
     # ---- запити до Codex ----
-    def _post(self, proc, method: str, params: dict, then=None) -> int:
+    def _post(self, proc, method: str, params: dict, then=None, loose: bool = True) -> int:
+        """loose — відповіді ніхто не чекає: запис про запит прибере читач потоку."""
         n = next(self._ids)
         with self.lock:
-            self._calls[n] = {"done": False, "then": then}
+            self._calls[n] = {"done": False, "then": then, "loose": loose}
         try:
             self._write(proc, {"method": method, "id": n, "params": params})
         except BaseException:
@@ -197,7 +226,7 @@ class CodexChat(Chat):
         """Запит із відповіддю; then(result) виконує читач потоку, у порядку подій. Не з потоку читача."""
         if proc is None:
             raise ChatError("Codex зупинено.")
-        n = self._post(proc, method, params, then)
+        n = self._post(proc, method, params, then, loose=False)
         end = time.monotonic() + timeout
         with self.lock:
             c = self._calls[n]
@@ -206,7 +235,7 @@ class CodexChat(Chat):
             self._calls.pop(n, None)
         if not c["done"]:
             tail = " ".join(getattr(self, "_stderr", []))[-300:] if proc.poll() is not None else ""
-            raise ChatError(f"Codex не відповів ({method})." + (f" {tail}" if tail else ""))
+            raise Silent(f"Codex не відповів ({method})." + (f" {tail}" if tail else ""))
         if c.get("error") is not None:
             err = c["error"]
             raise ChatError(str(err.get("message") if isinstance(err, dict) else err)[:400] or f"Codex відмовив ({method}).")
@@ -217,7 +246,22 @@ class CodexChat(Chat):
             thread, turn = self._thread, self._turn_id
         if not turn:
             raise ValueError("no turn to interrupt")        # хід ще не почався: базовий клас зупинить процес
+        self._halt_subs(proc)
         self._post(proc, "turn/interrupt", {"threadId": thread, "turnId": turn})
+
+    def _halt_subs(self, proc) -> int:
+        """Перервати підагентів: хід розмови скінчився чи зупинено, а вони правили б файли далі без нагляду."""
+        with self.lock:
+            live, self._sub_turns = dict(self._sub_turns), {}
+        for thread, turn in live.items():
+            try:
+                self._post(proc, "turn/interrupt", {"threadId": thread, "turnId": turn})
+            except (OSError, AttributeError, ValueError):
+                break
+        return len(live)
+
+    def _goes_on(self, queued: bool) -> bool:
+        return bool(self._turn_id or self.owed)
 
     def _limits(self) -> dict:
         return (self.reg.codex.limits() if self.reg.codex is not None else None) or {}
@@ -226,7 +270,7 @@ class CodexChat(Chat):
         rows = ([{"type": "text", "text": said, "text_elements": []}] if said else []) \
             + [{"type": "localImage", "path": f["path"]} for f in shown if f.get("image")]
         with self.lock:
-            self._said[seq] = {"input": rows, "turn": None}
+            self._said[seq] = {"input": rows, "turn": None, "opened": False}      # turn — кому віддано; opened — ним хід і почався
         try:
             self._hand(seq)
         except BaseException:
@@ -240,25 +284,45 @@ class CodexChat(Chat):
             proc = self.proc
             with self.lock:
                 row, turn, thread = self._said.get(seq), self._turn_id, self._thread
-            if row is None:
-                return
+                if row is None or (row["turn"] and row["turn"] not in self._gone):      # уже взято або вже віддано ходові, що триває
+                    return
+                row["turn"] = None
             base = {"threadId": thread, "clientUserMessageId": str(seq), "input": row["input"]}
 
             def steered(r):
                 row["turn"] = str((r or {}).get("turnId") or turn)
 
             def begun(r):
+                row["opened"] = True
                 row["turn"] = str(((r or {}).get("turn") or {}).get("id") or "")
                 self._begin(row["turn"])
             if turn:
                 try:
                     self._call(proc, "turn/steer", {**base, "expectedTurnId": turn}, then=steered)
-                    return
+                    with self.lock:
+                        if row["turn"] not in self._gone or self._said.get(seq) is not row:
+                            return
+                        row["turn"] = None       # відповідь спізнилась: того ходу вже немає, а повідомлення лишилось невзятим
+                except Silent:
+                    raise
                 except ChatError:                # хід саме скінчився — починаємо новий; процес помер — скаже наступний запит
                     if proc is None or proc.poll() is not None:
                         raise
             effort = self.meta.get("effort")
             self._call(proc, "turn/start", {**base, **({"effort": effort} if effort else {})}, then=begun)
+            with self.lock:                      # хід скінчився раніше, ніж прийшла відповідь про його початок: чекати нічого
+                if row["turn"] in self._gone and self._said.get(seq) is row:
+                    self._forget([seq])
+
+    def _forget(self, seqs: list[int]) -> None:
+        """Повідомлень більше не чекаємо; нічого не лишилось — розмова вільна. Під замком."""
+        self.owed = [o for o in self.owed if o[0] not in seqs]
+        for s in seqs:
+            self._said.pop(s, None)
+        if not self.owed and not self._turn_id:
+            self.busy, self.phase = False, {}
+            self.rev += 1
+            self.lock.notify_all()
 
     def _again(self, turn: str):
         """Повідомлення, що прийшли під кінець ходу й лишились невзятими, — наступним ходом."""
@@ -270,10 +334,7 @@ class CodexChat(Chat):
             except (OSError, AttributeError, ValueError, ChatError) as e:
                 self.reg.log.info("розмова %s: чергу не передано: %s", self.meta["id"], e)
                 with self.lock:
-                    self.owed = [o for o in self.owed if o[0] != seq]
-                    self._said.pop(seq, None)
-                    if not self.owed and not self._turn_id:
-                        self.busy, self.phase = False, {}
+                    self._forget([seq])
                 self.emit("dropped", of=[seq])
 
     # ---- події ходу ----
@@ -290,6 +351,8 @@ class CodexChat(Chat):
                 c["then"](msg.get("result"))
             with self.lock:
                 c.update(done=True, result=msg.get("result"), error=msg.get("error"))
+                if c["loose"]:
+                    self._calls.pop(rid, None)
                 self.lock.notify_all()
         elif rid is not None:                   # Codex питає нас: власник може думати годину, читач на нього не чекає
             threading.Thread(target=self._decide, args=(proc, rid, str(method), msg.get("params") or {}), daemon=True).start()
@@ -299,13 +362,18 @@ class CodexChat(Chat):
     def _begin(self, turn: str):
         """Хід почався: про це кажуть і відповідь на запит, і подія — хто перший."""
         with self.lock:
-            if not turn or self._turn_id == turn:
+            if not turn or self._turn_id == turn or turn in self._gone:
                 return
             self._turn_id, self._out, self._why = turn, 0, ""
             if not self.busy:
                 self.busy, self.turn_since = True, round(self.reg.now(), 1)
                 self.steps, self.over, self.waited = 0, None, 0.0
                 self.turn += 1
+            fresh = self.meta.get("thread") != self._thread
+            if fresh:                           # лише тепер: розмову без жодного ходу Codex не зберігає, і продовжувати було б нічого
+                self.meta.update(thread=self._thread, started=True)
+        if fresh:
+            self.reg.save()
         self._phase("waiting")
 
     def handle(self, m: dict):
@@ -319,6 +387,11 @@ class CodexChat(Chat):
             self._begin(str((p.get("turn") or {}).get("id") or ""))
         elif kind == "turn/completed" and main:
             self._ended(p.get("turn") or {})
+        elif kind in ("turn/started", "turn/completed"):
+            with self.lock:
+                self._sub_turns.pop(str(thread), None)
+                if kind == "turn/started" and (p.get("turn") or {}).get("id"):
+                    self._sub_turns[str(thread)] = str(p["turn"]["id"])
         elif kind == "item/started":
             self._item(p.get("item") or {}, parent, False)
         elif kind == "item/completed":
@@ -363,12 +436,32 @@ class CodexChat(Chat):
         """Наш хук перед викликом: відмовив — видно у стрічці; не спрацював — далі без запобіжника не йдемо."""
         if run.get("source") != "sessionFlags" or run.get("eventName") != "preToolUse":
             return
+        with self.lock:
+            self._guarded.append(str(run.get("id") or "").rpartition(":")[2])       # номер запуску хука закінчується номером виклику
         said = " ".join(str(e.get("text") or "") for e in run.get("entries") or [] if isinstance(e, dict)).strip()[:400]
         if run.get("status") == "blocked":
             self.emit("note", text="Запобіжник Mozok не дав виконати дію агента." + (f" {said}" if said else ""))
         elif run.get("status") in ("failed", "stopped"):
-            self.emit("error", text="Запобіжник Mozok не спрацював, тож хід зупинено." + (f" {said}" if said else ""))
-            threading.Thread(target=self.stop, daemon=True).start()
+            self._halt_unsafe("Запобіжник Mozok не спрацював, тож хід зупинено." + (f" {said}" if said else ""))
+
+    def _halt_unsafe(self, why: str):
+        self.emit("error", text=why)
+        threading.Thread(target=self.stop, daemon=True).start()
+
+    def _checked(self, it: dict):
+        """Команда чи правка, що починається, мусить мати відповідь запобіжника; тека команди відома лише тут, хукові її не кажуть."""
+        if it.get("source") in ("userShell", "unifiedExecInteraction"):
+            return
+        with self.lock:
+            seen = str(it.get("id") or "") in self._guarded
+        if not seen:
+            self._halt_unsafe("Codex почав дію без запобіжника Mozok, тож розмову зупинено.")
+        elif it.get("type") == "commandExecution" and self._closed(it.get("command"), it.get("cwd")):
+            self._halt_unsafe("Команда зверталась до файлів із ключами Mozok, тож розмову зупинено.")
+
+    @staticmethod
+    def _closed(command, cwd) -> bool:
+        return agent_guard.blocked({"command": shell_of(command)[1]}, str(paths.STATE), cwd if isinstance(cwd, str) else "", "Bash")
 
     def _tool(self, tid, name: str, data, parent: str, diff: dict | None = None, count: bool = True):
         self.emit("tool", tool_id=tid, name=name, input=brief(data), **({"diff": diff} if diff else {}), **({"parent": parent} if parent else {}))
@@ -386,6 +479,8 @@ class CodexChat(Chat):
 
     def _item(self, it: dict, parent: str, over: bool):
         kind, tid = it.get("type"), str(it.get("id") or "")
+        if not over and kind in ("commandExecution", "fileChange"):
+            self._checked(it)
         ok = it.get("status") in (None, "completed")
         if kind == "userMessage":
             seq = int(it["clientId"]) if str(it.get("clientId") or "").isdigit() else 0
@@ -478,9 +573,13 @@ class CodexChat(Chat):
     def _ended(self, turn: dict):
         tid = str(turn.get("id") or "")
         with self.lock:
-            if not tid or tid != self._turn_id:
+            if not tid or tid in self._gone or self._turn_id not in ("", tid):
                 return
-            self._turn_id = ""
+            self._turn_id = ""                  # про початок цього ходу ми могли ще й не чути: миттєва невдача
+            self._gone.append(tid)
+            for s in [s for s, r in self._said.items() if r["turn"] == tid and r["opened"]]:
+                self._said.pop(s)               # ним хід почався й на ньому скінчився: повторювати означало б колесо
+                self.owed = [o for o in self.owed if o[0] != s]
             self._items = {}
             waiting = [p for p in self.pending.values() if not p["done"]]
             left = self.replays and any((self._said.get(s) or {}).get("turn") == tid for s, _q in self.owed)
@@ -493,6 +592,8 @@ class CodexChat(Chat):
         with self.lock:
             if not self.replays or not self.owed:
                 self._said = {s: r for s, r in self._said.items() if r["turn"] is None}
+        if self._halt_subs(self.proc):
+            self.emit("note", text="Хід скінчився, поки підагенти ще працювали: їх зупинено.")
         if left:
             threading.Thread(target=self._again, args=(tid,), daemon=True).start()
 
@@ -522,6 +623,9 @@ class CodexChat(Chat):
         why = {"reason": str(p["reason"])[:500]} if p.get("reason") else {}
         if method == "item/commandExecution/requestApproval":
             net = p.get("networkApprovalContext")
+            if self._closed(p.get("command"), p.get("cwd")):
+                self.emit("note", text="Запобіжник Mozok не дав виконати дію агента.")
+                return {"decision": "decline"}, ""
             name, command = shell_of(p.get("command"))
             if isinstance(net, dict):
                 name, data = NETWORK_TOOL, {"host": str(net.get("host") or ""), "protocol": str(net.get("protocol") or ""), "command": command, **why}
@@ -529,7 +633,9 @@ class CodexChat(Chat):
                 name, data = RIGHTS_TOOL, {"kind": str(p.get("kind") or ""), **why}
             else:
                 data = {"command": command, "cwd": str(p.get("cwd") or ""), **why}
-            return {"decision": self._verdict(name, data, tid)}, ""
+                if p.get("kind") == "writeStdin":       # ввід у вже запущену програму — не нова команда, і правило для команд його не покриває
+                    name = INPUT_TOOL
+            return {"decision": self._verdict(name, data, tid, p)}, ""
         if method == "item/fileChange/requestApproval":
             with self.lock:
                 rows = list((self._items.get(tid or "") or {}).get("edits") or [])
@@ -541,12 +647,14 @@ class CodexChat(Chat):
             if root:                            # просять більше за саму правку: писати в усю теку до кінця сесії
                 data["folder"] = str(root)
             data.diff = self._joined(rows)
+            if data.diff and data.diff.get("cut"):          # довгі рядки в дифі обрізано: сам текст правки — поруч
+                data["patch"] = "\n".join(str(e["diff"]) for e in rows if e["kind"] != "delete")
             if data.diff and (set(data) - {"file_path"}):
                 data.diff["cut"] = True         # картка показує поруч із дифом і решту: причину, теку, перейменування
-            return {"decision": self._verdict(FOLDER_TOOL if root else "Edit", data, tid)}, ""
+            return {"decision": self._verdict(FOLDER_TOOL if root else "Edit", data, tid, p)}, ""
         if method == "item/permissions/requestApproval":
             asked = p.get("permissions") if isinstance(p.get("permissions"), dict) else {}
-            ok = self._verdict(RIGHTS_TOOL, {**why, "permissions": asked}, tid) == "accept"
+            ok = self._verdict(RIGHTS_TOOL, {**why, "permissions": asked}, tid, p) == "accept"
             return {"permissions": {k: v for k, v in asked.items() if v is not None} if ok else {}, "scope": "turn"}, ""
         if method == "mcpServer/elicitation/request":
             return self._elicit(p), ""
@@ -554,7 +662,7 @@ class CodexChat(Chat):
             return self._questions(p, tid), ""
         return None, f"{method} is not supported by Mozok"
 
-    def _verdict(self, tool: str, data, tid) -> str:
+    def _verdict(self, tool: str, data, tid, p: dict) -> str:
         """Питання власникові через спільну картку. Його пояснення відмови їде агентові окремим рядком: у відповіді для нього немає місця."""
         got = self.ask(tool, data, tid)
         if got["allow"]:
@@ -563,7 +671,7 @@ class CodexChat(Chat):
         if said == "Хід перервано.":
             return "cancel"
         with self.lock:
-            thread, turn, proc = self._thread, self._turn_id, self.proc
+            thread, turn, proc = str(p.get("threadId") or self._thread), str(p.get("turnId") or self._turn_id), self.proc      # питав, може, підагент
         if said and said != REFUSED and turn and proc is not None:
             text = f"[Mozok] Дію «{tool}» відхилено. Власник пояснив: {said}" if not said.startswith("Власник ") else f"[Mozok] {said}"
             try:
@@ -600,7 +708,7 @@ class CodexChat(Chat):
             name, data = live[0]["name"], live[0]["input"] if isinstance(live[0]["input"], dict) else {}
         else:                                   # не видно, котрий виклик: назва (і правило «завжди») — увесь сервер, як і написано на картці
             name, data = f"mcp__{server}", {"message": str(p.get("message") or "")[:1000]}
-        return {"action": "accept", "content": None, "_meta": None} if self._verdict(name, data, None) == "accept" else no
+        return {"action": "accept", "content": None, "_meta": None} if self._verdict(name, data, None, p) == "accept" else no
 
     def _questions(self, p: dict, tid) -> dict:
         qs = [q for q in p.get("questions") or [] if isinstance(q, dict) and q.get("id") and q.get("question")]

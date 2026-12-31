@@ -94,7 +94,7 @@
   const roleOf = (id?: string) => info?.roles?.find((r) => r.id === id);
   // розмова з роллю (AH-235) — лише в режимах, де про зміни питають
   const modesOf = (role?: string) => (info?.modes ?? []).filter((m) => !role || m === "manual" || m === "plan");
-  const modeName = (m: string) => (({
+  const modeName = (m: string, provider?: string) => (provider === "codex" && m === "acceptEdits" ? t("Правки й команди в теці без запиту") : ({
     manual: t("Питати дозволу"), default: t("Питати дозволу"), acceptEdits: t("Правки без запиту"), plan: t("План"), auto: t("Авто"),
   } as Record<string, string>)[m] ?? m);
   const effortName = (e: string) => (({ low: t("Низьке"), medium: t("Середнє"), high: t("Високе"), xhigh: t("Дуже високе"), max: t("Максимальне") } as Record<string, string>)[e] ?? e);
@@ -166,11 +166,13 @@
   const isWaiting = (b: ToolBlock) => !!b.ask && !b.answer && !b.ask.stale && (view?.pending ?? []).includes(b.ask.req ?? "");
   const tid = (b: ToolBlock) => b.ev.tool_id ?? String(b.ev.seq);
   const RIGHTS: Record<string, () => string> = {       // дозволи, які Codex просить окремо від команд і правок
-    CodexNetwork: () => t("Codex: доступ до мережі"), CodexFolderWrite: () => t("Codex: запис у всю теку"), CodexPermissions: () => t("Codex: ширші права"),
+    CodexNetwork: () => t("Codex: доступ до мережі"), CodexFolderWrite: () => t("Codex: запис у будь-яку теку"), CodexPermissions: () => t("Codex: ширші права"),
+    CodexInput: () => t("Codex: ввід у запущену програму"),
   };
   const toolName = (n: string | undefined) => RIGHTS[n ?? ""]?.() ?? (n ?? "").replace(/^mcp__([^_]+(?:_[^_]+)*?)__/, "$1 · ");
   const pretty = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
-  const diffOf = (b: ToolBlock) => b.ev.diff ?? b.ask?.diff;   // правка файла: показуємо «було / стало», а не дані інструмента
+  // Правка файла: показуємо «було / стало», а не дані інструмента. Поки чекаємо на рішення — диф самого запиту: він про всі файли.
+  const diffOf = (b: ToolBlock) => (isWaiting(b) ? b.ask?.diff ?? b.ev.diff : b.ev.diff ?? b.ask?.diff);
   // Тимчасові дозволи розмови (AH-240): показуємо те, що називає ядро, — його годинник вирішує, чи дозвіл ще діє.
   const temps = $derived(Object.entries(current?.allow_until ?? {}).sort((a, b) => a[1] - b[1]));
   $effect(() => {                // коли спливає найближчий — перечитати розмови (не частіше ніж раз на 20 с)
@@ -178,7 +180,15 @@
     const id = setTimeout(() => refreshList(), Math.min(2 ** 31 - 1, Math.max(20000, temps[0][1] * 1000 - Date.now() + 1500)));
     return () => clearTimeout(id);
   });
-  const rawToo = (b: ToolBlock) => !!(diffOf(b)?.cut || diffOf(b)?.more);   // диф неповний — сирі дані інструмента теж на виду
+  const rawToo = (b: ToolBlock) => !!(diffOf(b)?.cut || diffOf(b)?.more || (isWaiting(b) && !b.ask?.diff));   // диф неповний — сирі дані інструмента теж на виду
+  // Нова модель може не мати вибраного зусилля: тоді воно повертається до типового разом із моделлю.
+  function pickModel(model: string) {
+    const keeps = !current?.effort || offer(current?.provider, model).efforts.includes(current.effort);
+    post({ options: { model, ...(keeps ? {} : { effort: "" }) } });
+  }
+  const staleLimits = $derived(isCodex
+    ? t("Mozok зараз не має свіжих даних про ліміт підписки: Codex надсилає їх під час ходу. Межа ліміту може спрацювати запізно або не спрацювати. Межі часу й кроків діють завжди.")
+    : t("Mozok зараз не має свіжих даних про ліміт підписки: їх дає сесія в терміналі, поки працює. Межа ліміту може спрацювати запізно або не спрацювати. Межі часу й кроків діють завжди."));
   const isAgent = (b: ToolBlock) => b.ev.name === "Agent" || b.ev.name === "Task";
   const agentLine = (e: ChatEvent) => { const i = (e.input ?? {}) as Record<string, unknown>; return String(i.description ?? i.prompt ?? "").split("\n")[0].slice(0, 160); };
   const agentKind = (e: ChatEvent) => String(((e.input ?? {}) as Record<string, unknown>).subagent_type ?? "");
@@ -953,11 +963,11 @@
             {#if form.role}<p class="muted">{roleOf(form.role)?.note ?? ""} {t("Змінити роль потім не можна: відкрийте нову розмову.")}</p>{/if}
           {/if}
           <label><span class="muted">{t("Модель")}</span>
-            <select bind:value={form.model} onchange={() => (form.effort = "")}><option value="">{t("типова")}</option>{#each offer(fresh, form.model).models as m (m.id)}<option value={m.id}>{m.title}</option>{/each}</select></label>
+            <select bind:value={form.model} onchange={() => { if (!offer(fresh, form.model).efforts.includes(form.effort)) form.effort = ""; }}><option value="">{t("типова")}</option>{#each offer(fresh, form.model).models as m (m.id)}<option value={m.id}>{m.title}</option>{/each}</select></label>
           <label><span class="muted">{t("Зусилля")}</span>
             <select bind:value={form.effort}><option value="">{t("типове")}</option>{#each offer(fresh, form.model).efforts as e (e)}<option value={e}>{effortName(e)}</option>{/each}</select></label>
           <label><span class="muted">{t("Режим дозволів")}</span>
-            <select bind:value={form.mode}>{#each modesOf(form.role) as m (m)}<option value={m}>{modeName(m)}</option>{/each}</select></label>
+            <select bind:value={form.mode}>{#each modesOf(form.role) as m (m)}<option value={m}>{modeName(m, fresh)}</option>{/each}</select></label>
           {#if form.role !== "network"}<label class="check" title={t("Разом із першим повідомленням агент отримає коротку довідку: що зараз не так, які оновлення чекають, що сталося за добу. Її текст буде видно у стрічці.")}>
             <input type="checkbox" bind:checked={form.snapshot} /> <span>{t("Дати агентові знімок стану дому на початку")}</span></label>{/if}
           <div class="row"><Button kind="accent" onclick={create}>{t("Почати")}</Button><Button kind="ghost" onclick={() => (adding = false)}>{t("Скасувати")}</Button></div>
@@ -1001,14 +1011,14 @@
           {#if canAct && !lock}
             <button class={["icon", { on: budgetOpen || !!budgetText(current.budget) }]} title={budgetText(current.budget) ? t("Бюджет ходу: {b}", { b: budgetText(current.budget) }) : t("Бюджет ходу: межі часу, кроків і ліміту підписки")}
                     aria-label={t("Бюджет ходу")} aria-expanded={budgetOpen} onclick={openBudget}>◔</button>
-            <select class="opt" value={current.model} disabled={busy} aria-label={t("Модель")} onchange={(e) => post({ options: { model: e.currentTarget.value } })}>
+            <select class="opt" value={current.model} disabled={busy} aria-label={t("Модель")} onchange={(e) => pickModel(e.currentTarget.value)}>
               <option value="">{t("типова модель")}</option>{#each offer(current.provider, current.model).models as m (m.id)}<option value={m.id}>{m.title}</option>{/each}
             </select>
             <select class="opt" value={current.effort} disabled={busy} aria-label={t("Зусилля")} onchange={(e) => post({ options: { effort: e.currentTarget.value } })}>
               <option value="">{t("типове зусилля")}</option>{#each offer(current.provider, current.model).efforts as e (e)}<option value={e}>{effortName(e)}</option>{/each}
             </select>
             <select class="opt" value={current.mode || "manual"} disabled={busy} aria-label={t("Режим дозволів")} onchange={(e) => post({ options: { mode: e.currentTarget.value } })}>
-              {#each modesOf(current.role) as m (m)}<option value={m}>{modeName(m)}</option>{/each}
+              {#each modesOf(current.role) as m (m)}<option value={m}>{modeName(m, current.provider)}</option>{/each}
             </select>
             <Button kind="ghost" onclick={() => close(current)}>{t("Закрити")}</Button>
           {/if}
@@ -1044,7 +1054,7 @@
                       title={t("Інструменти, які агент у цій розмові викликає без запиту дозволу")}>{current.allow?.length ? t("завжди дозволено: {n}", { n: current.allow.length }) : ""}{current.allow?.length && temps.length ? " · " : ""}{temps.length ? t("тимчасово: {n}", { n: temps.length }) : ""}</button>
             {/if}
             {#if budgetText(current.budget)}<button class={["chip", { on: budgetOpen }]} onclick={openBudget} disabled={!canAct} title={t("Бюджет ходу: перевищив межу — хід зупиняється")}>{t("бюджет: {b}", { b: budgetText(current.budget) })}</button>{/if}
-            {#if current.budget_blind}<span class="chip warnchip" title={t("Mozok зараз не має свіжих даних про ліміт підписки: їх дає сесія в терміналі, поки працює. Межа ліміту може спрацювати запізно або не спрацювати. Межі часу й кроків діють завжди.")}>{t("дані про ліміт несвіжі")}</span>{/if}
+            {#if current.budget_blind}<span class="chip warnchip" title={staleLimits}>{t("дані про ліміт несвіжі")}</span>{/if}
             {#if current.files_bytes}<span class="chip" title={t("Вкладення цієї розмови на диску; стеля — {n}", { n: sizeOf(info.max_chat_bytes ?? 0) })}>{t("вкладення: {n}", { n: sizeOf(current.files_bytes) })}</span>{/if}
             {@render limits()}
           </div>
@@ -1266,12 +1276,12 @@
     </div>
     {#if canAct}
       <div class="opts">
-        <label><span>{t("Модель")}</span><select value={current.model} disabled={busy} onchange={(e) => post({ options: { model: e.currentTarget.value } })}>
+        <label><span>{t("Модель")}</span><select value={current.model} disabled={busy} onchange={(e) => pickModel(e.currentTarget.value)}>
           <option value="">{t("типова")}</option>{#each offer(current.provider, current.model).models as m (m.id)}<option value={m.id}>{m.title}</option>{/each}</select></label>
         <label><span>{t("Зусилля")}</span><select value={current.effort} disabled={busy} onchange={(e) => post({ options: { effort: e.currentTarget.value } })}>
           <option value="">{t("типове")}</option>{#each offer(current.provider, current.model).efforts as e (e)}<option value={e}>{effortName(e)}</option>{/each}</select></label>
         <label><span>{t("Режим дозволів")}</span><select value={current.mode || "manual"} disabled={busy} onchange={(e) => post({ options: { mode: e.currentTarget.value } })}>
-          {#each modesOf(current.role) as m (m)}<option value={m}>{modeName(m)}</option>{/each}</select></label>
+          {#each modesOf(current.role) as m (m)}<option value={m}>{modeName(m, current.provider)}</option>{/each}</select></label>
         {#if busy}<p class="muted">{t("Модель, зусилля й режим можна змінити після завершення ходу.")}</p>{/if}
       </div>
     {/if}
@@ -1281,7 +1291,7 @@
         <span>{isCodex ? t("Ліміти підписки ChatGPT") : t("Ліміти підписки Claude")}</span>{@render limits()}
         {#each quota.items as l (l.id)}{#if l.resets_at}<span>{limitName(l.id)}: {limitTip(l)}</span>{/if}{/each}
       {/if}
-      {#if current.budget_blind}<span class="hotline">{t("дані про ліміт несвіжі")}. {t("Mozok зараз не має свіжих даних про ліміт підписки: їх дає сесія в терміналі, поки працює. Межа ліміту може спрацювати запізно або не спрацювати. Межі часу й кроків діють завжди.")}</span>{/if}
+      {#if current.budget_blind}<span class="hotline">{t("дані про ліміт несвіжі")}. {staleLimits}</span>{/if}
       {#if current.files_bytes}<span>{t("Вкладення розмови: {n}", { n: sizeOf(current.files_bytes) })}</span>{/if}
       <span class="selectable">{t("Робоча тека")}: {current.cwd}</span>
       {#if view?.info.model}<span>{view.info.model}</span>{/if}

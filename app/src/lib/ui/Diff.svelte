@@ -9,8 +9,8 @@
   const hidden = $derived(diff.lines.length - shown.length);
   const kind = (l: string) => (l.startsWith("@@") ? "hunk" : l[0] === "+" ? "add" : l[0] === "-" ? "del" : "");
   function hunk(l: string): string {
-    const m = /^@@ -(\d+) \+(\d+) @@$/.exec(l);
-    return m ? t("рядок {n}", { n: m[2] }) : "⋯";
+    const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(l);
+    return m ? t("рядок {n}", { n: m[2] }) : /^@@ (.+) @@$/.exec(l)?.[1] ?? "⋯";      // правка Codex на кілька файлів: заголовок — назва файла
   }
 </script>
 

@@ -109,8 +109,26 @@ while c.busy and time.time() - t0 < 15:
     time.sleep(0.1)
 show(c, n)
 check("a soft stop keeps the process", time.time() - t0 < 6 and c.proc is proc and c.alive() and c.events[-1].get("stopped") is True)
-print("limits", reg.codex.limits(), "info", c.info)
+# відхилена правка: поки картка чекала, файл змінила людина — скасування ходу її зміни не чіпає
+def meddle(p):
+    (work / "list.txt").write_text("mine\n", encoding="utf-8")
+    return False, ""
+
+
 c.over_ = True
+c.stop()
+d = reg.create("Відмова", str(work), model, "low", "manual", provider="codex")
+threading.Thread(target=answer, args=(d, meddle), daemon=True).start()
+turn(d, "With apply_patch change the line 'two' to 'TWO' in list.txt. Do not retry after a refusal.")
+show(d)
+check("a refused edit was asked about", any(e["kind"] == "ask" and e["name"] == "Edit" for e in d.events))
+check("the owner's own change is not undone", (work / "list.txt").read_text(encoding="utf-8") == "mine\n" and d.undo_plan(d.events[0]["seq"])["files"] == [])
+d.over_ = True
+
+e_ = reg.create("Без запиту", str(work), model, "low", "acceptEdits", provider="codex")
+check("edits without asking: starts, edits inside the folder", turn(e_, "With apply_patch add a file new.txt with the single line hi. Nothing else.") and (work / "new.txt").exists() and not any(e["kind"] == "ask" for e in e_.events))
+show(e_)
+print("limits", reg.codex.limits(), "info", c.info)
 reg.shutdown()
 print("FAILED: " + "; ".join(bad) if bad else "all good")
 raise SystemExit(bool(bad))

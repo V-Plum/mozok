@@ -44,7 +44,10 @@ class Server:
         if self.code is None: self.code = -9; self.stdout.q.put(None); self.stderr.q.put(None)
     def put(self, o): self.stdout.q.put(json.dumps(o) + "\n")
     def ev(self, method, thread="th1", **p): self.put({"method": method, "params": {"threadId": thread, "turnId": f"tu{self.turns}", **p}})
-    def item(self, when, thread="th1", **it): self.ev("item/" + when, thread, item=it)
+    def item(self, when, thread="th1", guarded=True, **it):
+        if guarded and when == "started" and it.get("type") in ("commandExecution", "fileChange"):       # так робить справжній Codex: спершу хук, потім дія
+            self.ev("hook/completed", thread, run={"id": "pre-tool-use:0:C:\\x\\config.toml:" + it["id"], "eventName": "preToolUse", "source": "sessionFlags", "status": "completed", "entries": []})
+        self.ev("item/" + when, thread, item=it)
     def ask(self, rid, method, thread="th1", **p): self.put({"method": method, "id": rid, "params": {"threadId": thread, "turnId": f"tu{self.turns}", **p}})
     def of(self, method): return [m["params"] for m in self.sent if m.get("method") == method]
     def reply(self, rid): return next((m for m in self.sent if m.get("id") == rid and "method" not in m), None)
@@ -70,13 +73,16 @@ class Server:
         elif me in ("thread/start", "thread/resume"):
             if w.get("lost") and me == "thread/resume": return no("no rollout found")
             say({"thread": {"id": p.get("threadId") or "th1"}, "model": p.get("model") or "m-big", "modelProvider": w.get("provider", "openai"), "approvalPolicy": p["approvalPolicy"], "approvalsReviewer": w.get("reviewer", p["approvalsReviewer"]),
-                 "sandbox": {"type": w.get("box") or {"read-only": "readOnly", "workspace-write": "workspaceWrite"}[p["sandbox"]]}})
+                 "sandbox": {"type": w.get("box") or {"read-only": "readOnly", "workspace-write": "workspaceWrite"}[p["sandbox"]], "networkAccess": False, "writableRoots": [], **w.get("limits", {})}})
         elif me == "turn/start":
             if w.get("no_start"): return no("usage limit reached")
-            self.turns += 1; say({"turn": {"id": f"tu{self.turns}"}}); self.ev("turn/started", turn={"id": f"tu{self.turns}"})
+            self.turns += 1
+            if w.get("flash"): self.done("failed", error={"message": "ліміт"}); return say({"turn": {"id": f"tu{self.turns}"}})      # миттєва невдача: кінець раніше за відповідь
+            say({"turn": {"id": f"tu{self.turns}"}}); self.ev("turn/started", turn={"id": f"tu{self.turns}"})
             if not w.get("silent"): self.item("completed", type="userMessage", id=f"u{i}", clientId=p.get("clientUserMessageId"), content=[])
         elif me == "turn/steer":
-            if w.get("no_steer"): return no("no active turn")
+            if w.get("no_steer"): w["no_steer"](self); return no("no active turn")
+            if w.get("late_steer"): self.done()
             say({"turnId": p["expectedTurnId"]})
         elif me == "turn/interrupt":
             say({}); self.item("completed", type="agentMessage", id="x", text="ще слово"); self.done("interrupted")
@@ -121,7 +127,8 @@ check("запуск: app-server, обидва хуки, дії Mozok без по
 import tomllib
 check("хуки — чинний TOML", tomllib.loads(flags[0])["hooks"]["PreToolUse"][0]["hooks"][0]["command"].startswith("& " if os.name == "nt" else '"'))
 st = s.of("thread/start")[0]
-check("довіра — лише нашим хукам", st["config"] == {"hooks.state": {"k0": {"trusted_hash": "h0"}, "k1": {"trusted_hash": "h1"}}})
+check("довіра — лише нашим хукам; мережу й теки з налаштувань Codex не успадковуємо", st["config"] == {"hooks.state": {"k0": {"trusted_hash": "h0"}, "k1": {"trusted_hash": "h1"}},
+      "sandbox_workspace_write.network_access": False, "sandbox_workspace_write.writable_roots": []})
 check("«питати дозволу»: читання вільне, решта — запит до людини; лише підписка", (st["sandbox"], st["approvalPolicy"], st["approvalsReviewer"], st["modelProvider"], st["model"]) == ("read-only", "on-request", "user", "openai", "m-small"))
 t1 = s.of("turn/start")[0]
 check("хід: текст, зусилля, номер повідомлення", t1["input"] == [{"type": "text", "text": "привіт", "text_elements": []}] and t1["effort"] == "low" and t1["clientUserMessageId"] == str(c.events[0]["seq"]))
@@ -251,7 +258,8 @@ c.stop()
 bad = {"вхід за ключем API": ({"account": {"type": "apiKey"}}, "без ключів API"), "входу немає": ({"account": None}, "не увійшов"), "хуки вимкнено": ({"hooks": lambda rows: []}, "запобіжник"),
        "лише половина хуків": ({"hooks": lambda rows: rows[:1]}, "запобіжник"), "хук вимкнений": ({"hooks": lambda rows: [{**rows[0], "enabled": False}, rows[1]]}, "запобіжник"), "чужий хук з такою назвою": ({"hooks": lambda rows: [{**x, "source": "user"} for x in rows]}, "запобіжник"),
        "ширша пісочниця": ({"box": "dangerFullAccess"}, "режим"), "інший постачальник": ({"provider": "azure"}, "режим"), "дозволи розглядає хтось інший": ({"reviewer": "auto_review"}, "режим"),
-       "процес помер": ({"dies": "account/read"}, ""), "розмови в Codex уже немає": ({"lost": True}, "rollout")}
+       "мережа без запиту": ({"limits": {"networkAccess": True}}, "режим"), "запис поза текою": ({"limits": {"writableRoots": ["C:\\"]}}, "режим"),
+       "процес помер": ({"dies": "account/read"}, ""), "розмови в Codex уже немає": ({"lost": True}, "гілку")}
 for what, (w, part) in bad.items():
     ways.clear(); ways.update(w); n = c.seq
     check("не починаємо: " + what, raises(lambda: c.send("ну", "ui"), part) and not c.alive() and not c.busy and c.seq == n and servers[-1].code is not None and not servers[-1].of("turn/start"))
@@ -263,11 +271,80 @@ ways.clear(); c.stop(); two = [threading.Thread(target=c.send, args=(f"разо�
 [t.start() for t in two]; [t.join(5) for t in two]
 check("два одночасні повідомлення — один процес", len(servers) == n + 1 and settle(lambda: len(servers[-1].of("turn/start")) + len(servers[-1].of("turn/steer")) == 2 and len(servers[-1].of("turn/start")) == 1))
 c.meta["errand"] = "x"; c.stop(); check("доручень Codex не виконує", raises(lambda: c.send("ну", "ui"), "лише Claude Code")); c.meta.pop("errand")
+
+# ---- гонки кінця ходу: розмова ніколи не лишається зайнятою без роботи ----
+def new(**w):
+    ways.clear(); ways.update(w)
+    for k in [k for k, v in reg.chats.items() if v.meta["title"] == "Г"]: reg.close(k)
+    return reg.create("Г", str(work), provider="codex")
+calm = lambda x: settle(lambda: not x.busy and not x.owed and not x._said and not x._turn_id)
+x = new(flash=True); x.send("раз", "ui")
+check("хід скінчився раніше за відповідь про початок", calm(x) and [e["text"] for e in x.events if e["kind"] == "result"] == ["ліміт"] and len(servers[-1].of("turn/start")) == 1)
+def falls(sv): sv.ways["no_start"] = True; sv.done("failed", error={"message": "ліміт"})
+x = new(silent=True, no_steer=falls); x.send("раз", "ui"); settle(lambda: x._turn_id); x.replays = True
+check("хід упав саме під час другого повідомлення", raises(lambda: x.send("два", "ui"), "не прийняв") and calm(x) and x.alive())
+servers[-1].ways.clear(); x.send("три", "ui"); check("і далі розмова працює", settle(lambda: x._turn_id and not x.owed))
+x = new(late_steer=True); x.send("раз", "ui"); settle(lambda: x._turn_id and not x.owed); x.send("два", "ui"); sv = servers[-1]
+check("відповідь про додане до ходу спізнилась: повідомлення їде новим ходом, один раз", settle(lambda: len(sv.of("turn/start")) == 2 and not x.owed) and sv.of("turn/start")[1]["input"][0]["text"] == "два" and x.busy)
+time.sleep(0.1); check("і не двічі", len(sv.of("turn/start")) == 2)
+x = new(deaf=("turn/steer",)); x.send("раз", "ui"); settle(lambda: x._turn_id and not x.owed); sv = servers[-1]; keep, X.REPLY = X.CodexChat._call.__defaults__, 0
+X.CodexChat._call.__defaults__ = (0.3, None)
+check("Codex мовчить — повідомлення не дублюється новим ходом", raises(lambda: x.send("два", "ui"), "не прийняв") and len(sv.of("turn/start")) == 1 and x.busy); X.CodexChat._call.__defaults__ = keep
+sv.ev("error", error={"message": "остаточно"}, willRetry=False); sv.ev("error", error={"message": "ще спробую"}, willRetry=True); sv.done("failed")
+check("причина — остання остаточна помилка", calm(x) and x.events[-1]["text"] == "остаточно")
+x = new(silent=True); x.send("раз", "ui"); settle(lambda: x._turn_id); x.replays = True; sv = servers[-1]; sv.done("failed", error={"message": "ліміт"})
+check("хід, що впав, не взявши першого повідомлення, не починається колесом", calm(x) and len(sv.of("turn/start")) == 1)
+x = new(); x.send("раз", "ui"); settle(lambda: x._turn_id and not x.owed); sv = servers[-1]; x.send("два", "ui"); q = x.seq; settle(lambda: x._said.get(q, {}).get("turn")); sv.ways["no_start"] = True; sv.done()
+check("чергу не прийнято — видно, і розмова вільна", calm(x) and settle(lambda: x.events[-1]["kind"] == "dropped") and x.events[-1]["of"] == [q])
+x = new(); x.send("раз", "ui"); settle(lambda: x._turn_id and not x.owed); sv = servers[-1]; x.send("два", "ui"); settle(lambda: x.owed); sv.kill()
+check("процес помер посеред ходу — вільна", settle(lambda: not x.busy))
+n = x.seq; x._take(sv, {"method": "item/completed", "params": {"threadId": "th1", "item": {"type": "agentMessage", "id": "z", "text": "привид"}}}); x.send("далі", "ui"); sv2 = servers[-1]
+x._take(sv, {"method": "turn/completed", "params": {"threadId": "th1", "turn": {"id": "tu1", "status": "completed"}}}); x._reply(sv, 99, {"decision": "accept"})
+check("події й відповіді попереднього процесу нового не чіпають", x.busy and x.proc is sv2 and sv2.reply(99) is None and sv.reply(99) is None)
+
+# ---- розмова в Codex з'являється лише з першим ходом; гілка не губить переказу ----
+x = new(no_start=True); raises(lambda: x.send("раз", "ui"))
+check("хід не почався — продовжувати нічого", not x.meta.get("thread")); x.stop(); ways.clear(); x.send("два", "ui")
+check("наступна спроба — нова розмова", servers[-1].of("thread/start") and not servers[-1].of("thread/resume") and settle(lambda: x.meta.get("thread") == "th1"))
+x = new(account=None); x.meta.update(preface="ПЕРЕКАЗ", undo_note="НОТАТКА"); raises(lambda: x.send("раз", "ui")); ways.clear(); x.send("раз", "ui")
+check("процес не запустився — переказ гілки поїде з наступним повідомленням", all(w in servers[-1].of("turn/start")[0]["input"][0]["text"] for w in ("ПЕРЕКАЗ", "НОТАТКА")) and not x.meta.get("preface"))
+
+# ---- запобіжник на кожній дії ----
+for what, thread, it in (("команда", "th1", {"type": "commandExecution", "command": PS}), ("правка підагента", "th9", {"type": "fileChange", "changes": []})):
+    x = new(); x.send("раз", "ui"); settle(lambda: x._turn_id); servers[-1].item("started", thread, guarded=False, id="nohook", **it)
+    check(f"{what} без відповіді запобіжника — зупинка", settle(lambda: not x.alive()) and any(e["kind"] == "error" and "без запобіжника" in e["text"] for e in x.events))
+x = new(); x.send("раз", "ui"); settle(lambda: x._turn_id); sv = servers[-1]
+sv.ask(30, CMD, itemId="k1", kind="command", command="Get-Content agent_chats.json", cwd=str(paths.STATE))
+check("ключ через теку команди: відмова без картки", settle(lambda: sv.reply(30)) and sv.reply(30)["result"] == {"decision": "decline"} and not any(e["kind"] == "ask" for e in x.events))
+sv.item("started", type="commandExecution", id="k2", command="Get-Content agent_chats.json", cwd=str(paths.STATE))
+check("а якщо вже почалась — зупинка", settle(lambda: not x.alive()) and any("ключами" in str(e.get("text")) for e in x.events))
+
+# ---- підагенти не переживають ходу ----
+x = new(); x.send("раз", "ui"); settle(lambda: x._turn_id); sv = servers[-1]
+for t_ in ("th8", "th9"): sv.put({"method": "turn/started", "params": {"threadId": t_, "turn": {"id": "s-" + t_}}})
+sv.put({"method": "turn/completed", "params": {"threadId": "th8", "turn": {"id": "s-th8", "status": "completed"}}}); sv.done()
+check("хід скінчився, підагент ще працює — зупинено саме його", calm(x) and settle(lambda: sv.of("turn/interrupt")) and sv.of("turn/interrupt") == [{"threadId": "th9", "turnId": "s-th9"}] and settle(lambda: any("підагенти" in str(e.get("text")) for e in x.events)))
+x.send("два", "ui"); settle(lambda: x._turn_id); sv.ask(31, CMD, thread="th9", itemId="k3", command=PS); settle(lambda: x.pending); sv.put({"method": "turn/started", "params": {"threadId": "th9", "turn": {"id": "s2"}}})
+x.answer(next(iter(x.pending)), False, "не так", "ui")
+check("пояснення відмови — тому, хто питав", settle(lambda: sv.of("turn/steer")) and sv.of("turn/steer")[-1]["threadId"] == "th9")
+settle(lambda: x._sub_turns); x.interrupt("стоп"); check("«Стоп» зупиняє й підагентів", settle(lambda: {"threadId": "th9", "turnId": "s2"} in sv.of("turn/interrupt")) and calm(x))
+check("запити без очікування не накопичуються", settle(lambda: not x._calls))
+
+# ---- картка каже все ----
+x.send("три", "ui"); settle(lambda: x._turn_id); c, s = x, sv
+card, got = asks(32, CMD, (False, "", "ui"), itemId="w1", kind="writeStdin", command="python")
+check("ввід у запущену програму — окремий дозвіл", card["name"] == X.INPUT_TOOL)
+s.item("started", type="fileChange", id="f8", status="inProgress", changes=[{"path": f"n{k}.txt", "kind": {"type": "add"}, "diff": "x\n" * 20} for k in range(30)])
+card, got = asks(33, FC, (False, "", "ui"), itemId="f8")
+check("не всі файли влізли — сказано скільки", card["input"]["files"][-1] == "… (+6)" and card["diff"]["more"] > 0)
+s.item("started", type="fileChange", id="f9", status="inProgress", changes=[{"path": "a.txt", "kind": {"type": "add"}, "diff": "y" * 900 + "КІНЕЦЬ\n"}])
+card, got = asks(34, FC, (False, "", "ui"), itemId="f9"); check("довгий рядок видно цілим", "КІНЕЦЬ" in card["input"]["patch"] and card["diff"]["cut"])
+c = next(k for k in reg.chats.values() if k.meta["title"] == "Кодекс"); ways.clear()
 br = reg.branch(c.meta["id"], c.events[0]["seq"]); check("гілка — з тим самим провайдером, але своєю розмовою", br.PROVIDER == "codex" and not br.meta.get("thread"))
 s = servers[-1]; reg.shutdown()
 
 # ---- запобіжник ----
-S = paths.STATE; undo = tmp / "undo"; b64 = lambda p: base64.urlsafe_b64encode(str(p).encode()).decode()
+S = paths.STATE; undo = tmp / "undo"; DONE = {"tool_response": "Exit code: 0\nWall time: 0.4 seconds\nOutput:\nSuccess. Updated the following files:\nM a.txt\n"}; b64 = lambda p: base64.urlsafe_b64encode(str(p).encode()).decode()
 def guard(event, *args, raw=None):
     p = subprocess.run([sys.executable, CG.__file__, str(S), *args], input=raw if raw is not None else json.dumps(event).encode(), capture_output=True, timeout=30)
     return p.returncode
@@ -276,6 +353,11 @@ key = S / "agent_chats.json"
 check("команда по ключ — ні, звичайна — так", guard({"tool_name": "Bash", "cwd": str(work), "tool_input": {"command": f"Get-Content '{key}'"}}) == 2 and guard({"tool_name": "Bash", "cwd": str(work), "tool_input": {"command": "dir"}}) == 0)
 check("команда списком слів", guard({"tool_name": "shell", "cwd": str(work), "tool_input": {"command": ["cat", str(key)]}}) == 2)
 rel = os.path.relpath(key, work)
+check("ввід у запущену програму", guard({"tool_name": "write_stdin", "cwd": str(work), "tool_input": {"session_id": 1, "chars": f"Get-Content '{key}'\n"}}) == 2 and guard({"tool_name": "write_stdin", "cwd": str(work), "tool_input": {"chars": "y\n"}}) == 0)
+check("інша тека команди", guard({"tool_name": "Bash", "cwd": str(work), "tool_input": {"command": f"Get-Content {key.name}", "workdir": str(S)}}) == 2 and guard({"tool_name": "Bash", "cwd": str(work), "tool_input": {"command": f"Get-Content {key.name}", "workdir": os.path.relpath(S, work)}}) == 2)
+broken = subprocess.run([sys.executable, "-c", f"import sys, runpy; sys.path.insert(0, {str(pathlib.Path(CG.__file__).parent)!r}); import agent_guard; agent_guard.blocked = None; sys.argv = ['x', 'y']; runpy.run_path({CG.__file__!r}, run_name='__main__')"],
+                        input=json.dumps({"tool_name": "Bash", "tool_input": {"command": "dir"}}).encode(), capture_output=True, timeout=30)
+check("запобіжник зламався — відмова, а не дозвіл", broken.returncode == 2)
 for what, ls in (("зміна", [f"*** Update File: {key}", "@@", "-a", "+b"]), ("створення", [f"*** Add File: {rel}", "+x"]), ("вилучення", [f"*** Delete File: {key}"]), ("перейменування туди", ["*** Update File: a.txt", f"*** Move to: {key}", "@@", "+b"]),
                  ("другий файл", ["*** Update File: a.txt", "@@", "+b", f"*** Update File: {key}", "@@", "+b"]), ("відступ і регістр", ["*** Update File: a.txt", "@@", "+b", f"  *** UPDATE FILE:   {key}  "])):
     check("латка, " + what + ": ключі закриті", guard(patch(*ls)) == 2)
@@ -289,12 +371,17 @@ check("власні інструменти Mozok проходять", guard({"to
 ev = patch("*** Update File: a.txt", "@@", "-one", "+two", "*** Add File: sub/n.txt", "+x")
 check("дозволену латку пропущено", guard(ev, "--undo", b64(undo)) == 0)
 (work / "a.txt").write_text("two\n", encoding="utf-8"); (work / "sub").mkdir(); (work / "sub" / "n.txt").write_text("x\n", encoding="utf-8")
-check("після правки — лише запис", guard(ev, "--undo-after", b64(undo)) == 0 and guard(None, "--undo-after", b64(undo), raw=b"{oops") == 0)
 from aihome_cc import turn_undo
+for what, ev_ in (("відхилена", {**ev, "tool_response": "patch rejected by user"}), ("невдала", {**ev, "tool_response": "Exit code: 1\nOutput:\nExit code: 0 lines"}), ("без відповіді", ev)):
+    guard(ev_, "--undo-after", b64(undo)); check(f"{what} правка — не «це лишив агент»: зміни людини не скасуються", turn_undo.plan(undo, 0, str(S)) == [])
+ev = {**ev, **DONE}
+check("після правки — лише запис", guard(ev, "--undo-after", b64(undo)) == 0 and guard(None, "--undo-after", b64(undo), raw=b"{oops") == 0)
 check("копії обох файлів — для скасування", sorted((pathlib.Path(i["path"]).name, i["do"]) for i in turn_undo.plan(undo, 0, str(S))) == [("a.txt", "restore"), ("n.txt", "delete")])
 
 # ---- дрібне ----
 check("назва оболонки", [X.shell_of(x)[0] for x in ("bash -lc 'ls'", "/bin/zsh -lc ls", "pwsh -NoProfile -Command ls")] == ["Bash", "Bash", "PowerShell"])
+check("оболонка з чужої теки — не оболонка", X.shell_of("C:\\work\\powershell.exe -Command 'Get-Date'")[1].startswith("C:\\work") and X.shell_of('"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -Command ls')[1] == "ls")
+check("подвоєні риски в шляху оболонки", X.shell_of('"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe" -NoProfile -Command "ls"') == ("PowerShell", "ls"))
 check("неоднозначні лапки лишаються як є", X.shell_of("powershell.exe -Command \"a \"b\" c\"")[1] == "\"a \"b\" c\"" and X.shell_of(None)[1] == "")
 check("диф Codex", difftext.from_patch("a", "delete", "x") is None and difftext.from_patch("a", "update", "") is None and difftext.from_patch("a", "add", "x\ny\n")["added"] == 2)
 from aihome_cc import agents
@@ -307,4 +394,7 @@ agents.shutil.which = lambda n: None; check("з розширення VS Code —
 agents.shutil.which = lambda n: str(npm / "codex.cmd")
 check("npm без exe: терміналові — обгортка, розмові — exe з розширення", agents.codex_exe(wrapper=True).endswith("codex.cmd") and "26.10.1" in agents.codex_exe())
 (inner / "codex.exe").write_text(""); check("npm з exe — він", agents.codex_exe() == str(inner / "codex.exe")); agents.shutil.which = which
+from aihome_cc import i18n
+said = i18n.localize({"events": [{"kind": "note", "text": "Запобіжник Mozok не дав виконати дію агента. Mozok"}, {"kind": "tool_result", "text": "Правку не застосовано."}, {"kind": "text", "text": "Хід перервано."}, {"kind": "result", "text": "Хід перервано."}]}, "en")["events"]
+check("зауваження Mozok перекладено, слова агента — ні", [e["text"] for e in said] == ["The Mozok guard did not let the agent do this. Mozok", "The edit was not applied.", "Хід перервано.", "The turn was interrupted."])
 print(f"{ok} ok, {fail} fail"); raise SystemExit(bool(fail))

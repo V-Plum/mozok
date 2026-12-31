@@ -786,6 +786,17 @@ EN = {
     "Codex не відповів на запит про вхід і моделі.": "Codex did not answer the question about sign-in and models.",
     "Codex не запустився; спробуйте ще раз.": "Codex did not start; try again.",
     "Codex не відкрив розмову.": "Codex did not open the conversation.",
+    "У Codex цієї розмови вже немає, продовжити її не можна. Зробіть від неї гілку: нова розмова почнеться з переказу.": "Codex no longer has this conversation, so it cannot be continued. Branch it: the new conversation starts with a summary.",
+    "Запобіжник Mozok не дав виконати дію агента.": "The Mozok guard did not let the agent do this.",
+    "Запобіжник Mozok не спрацював, тож хід зупинено.": "The Mozok guard did not work, so the turn was stopped.",
+    "Codex почав дію без запобіжника Mozok, тож розмову зупинено.": "Codex started an action without the Mozok guard, so the conversation was stopped.",
+    "Команда зверталась до файлів із ключами Mozok, тож розмову зупинено.": "The command reached for files with Mozok keys, so the conversation was stopped.",
+    "Хід скінчився, поки підагенти ще працювали: їх зупинено.": "The turn ended while subagents were still working: they were stopped.",
+    "Codex просив дозволу на правку, не назвавши файлів: відмовлено.": "Codex asked to edit without naming the files: denied.",
+    "Команду не виконано: дозволу не дано.": "The command did not run: permission was not given.",
+    "Правку не застосовано.": "The edit was not applied.",
+    "Хід перервано.": "The turn was interrupted.",
+    "Codex не зміг завершити хід.": "Codex could not finish the turn.",
     "Codex зупинено.": "Codex is stopped.",
     "Доручення виконує лише Claude Code.": "Only Claude Code runs errands.",
     "Codex не прийняв режим дозволів Mozok (його змінюють власні налаштування Codex); розмову не почато.": "Codex did not accept the Mozok permission mode (its own settings change it); the conversation was not started.",
@@ -962,6 +973,10 @@ def _listed(x: str) -> str:
 
 
 _PATTERNS = [
+    (re.compile(r"^Запобіжник Mozok не дав виконати дію агента\. (.+)$", re.S), "The Mozok guard did not let the agent do this. {0}", ()),
+    (re.compile(r"^Запобіжник Mozok не спрацював, тож хід зупинено\. (.+)$", re.S), "The Mozok guard did not work, so the turn was stopped. {0}", ()),
+    (re.compile(r"^Сервер MCP «(.*)» хотів спитати власника власною формою; Mozok таких не показує, відмовлено\.$", re.S),
+     "MCP server “{0}” wanted to ask the owner with its own form; Mozok does not show those, denied.", ()),
     (re.compile('^автоматизація «(.+)»: (видалено, як і було до зміни|повернуто текст, яким він був до зміни)$', re.S), 'automation “{0}”: {1}', (1,)),
     (re.compile('^скрипт «(.+)»: (видалено, як і було до зміни|повернуто текст, яким він був до зміни)$', re.S), 'script “{0}”: {1}', (1,)),
     (re.compile('^сцена «(.+)»: (видалено, як і було до зміни|повернуто текст, яким він був до зміни)$', re.S), 'scene “{0}”: {1}', (1,)),
@@ -1503,7 +1518,11 @@ def localize(obj, lang: str = "uk"):
     if isinstance(obj, dict):
         return {k: (v if k in _RAW else [tr_log(x, lang) if isinstance(x, str) else localize(x, lang) for x in v] if k == "lines" and isinstance(v, list)
                     else (_log_text(v) or tr(v, lang)) if k == "detail" and "last_ok" in obj and isinstance(v, str)      # стан копії: підсумок із її журналу
-                    else tr(v, lang) if k in _FIELDS and isinstance(v, str) else localize(v, lang))
+                    else tr(v, lang) if k in _FIELDS and isinstance(v, str)
+                    # стрічка розмови: зауваження пише Mozok, а в підсумках ходу й дій — слова агента, тож лише точний збіг
+                    else tr(v, lang) if k == "text" and isinstance(v, str) and obj.get("kind") in ("note", "error")
+                    else EN.get(v, v) if k in ("text", "message") and isinstance(v, str) and obj.get("kind") in ("result", "tool_result", "answer")
+                    else localize(v, lang))
                 for k, v in obj.items()}
     if isinstance(obj, list):
         return [localize(v, lang) for v in obj]

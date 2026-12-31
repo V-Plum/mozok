@@ -6,6 +6,9 @@ Codex подає хукам ті самі дані, що й Claude Code (наз�
 після — відбиток. На відміну від хука Claude Code, незрозумілий виклик тут не пропускається: латка, у якій не видно,
 які файли вона змінить, або вхід, якого не розібрати, — відмова (код 2).
 
+Codex кличе хук «після» й тоді, коли дію відхилено чи вона не вдалась. Відбиток «після» означає «це лишив агент», тож
+він пишеться лише за відповіддю про успіх: інакше скасування ходу прибрало б те, що тим часом зробила людина.
+
 Рядок, схожий на заголовок файла всередині вмісту латки, теж рахується за файл: зайва перевірка нікому не шкодить,
 а пропущений файл обійшов би запобіжник.
 
@@ -28,6 +31,8 @@ UNREAD = "Mozok: виклик інструмента не вдалося роз�
 _SELF = guard._resolve(str(pathlib.Path(__file__).resolve()))
 _FILE = re.compile(r"^\s*\*\*\*\s*(?:Add File|Update File|Delete File|Move to)\s*:\s*(.*?)\s*$", re.I)
 _KNOWN = re.compile(r"^\*\*\*\s*(?:Begin Patch|End Patch|End of File|Environment ID\s*:.*)\s*$", re.I)
+_DONE = re.compile(r"^Exit code: 0\s*$", re.M)
+_TYPED = ("chars", "cmd", "script")      # текст, який виконає оболонка, під іншою назвою: ввід у запущену програму тощо
 _BEGIN = re.compile(r"\*\*\*\s*Begin Patch", re.I)
 
 
@@ -65,6 +70,24 @@ def _own(path: str, cwd: str) -> bool:
     return _SELF in (guard._resolve(path, guard._resolve(cwd)), guard._real(path, cwd))
 
 
+def _applied(event: dict) -> bool:
+    said = event.get("tool_response")
+    return isinstance(said, str) and bool(_DONE.search(said[:400]))
+
+
+def _views(data):
+    """Вхід виклику так, як його перевіряє agent_guard: команда рядком і під звичною назвою."""
+    if not isinstance(data, dict):
+        return [data]
+    command = data.get("command")
+    out = [{**data, "command": " ".join(map(str, command))} if isinstance(command, list) else data]
+    for key in _TYPED:
+        v = data.get(key)
+        if isinstance(v, (str, list)) and v:
+            out.append({"command": v if isinstance(v, str) else " ".join(map(str, v))})
+    return out
+
+
 def _say(text: str) -> int:
     sys.stderr.buffer.write(text.encode("utf-8"))
     return 2
@@ -86,7 +109,7 @@ def main(argv=None) -> int:
     cwd = event.get("cwd") if isinstance(event.get("cwd"), str) else ""
     edits, paths = _patch_of(tool, data)
     if after is not None:                # правка вже відбулась: лише запис
-        for path in (paths or []) if after else []:
+        for path in (paths or []) if after and _applied(event) else []:
             guard.keep_after(after, "Edit", {"file_path": path}, cwd)
         return 0
     if edits and paths is None:
@@ -95,8 +118,8 @@ def main(argv=None) -> int:
     if any(guard.blocked({"file_path": p}, state, cwd, "Edit") or _own(p, cwd) for p in paths or []):
         return _say(guard.REASON)
     if tool != PATCH_TOOL:
-        shown = {**data, "command": " ".join(map(str, data["command"]))} if isinstance(data, dict) and isinstance(data.get("command"), list) else data
-        if guard.blocked(shown, state, cwd, tool):
+        where = [cwd, *(str(data[k]) for k in ("workdir", "cwd") if isinstance(data, dict) and isinstance(data.get(k), str) and data[k])]
+        if any(guard.blocked(v, state, w if w == cwd else guard._resolve(w, guard._resolve(cwd)), tool) for v in _views(data) for w in where):
             return _say(guard.REASON)
     undo = guard._b64_arg(argv, "--undo")
     for path in (paths or []) if undo else []:

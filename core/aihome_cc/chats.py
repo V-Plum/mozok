@@ -98,9 +98,9 @@ def brief(value, cap: int = 600):
     if isinstance(value, str):
         return value if len(value) <= cap else value[:cap] + f"… (+{len(value) - cap})"
     if isinstance(value, dict):
-        return {str(k): brief(v, cap) for k, v in list(value.items())[:24]}
+        return {**{str(k): brief(v, cap) for k, v in list(value.items())[:24]}, **({"…": f"+{len(value) - 24}"} if len(value) > 24 else {})}
     if isinstance(value, list):
-        return [brief(v, cap) for v in value[:24]]
+        return [brief(v, cap) for v in value[:24]] + ([f"… (+{len(value) - 24})"] if len(value) > 24 else [])
     return value
 
 
@@ -310,6 +310,10 @@ class Chat:
     def _ask_halt(self, proc):
         """Попросити CLI перервати хід. Не чекає на відповідь: кінець ходу прийде своєю подією."""
         self._write(proc, {"type": "control_request", "request_id": "halt-" + secrets.token_hex(4), "request": {"subtype": "interrupt"}})
+
+    def _goes_on(self, queued: bool) -> bool:
+        """Чи триває хід, хоч повідомлення й не передано."""
+        return queued
 
     def _deliver(self, seq: int, said: str, blocks: list[dict], shown: list[dict]):
         """Передати повідомлення процесові. blocks — невеликі зображення для Claude, shown — опис усіх вкладень."""
@@ -758,7 +762,7 @@ class Chat:
         except (OSError, AttributeError, ValueError, ChatError) as e:
             with self.lock:
                 self.owed = [o for o in self.owed if o[0] != ev["seq"]]
-                if not queued:
+                if not self._goes_on(queued):
                     self.busy, self.phase = False, {}
                 if first:                 # агент знімка не отримав: наступна спроба надішле його знову
                     self.snapping = False
@@ -1310,7 +1314,7 @@ class ChatRegistry:
         if title is not None and title.strip() and title.strip()[:60] != c.meta["title"]:
             c.meta["title"] = title.strip()[:60]
             changed.append("title")
-        models, efforts = self._offer(c.PROVIDER)
+        models, efforts = self._offer(c.PROVIDER) if model is not None or effort is not None else ((), ())
         for key, val, allowed in (("model", model, models), ("effort", effort, efforts), ("mode", mode, MODES)):
             if val is not None and _pick(val, allowed) != (c.meta.get(key) or ""):
                 c.meta[key] = _pick(val, allowed)
