@@ -286,6 +286,8 @@ class JobRegistry:
         """Перед дією людини: без прочитаних пауз діяти не можна."""
         if self._blind and not self._load():
             raise JobError("Стан завдань зараз не читається (файл зайнятий). Спробуйте за мить.")
+        if self._unseen():
+            raise JobError("Стан завдань зіпсовано, а jobs.yaml не читається. Спершу виправте jobs.yaml.")
 
     # ---- визначення ----
     def reload(self) -> None:

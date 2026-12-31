@@ -931,6 +931,7 @@ EN = {
     "стан завдань було зіпсовано: перегляньте й зніміть паузу, якщо воно потрібне": "the state of the jobs was damaged: check this one and resume it if you need it",
     "Завдання на паузі: їхній стан було зіпсовано": "Jobs are paused: their state was damaged",
     "перегляньте їх на сторінці «Завдання»": "look through them on the Jobs page",
+    "Стан завдань зіпсовано, а jobs.yaml не читається. Спершу виправте jobs.yaml.": "The state of the jobs is damaged and jobs.yaml cannot be read. Fix jobs.yaml first.",
     "Стан завдань не читається": "The state of the jobs cannot be read",
     "файл зайнятий: доки він не звільниться, за розкладом нічого не запускається": "the file is busy: nothing runs on schedule until it is free",
     "стан не читається: файл зайнятий": "the state cannot be read: the file is busy",

@@ -113,7 +113,10 @@ for what in ("запис не вдався", "jobs.yaml зник"):
 
 # jobs.yaml теж не читається: доки не видно, що ставити на паузу, справного файла без пауз не пишемо
 p = place(); p.write_bytes(b"{"); good = DEFS.read_bytes(); DEFS.write_bytes(b"jobs: [{"); t = [time.time()]; r = reg(p, now=lambda: t[0]); r.flush()
-check("зіпсований лишається, доки не прочитано jobs.yaml", p.read_bytes() == b"{" and not S.last(p).exists()); DEFS.write_bytes(good); r._defs_mtime = None; t[0] += J.STARTUP_GRACE * 3; r.reload()
+check("зіпсований лишається, доки не прочитано jobs.yaml", p.read_bytes() == b"{" and not S.last(p).exists()); r.add_defs("plug", [{"id": "p", "title": "P", "command": ["x"], "every_sec": 60}])
+try: r.set_paused("plug.p", False); said = ""
+except J.JobError as e: said = str(e)
+check("зняти паузу тоді не можна, і сказано чому", "jobs.yaml" in said and "plug.p" in paused(r)); DEFS.write_bytes(good); r._defs_mtime = None; t[0] += J.STARTUP_GRACE * 3; r.reload()
 check("прочитали — все на паузі, хоч і згодом", {"d", "w", "svc", "dual"} <= paused(r) == paused(reg(p)) and r.due(LATER) == [])
 
 # копія відстає не більш, ніж треба
