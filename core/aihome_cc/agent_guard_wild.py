@@ -30,6 +30,7 @@ _READERS = frozenset("""ls dir echo cat more head tail wc sort uniq cut tr jq du
                      get-content select-string get-childitem gci sort-object measure-object copy-item remove-item cp mv rm mkdir touch
                      git gh python python3 py node pytest ruff black""".split())
 _GIT = frozenset("add status diff log show grep commit ls-files rm mv push".split())       # без «-c» і псевдонімів: вони виконують команди
+_PUSH = frozenset("-u --set-upstream --tags --force-with-lease -q --quiet".split())   # push уміє запускати програму, і git приймає скорочені прапорці
 _EXEC = frozenset("cat grep wc head tail ls".split())                                 # що може запускати find
 _RUNS = {"rg": re.compile(r"--(?:pre|hostname)"), "sort": re.compile(r"--co"), "git": re.compile(r"-\w*O|--op|--ex|--rec|--textconv")}   # прапорці, що запускають програму
 _SEARCH = {"grep": "rnRiIEFGPwxlLcoshHvqa", "egrep": "rnRiIwxlLcoshHvqa", "fgrep": "rnRiIwxlLcoshHvqa", "rg": "niIFPwxlcoNHvqsS"}    # прапорці без значення
@@ -107,6 +108,8 @@ def _safe(words: list[Word]) -> bool:
     if prog not in _READERS or prog in _RUNS and any(_RUNS[prog].match(w) for w in rest):
         return False
     if prog == "git" and (not rest or rest[0] not in _GIT):
+        return False
+    if prog == "git" and rest[0] == "push" and any(w.startswith("-") and w not in _PUSH for w in rest):
         return False
     if prog == "gh" and (rest[:1] not in (["pr"], ["issue"]) or rest[1:2] not in (["create"], ["comment"], ["edit"])):
         return False
