@@ -660,7 +660,7 @@
 {/if}
 {#if sheet === "list" && info}
   <Sheet title={t("Розмови")} onclose={() => (sheet = "")}>
-    <ChatList {info} {active} {canAct} {found} bind:look onpick={pick} onnew={startNew} ongo={goTo} />
+    <ChatList {info} {active} {canAct} {found} bind:look sheet onpick={pick} onnew={startNew} ongo={goTo} />
   </Sheet>
 {:else if sheet === "options" && current && info}
   <Sheet title={current.title} onclose={() => (sheet = "")}>
@@ -685,11 +685,8 @@
   .shell.lone { grid-template-columns: minmax(0, 1fr); }
   .slim .badge { position: absolute; transform: translate(10px, -9px); padding: 0 5px; }
   .arrow { display: inline-block; width: 12px; text-align: center; font-size: 15px; line-height: 1; transition: transform 220ms var(--ease); }
-  .atts { display: flex; flex-wrap: wrap; gap: 6px; padding: var(--s2) var(--s4) 0; border-top: 1px solid var(--line); }
   .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--unknown); flex: none; }
-  .dot.busy { background: var(--accent); animation: breathe 1.4s var(--ease) infinite; }
   .dot.unread { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in oklch, var(--ok) 25%, transparent); }
-  .dot.wait { background: var(--warn); animation: breathe 1.4s var(--ease) infinite; }
   .badge { background: var(--warn); color: #1b1300; border-radius: 999px; padding: 0 7px; font-size: 11px; font-weight: 700; }
   section { border-radius: var(--r-m); display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
   header { display: flex; align-items: center; gap: var(--s3); padding: var(--s3) var(--s4); border-bottom: 1px solid var(--line); }
@@ -717,7 +714,6 @@
   .chip.live i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: breathe 1.4s var(--ease) infinite; }
   .chip button { border: 0; background: none; color: var(--muted); padding: 0; font-size: 14px; line-height: 1; }
   .chip button:hover { color: var(--crit); }
-  .limit { display: flex; align-items: center; gap: var(--s2); color: var(--muted); }
   .zoom { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgb(0 0 0 / 0.72); cursor: zoom-out; padding: var(--s5); }
   .zoom img { max-width: 100%; max-height: 100%; border-radius: var(--r-s); box-shadow: 0 20px 60px rgb(0 0 0 / 0.5); }
   .todo { border-top: 1px solid var(--line); }
@@ -741,12 +737,8 @@
   .feed > :global(*) { flex-shrink: 0; }    /* картки з overflow: hidden інакше стискаються в смужку, щойно стрічка довша за вікно */
   .start, .ro { text-align: center; margin: auto; max-width: 460px; }
   .ro { margin: var(--s3) auto; }
-  .tool { max-width: 860px; border-radius: var(--r-s); box-shadow: inset 0 0 0 1px var(--line); background: var(--hover); overflow: hidden; animation: rise 220ms var(--ease) both; }
-  .tool.waiting { box-shadow: inset 0 0 0 1.5px var(--warn), 0 0 22px color-mix(in oklch, var(--warn) 22%, transparent); }
   .thead { display: flex; align-items: center; gap: var(--s2); width: 100%; padding: 7px var(--s3); border: 0; background: none; text-align: left; font-size: var(--f-s); }
   .thead b { font-weight: 600; white-space: nowrap; }
-  .q { display: grid; gap: var(--s2); }
-  .q + .q { padding-top: var(--s2); border-top: 1px solid var(--line); }
   .think { display: inline-flex; gap: 5px; }
   .now { display: flex; align-items: center; gap: var(--s3); padding: var(--s2) var(--s4); border-top: 1px solid var(--line); font-size: 12px; }
   .now .grow { flex: 1; }
@@ -756,7 +748,7 @@
   .think i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: breathe 1.2s var(--ease) infinite; }
   .think i:nth-child(2) { animation-delay: 0.2s; }
   .think i:nth-child(3) { animation-delay: 0.4s; }
-  .newform, .hello { padding: var(--s5); display: grid; gap: var(--s3); max-width: 520px; }
+  .hello { padding: var(--s5); display: grid; gap: var(--s3); max-width: 520px; }
   .hello { margin: auto; text-align: center; justify-items: center; }
   /* Телефон: одна колонка, компактна шапка, аркуші замість списку й параметрів */
   .pick { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--s2); min-height: 44px; padding: 0; border: 0; background: none; text-align: left; }
@@ -764,9 +756,6 @@
   .arrow.down { transform: rotate(90deg); color: var(--muted); flex: none; }
   .icon.big { position: relative; width: 44px; height: 44px; font-size: 22px; }
   .alarm { position: absolute; top: 8px; right: 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
-  .list { display: grid; gap: 2px; }
-  .look { width: 100%; min-height: 34px; padding: 0 var(--s3); margin-bottom: var(--s1); border: 0; border-radius: var(--r-s); background: var(--hover); box-shadow: inset 0 0 0 1px var(--line); font-size: var(--f-s); }
-  .found { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .rules:has(.shut) { position: relative; padding-right: 52px; min-height: 48px; }
   .shut { position: absolute; top: 4px; right: 8px; width: 40px; height: 40px; font-size: 20px; }
   .ring { border: 0; background: none; padding: 5px; border-radius: 50%; }

@@ -1,11 +1,10 @@
 <script lang="ts">
   // Перелік розмов із пошуком у всіх (AH-228): бічна колонка, на телефоні — вміст аркуша.
   import { locale, t } from "$lib/i18n.svelte";
-  import { phone } from "$lib/phone.svelte";
   import type { ChatFound, ChatMeta, ChatsInfo } from "$lib/types";
 
-  let { info, active, canAct, found, look = $bindable(), slim = false, onpick, onnew, ongo, onfold }: {
-    info: ChatsInfo; active: string | null; canAct: boolean; found: ChatFound[] | null; look: string; slim?: boolean;
+  let { info, active, canAct, found, look = $bindable(), slim = false, sheet = false, onpick, onnew, ongo, onfold }: {
+    info: ChatsInfo; active: string | null; canAct: boolean; found: ChatFound[] | null; look: string; slim?: boolean; sheet?: boolean;
     onpick: (id: string) => void; onnew: () => void; ongo: (chat: string, match?: string, seq?: number) => void; onfold?: () => void;
   } = $props();
 </script>
@@ -41,7 +40,7 @@
   </div>
 {/snippet}
 
-{#if phone.current}
+{#if sheet}
   <div class="list">
     {@render lookup()}
     {#if found}{@render results()}{:else}

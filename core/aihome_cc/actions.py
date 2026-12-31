@@ -62,7 +62,7 @@ class Action:
 
 
 # Звідки прийшла дія агента (AH-238): {"chat": розмова, "approval": запит на дозвіл, "rows": що вже записано}. Ставить вхід
-# запиту (http_api); журнал додає це до рядків агента сам, тож виконавцям дій знати про розмови не треба.
+# запиту (http_agents, http_approvals); журнал додає це до рядків агента сам, тож виконавцям дій знати про розмови не треба.
 ORIGIN: contextvars.ContextVar[dict | None] = contextvars.ContextVar("mozok_origin", default=None)
 
 

@@ -25,7 +25,7 @@ import threading
 import time
 import uuid
 
-from . import agent_roles, paths, snapshot
+from . import agent_roles, paths
 from .agents import DEFAULT_CWD, EFFORTS, MODELS, MODES, AgentError, _claude_exe, _pick
 from . import agent_guard
 from .agents import guard_selftest as _guard_selftest, guard_settings as _guard_settings

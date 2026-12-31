@@ -14,7 +14,7 @@ from .http_base import FULL_ONLY, VIEW_ONLY, _Json
 
 def routes(facade: ServiceFacade, g) -> list:
     _body, _chat_err, deny, features, lan, lang_of = g._body, g._chat_err, g.deny, g.features, g.lan, g.lang_of
-    level_of, log, v1 = g.level_of, g.log, g.v1
+    level_of, v1 = g.level_of, g.v1
 
     # ---- оновлення Home Assistant: перелік і примітки (лише читання) ----
     review_lock = threading.Lock()
@@ -216,7 +216,6 @@ def routes(facade: ServiceFacade, g) -> list:
         except DeviceError as e:
             return _Json({"error": str(e)}, status_code=400)
 
-    # ---- майстер першого запуску (AH-183) ----
     # ---- що небезпечно вмикати (AH-256): список змінює лише людина; інструмента для агентів немає ----
     async def protect_get(_r):
         return _Json(await run_in_threadpool(facade.protect.describe))

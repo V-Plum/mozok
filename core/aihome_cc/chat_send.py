@@ -3,7 +3,7 @@ from __future__ import annotations
 import pathlib
 import time
 
-from . import agent_roles, paths, snapshot, turn_undo
+from . import agent_roles, snapshot, turn_undo
 from .chat_base import (BRANCH_CHARS, BRANCH_CLOSE, BRANCH_HEAD, BRANCH_MSG, BRANCH_OPEN, ChatError, IMAGE_EXT, IMAGE_TYPES, MAX_FILES,
                         MAX_FILE_BYTES, MAX_IMAGE_BYTES, SHELL_TOOLS, _quote)
 

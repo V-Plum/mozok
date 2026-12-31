@@ -59,7 +59,6 @@ def routes(facade: ServiceFacade, g) -> list:
         return await _voice(facade.voice.turn, r.path_params["turn_id"], r.query_params.get("state"), wait)
 
     async def voice_audio(r):
-        from starlette.responses import Response
         from ..voice import VoiceError
         try:
             raw, kind = facade.voice.audio(r.path_params["turn_id"])

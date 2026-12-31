@@ -122,6 +122,6 @@
     li .it { flex: 1 1 0; }
     li:has(:global(.btn)) .it { flex: 1 1 calc(100% - 90px); }   /* поруч із кнопкою тексту тісно: вона йде під нього */
     .mini { opacity: 1; width: 40px; height: 40px; }
-    .chip, .arr-btn { min-height: 40px; }
+    .arr-btn { min-height: 40px; }
   }
 </style>

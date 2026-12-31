@@ -13,7 +13,6 @@ from __future__ import annotations
 import datetime
 import difflib
 import json
-import re
 import time
 import urllib.error
 import urllib.parse

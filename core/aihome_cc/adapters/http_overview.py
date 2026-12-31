@@ -15,7 +15,7 @@ from .http_base import AGENT_ROWS, LOCAL_ONLY, ORIGINS, OWNER_ONLY, PING_SEC, PU
 
 def routes(facade: ServiceFacade, g) -> list:
     authed, deny, lan, lang_of, level_of, owner_ok = g.authed, g.deny, g.lan, g.lang_of, g.level_of, g.owner_ok
-    session_of, state_for, token, v1, verifier = g.session_of, g.state_for, g.token, g.v1, g.verifier
+    session_of, state_for, v1, verifier = g.session_of, g.state_for, g.v1, g.verifier
 
     # ---- v1 ----
     async def get_state(r):

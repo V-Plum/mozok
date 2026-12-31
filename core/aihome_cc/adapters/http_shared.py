@@ -1,6 +1,7 @@
 """Спільне для всіх розділів API: хто питає, що йому можна (v1, v0), якою мовою й у якому обсязі відповісти.
 
-Перевірка доступу живе лише тут; розділи отримують її готовою (g) і самі нічого про токени, сеанси й підписи не знають."""
+Самі перевірки доступу живуть тут, звичайні маршрути проходять їх у v1 і v0. Але дехто застосовує їх сам, і переглядати треба й там:
+обидва WebSocket (події — http_overview, термінал — http_agents), вимкнення ядра, запит дозволу від агента, /mcp із власним ключем."""
 from __future__ import annotations
 import hmac
 import math
@@ -8,7 +9,7 @@ import pathlib
 import types
 import time
 
-from .. import OWNER_KEY, i18n, owner as owner_mod, paths, state as state_mod
+from .. import OWNER_KEY, i18n, owner as owner_mod, state as state_mod
 from ..facade import ServiceFacade
 from ..home import link
 from .http_base import (AGENTS_OFF, COOKIE, COOKIE_AGE, COOKIE_TLS, LOCAL_ONLY, NO_AGENTS, OPEN_READ_DAYS, OWNER_ONLY, VIEW_ONLY, _Json,
@@ -147,7 +148,7 @@ def shared(facade: ServiceFacade, token: str, lan: bool, static_dir: pathlib.Pat
         got = got[7:] if got.lower().startswith("bearer ") else ""
         return bool(got) and hmac.compare_digest(got.encode(), load_agent_token().encode())
 
-    # ---- профіль дому й плагіни (AH-159) ----
+    # ---- що є в цьому встановленні ----
     def features() -> dict:
         """Що є в цьому встановленні: сторінки й кнопки без підтримки інтерфейс не показує."""
         from .. import paths

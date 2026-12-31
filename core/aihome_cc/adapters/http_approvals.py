@@ -11,7 +11,7 @@ from .http_base import AGENTS_OFF, DISK_FAILED, FULL_ONLY, LOCAL_ONLY, _Json
 
 
 def routes(facade: ServiceFacade, g) -> list:
-    deny, lan, lang_of, level_of, token, v1 = g.deny, g.lan, g.lang_of, g.level_of, g.token, g.v1
+    deny, lan, lang_of, level_of, v1 = g.deny, g.lan, g.lang_of, g.level_of, g.v1
 
     # ---- запити на схвалення: рішення власника ----
     def approvals_for(r, decided=None) -> dict:

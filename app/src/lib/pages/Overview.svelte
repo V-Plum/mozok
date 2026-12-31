@@ -112,11 +112,10 @@
   .chip:hover { color: var(--text); }
   .chip.on { background: var(--accent); color: var(--on-accent); font-weight: 600; }
   .empty { padding: var(--s5); }
-  .toast { display: flex; align-items: center; gap: var(--s3); padding: var(--s3) var(--s4); border-radius: var(--r-m); }
   @media (max-width: 760px) {
     .hero { flex-wrap: wrap; padding: var(--s5) var(--s4); gap: var(--s3); }
     .grid { grid-template-columns: minmax(0, 1fr); }
-    .chip, .arr-btn { min-height: 40px; }
+    .chip { min-height: 40px; }
     .hero :global(.btn) { flex: 1 1 100%; }
   }
 </style>
