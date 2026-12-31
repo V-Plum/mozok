@@ -434,15 +434,17 @@ class Board:
     def _state(self, r: dict) -> str:
         """Стан задачі (кликати під замком): питання, на яке власник відповів просто в розмові, уже не чекає."""
         if r["state"] == "waiting" and (chat := self._chat(r["who"])) is not None:
-            after = None
+            lost, after = set(), 0             # lost — повідомлення, які до агента не дійшли
             for e in reversed(list(chat.events)):
                 if e.get("seq", 0) <= r.get("asked", 0):
                     break
-                if e.get("kind") == "user" and (after is None or after.get("kind") != "error"):      # помилка одразу після — повідомлення не дійшло
-                    if after is not None:      # далі пішла робота: запам'ятати, бо стрічка довгої розмови коротшає
+                if e.get("kind") in ("error", "dropped") and e.get("of"):
+                    lost.update(e["of"] if isinstance(e["of"], list) else [e["of"]])
+                if e.get("kind") == "user" and e.get("seq") not in lost:
+                    if after > 50:             # робота давно пішла далі: запам'ятати, бо стрічка довгої розмови коротшає
                         r["state"] = "taken"
                     return "taken"
-                after = e
+                after += 1
         return r["state"]
 
     def asks(self, chat: str) -> bool:

@@ -26,9 +26,9 @@ class Chat:
         if boom["send"] == "early": raise AgentError("CLI не знайдено")
         self.ev("user")                        # як у справжньої розмови: слова людини в стрічці ще до доставки
         if boom["send"]:
-            self.ev("error"); raise AgentError("не прийняв повідомлення")
+            n = self.seq; self.ev("text"); self.ev("error", of=n); raise AgentError("не прийняв повідомлення")
         self.sent.append((text, by)); self.busy = True
-    def ev(self, kind): self.seq += 1; self.events.append({"kind": kind, "seq": self.seq})
+    def ev(self, kind, **more): self.seq += 1; self.events.append({"kind": kind, "seq": self.seq, **more})
 boom = {"send": False, "create": False}
 class Chats:
     chats = {}
@@ -117,9 +117,10 @@ b.report(1, me, "waiting", "Ще?", None); boom["send"] = True; ask = b._get(1)[
 check("an answer that did not go leaves the question open", no(b.answer, 1, "x", "ui", ask) and b.describe()["items"] and [i["id"] for i in b.inbox() if i["task"] == 1] == [f"board:1:{ask}"] and "answer" not in b._get(1))
 no(c.send, "просто тут", "ui"); check("nor does a reply in the chat that did not go", b._state(b._get(1)) == "waiting"); boom["send"] = False
 check("an errand does not close a chat that asks", b.asks(g["chat"]) and not b.asks("c0"))
+c.ev("user"); c.ev("dropped", of=[c.seq]); check("nor one that was dropped from the queue", b._state(b._get(1)) == "waiting")
 clock[0] += 5; c.send("пишу просто тут", "ui"); seen = next(r for r in b.describe()["items"] if r["id"] == 1)
 check("a reply in the chat itself closes the question", seen["state"] == "taken" and not [i for i in b.inbox() if i["task"] == 1] and not b.asks(g["chat"]) and no(b.answer, 1, "x", "ui", ask) and state(1) == "waiting")
-c.ev("text"); b.inbox(); c.events.clear(); check("and stays closed when the feed is trimmed", b.inbox() == [] or all(i["task"] != 1 for i in b.inbox()))
+[c.ev("text") for _ in range(60)]; b.inbox(); c.events.clear(); check("and stays closed when the feed is trimmed", b.inbox() == [] or all(i["task"] != 1 for i in b.inbox()))
 clock[0] += 5; b.report(1, me, "waiting", "Ще?", None); check("asked again after that: a new question", b._get(1)["ask"] == ask + 1)
 f.chats.chats.pop(g["chat"])
 check("a closed chat: said so, and the task can go back", live(1) == "gone" and no(b.answer, 1, "x", "ui", ask + 1) and b.release(1)["state"] == "open")

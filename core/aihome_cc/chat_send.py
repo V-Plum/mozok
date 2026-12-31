@@ -145,7 +145,7 @@ class ChatSend:
                     self.snapping = False
                 for k, v in taken.items():            # агент нотатки не отримав: вона поїде з наступним повідомленням
                     self.meta.setdefault(k, v)
-            self.emit("error", text=f"Не вдалося передати повідомлення {self.CLI}: {e}")
+            self.emit("error", text=f"Не вдалося передати повідомлення {self.CLI}: {e}", of=ev["seq"])      # of — яке саме повідомлення не дійшло
             raise ChatError(f"{self.CLI} не прийняв повідомлення; спробуйте ще раз.") from e
         if first:
             with self.lock:
