@@ -39,9 +39,10 @@ import sys
 import time
 
 try:
-    from . import agent_guard_wild as wild
+    from . import agent_guard_posix as posix, agent_guard_wild as wild
 except ImportError:                      # хук запущено файлом: сусідній модуль лежить поруч
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import agent_guard_posix as posix    # type: ignore[no-redef]
     import agent_guard_wild as wild      # type: ignore[no-redef]
 
 # Файли теки стану: ключі, сеанси, а також схвалення й сталі дозволи (запис у них дорівнює схваленню).
@@ -84,16 +85,20 @@ UNDO_MAX_FILE = 2 * 2 ** 20                 # більший файл не ко�
 UNDO_MAX_TOTAL = 50 * 2 ** 20               # стеля копій на одну розмову
 
 _TOKEN = re.compile(r"[^\s\"'`;|&()<>=,]+")
+POSIX = os.name != "nt"
 _CD = frozenset({"cd", "pushd", "chdir", "set-location", "sl", "push-location"})
 _WILD = re.compile(r"[*?\[{]")
-_SELF = frozenset(posixpath.normpath(str(pathlib.Path(__file__).resolve().with_name(n)).replace("\\", "/").lower()) for n in ("agent_guard.py", "agent_guard_wild.py", "codex_guard.py", "agent_roles.py"))
+_SELF = frozenset(posixpath.normpath(str(pathlib.Path(__file__).resolve().with_name(n)).replace("\\", "/").lower()) for n in ("agent_guard.py", "agent_guard_posix.py", "agent_guard_wild.py", "codex_guard.py", "agent_roles.py"))
 
 
 def _resolve(text: str, cwd: str = "") -> str:
-    """Шлях, як його побачить Windows: від робочої теки, без «..», крапок у кінці назв і потоків NTFS; малими літерами."""
+    """Шлях, як його побачить система: від робочої теки, без «..», крапок у кінці назв і потоків NTFS; малими літерами."""
     t = text.strip().strip("\"'").replace("\\", "/").lower()
     if not t:
         return ""
+    if POSIX:
+        t = posix.path(posix.path(t, cwd) if t[0] in "/~" or not cwd else cwd.rstrip("/") + "/" + t, cwd).lower()
+        return _tidy(t)
     # Інші імена того самого місця: \\?\C:\…, \\.\C:\…, \\?\UNC\сервер\…, \\localhost\C$\… — усе це звичайний шлях диска.
     t = re.sub(r"^//[?.]/unc/", "//", t)
     t = re.sub(r"^//[?.]/", "", t)
@@ -103,6 +108,10 @@ def _resolve(text: str, cwd: str = "") -> str:
         t = m.group(1) + ":" + (t[2:] or "/")
     if not re.match(r"^(?:[a-z]:)?/", t) and not re.match(r"^[a-z]:", t):
         t = (cwd.rstrip("/") + "/" + t) if cwd else t
+    return _tidy(t)
+
+
+def _tidy(t: str) -> str:
     t = re.sub(r"\{[^{}/]*\}", "*", t)                   # {a,b} оболонки — як будь-яка назва
     parts = posixpath.normpath(t).split("/")
     keep = [parts[0]] + [re.sub(r"(?<=.):.*$", "", p).rstrip(". ") or p for p in parts[1:]]
@@ -140,6 +149,11 @@ def _hit(path: str, state: str, writer: bool = False) -> bool:
 
 
 def _command_hit(command: str, state: str, cwd: str) -> bool:
+    # sh читає «\x» як «x»; другий погляд — зворотна скісна як межа тек, той самий, що у Windows.
+    return any(_says_key(c, state, cwd) for c in dict.fromkeys((posix.command(command), command) if POSIX else (command,)))
+
+
+def _says_key(command: str, state: str, cwd: str) -> bool:
     here, moving = cwd, False
     bare, folders = [], [cwd]                              # шаблони без тек і теки, про які йдеться в команді
     below = wild.deep(command)
@@ -163,7 +177,7 @@ def _command_hit(command: str, state: str, cwd: str) -> bool:
         if _WILD.search(tok):
             if not re.search(r"[/\\]", tok):
                 bare.append(tok.lower())
-        elif os.path.isdir(path) or below and re.match(r"[$%~]", tok):
+        elif wild.is_dir(path) or below and re.match(r"[$%~]", tok):
             folders.append(path)
     # «find .. -name *.yaml», «git -C тека grep x -- *»: шаблон стосується названої теки, а не робочої.
     return any(_hit(p, state) for b in set(bare) for p in wild.places(b, dict.fromkeys(folders), below))

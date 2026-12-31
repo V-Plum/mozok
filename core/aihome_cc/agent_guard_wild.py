@@ -9,6 +9,11 @@ import fnmatch
 import os
 import re
 
+try:
+    from . import agent_guard_posix as posix
+except ImportError:                        # хук запущено файлом: сусідній модуль лежить поруч
+    import agent_guard_posix as posix      # type: ignore[no-redef]
+
 BUDGET = 20000                             # стільки записів тек переглядаємо: хук має вкластись у свій час; не вистачило — відмова
 _CARD = re.compile(r"\[[^\]]*\]|[*?\[\]{}]")
 _ABSOLUTE = re.compile(r"^(?:[a-z]:)?/")
@@ -55,7 +60,17 @@ def places(name: str, folders, below: bool) -> list[str]:
     return [f"{f.rstrip('/')}/{mid}{name}" for f in folders for mid in (("", "**/") if below else ("",))]
 
 
+def is_dir(path: str) -> bool:
+    return os.path.isdir(path) if os.name == "nt" else path.startswith("/") and bool(posix.folders(path))
+
+
 def _entries(folder: str, left: list[int]) -> list[tuple[str, bool]]:
+    if os.name == "nt":
+        return _listed(folder, left)
+    return [e for real in posix.folders(folder) for e in _listed(real, left)]      # шлях тут малими літерами, а теки — ні
+
+
+def _listed(folder: str, left: list[int]) -> list[tuple[str, bool]]:
     out = []
     try:
         with os.scandir(folder) as it:
@@ -68,8 +83,7 @@ def _entries(folder: str, left: list[int]) -> list[tuple[str, bool]]:
                 except OSError:
                     out.append((e.name, False))
     except OSError:                        # теки немає або не читається: агент — той самий користувач, він теж нічого не дістане
-        if os.name != "nt":                # шлях тут малими літерами, тож поза Windows «немає» ще нічого не означає
-            raise OverflowError from None
+        pass
     return out
 
 
@@ -81,7 +95,7 @@ def _lies(folder: str, parts: list[str], names: tuple, left: list[int]) -> bool:
         return any(_lies(f"{folder}/{n}", parts, names, left) for n, d in _entries(folder or "/", left) if d)
     if not rest:
         return any(n.lower() in names and fnmatch.fnmatchcase(n.lower(), here) for n, _ in _entries(folder or "/", left))
-    if not _CARD.search(here) and os.path.isdir(f"{folder}/{here}"):
+    if not _CARD.search(here) and is_dir(f"{folder}/{here}"):
         return _lies(f"{folder}/{here}", rest, names, left)
     return any(_lies(f"{folder}/{n}", rest, names, left) for n, d in _entries(folder or "/", left) if d and fnmatch.fnmatchcase(n.lower(), here))
 
