@@ -181,6 +181,9 @@ rid = ask(77, wait=0); now[0] += ta.AGAIN; n0 = len(tg.of("sendMessage")); e.tic
 check("the vault answers: approvals work without a restart, the waiting request goes out", e.on and e.describe()["error"] == "" and len(tg.of("sendMessage")) > n0 and lazy.asked == 3)
 now[0] += 600; e.tick(); check("…and nobody asks it any more", lazy.asked == 3); ap.decide(rid, False, "ui")
 lazy.say = "bad"; e = late(); lazy.say = "ok"; now[0] += 600; e.tick(); check("a broken seal is not read again: a person decides", not e.on and e.describe()["error"] == ta.CHANGED)
+lazy.say = "off"; e = late(); lazy.say = "ok"; e.pair.public = lambda: {"bot": "@b"}; now[0] += ta.AGAIN; e.tick(); check("a bot is being paired: approvals do not wake up and take its code", not e.on)
+del e.pair.public; r1 = ask(78, wait=0); e.tick(); check("…they do after it; what was already told is not told again", e.on and r1 in e.told); ap.decide(r1, False, "ui")
+lazy.say = "off"; e = late(); real = e._file; e._file = home; now[0] += ta.AGAIN; e.tick(); a = e.changed; e._file = real; lazy.say = "ok"; now[0] += ta.AGAIN; e.tick(); check("a file busy for a moment does not end the wait", a == ta.NO_VAULT and e.on)
 lazy.say = "off"; e = late(); lazy.say = "bad"; now[0] += ta.AGAIN; e.tick(); check("the vault answers that the file was changed", not e.on and e.describe()["error"] == ta.CHANGED)
 
 src = pathlib.Path(ta.__file__).read_text(encoding="utf-8"); own = [*ta.OUTCOME.values(), ta.CHANGED, ta.BUSY, ta.TAKEN, ta.NO_VAULT, ta.REFUSED, ta.SAME, ta.LEFT, ta.DEAD, g.DECIDE_FAILED, *re.findall(r'(?:_tr|\btr|TelegramError|_strip)\("([^"]+)"', src), *re.findall(r'return "([^"]+)"', src), *(x[3] for x in jr)]

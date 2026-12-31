@@ -88,9 +88,9 @@ class Digest:
         return getattr(getattr(self.facade, "tg_approve", None), "changed", "") or NO_CHAT
 
     def _deliver(self, title: str, got: dict) -> None:
+        why = self._why_no()                                # раніше за чат: налаштування можуть ожити між двома читаннями
         c = self._conf()
         if not c:
-            why = self._why_no()
             raise TelegramError(why, 0 if why == SEAL_OFF else 400)      # сховище мовчало на старті ядра: підсумок дочекається
         token = self.facade.tg_approve.token()
         if not token:                                       # сховище мовчить: чат є, тож це минеться

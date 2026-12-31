@@ -102,13 +102,15 @@ class TgApprove(Engine):
         self._stale = self._load_open()      # повідомлення минулого запуску: їхні кнопки вже мертві
 
     # ---- налаштування ----
-    def _load(self) -> tuple[dict, str]:
-        """(налаштування, чому збережені не діють)."""
+    def _load(self, waiting: bool = False) -> tuple[dict, str]:
+        """(налаштування, чому збережені не діють). waiting — ми вже чекаємо на сховище: зайнятий на мить файл цього не скасовує."""
         try:
             raw = json.loads(self._file.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return {}, CHANGED if self.seal is not None and self.seal.missing(SEAL) else ""
-        except (OSError, ValueError):
+        except OSError:
+            return {}, NO_VAULT if waiting else CHANGED
+        except ValueError:
             raw = None
         if not isinstance(raw, dict):         # зіпсований файл — не те саме, що «ще не під'єднували»
             return {}, CHANGED
@@ -119,14 +121,17 @@ class TgApprove(Engine):
 
     def _wait_vault(self) -> None:
         """Сховище паролів на старті не відповіло (AH-310): налаштування цілі, лише не перевірені. Раз на хвилину питаємо
-        знову; зіпсованої печатки це не стосується — з нею вирішує людина."""
-        if self.changed != NO_VAULT or self._now() < self._again or not self._turn.acquire(blocking=False):
+        знову; зіпсованої печатки це не стосується — з нею вирішує людина. Поки під'єднують бота, не вмикаємось: цей самий бот
+        забрав би код собі."""
+        if self.changed != NO_VAULT or self._now() < self._again or self.pair.public() is not None or not self._turn.acquire(blocking=False):
             return
         try:
-            if self.changed == NO_VAULT:         # поки чекали черги, людина могла під'єднати бота наново
+            if self.changed == NO_VAULT and self.pair.public() is None:      # поки чекали черги, людина могла взятись під'єднувати бота
                 self._again = self._now() + AGAIN
-                self._conf, self.changed = self._load()
+                self._conf, self.changed = self._load(waiting=True)
                 if not self.changed:
+                    if getattr(self.facade, "gateway", None) is not None:      # про ці вже сказано звичайним сповіщенням
+                        self.told |= {r["id"] for r in self.facade.gateway.approvals.pending()}
                     self.log.info("схвалення в Telegram: сховище паролів відповіло, налаштування знову діють")
         finally:
             self._turn.release()
