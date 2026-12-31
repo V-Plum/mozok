@@ -141,8 +141,8 @@ really stand.
 - **It is young software.** Keep your own Home Assistant backups. If something looks wrong, the journal shows what
   Mozok did.
 
-Found a security problem? Open an issue saying you would like to report one privately, and leave the details out of
-the public text.
+Found a security problem? [Report it privately](https://github.com/V-Plum/mozok/security/advisories/new): only the maintainer sees the report. You need a GitHub account.
+Please do not describe the problem in an open issue.
 
 ## Build from source
 
