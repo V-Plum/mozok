@@ -520,8 +520,14 @@ pub fn start(app: AppHandle) {
                         match seen.on_probe(Supervisor::probe()) {
                             Verdict::Alive => {
                                 watch = seen;
-                                sup.crashes.store(0, Ordering::Relaxed);
-                                sup.set_problem("");
+                                // Ядро, що відповіло й одразу впало, — усе ще «не запускається»: лік падінь
+                                // скидаємо лише після часу на запуск, і позначку «crash» доти не знімаємо.
+                                if settled {
+                                    sup.crashes.store(0, Ordering::Relaxed);
+                                    sup.set_problem("");
+                                } else if sup.problem() != "crash" {
+                                    sup.set_problem("");
+                                }
                             }
                             // Тишу рахуємо лише після часу на запуск.
                             Verdict::Wait if settled => watch = seen,
