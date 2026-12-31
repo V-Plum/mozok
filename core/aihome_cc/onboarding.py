@@ -153,7 +153,13 @@ class Onboarding:
             return {"installed": True, "signed_in": bool(d.get("loggedIn")), "plan": str(d.get("subscriptionType") or "")}
         return self._cached("login", lambda v: 600 if v["signed_in"] else 6, ask)
 
+    def _no_agents(self) -> bool:
+        """Агентів вимкнено в config.yaml (і це не демо з вигаданим агентом): кроки про них робити нема чого."""
+        return not (getattr(self.facade, "agents_on", True) or getattr(self.facade, "agents_shown", False))
+
     def _agent(self) -> dict:
+        if self._no_agents():
+            return {"state": "na", "detail": "Агентів вимкнено", "installed": False, "signed_in": False, "plan": ""}
         v = self._login()
         if v["signed_in"]:
             return {"state": "done", "detail": "Claude Code готовий", **v}
@@ -298,6 +304,8 @@ class Onboarding:
         Виправлення лише відкривають крок або запускають дію, яку натиснула людина; нічого не ставиться саме."""
         rows = []
         for pid, title in PREFLIGHT.items():
+            if pid == "agent" and self._no_agents():
+                continue
             try:
                 r = getattr(self, "_pf_" + pid)()
             except Exception as e:               # noqa: BLE001 — одна перевірка не ховає решту
@@ -400,6 +408,8 @@ class Onboarding:
         jv = eng.get("jarvis_supervisor")
         if jv is not None:                       # дім зі своїм наглядачем (Jarvis)
             return {"state": "done" if jv.get("jarvis_alive") else "error", "detail": "Jarvis працює" if jv.get("jarvis_alive") else "Jarvis не запущений", "missing": []}
+        if self._no_agents():
+            return {"state": "na", "detail": "Агентів вимкнено", "missing": []}
         a = self.facade.assistant
         lack = a.missing()
         if not a.ready():

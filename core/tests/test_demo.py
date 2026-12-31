@@ -129,6 +129,28 @@ r_.device_restart(demo_router.AP2)
 off_ = next(d for d in net._refresh(rec, 0)["data"]["devices"] if d["id"] == demo_router.AP2)["state"]; clock[0] += 60
 back_ = next(d for d in net._refresh(rec, 0)["data"]["devices"] if d["id"] == demo_router.AP2)
 check("a restarted access point goes away and comes back", off_ == "offline" and back_["state"] == "online" and back_["uptime"] < 60)
+r_.device_restart(demo_router.SW)
+dark = net._refresh(rec, 0)["data"]; clock[0] += 60; lit = net._refresh(rec, 0)["data"]
+sw_ = lambda d_: next(x for x in d_["devices"] if x["id"] == demo_router.SW)   # noqa: E731
+check("the switch takes down everything it feeds, and all of it comes back at once", [x["state"] for x in dark["devices"]] == ["online", "offline", "offline", "offline"] and dark["clients"] == []
+      and not any(p_["up"] or p_["watts"] for p_ in sw_(dark)["ports"]) and len(dark["known"]) == 11 and len(lit["clients"]) == 10 and all(c["uptime"] < 60 for c in lit["clients"])
+      and sum(p_["up"] for p_ in sw_(lit)["ports"]) == 6 and len(r_.events(0.02, None, ("disconnected",))) == 10)
+laptop = demo_router._mac(22); r_.client_pin(laptop, demo_router.AP2)
+check("a client pinned to an access point without its band moves to another band", next(c for c in net._refresh(rec, 0)["data"]["clients"] if c["id"] == laptop)["band"] == "5")
+r_.radio_set(demo_router.AP2, "2.4", {"power_mode": "high"})
+check("a new power mode changes the power too", next(x for x in net._refresh(rec, 0)["data"]["devices"] if x["id"] == demo_router.AP2)["radios"][0]["power"] == 20)
+import http.client
+def no_wire(*_a, **_k): raise AssertionError("the demo router went to the network")
+keep_, http.client.HTTPConnection.connect = http.client.HTTPConnection.connect, no_wire
+keep2_, http.client.HTTPSConnection.connect = http.client.HTTPSConnection.connect, no_wire
+class Store:
+    def set_password(self, *_a): pass
+net2 = nw.Network(types.SimpleNamespace(config=types.SimpleNamespace(get=lambda k, d=None: [], set=lambda *_a: None), journal=fac.journal, run_engine_now=fac.run_engine_now), quiet,
+                  state=state_dir / "n2.json", keyring_fn=Store, types={"demo": demo_router.DemoRouter})
+try: made = net2.connect("demo", "https://192.168.1.1", "", "anything")
+except Exception as e: made = {"error": repr(e)}
+finally: http.client.HTTPConnection.connect, http.client.HTTPSConnection.connect = keep_, keep2_
+check("connecting the demo router again reaches no real address", made.get("type") == "demo" and made.get("pin") == "ca")
 
 # ---- демо нічого справжнього не чіпає ----
 cfg = yaml.safe_load(demo.config_text(8797))

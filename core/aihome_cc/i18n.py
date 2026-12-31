@@ -68,6 +68,7 @@ EN = {
     "Ще не під'єднано": "Not connected yet",
     "Токен звичайного користувача: автоматизації й оновлення недоступні. Потрібен токен адміністратора.": "This token belongs to a regular user: automations and updates are unavailable. An administrator token is needed.",
     "Обраної машини у VMware вже немає": "The chosen machine is no longer in VMware",
+    "Агентів вимкнено": "Agents are turned off",
     "VMware на цьому комп'ютері немає": "No VMware on this computer",
     "Оберіть машину з Home Assistant": "Choose the machine that runs Home Assistant",
     "Віртуальних машин у VMware ще немає": "VMware has no virtual machines yet",

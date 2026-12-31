@@ -219,6 +219,12 @@ do("hide"); check("сховано", not s.active() and o.Onboarding(f, log, vm, 
 # ---- перевірка перед початком (AH-216) ----
 s._bg = lambda fn: fn()                         # у тестах фонові перевірки рахуються одразу
 reset = lambda: (s._memo.clear(), s._slow.clear())
+f.agents_on = False; reset()
+none = s.describe(); by = {x["id"]: x["state"] for x in none["steps"]}
+check("агентів вимкнено: їхні кроки не заважають закінчити майстра, і Claude Code ніхто не пропонує", by["agent"] == by["assistant"] == "na" and not {"agent", "assistant"} & {none["next"]}
+      and "agent" not in [x["id"] for x in none["preflight"]["items"]])
+f.agents_shown = True; reset(); check("демо з вигаданим агентом: кроки агента на місці", st("agent")["state"] != "na")
+del f.agents_on, f.agents_shown; reset()
 pf = lambda i=None: (lambda d: d if i is None else next(x for x in d["items"] if x["id"] == i))(s.preflight())
 seen_uk = []                                    # усі тексти, які бачила людина, — для перевірки перекладу наприкінці
 def note(row):

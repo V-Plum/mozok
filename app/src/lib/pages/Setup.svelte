@@ -208,7 +208,7 @@
     {#if s.state !== "wait"}<Protect {toast} bare onsaved={refresh} />{/if}
   {:else if s.id === "home"}
     <HomeLink {toast} bare />
-    {#if s.state !== "done"}
+    {#if s.state !== "done" && withAgent}
       <p class="muted">{t("Home Assistant ще немає? Попросіть агента: він допоможе обрати, де його тримати, і встановити.")}</p>
     {/if}
   {:else if s.id === "vm"}
