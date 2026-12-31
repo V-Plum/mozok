@@ -153,7 +153,7 @@ new.get_password = lambda *a: (_ for _ in ()).throw(OSError())
 check("сховище мовчить на старті — чекаємо", P.apply(f.config, Seal(keyring_fn=lambda: new), log) == P.WAITS and P.STAGED.exists())
 del new.get_password
 # диск відмовив посередині
-def tree(): return {str(x.relative_to(paths.DATA)): x.read_bytes() for x in sorted(paths.DATA.rglob("*")) if x.is_file() and x not in (P.STAGED, P.STAGED_SECRETS, P.TRIED, P.LEFT, P.KEYS) and x.suffix != ".tmp"}
+def tree(): return {str(x.relative_to(paths.DATA)): x.read_bytes() for x in sorted(paths.DATA.rglob("*")) if x.is_file() and x not in (P.STAGED, P.STAGED_SECRETS, P.TRIED, P.KEYS) and x.suffix != ".tmp"}
 
 
 def failing(last):
@@ -172,10 +172,13 @@ check("диск відмовив посередині — усе, як було,
 P._write = real
 # живлення зникло посеред розкладання: ніхто нічого не відкочував
 class Power(BaseException): pass
-def off(*a): raise Power
-real_cfg, f.config.set = f.config.set, off
+def off(p, t):
+    if p == paths.CONFIG: raise Power
+    real(p, t)
+P._write = off
 try: P.apply(f.config, seal, log)
 except Power: pass
+P._write = real
 check("обірвано посередині", paths.JOBS.exists() and P.STAGED.exists())
 
 f, seal, prof = machine(new)                       # «перезапуск»
@@ -183,7 +186,7 @@ c = f.config
 check("перенесено", P.apply(c, seal, log).startswith("Налаштування перенесено") and not P.STAGED.exists())
 check("удруге нічого", P.apply(c, seal, log) is None)
 P.STAGED.write_text(staged, encoding="utf-8")
-check("відкладена копія файла вдруге не діє", "відкинуто" in P.apply(c, seal, log))
+check("відкладена копія файла вдруге не діє", P.apply(c, seal, log) is None and not P.STAGED.exists())
 again = Config(paths.CONFIG)
 check("налаштування на диску", again.get("ha.url") == "http://ha.test:8123" and again.get("backups.records")[0]["id"] == "nas" and again.get("network.routers")[0]["id"] == "r1" and again.get("agents.enabled") is False)
 check("порт і теки — свої", again.get("http.port") == 8787 and again.get("house.root") is None and again.get("http.web_dir") is None)
@@ -311,7 +314,7 @@ check("файл звільнився — перенесено", P.apply(f.config
 clean(); st = Store(); f, seal, prof = machine(st); give(prof, good)
 real, P._write = failing("setup.json"); put_macs = Seal.put_macs
 def mute(self, macs):
-    if set(macs) == set(P._labels()): raise OSError("сховище")
+    if P.SEAL not in macs: raise OSError("сховище")
     return put_macs(self, macs)
 Seal.put_macs = mute
 P.apply(f.config, seal, log)
@@ -372,14 +375,15 @@ for how in ("старт", "кнопка"):
     P.apply(f.config, seal, log) if how == "старт" else prof.cancel("ui")
     check(f"{how}: лишився тільки свій ключ", mine(st, seal) == {"router:r1": "tok-own"} and not P.pending() and not P.STAGED_SECRETS.exists())
 
-# скасування, яке не змогло прибрати файл, можна повторити
+# файл імпорту зайнятий: скасовано все одно, а сам файл приберуть потім
 clean(); st = Store(); f, seal, prof = machine(st); st.d["router:r1"] = "tok-first"; give(prof, good)
 def held(self, *a, **kw):
     if self == P.STAGED: raise PermissionError("зайнято")
     return gone(self, *a, **kw)
 pathlib.Path.unlink = held
-first = refused(prof.cancel, "ui", part="Спробуйте ще раз"); pathlib.Path.unlink = gone
-prof.cancel("ui"); check("повторне скасування не стирає повернутого ключа", first and mine(st, seal) == {"router:r1": "tok-first"})
+prof.cancel("ui"); over = not P.pending() and P.STAGED.exists(); pathlib.Path.unlink = gone
+f, seal, prof = machine(st); P.apply(f.config, seal, log)
+check("скасовано попри зайнятий файл", over and not P.STAGED.exists() and mine(st, seal) == {"router:r1": "tok-first"} and not paths.JOBS.exists())
 
 # кнопка «Скасувати» після невдалого відкату не лишає половини чужого
 clean(); st = Store(); f, seal, prof = machine(st); give(prof, good)

@@ -20,6 +20,7 @@ log = logging.getLogger("t")
 logging.disable(logging.CRITICAL)
 os.fsync = lambda fd: None                       # сотні перенесень підряд: на диск вони не поспішають
 P._key = lambda pw, salt: b"k" * 32
+P.PAUSES = ()                                     # повтори відкату одразу — окремо; тут доводимо, що вистачає й наступного старту
 PW = "довгий пароль 1"
 MINE = {"router:r1": "mine"}
 MOVED = {P.HOME_TOKEN: "tok-home", P.TELEGRAM: "tok-tg", "router:r1": "tok-router"}
@@ -28,7 +29,7 @@ GOOD = {"v": 1, "secrets": dict(MOVED), "secrets_file": "mqtt_cc: tok-mqtt\n", "
         "jobs": [{"id": "clean", "title": "Прибирання", "kind": "native", "command": ["x"], "daily": "04:00"}],
         "errands": [{"id": "e1", "title": "Звіт", "prompt": "зроби"}], "protected": {"patterns": ["switch.gate"], "legacy": []},
         "plugins": {"mine": {"plugin.yaml": base64.b64encode(b"id: mine\n").decode()}}}
-write, unlink, read_text = P._write, pathlib.Path.unlink, pathlib.Path.read_text
+write, unlink, read_text, read_bytes = P._write, pathlib.Path.unlink, pathlib.Path.read_text, pathlib.Path.read_bytes
 
 
 def check(name, cond):
@@ -133,7 +134,7 @@ for what in ("прийняття", "старт", "скасування"):
                 bad.append((k, names[k - 1], repr(said)[:60], got))
         for b in bad[:5]:
             print("   ", *b)
-        check(f"{what}, {mode} {only or ''}: {len(names)} операцій, {dict(seen)}", len(names) > 8 and not bad)
+        check(f"{what}, {mode} {only or ''}: {len(names)} операцій, {dict(seen)}", len(names) >= 8 and not bad)
 
 
 def half(st, f, seal, at="router:r1"):
@@ -159,10 +160,10 @@ def busy(*files):
                 raise PermissionError("зайнято")
             return fn(p, *a, **k)
         return g
-    pathlib.Path.unlink, pathlib.Path.read_text = no(unlink), no(read_text)
+    pathlib.Path.unlink, pathlib.Path.read_text, pathlib.Path.read_bytes = no(unlink), no(read_text), no(read_bytes)
 
 
-def free(): pathlib.Path.unlink, pathlib.Path.read_text = unlink, read_text
+def free(): pathlib.Path.unlink, pathlib.Path.read_text, pathlib.Path.read_bytes = unlink, read_text, read_bytes
 
 
 def refused(fn):
@@ -205,6 +206,60 @@ f, seal, prof = half(st, f, seal)
 for held in ((paths.JOBS, tg), (tg,)):
     busy(*held); P.apply(f.config, seal, log); free(); f, seal, prof = machine(st)
 P.apply(f.config, seal, log); check("відкат по кроку — перенесено", outcome(st, seal) == "перенесено")
+
+# файл зайнятий по-справжньому (виняткове блокування Windows), і лише на другому старті: чужий він і досі, а не «змінений людиною»
+if os.name == "nt":
+    import ctypes
+    from ctypes import wintypes as W
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.restype = W.HANDLE; k32.CreateFileW.argtypes = [W.LPCWSTR, W.DWORD, W.DWORD, W.LPVOID, W.DWORD, W.DWORD, W.HANDLE]
+    k32.CloseHandle.argtypes = [W.HANDLE]
+    for held in (tg, paths.STATE / "errands.json", paths.JOBS, paths.STATE / "ha_protected.json", paths.SECRETS, paths.CONFIG, paths.PLUGINS / "mine" / "plugin.yaml"):
+        for share in (0, 1):                     # 1 — читати можна, стерти ні
+            st, f, seal, prof = fresh(); f, seal, prof = half(st, f, seal)
+            h = k32.CreateFileW(str(held), 0x80000000, share, None, 3, 0, None)
+            said = P.apply(f.config, seal, log); k32.CloseHandle(h)
+            f, seal, prof = machine(st) if held != paths.CONFIG else (f, seal, prof)
+            P.apply(f.config, seal, log)
+            check(f"{held.name} зайнятий ({share}): {outcome(st, seal)}", said == P.WAITS and outcome(st, seal) == "перенесено")
+
+# диск не пише весь старт (і позначити нічого), а людина тим часом налаштовує своє: лишається її, а наше йде
+st, f, seal, prof = fresh(); f, seal, prof = half(st, f, seal)
+Fault(1, "down", "disk").run(st, lambda: P.apply(f.config, seal, log))
+f.config.set("network.routers", [{"id": "own", "url": "https://own.test"}]); (paths.STATE / "errands.json").write_text('[{"id": "моє"}]', encoding="utf-8")
+f, seal, prof = machine(st); said = P.apply(f.config, seal, log)
+check("диск мовчав — своє лишилось", "уже щось налаштували" in said and f.config.get("network.routers")[0]["id"] == "own" and "моє" in (paths.STATE / "errands.json").read_text(encoding="utf-8"))
+check("а чуже прибрано", not f.config.get("ha.url") and not paths.JOBS.exists() and not paths.SECRETS.exists() and not tg.exists() and {a: v for a, v in st.d.items() if a != seal._user} == MINE)
+
+# вимкнена людиною перевірка й власний плагін з тією самою назвою
+for own in ("checks", "plugin", "extra"):
+    st, f, seal, prof = fresh(); f, seal, prof = half(st, f, seal); busy(tg, paths.PLUGINS / "mine" / "plugin.yaml"); P.apply(f.config, seal, log); free()
+    there = {"checks": paths.STATE / "checks.json", "plugin": paths.PLUGINS / "mine" / "plugin.yaml", "extra": paths.PLUGINS / "mine" / "own.py"}[own]
+    there.parent.mkdir(parents=True, exist_ok=True); there.write_text("own", encoding="utf-8")
+    f, seal, prof = machine(st); said = P.apply(f.config, seal, log)
+    check(f"своє не затерто: {own}", "уже щось налаштували" in said and there.read_text(encoding="utf-8") == "own" and not tg.exists())
+
+# паузи людини в jobs.json відкат не чіпає, а завдання, яке лишилось, без паузи не лишається
+st, f, seal, prof = fresh(); f, seal, prof = half(st, f, seal); busy(tg); P.apply(f.config, seal, log); free()
+(paths.STATE / "jobs.json").write_text('{"own": {"paused": true}}'); f, seal, prof = machine(st); P.apply(f.config, seal, log)
+check("пауза людини на місці", json.loads((paths.STATE / "jobs.json").read_text())["own"] == {"paused": True})
+st, f, seal, prof = fresh(); f, seal, prof = half(st, f, seal); busy(paths.JOBS); P.apply(f.config, seal, log); free()
+paths.JOBS.write_text(paths.JOBS.read_text(encoding="utf-8") + "# моє\n", encoding="utf-8"); f, seal, prof = machine(st); P.apply(f.config, seal, log)
+check("виправлене людиною завдання лишилось на паузі", paths.JOBS.exists() and json.loads((paths.STATE / "jobs.json").read_text())["clean"]["paused"])
+
+# недописане обривом не лишається
+st, f, seal, prof = fresh(); f, seal, prof = half(st, f, seal); (paths.STATE / "telegram.json.tmp").write_text("x"); prof.cancel("ui")
+check("проміжних файлів немає", outcome(st, seal) == "як було" and not list(paths.DATA.rglob("*.tmp")))
+
+# закінчено, а файл імпорту зайнятий: наступний старт не каже «змінено не через Mozok»
+st, f, seal, prof = fresh(); busy(P.STAGED); pathlib.Path.read_bytes = read_bytes; said = P.apply(f.config, seal, log); over = P.pending(); free()
+check("перенесено, і файл не чекає", said.startswith("Налаштування перенесено") and P.STAGED.exists() and not over)
+f, seal, prof = machine(st); check("залишок прибрано мовчки", P.apply(f.config, seal, log) is None and outcome(st, seal) == "перенесено")
+
+# частку секунди зайнятий файл — не привід чекати перезапуску
+st, f, seal, prof = fresh(); f, seal, prof = half(st, f, seal); P.PAUSES = (0, 0); busy(tg); sleep, P.time = P.time, types.SimpleNamespace(sleep=lambda s: free())
+said = P.apply(f.config, seal, log); free(); P.PAUSES, P.time = (), sleep
+check("відкат повторено одразу", outcome(st, seal) == "перенесено")
 
 # паролі відкритим текстом не лишаються, хоч файл і був зайнятий
 for how in ("кнопка", "старт"):

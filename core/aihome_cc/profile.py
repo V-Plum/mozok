@@ -47,8 +47,8 @@ MIN_PASSWORD = 10
 MAX_PLUGINS, MAX_FILE = 8 << 20, 32 << 20
 STAGED, SEAL = paths.STATE / "profile_import.json", "profile_import"
 STAGED_SECRETS, TRIED = paths.STATE / "profile_secrets.yaml", paths.STATE / "profile_import.tries"
-LEFT = paths.STATE / "profile_import.left"   # яким місце лишив наш відкат: змінилось — отже, людина вже щось зробила сама
 TRIES, UNDO = 3, "profile_undo"
+PAUSES = (0.3, 1.0)                          # відкат не вдався — ще дві спроби одразу: файл найчастіше тримає антивірус, і то частку секунди
 SERVICE = "Mozok"
 NEW = "profile-new:"                         # ключі з файла, доки перенесення не почалось
 BEFORE = "profile-before:"                   # ключі, що лежали тут до перенесення, — доки воно не завершилось
@@ -485,7 +485,10 @@ def summary(p: dict) -> dict:
 # ---- імпорт ----
 def pending() -> bool:
     """Профіль прийнято, але його ще не розкладено: чекає перезапуску."""
-    return STAGED.exists()
+    return STAGED.exists() and not _over
+
+
+_over = False                                    # імпорт закінчено, хоч сам файл зайнятий і ще лежить
 
 
 def configured(facade) -> bool:
@@ -552,7 +555,7 @@ def _keys_back(kr, had: dict) -> None:
 
 def _junk() -> list[pathlib.Path]:
     """Проміжні файли, які без STAGED уже нічого не означають. KEYS тут немає: він іде останнім, після сховища."""
-    return [STAGED_SECRETS, TRIED, LEFT, *map(_tmp, (STAGED, STAGED_SECRETS, TRIED, LEFT, KEYS, paths.SECRETS))]
+    return [STAGED_SECRETS, TRIED, *map(_tmp, (STAGED, STAGED_SECRETS, TRIED, KEYS))]
 
 
 def _tidy(seal, log) -> bool:
@@ -581,6 +584,7 @@ def cancel(seal, log) -> bool:
 
     Межа одна — зникає STAGED (або, якщо файл зайнятий, його печатка разом із печаткою відкату). До неї не стерто нічого,
     після неї наступний старт уже нічого не переносить і не відкочує, а лише прибирає. False — щось лишилось."""
+    global _over
     try:
         STAGED.unlink(missing_ok=True)
     except OSError as e:
@@ -589,13 +593,14 @@ def cancel(seal, log) -> bool:
             seal.put_macs({SEAL: None, UNDO: None})
         except OSError:
             return False
-        _tidy(seal, log)
-        return False
+        _over = True                             # у файлі паролів немає, і наступний старт його прибере
+        return _tidy(seal, log)
     return _tidy(seal, log)
 
 
 def stage(p: dict, seal, keyring_fn=_keyring) -> None:
     """Секрети — у сховище під тимчасовими іменами, решта — у файл із печаткою до наступного старту."""
+    global _over
     rest = {k: v for k, v in p.items() if k not in ("secrets", "secrets_file", "plugins")}
     rest["plugins"] = {pid: {n: base64.b64encode(b).decode("ascii") for n, b in files.items()} for pid, files in p["plugins"].items()}
     text = json.dumps(rest, ensure_ascii=False, sort_keys=True)
@@ -616,6 +621,7 @@ def stage(p: dict, seal, keyring_fn=_keyring) -> None:
         if not seal.stamp(SEAL, text.encode("utf-8")):
             raise OSError("no seal")
         _write(STAGED, text)
+        _over = False
     except Exception as e:                       # noqa: BLE001
         cancel(seal, logging.getLogger("aihome_cc"))
         raise ProfileError("Профіль не збережено: сховище паролів Windows або диск не відповідає. Тут нічого не змінилось.") from e
@@ -633,34 +639,41 @@ def apply(config, seal, log) -> str | None:
         log.warning("профіль: файл імпорту не читається: %r", e)
         return WAITS
     said = seal.check(SEAL, raw)
+    if said == "new":                            # печатки вже немає: імпорт закінчено, лише файл тоді був зайнятий
+        log.info("профіль: залишок закінченого перенесення прибираю")
+        cancel(seal, log)
+        return None
     if said == "off":                            # сховище паролів ще не відповідає: перевірити нічим, чекаємо наступного старту
         log.warning("профіль: сховище паролів недоступне — перенесення відкладено")
         return WAITS
     try:
-        tries, undo, left = _tries(seal)
+        tries, undo = _tries(seal)
     except OSError as e:                         # що повертати, зараз не дізнатись: «нічого» було б неправдою
         log.warning("профіль: запис про минулу спробу не читається: %r", e)
         return WAITS
-    if undo and not _restore(undo, tries, left, config, seal, log):
+    whole, mine = _back(undo, config, seal, log) if undo else (True, False)
+    if not whole:
         return WAITS                             # минула спроба обірвалась посередині, а повернути, як було, ще не вийшло: паузи лишились
     if said != "ok":
         log.error("профіль: файл імпорту змінено не через Mozok — відкинуто")
         cancel(seal, log)
         return "Перенесення профілю відкинуто: підготовлений файл змінено не через Mozok"
     p = json.loads(raw)
-    if _taken(config):                           # між прийняттям і перезапуском тут щось налаштували: своє важливіше
+    same = isinstance(p.get("plugins"), dict) and any((paths.PLUGINS / pid).exists() for pid in p["plugins"])
+    if mine or same or _taken(config):           # між прийняттям і перезапуском тут щось налаштували: своє важливіше
         cancel(seal, log)
         return "Перенесення профілю скасовано: доки воно чекало перезапуску, тут уже щось налаштували"
     undo, n = None, tries + 1
     try:
-        was = _remember(config, p, seal)
+        plan = _plan(p, config)
+        was = _remember(config, p, plan, seal)
         _note(seal, n, was)
         undo = was
-        _spread(p, config, seal)
+        _spread(plan, config, seal)
         _keys_in(seal.vault(), p["config"])
     except Exception as e:                       # noqa: BLE001 — ядро мусить запуститись, а місце лишитись таким, як було
         log.exception("профіль: вміст не розкладено")
-        if undo is not None and not _back(undo, n, config, seal, log):
+        if undo is not None and not _back(undo, config, seal, log)[0]:
             return AGAIN                         # запис для відкату лишається на диску, доки він не вдасться
         if n < TRIES and not isinstance(e, (ValueError, TypeError, KeyError)):      # вміст не той — повторювати нічого
             try:
@@ -680,181 +693,252 @@ AGAIN = "Перенесення профілю не завершено: диск
 FAILED = "Перенесення профілю не вдалося, тут усе лишилось, як було. Подробиці — у журналі ядра"
 
 
-def _mark(config) -> str:
-    """Відбиток налаштованого тут. Змінився після невдалої спроби — отже, людина вже щось зробила сама."""
-    h = hashlib.sha256()
-    for n, f in _files(config).items():
-        if n in ("config", "jobs", "secrets", "errands.json", "telegram.json", "ha_protected.json", "approval_rules.json"):
-            try:
-                h.update(n.encode() + b"=" + hashlib.sha256(f.read_bytes()).digest())
-            except FileNotFoundError:
-                h.update(n.encode() + b"-")
-            except OSError:
-                h.update(n.encode() + b"?")
-    return h.hexdigest()
-
-
 def _note(seal, n: int, undo: dict | None) -> None:
     text = json.dumps({"n": n, "undo": undo})
     seal.stamp(UNDO, text.encode("utf-8"))
     _write(TRIED, text)
 
 
-def _tries(seal) -> tuple[int, dict | None, str | None]:
-    """(скільки разів пробували, що повернути після останньої спроби, яким місце лишив відкат: None — його обірвав збій живлення).
+def _tries(seal) -> tuple[int, dict | None]:
+    """(скільки разів пробували, що повернути після останньої спроби).
 
     OSError — зараз не дізнатись. Печатка не сходиться лише тоді, коли запис обірвався до початку спроби: повертати нічого."""
     try:
         text = TRIED.read_text(encoding="utf-8")
     except (FileNotFoundError, ValueError):
-        return 0, None, None
+        return 0, None
     said = seal.check(UNDO, text.encode("utf-8"))
     if said == "off":
         raise OSError("vault")
     try:
         d = json.loads(text)
-        n, undo = int(d["n"]), d["undo"] if said == "ok" else None
+        return int(d["n"]), d["undo"] if said == "ok" else None
     except (ValueError, TypeError, KeyError):
-        return 0, None, None
-    try:
-        d = json.loads(LEFT.read_text(encoding="utf-8"))
-        return n, undo, d["mark"] if d["n"] == n else None
-    except (FileNotFoundError, ValueError, TypeError, KeyError):
-        return n, undo, None
+        return 0, None
 
 
 def _files(config) -> dict[str, pathlib.Path]:
-    names = ("errands.json", "telegram.json", "radio.json", "checks.json", "ha_protected.json", "approval_rules.json", "plugins.json", "setup.json", "jobs.json")
-    # config і jobs — перед jobs.json: у ньому паузи, і зняти їх можна лише після того, як завдання й копії справді прибрано
-    return {"config": config.path, "jobs": paths.JOBS, "secrets": paths.SECRETS, **{n: paths.STATE / n for n in names}}
+    """Файли, які змінюються цілком. config.yaml і jobs.json — окремо: у них поруч лежить і наше, і людини."""
+    names = ("errands.json", "telegram.json", "radio.json", "checks.json", "ha_protected.json", "approval_rules.json", "plugins.json", "setup.json")
+    return {"jobs": paths.JOBS, "secrets": paths.SECRETS, **{n: paths.STATE / n for n in names}}
 
 
-def _labels() -> tuple[str, ...]:
+def _seals() -> dict[str, str]:
     from .agent_gateway import SEAL_RULES
     from .plugins import SEAL as PLUGINS
     from .protect import SEAL as GUARD
-    return SEAL_RULES, PLUGINS, GUARD
+    return {"approval_rules.json": SEAL_RULES, "plugins.json": PLUGINS, "ha_protected.json": GUARD}
 
 
-def _remember(config, p: dict, seal) -> dict:
-    """Що тут лежало до розкладання, разом із печатками. Не прочиталось — далі не йдемо (OSError)."""
-    macs, accounts = seal.macs(), _accounts(p["config"])
+def _peek(f: pathlib.Path) -> bytes | None:
+    """Вміст; None — файла немає. Зайнятий — OSError: «невідомо» не дорівнює «змінено»."""
     try:
-        kr = seal.vault()
-        had = {a: bool(kr.get_password(SERVICE, a)) for a in accounts}
-    except Exception as e:                       # noqa: BLE001 — помилки сховища мають які завгодно типи
-        raise OSError("vault") from e
-    return {"keys": had, "files": {n: base64.b64encode(f.read_bytes()).decode("ascii") if f.exists() else None for n, f in _files(config).items()},
-            "plugins": [pid for pid in p["plugins"] if not (paths.PLUGINS / pid).exists()], "macs": {k: macs.get(k) for k in _labels()}}
+        return f.read_bytes()
+    except FileNotFoundError:
+        return None
 
 
-def _undo(was: dict, config, seal, log) -> bool:
-    """Повернути, як було. False — щось не повернулось."""
-    whole, acts = True, True
-    for n, f in _files(config).items():
-        data = was["files"].get(n)
-        if n == "jobs.json" and not acts:
-            log.error("профіль: завдання чи копії з файла не прибрано, тож вони лишаються на паузі")
-            continue
+def _print(name: str, data: bytes) -> str:
+    """Відбиток вмісту. Печатку всередині файла не рахуємо: до запису її ще немає."""
+    if name in _seals():
         try:
-            if data is None:
-                f.unlink(missing_ok=True)
-            elif not f.exists() or f.read_bytes() != base64.b64decode(data):
-                _write(f, base64.b64decode(data))
-        except OSError as e:
-            whole = False
-            acts = acts and n not in ("config", "jobs")
-            log.error("профіль: %s не повернуто: %r", n, e)
-    for pid in was["plugins"]:
-        shutil.rmtree(paths.PLUGINS / pid, ignore_errors=True)
-        whole = whole and not (paths.PLUGINS / pid).exists()
-    try:
-        seal.put_macs(was["macs"])
-    except OSError as e:
-        whole = False
-        log.error("профіль: печатки не повернуто: %r", e)
-    try:
-        _keys_back(seal.vault(), was.get("keys") or {})
-    except Exception as e:                       # noqa: BLE001
-        whole = False
-        log.error("профіль: ключі не повернуто: %r", e)
-    try:
-        config.load()
-    except Exception as e:                       # noqa: BLE001 — файл зайнятий: ядро йде з тим, що має, а не падає
-        whole = False
-        log.error("профіль: налаштування не перечитано: %r", e)
-    return whole
+            data = json.dumps({k: v for k, v in json.loads(data).items() if k != "seal"}).encode()
+        except (ValueError, AttributeError):
+            pass
+    return hashlib.sha256(data).hexdigest()
 
 
-def _back(undo: dict, n: int, config, seal, log) -> bool:
-    """Відкат спроби n і позначка, яким він лишив місце. Доки відкат іде, позначки немає: обірваний треба повторити цілком."""
-    try:
-        LEFT.unlink(missing_ok=True)
-    except OSError:
-        pass
-    whole = _undo(undo, config, seal, log)
-    try:
-        _write(LEFT, json.dumps({"n": n, "mark": _mark(config)}))
-    except OSError as e:
-        log.warning("профіль: позначку відкату не записано: %r", e)
-    return whole
+def _part(v) -> str:
+    return hashlib.sha256(json.dumps(v, default=str).encode()).hexdigest()
 
 
-def _restore(undo: dict, n: int, left: str | None, config, seal, log) -> bool:
-    """Доробити відкат минулої спроби. Якщо людина відтоді щось змінила сама, файлів не чіпаємо — лише наші ключі."""
-    if left in (None, _mark(config)):
-        return _back(undo, n, config, seal, log)
-    try:
-        _keys_back(seal.vault(), undo.get("keys") or {})
-        return True
-    except Exception as e:                       # noqa: BLE001
-        log.error("профіль: ключі не повернуто: %r", e)
-        return False
-
-
-def _spread(p: dict, config, seal) -> None:
-    # Порядок — від того, що ні на що не впливає, до налаштувань: обірваний на півдорозі імпорт наступний старт повторить.
+def _plan(p: dict, config) -> dict:
+    """Усе, що ляже на диск, — ще до першого запису: відкат має знати наше в обличчя."""
     from . import backup_records as br, backup_verify
-    from .agent_gateway import SEAL_RULES, Rules
+    from .agent_gateway import Rules
     from .config import _deep_merge
     from .jobs import read_defs
-    from .plugins import SEAL as PLUGINS, Plugins
-    from .protect import SEAL as GUARD, Protect
+    from .plugins import Plugins
+    from .protect import Protect
 
-    def sealed(name: str, label: str, data: dict, payload: bytes) -> None:
-        mac = seal.stamp(label, payload)
-        _write(paths.STATE / name, json.dumps({**data, **({"seal": mac} if mac else {})}, ensure_ascii=False, indent=1))
+    def dump(v) -> bytes:
+        return json.dumps(v, ensure_ascii=False, indent=1).encode("utf-8")
+    files, sealed = {}, {}
     if p["plugins"]:                             # довіра від колишнього плагіна з тією самою назвою
-        sealed("plugins.json", PLUGINS, {"_v": 2, "on": {}, "trusted": []}, Plugins._payload({}, []))
-    for pid, files in p["plugins"].items():
-        for name, b in files.items():
-            f = paths.PLUGINS.joinpath(pid, *name.split("/"))
-            _write(f, base64.b64decode(b))
+        files["plugins.json"], sealed["plugins.json"] = dump({"_v": 2, "on": {}, "trusted": []}), Plugins._payload({}, [])
     records = br.load(_dig(p["config"], "backups.records"))
-    jobs = yaml.safe_dump({"jobs": p["jobs"]}, allow_unicode=True, sort_keys=False)
-    held = {*(br.job_id(r) for r in records), *read_defs(yaml.safe_load(jobs)["jobs"]), *([backup_verify.JOB] if records else [])}
-    state = _read("jobs.json", dict)
-    for jid in held:                             # пауза — раніше за самі завдання
-        state[jid] = {"paused": True, **({"mode": "native"} if jid in p["job_modes"] else {})}
-    _write(paths.STATE / "jobs.json", json.dumps(state, ensure_ascii=False))
     if p["jobs"]:
-        _write(paths.JOBS, jobs)
+        files["jobs"] = yaml.safe_dump({"jobs": p["jobs"]}, allow_unicode=True, sort_keys=False).encode("utf-8")
+    held = {*(br.job_id(r) for r in records), *(read_defs(yaml.safe_load(files["jobs"])["jobs"]) if p["jobs"] else ()), *([backup_verify.JOB] if records else [])}
     for name, value in (("errands.json", p["errands"]), ("telegram.json", p["telegram"]), ("radio.json", p["radio"]),
                         ("checks.json", {"paused": sorted(p["checks"])} if p["checks"] else None)):
         if value:
-            _write(paths.STATE / name, json.dumps(value, ensure_ascii=False, indent=1))
+            files[name] = dump(value)
     if any(p["protected"].values()):
         have = _read("ha_protected.json", dict)
         both = {k: sorted({*p["protected"][k], *_rows(have.get(k), str)}) for k in ("patterns", "legacy")}
-        sealed("ha_protected.json", GUARD, both, Protect._payload(both))
+        files["ha_protected.json"], sealed["ha_protected.json"] = dump(both), Protect._payload(both)
     if p["rules"]:
-        seal.stamp(SEAL_RULES, Rules._payload(p["rules"]))
-        _write(paths.STATE / "approval_rules.json", json.dumps(p["rules"], ensure_ascii=False, indent=1))
-    _write(paths.STATE / "setup.json", json.dumps({**_read("setup.json", dict), "started": True}))      # решту кроків доведе майстер
-    if STAGED_SECRETS.exists():
-        _write(paths.SECRETS, STAGED_SECRETS.read_text(encoding="utf-8"))
-    for section, value in p["config"].items():
-        config.set(section, _deep_merge(config.get(section) or {}, value) if isinstance(value, dict) else value)
+        files["approval_rules.json"], sealed["approval_rules.json"] = dump(p["rules"]), Rules._payload(p["rules"])
+    files["setup.json"] = json.dumps({**_read("setup.json", dict), "started": True}).encode("utf-8")      # решту кроків доведе майстер
+    if (secrets := _peek(STAGED_SECRETS)) is not None:
+        files["secrets"] = secrets
+    return {"files": files, "sealed": sealed,
+            "held": {jid: {"paused": True, **({"mode": "native"} if jid in p["job_modes"] else {})} for jid in sorted(held)},
+            "config": {s: _deep_merge(config.get(s) or {}, v) if isinstance(v, dict) else v for s, v in p["config"].items()},
+            "plugins": {pid: {n: base64.b64decode(b) for n, b in inside.items()} for pid, inside in p["plugins"].items()}}
+
+
+def _remember(config, p: dict, plan: dict, seal) -> dict:
+    """Що тут лежало до розкладання і що кладемо ми. Не прочиталось — далі не йдемо (OSError)."""
+    macs = seal.macs()
+    try:
+        kr = seal.vault()
+        had = {a: bool(kr.get_password(SERVICE, a)) for a in _accounts(p["config"])}
+    except Exception as e:                       # noqa: BLE001 — помилки сховища мають які завгодно типи
+        raise OSError("vault") from e
+
+    def was(f):
+        return None if (b := _peek(f)) is None else base64.b64encode(b).decode("ascii")
+    where = _files(config)
+    return {"keys": had, "files": {n: {"was": was(where[n]), "ours": _print(n, b)} for n, b in plan["files"].items()},
+            "config": {"was": was(config.path), "ours": {s: _part(v) for s, v in plan["config"].items()}},
+            "held": {"was": was(paths.STATE / "jobs.json"), "ours": plan["held"]},
+            "plugins": {pid: {n: _print("", b) for n, b in inside.items()} for pid, inside in plan["plugins"].items()},
+            "macs": {n: macs.get(label) for n, label in _seals().items() if n in plan["sealed"]}}
+
+
+def _reset(f: pathlib.Path, was: bytes | None) -> None:
+    f.unlink(missing_ok=True) if was is None else _write(f, was)
+
+
+def _undo(rec: dict, config, seal, log) -> tuple[bool, bool]:
+    """Повернути, як було: (чи повернулось усе, чи знайшлось змінене людиною).
+
+    Кожну річ судимо окремо: досі така, якою її поклали ми, — повертаємо; уже така, як була, — готово; будь-яка інша —
+    її відтоді змінила людина, і вона лишається. Тому повтор безпечний, скільки б разів не обривалось."""
+    from .config import DEFAULTS, _deep_merge
+    whole, mine, acts = True, False, True
+
+    def bytes_of(v):
+        return None if v is None else base64.b64decode(v)
+
+    def failed(what, e):
+        nonlocal whole
+        whole = False
+        log.error("профіль: %s не повернуто: %r", what, e)
+    where, macs = _files(config), {}
+    try:                                         # недописане тим самим обривом; живий вміст тут не лежить
+        for f in (config.path, paths.STATE / "jobs.json", *where.values()):
+            _tmp(f).unlink(missing_ok=True)
+    except OSError as e:
+        failed("проміжний файл", e)
+    # config і jobs — перед jobs.json: у ньому паузи, і зняти їх можна лише після того, як завдання й копії справді прибрано
+    try:
+        was, now, own = bytes_of(rec["config"]["was"]), _peek(config.path), rec["config"]["ours"]
+        if now != was:
+            old = _deep_merge(DEFAULTS, yaml.safe_load(was or b"") or {})
+            cur = _deep_merge(DEFAULTS, yaml.safe_load(now or b"") or {})
+            for s in own:
+                if s in cur and _part(cur[s]) == own[s]:
+                    cur = {k: v for k, v in cur.items() if k != s} if s not in old else {**cur, s: old[s]}
+            if cur == old:
+                _reset(config.path, was)
+            else:
+                mine, acts = True, cur.get("backups") == old.get("backups")
+                _write(config.path, yaml.safe_dump(cur, allow_unicode=True, sort_keys=False))
+    except OSError as e:
+        acts = False
+        failed("config", e)
+    except (ValueError, TypeError, AttributeError, yaml.YAMLError) as e:      # такий файл писали не ми
+        mine, acts = True, False
+        log.warning("профіль: config.yaml змінено й не читається: %r", e)
+    for n, d in rec["files"].items():
+        try:
+            was, now = bytes_of(d["was"]), _peek(where[n])
+            if now != was:
+                if now is None or _print(n, now) != d["ours"]:
+                    mine = mine or n not in ("setup.json", "radio.json")      # ці ядро пише й саме
+                    acts = acts and n != "jobs"
+                    continue
+                _reset(where[n], was)
+            if n in rec["macs"]:                 # печатка — слідом за своїм файлом: у зміненого людиною вона вже його
+                macs[n] = rec["macs"][n]
+        except OSError as e:
+            acts = acts and n != "jobs"
+            failed(n, e)
+    if acts:
+        f = paths.STATE / "jobs.json"
+        try:
+            was, now = bytes_of(rec["held"]["was"]), _peek(f)
+            if now not in (was, None):
+                old, cur = json.loads(was or b"{}"), json.loads(now)
+                for jid, put in rec["held"]["ours"].items():
+                    if cur.get(jid) == put:
+                        cur.pop(jid)
+                        cur.update({jid: old[jid]} if jid in old else {})
+                _reset(f, was) if cur == old else _write(f, json.dumps(cur, ensure_ascii=False))
+        except OSError as e:
+            failed("jobs.json", e)
+        except (ValueError, TypeError, AttributeError):
+            pass                                 # не наш
+    else:
+        log.error("профіль: завдання чи копії з файла не прибрано, тож вони лишаються на паузі")
+    for pid, inside in rec["plugins"].items():
+        d = paths.PLUGINS / pid
+        try:
+            ours = {d.joinpath(*n.split("/")): h for n, h in inside.items()}
+            spare = {_tmp(f) for f in ours}
+            for f in (x for x in d.rglob("*") if x.is_file() and x not in spare):
+                if f not in ours or _print("", f.read_bytes()) != ours[f]:
+                    mine = True                  # тут уже плагін людини, хоч назва й та сама
+                    break
+            else:
+                if d.exists():
+                    shutil.rmtree(d)
+        except OSError as e:
+            failed(pid, e)
+    try:
+        seal.put_macs({_seals()[n]: m for n, m in macs.items()})
+    except OSError as e:
+        failed("печатки", e)
+    try:
+        _keys_back(seal.vault(), rec["keys"])
+    except Exception as e:                       # noqa: BLE001
+        failed("ключі", e)
+    try:
+        config.load()
+    except Exception as e:                       # noqa: BLE001 — файл зайнятий: ядро йде з тим, що має, а не падає
+        failed("прочитане з config.yaml", e)
+    return whole, mine
+
+
+def _back(rec: dict, config, seal, log) -> tuple[bool, bool]:
+    whole, mine = _undo(rec, config, seal, log)
+    for pause in PAUSES:
+        if whole:
+            break
+        time.sleep(pause)
+        whole, more = _undo(rec, config, seal, log)
+        mine = mine or more
+    return whole, mine
+
+
+def _spread(plan: dict, config, seal) -> None:
+    # Порядок — від того, що ні на що не впливає, до налаштувань; пауза — раніше за самі завдання.
+    for pid, inside in plan["plugins"].items():
+        for name, b in inside.items():
+            _write(paths.PLUGINS.joinpath(pid, *name.split("/")), b)
+    _write(paths.STATE / "jobs.json", json.dumps({**_read("jobs.json", dict), **plan["held"]}, ensure_ascii=False))
+    where = _files(config)
+    for n, b in plan["files"].items():
+        if n in plan["sealed"]:
+            mac = seal.stamp(_seals()[n], plan["sealed"][n])
+            if mac and n != "approval_rules.json":      # цей файл відбитка в собі не носить
+                b = json.dumps({**json.loads(b), "seal": mac}, ensure_ascii=False, indent=1).encode("utf-8")
+        _write(where[n], b)
+    _write(config.path, yaml.safe_dump({**config.all(), **plan["config"]}, allow_unicode=True, sort_keys=False))
+    config.load()
 
 
 class Profile:
@@ -904,8 +988,8 @@ class Profile:
         if not pending() and not any(f.exists() for f in _junk()):      # проміжне без самого імпорту — залишок першої спроби скасувати
             raise ProfileError("Перенесення, яке чекало б перезапуску, немає.")
         try:
-            n, undo, left = _tries(self.seal) if pending() else (0, None, None)      # невдала спроба могла лишити половину: спершу повертаємо, як було
-            gone = (not undo or _restore(undo, n, left, self.facade.config, self.seal, log)) and cancel(self.seal, log)
+            undo = _tries(self.seal)[1] if pending() else None      # невдала спроба могла лишити половину: спершу повертаємо, як було
+            gone = (not undo or _back(undo, self.facade.config, self.seal, log)[0]) and cancel(self.seal, log)
         except OSError:
             gone = False
         if not gone:

@@ -156,7 +156,8 @@ def run(out: pathlib.Path) -> None:
         def ukrainian() -> bool:             # сторінка, що саме відкривається, може записати свої налаштування поверх: повторюємо
             if "Що робитиме цей комп'ютер?" in w.text():
                 return True
-            w.js("localStorage.setItem('cc.prefs', JSON.stringify({lang: 'uk', anim: 'off'})); setTimeout(() => location.reload(), 50)")
+            # доки замість сторінки ще порожній документ, localStorage недоступний: спробуємо за мить
+            w.js("try { localStorage.setItem('cc.prefs', JSON.stringify({lang: 'uk', anim: 'off'})); setTimeout(() => location.reload(), 50) } catch {}")
             return False
         until("питання про роль", ukrainian, 90, 4)
         w.shot(out / "0-role.png")
