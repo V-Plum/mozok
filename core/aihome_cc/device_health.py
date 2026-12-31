@@ -125,6 +125,7 @@ class DeviceHealth(Engine):
         self._level: dict[str, float] = {k: v for k, v in part("level").items() if num(v)}      # сутність → останній відомий рівень: замовклий пристрій його вже не каже
         self._low: dict[str, bool] = {k: v for k, v in part("low").items() if isinstance(v, bool)}      # те саме для датчика «батарейка сідає»
         self._quiet: dict[str, float] = {k: v for k, v in part("quiet").items() if num(v)}      # хто вже мовчить: без нових звітів «відновлено» не кажемо
+        self._gap = 0.0                      # скільки міст мовчав, доки ми ще не знали реєстру
         self._report_at = raw["report"] if num(raw.get("report")) and raw["report"] <= now() + 600 else 0.0      # час останнього звіту моста
         self._up = raw["up"] if num(raw.get("up")) else 0.0      # скільки тоді працював міст
         self._total = raw["total"] if num(raw.get("total")) else 0
@@ -183,9 +184,9 @@ class DeviceHealth(Engine):
             if gap > max(3600, 2.5 * self._period):      # звітів не було: стільки ж ніхто нікого й не чув
                 for row in self._heard.values():
                     row[0] = min(at, row[0] + gap)
-                for did in self._gone:
-                    if did not in self._quiet and (self._devices.get(did) or {}).get("ieee"):
-                        self._gone[did] = min(at, self._gone[did] + gap)
+                self._gap += gap
+                if self._devices:                        # одразу після старту реєстру ще немає: зсунемо, щойно він буде
+                    self._shift()
             # Міст перезапустився або сам обнуляє лічильники після звіту: старе число ні про що не каже, будь-яке ненульове — новий голос.
             fresh = reset or up < self._up or total < self._total or bool(self._up and gap > up > 0)
             self._report_at, self._up, self._total = at, up, total
@@ -199,6 +200,13 @@ class DeviceHealth(Engine):
                     self._heard[ieee] = [at, n]
                 else:
                     was[1] = n
+
+    def _shift(self) -> None:
+        """Скільки міст мовчав, стільки недоступність його пристроїв нікому не рахується."""
+        for did in self._gone:
+            if did not in self._quiet and (self._devices.get(did) or {}).get("ieee"):
+                self._gone[did] = min(self._report_at or self._now(), self._gone[did] + self._gap)
+        self._gap = 0.0
 
     def on_payload(self, name: str, payload: bytes) -> None:
         m = _LQI.search(payload)
@@ -316,6 +324,8 @@ class DeviceHealth(Engine):
     def _look(self, states: dict, now: float) -> None:
         batteries, silent, links = [], [], []
         fresh = self._fresh(now)
+        if self._gap and self._devices:
+            self._shift()
         today = int(now // 86400)
         for days in self._lqi.values():
             for k in [k for k in days if int(k) < today - LQI_KEEP]:
@@ -339,11 +349,13 @@ class DeviceHealth(Engine):
                 if st in ("on", "off"):
                     self._low[e] = st == "on"
                 low = low or self._low.get(e, False)
+            charged = False
             cells = []                                   # батарейок у пристрої може бути кілька (замок і клавіатура): показуємо найгіршу
             for e in d["level"]:
                 known, fc = self._reading(e, states.get(e) or {}), {}
                 if e in self._days:
                     fc = forecast(self._days[e], now / 86400, known)
+                charged = charged or bool(fc.get("charged"))
                 if not fc.get("charged") and not (fc.get("dead") and not known):
                     left = fc.get("days") if known is not None else None
                     st = ("now" if known is not None and known <= EMPTY else "soon" if (left <= SOON_DAYS if left is not None else known is not None and known <= LOW)
@@ -355,13 +367,13 @@ class DeviceHealth(Engine):
             if powered and heard and fresh and (since is None or heard[0] < since):
                 since = heard[0]
             quiet = since is not None and now - since >= (SILENT_BATTERY if powered else SILENT_MAINS)
-            if blind and did in self._quiet:             # перевірити нема чим: хто мовчав, той і мовчить
-                quiet, since = True, self._quiet[did]
+            if blind:                                    # перевірити нема чим: хто мовчав, той і мовчить, а нових винних немає
+                quiet, since = did in self._quiet, self._quiet.get(did)
             if quiet:
                 self._quiet[did] = since
             else:
                 self._quiet.pop(did, None)
-            if cells or d["low"] and not d["level"]:     # лише акумулятори — не батарейки, що б не казав їхній датчик «сідає»
+            if cells or d["low"] and not charged:     # лише акумулятори — не батарейки, що б не казав їхній датчик «сідає»
                 st = "now" if low else state
                 batteries.append({**row, "level": None if known is None else round(known), "state": st, "days": left,
                                   "replaced": round(changed_at * 86400) if changed_at else None, "type": self._types.get(did) or d["kind"]})

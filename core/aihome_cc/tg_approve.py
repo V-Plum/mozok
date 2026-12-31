@@ -66,9 +66,9 @@ def _line(s) -> str:
 
 
 def _shown(m: dict) -> tuple:
-    """Що людина бачить у повідомленні: текст, оформлення, підписи кнопок і що за ними."""
+    """Що людина бачить у повідомленні: текст, оформлення, велика картка посилання, підписи кнопок і що за ними."""
     rows = (m.get("reply_markup") or {}).get("inline_keyboard") or []
-    return m.get("text"), m.get("entities") or [], [[(b.get("text"), b.get("callback_data")) for b in r] for r in rows]
+    return m.get("text"), m.get("entities") or [], m.get("link_preview_options") or {}, [[(b.get("text"), b.get("callback_data")) for b in r] for r in rows]
 
 
 def _lost(e: TelegramError) -> bool:
@@ -219,6 +219,7 @@ class TgApprove(Engine):
                 else:
                     conf["delay"] = body["delay"]
                 self._save(conf)
+                self._offset = 0              # вимкненим він міг пролежати тиждень, а тоді Telegram нумерує заново
                 if not conf["enabled"]:
                     self._strip(self.token(), self._tr("Схвалення в Telegram вимкнено."))
             self._note(actor, "Схвалення агентів у Telegram: " + ("вимкнено" if not conf["enabled"] else "одразу" if not conf["delay"] else f"якщо не вирішено у вікні за {conf['delay'] // 60} хв"))
@@ -299,11 +300,14 @@ class TgApprove(Engine):
         if allow:
             row.append({"text": self._tr("Дозволити"), "callback_data": key + ":y"})
         p = {"chat_id": self._conf["chat"], "text": body, "link_preview_options": '{"is_disabled": true}', "reply_markup": json.dumps({"inline_keyboard": [row]})}
+        if o:
+            o["next"] = body                  # відповідь на зміну може загубитись, а людина вже бачитиме новий текст
         got = self._api(token, "editMessageText", dict(p, message_id=o["message"])) if o else self._api(token, "sendMessage", p)
         got = got.get("result") if isinstance(got.get("result"), dict) else {}
         # Вигляд беремо з відповіді Telegram: він міг прибрати зайві пробіли, а порівнюватимемо саме з тим, що показано.
         shown = _shown({"text": body, "reply_markup": {"inline_keyboard": [row]}, **got})
         if o:
+            o.pop("next", None)
             o.update(was=o["shown"], shown=shown, body=body, allow=allow)
             return
         self._open[rec["id"]] = {"message": got["message_id"], "chat": self._conf["chat"], "shown": shown, "body": body, "key": key, "allow": allow}
@@ -419,6 +423,10 @@ class TgApprove(Engine):
                     except TelegramError as e:
                         if _lost(e):
                             raise
+                        if "not modified" in str(e):  # минулого разу зміна пройшла, загубилась відповідь: який вигляд насправді, не знаємо — шлемо наново
+                            self._edit(token, o, None)
+                            self._open.pop(rid, None)
+                            continue
                         o["body"], o["allow"] = self.render(pending[rid])[0], False      # показати нове не вдалось: дозволити наосліп не можна
                 continue
             rec = self._record(rid)
@@ -470,7 +478,7 @@ class TgApprove(Engine):
             return DEAD, None
         shown = _shown(m)
         if shown != o["shown"]:
-            if shown == o.get("was"):         # ми самі саме доповнювали текст, коли людина натискала
+            if shown == o.get("was") or o.get("next") and str(shown[0]).strip() == o["next"].strip():      # ми самі саме доповнювали текст, коли людина натискала
                 if verdict == "y":
                     return "Запит щойно доповнено. Прочитайте його ще раз.", None
             else:

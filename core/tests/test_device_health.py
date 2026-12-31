@@ -183,6 +183,15 @@ now[0] += 3601; z(4); e._stat_at = 0; e.tick(); b = by("batteries"); check("a lo
 check("an accumulator that says «low» is still not a battery", "Пилосос" not in b)
 for k in ("sensor.dead_battery", "sensor.dead_t"): ha.st[k]["state"] = "unavailable"
 e.tick(); now[0] += 73 * 3600; z(5); e.tick(); check("a Battery Notes sensor does not keep a dead device alive", "Мертвий" in by("silent"))
+ha = h.link = HA(); ha.add("l1", "Лампа 1", ieee=IEEE(21)); ha.add("s1", "Датчик 1", 90, IEEE(22)); ha.add("d1", "Димер", 60); ha.st["sensor.d1_battery"]["state"] = "0"
+ha.ent.append({"entity_id": "binary_sensor.d1_low", "device_id": "d1", "entity_category": "diagnostic", "platform": "zha"}); ha.st["binary_sensor.d1_low"] = {"entity_id": "binary_sensor.d1_low", "state": "on", "attributes": {"device_class": "battery"}}
+fld = pathlib.Path(tempfile.mkdtemp()); e = new(fld); n21 = [10]
+def rep(eng): n21[0] += 1; eng.on_health({"response_time": now[0] * 1000, "devices": {IEEE(21): {"messages": n21[0]}, IEEE(22): {"messages": n21[0]}}})
+rep(e); e.tick(); check("a level that always reads 0 does not hide the «low» flag", by("batteries").get("Димер", {}).get("state") == "now" or print(by("batteries")))
+for k in ("sensor.l1_t", "sensor.s1_t", "sensor.s1_battery"): ha.st[k]["state"] = "unavailable"
+now[0] += 900; e.tick(); now[0] += 25 * 3600; e.tick(); a21 = by("silent"); now[0] += 48 * 3600; e.tick()
+check("the bridge is stopped and everything is unavailable: no device is blamed, however long it lasts", not a21 and not by("silent") or print(a21, by("silent")))
+e = new(fld); now[0] += 60; rep(e); e.tick(); check("…also when the core restarts before the reports come back", not by("silent") or print(by("silent")))
 check("agents cannot write the file", agent_guard.blocked({"file_path": str(dh.paths.STATE / "device_health.json")}, str(dh.paths.STATE)))
 ha = h.link = HA(); ha.add("x", "Х", 5); now[0] += 3601; fac.device_health = e; e.tick(); got = h.mcp_read(fac, "ha_devices", {}); check("an agent reads the same", got["batteries"] and got["at"])
 import re

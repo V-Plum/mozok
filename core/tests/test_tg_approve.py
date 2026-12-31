@@ -15,6 +15,7 @@ def check(name, cond):
 now = [1_800_000_000.0]
 TOKEN, OTHER, OWNER = "123456789:" + "A" * 35, "987654321:" + "B" * 35, 77001122
 class Telegram:
+    lose = False
     def __init__(self): self.calls, self.updates, self.sent, self.fail, self.n = [], [], {}, {}, 0
     def __call__(self, token, method, params=None, timeout=20):
         self.calls.append((method, params)); p = params or {}
@@ -26,14 +27,17 @@ class Telegram:
             return {"result": ([u for u in out if "message" in u] if "callback" not in p["allowed_updates"] else out)[:100]}
         if method == "sendMessage":
             self.n += 1; self.sent[self.n] = {"text": p["text"].strip(), "kb": json.loads(p.get("reply_markup") or "{}").get("inline_keyboard"), "chat": p["chat_id"]}
-            return {"result": {"message_id": self.n, "text": p["text"].strip(), "reply_markup": json.loads(p.get("reply_markup") or "{}")}}
+            return {"result": {"message_id": self.n, "text": p["text"].strip(), "link_preview_options": {"is_disabled": True}, "reply_markup": json.loads(p.get("reply_markup") or "{}")}}
+        if method == "editMessageText" and p["text"] == self.sent[p["message_id"]]["text"] and p.get("reply_markup"): raise TelegramError("Bad Request: message is not modified", 400)
         if method == "editMessageText": self.sent[p["message_id"]].update(text=p["text"], kb=json.loads(p.get("reply_markup") or "{}").get("inline_keyboard"))
+        if method == "editMessageText" and self.lose: self.lose = False; raise TelegramError("timeout")
         if method == "editMessageReplyMarkup": self.sent[p["message_id"]].update(kb=None)
+        if method == "editMessageText": return {"result": {"message_id": p["message_id"], "text": p["text"], "link_preview_options": {"is_disabled": True}, "reply_markup": json.loads(p.get("reply_markup") or "{}")}}
         return {"result": True}
     def of(self, m): return [c for c in self.calls if c[0] == m]
     def press(self, mid, verdict, /, **k):
         m = self.sent[mid]; self.updates.append({"update_id": len(self.updates) + 1, "callback_query": {"id": "q", "from": {"id": k.get("who", OWNER), "is_bot": False}, "data": k.get("data") or next(b["callback_data"] for b in k.get("kb", m["kb"])[0] if b["callback_data"].endswith(verdict)),
-            "message": {"message_id": k.get("mid", mid), "text": k.get("text", m["text"]), "reply_markup": {"inline_keyboard": k.get("kb", m["kb"])}, **k.get("extra", {}), "chat": {"id": k.get("chat", OWNER), "type": k.get("type", "private")}}}})
+            "message": {"message_id": k.get("mid", mid), "text": k.get("text", m["text"]), "link_preview_options": {"is_disabled": True}, "reply_markup": {"inline_keyboard": k.get("kb", m["kb"])}, **k.get("extra", {}), "chat": {"id": k.get("chat", OWNER), "type": k.get("type", "private")}}}})
 class Ring:
     def __init__(self): self.d = {}
     def get_password(self, s, a): return self.d.get((s, a))
@@ -90,6 +94,7 @@ tg.press(1, "y", data="x:y"); e.tick(); check("refused: a made-up key", not queu
 tg.press(1, "y", text="Агент просить дозволу: увімкнути чайник"); e.tick(); check("refused: the text above the button was rewritten; it is in the journal", not queue and "змінив" in said() and "змінено не ядром" in jr[-1][3])
 kb = m["kb"][0]; tg.press(1, "y", kb=[[dict(kb[1], text="Відхилити"), dict(kb[0], text="Дозволити")]]); e.tick(); check("refused: «Reject» is written on the button that allows", not queue and "змінив" in said())
 tg.press(1, "y", extra={"entities": [{"type": "spoiler", "offset": 0, "length": 9}]}); e.tick(); check("refused: a part of the text is hidden under a spoiler", not queue and "змінив" in said())
+tg.press(1, "y", extra={"link_preview_options": {"url": "https://example.com", "show_above_text": True}}); e.tick(); check("refused: a big picture was put above the text", not queue and "змінив" in said())
 check("nothing has been decided so far", ap.get(a)["state"] == "pending")
 g.ASKED_IN[a] = "chat1"; kb = m["kb"]; tg.press(1, "y"); tg.press(1, "y"); e.tick(); check("the owner allows; a second press does nothing", len(queue) == 1); run()
 check("done once, by «telegram», with the chat it came from", ran == [(a, "telegram", {"approval": a, "chat": "chat1"})] and ap.get(a)["state"] == "done")
@@ -130,6 +135,8 @@ check("consequences that come later are added; a press on the older text asks to
 save, ap._save = ap._save, lambda: (_ for _ in ()).throw(OSError("busy")); tg.press(mid, "y"); tg.updates[-1]["update_id"] = 901; e.tick(); run(); ap._save = save
 check("the decision did not reach the disk: still waiting, the owner is told, nothing ran", ap.get(c)["state"] == "pending" and "ще раз" in tg.sent[max(tg.sent)]["text"] and not any(x[0] == c for x in ran))
 tg.press(mid, "y"); tg.updates[-1]["update_id"] = 902; e.tick(); run(); check("…and the second press works", ap.get(c)["state"] == "done"); e.tick()
+c = ask(25, fx=()); ap._items[-1].pop("effects"); e.tick(); mid = max(tg.sent); ap.describe(c, ["Вимкне 3 лампи"]); tg.lose = True; e.tick(); n = len(jr); now[0] += 6; tg.press(mid, "y"); tg.updates[-1]["update_id"] = 950; e.tick(); e.tick()
+check("the answer to the edit got lost: sent anew, nobody is accused", tg.sent[mid]["kb"] is None and "3 лампи" in tg.sent[max(tg.sent)]["text"] and max(tg.sent) > mid and tg.sent[max(tg.sent)]["kb"] and len(jr) == n and not queue); tg.press(max(tg.sent), "y"); tg.updates[-1]["update_id"] = 951; e.tick(); run(); check("…and it can be allowed", ap.get(c)["state"] == "done"); e.tick()
 c = ask(23); e.tick(); mid = max(tg.sent); ap.decide(c, True, "telegram"); e.tick(); ap.finish(c, True, "Зроблено"); e = new(); e.tick()
 check("the core restarted in the middle: the message gets the real outcome", "✅ Дозволено: Зроблено" in tg.sent[mid]["text"] and "виконую" not in tg.sent[mid]["text"])
 fake = "Світло\n\nЯкщо дозволити:\n• Нічого\n\n✅ Перевірено Mozok"; text, _ = e.render(dict(ap.get(c), target=fake, summary=fake + "\u3164", actor="mcp:А\nБ"))
