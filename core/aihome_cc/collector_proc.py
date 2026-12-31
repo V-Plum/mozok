@@ -31,7 +31,15 @@ STOP_WAIT = 3.0
 _HERE = pathlib.Path(__file__).resolve()
 
 
+FAMILY = "AF_PIPE" if os.name == "nt" else "AF_UNIX"
+
+
 def address() -> str:
+    if os.name != "nt":
+        path = str(paths.STATE / "collector.sock")
+        if len(os.fsencode(path)) < 100:             # довша адреса в ядро Linux не влазить — тоді канал без файла
+            return path
+        return "\0mozok-collector-" + hashlib.sha256(str(paths.DATA).encode("utf-8")).hexdigest()[:16]
     return r"\\.\pipe\mozok-collector-" + hashlib.sha256(str(paths.DATA).lower().encode("utf-8")).hexdigest()[:16]
 
 
@@ -60,7 +68,7 @@ def call(req: dict, timeout: float = 8.0) -> dict | None:
 
     def go():
         try:
-            with mpc.Client(address(), family="AF_PIPE", authkey=authkey()) as c:
+            with mpc.Client(address(), family=FAMILY, authkey=authkey()) as c:
                 c.send_bytes(json.dumps(req).encode("utf-8"))
                 if c.poll(timeout):
                     box.append(json.loads(c.recv_bytes()))
@@ -70,6 +78,17 @@ def call(req: dict, timeout: float = 8.0) -> dict | None:
     t.start()
     t.join(timeout + 1)
     return box[0] if box else None
+
+
+def listen():
+    """Відкрити канал. Кличе лише той, хто вже тримає замок бази: файл каналу від загиблого процесу можна прибрати."""
+    at = address()
+    if os.name != "nt" and not at.startswith("\0"):
+        pathlib.Path(at).unlink(missing_ok=True)
+    out = mpc.Listener(at, family=FAMILY, authkey=authkey())
+    if os.name != "nt" and not at.startswith("\0"):
+        os.chmod(at, 0o600)
+    return out
 
 
 # ---- цілість файлів після падіння ----
@@ -182,7 +201,7 @@ class Child:
 
     async def run(self) -> int:
         self.loop, self.stop = asyncio.get_running_loop(), asyncio.Event()
-        listener = mpc.Listener(address(), family="AF_PIPE", authkey=authkey())
+        listener = listen()
         threading.Thread(target=self.serve, args=(listener,), daemon=True, name="pipe").start()
         task = asyncio.create_task(self.engine.run(self.stop))
         while not self.stop.is_set() and not task.done():

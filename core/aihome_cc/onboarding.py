@@ -25,13 +25,14 @@ from .agents import AgentError, _claude_exe
 from .assistant import AssistantError, FOLDER
 from .extensions import ext
 from .home import HomeError, link
+from .os_process import NO_WINDOW
 from .telegram import TelegramError
 from .tg_pair import Pairing
 from .vmware import VmError, Vmware
 
 STATE = paths.STATE / "setup.json"
 TASK = "Mozok"
-_NW = 0x08000000
+WINDOWS = os.name == "nt"
 
 # id → (назва, навіщо, чи необов'язковий)
 STEPS = {
@@ -49,6 +50,11 @@ TERMINALS = {
     "claude_install": ("Встановлення Claude Code", 'powershell.exe -NoProfile -NoExit -Command "irm https://claude.ai/install.ps1 | iex"'),
     "claude_login": ("Вхід у Claude Code", None),
     "bun_install": ("Встановлення Bun", 'powershell.exe -NoProfile -NoExit -Command "irm https://bun.sh/install.ps1 | iex"'),
+}
+# Те саме в Linux: після встановлення оболонка лишається відкритою, щоб людина побачила підсумок.
+TERMINALS_LINUX = {
+    "claude_install": "bash -c 'curl -fsSL https://claude.ai/install.sh | bash; exec bash'",
+    "bun_install": "bash -c 'curl -fsSL https://bun.sh/install | bash; exec bash'",
 }
 
 
@@ -147,7 +153,7 @@ class Onboarding:
             if not exe:
                 return {"installed": False, "signed_in": False, "plan": ""}
             try:
-                r = self._run([exe, "auth", "status"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, creationflags=_NW)
+                r = self._run([exe, "auth", "status"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, creationflags=NO_WINDOW)
                 d = json.loads(r.stdout or "{}")
             except (OSError, ValueError, subprocess.TimeoutExpired):
                 d = {}
@@ -268,11 +274,9 @@ class Onboarding:
 
     def _antivirus(self) -> dict | None:
         """Які антивіруси зареєстровані у Windows і чи ввімкнено захист Захисника в реальному часі. None — дізнатись не вдалося."""
-        if os.name != "nt":
-            return None
         try:
             r = self._run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", _AV_SCRIPT], capture_output=True, text=True,
-                          encoding="utf-8", errors="replace", timeout=25, creationflags=_NW)
+                          encoding="utf-8", errors="replace", timeout=25, creationflags=NO_WINDOW)
             d = json.loads(r.stdout or "null")
         except (OSError, ValueError, subprocess.TimeoutExpired):
             return None
@@ -307,6 +311,8 @@ class Onboarding:
         Виправлення лише відкривають крок або запускають дію, яку натиснула людина; нічого не ставиться саме."""
         rows = []
         for pid, title in PREFLIGHT.items():
+            if pid == "antivirus" and not WINDOWS:      # перевірка питає Центр безпеки Windows
+                continue
             if pid == "agent" and self._no_agents():
                 continue
             try:
@@ -377,7 +383,7 @@ class Onboarding:
     def _task(self) -> bool:
         def ask():
             try:
-                r = self._run(["schtasks", "/query", "/tn", TASK, "/xml"], capture_output=True, text=True, errors="replace", timeout=15, creationflags=_NW)
+                r = self._run(["schtasks", "/query", "/tn", TASK, "/xml"], capture_output=True, text=True, errors="replace", timeout=15, creationflags=NO_WINDOW)
             except (OSError, subprocess.TimeoutExpired):
                 return False
             return r.returncode == 0 and "mozok.exe" in r.stdout.lower() and "<enabled>false" not in r.stdout.lower().split("<triggers")[0]
@@ -399,6 +405,8 @@ class Onboarding:
         return {"state": "todo", "detail": "Ще не переглянуто"}
 
     def _autostart(self) -> dict:
+        if not WINDOWS:                                 # на Linux ядро тримає systemd (AH-318)
+            return {"state": "na", "detail": ""}
         ok = self._task()
         return {"state": "done" if ok else "todo", "detail": "Задача Windows «Mozok» працює" if ok else "Ще не налаштовано"}
 
@@ -490,6 +498,8 @@ class Onboarding:
         if what not in TERMINALS:
             raise SetupError("Такої команди немає.")
         title, command = TERMINALS[what]
+        if not WINDOWS:
+            command = TERMINALS_LINUX.get(what)
         if command is None:
             exe = _claude_exe()
             if not exe:
@@ -572,6 +582,8 @@ class Onboarding:
         return "Home Assistant тепер стежить за Mozok"
 
     def do_autostart(self, p, actor):
+        if not WINDOWS:
+            raise SetupError("Це працює лише у Windows.")
         exe = _exe()
         if not exe.is_file():
             raise SetupError("Встановлений Mozok не знайдено: запуск разом із Windows налаштовується лише для нього.")
@@ -581,7 +593,7 @@ class Onboarding:
         xml = paths.STATE / "mozok_task.xml"
         xml.write_text(task_xml(str(exe), user), encoding="utf-16")
         try:
-            r = self._run(["schtasks", "/create", "/tn", TASK, "/xml", str(xml), "/f"], capture_output=True, text=True, errors="replace", timeout=30, creationflags=_NW)
+            r = self._run(["schtasks", "/create", "/tn", TASK, "/xml", str(xml), "/f"], capture_output=True, text=True, errors="replace", timeout=30, creationflags=NO_WINDOW)
         finally:
             xml.unlink(missing_ok=True)
         if r.returncode:

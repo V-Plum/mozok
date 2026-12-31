@@ -102,6 +102,10 @@ finally:
 import logging, types
 import demo_router
 from aihome_cc import network as nw, routers
+from aihome_cc import default_gateway
+real_types, real_gw = dict(routers.TYPES), default_gateway.gateways
+demo_router.install(); check("the demo does not look for this computer's own router", default_gateway.gateways() == [] and "default_gateway.gateways()" in pathlib.Path(nw.__file__).read_text(encoding="utf-8"))
+default_gateway.gateways = real_gw; routers.TYPES.clear(); routers.TYPES.update(real_types)
 os.environ["MOZOK_DEMO_LANG"] = "en"
 rec = yaml.safe_load(demo.config_text(8797, "en"))["network"]["routers"][0]
 quiet = logging.getLogger("demo-router-test"); quiet.addHandler(logging.NullHandler()); quiet.propagate = False
@@ -263,7 +267,7 @@ try:
     check("the assistant engine is not started without agents", "'assistant'" not in log_ and "'jobs' стартував" in log_)
     st, upd = api("GET", "/api/v1/updates")
     check("updates come from the made-up home", st == 200 and sum(1 for x in upd["items"] if x["available"]) == 4)
-    check("seeding through the core's own API works: two copies made in the demo folder", demo_seed.warm(port, token, data, "en") == [] and (data / "demo-copies" / "mirror").is_dir()
+    check("seeding through the core's own API works: two copies made in the demo folder", demo_seed.warm(port, token, data, "en") == [] and ((data / "demo-copies" / "mirror").is_dir())
           and any((data / "demo-copies" / "archives").glob("*.tar.gz")))
 finally:
     stop()
@@ -288,10 +292,10 @@ try:
     check("...but terminals, MCP servers and the wizard's agent steps stay closed", all(c == 403 and b.get("code") == "agents_off" for c, b in codes) and not demo.busy(port + 2))
     st, su = api("GET", "/api/v1/setup")
     steps = {x["id"]: x["state"] for x in su["steps"]}
-    check("the wizard sees a made-up computer, not this one", steps["agent"] == "done" and steps["vm"] == "na" and steps["autostart"] == "todo" and su["preflight"]["state"] == "ok"
+    check("the wizard sees a made-up computer, not this one", steps["agent"] == "done" and steps["vm"] == "na" and steps["autostart"] == ("todo" if os.name == "nt" else "na") and su["preflight"]["state"] == "ok"
           and next(x for x in su["preflight"]["items"] if x["id"] == "disk")["detail"].count("212") == 1)
     st, su = api("POST", "/api/v1/setup", {"action": "autostart"})
-    check("...and 'start with Windows' only pretends", st == 200 and next(x for x in su["steps"] if x["id"] == "autostart")["state"] == "done")
+    check("...and 'start with Windows' only pretends", os.name != "nt" and st in (400, 409) or st == 200 and next(x for x in su["steps"] if x["id"] == "autostart")["state"] == "done")
     check("three conversations are seeded", demo_seed.chats(port, token, data, "en") == [])
     listed = lambda: {c["title"]: c for c in api("GET", "/api/v1/chats")[1]["chats"]}
     check("their folder is the made-up one", api("GET", "/api/v1/chats")[1]["default_cwd"] == str(data / "demo-home-files"))

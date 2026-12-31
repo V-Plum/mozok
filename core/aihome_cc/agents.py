@@ -21,7 +21,6 @@ import hashlib
 import json
 import os
 import pathlib
-import re
 import shlex
 import shutil
 import subprocess
@@ -33,7 +32,8 @@ import urllib.request
 import uuid
 
 from . import OWNER_KEY, owner as owner_mod, paths
-from . import agent_guard, agent_roles, agent_status, ptyhost
+from . import agent_guard, agent_roles, agent_status, os_process, ptyhost
+from .agent_cli import claude_exe as _claude_exe, codex_exe
 from .extensions import ext
 
 _TABS = paths.STATE / "agent_tabs.json"
@@ -59,38 +59,6 @@ class AgentError(Exception):
     """Помилка з текстом для людини."""
 
 
-def _claude_exe() -> str | None:
-    p = os.path.expandvars(r"%USERPROFILE%\.local\bin\claude.exe")
-    if os.path.exists(p):
-        return p
-    c = sorted(glob.glob(os.path.expandvars(
-        r"%USERPROFILE%\.vscode\extensions\anthropic.claude-code-*\resources\native-binary\claude.exe")))
-    return c[-1] if c else shutil.which("claude")
-
-
-def _version_key(path: str) -> list[int]:
-    """Числа з назви теки розширення: 1.10 новіше за 1.9."""
-    return [int(n) for n in re.findall(r"\d+", os.path.basename(path))]
-
-
-def codex_exe(wrapper: bool = False) -> str | None:
-    """Офіційний CLI Codex: із PATH або з розширення VS Code. Розмові потрібен сам exe — обгортку npm (.cmd) Windows
-    запускає через cmd, і зупинка обгортки лишила б справжній процес жити; wrapper=True — терміналові згодиться й вона."""
-    found = shutil.which("codex")
-    if found and not found.lower().endswith((".cmd", ".bat", ".ps1")):
-        return found
-    if found:
-        inner = glob.glob(os.path.join(glob.escape(os.path.dirname(found)), "node_modules", "@openai", "**", "codex.exe"), recursive=True)
-        if inner or wrapper:
-            return inner[0] if inner else found
-    root = os.path.expandvars(r"%USERPROFILE%\.vscode\extensions")
-    for folder in sorted(glob.glob(os.path.join(glob.escape(root), "openai.chatgpt-*")), key=_version_key, reverse=True):
-        exe = sorted(glob.glob(os.path.join(glob.escape(folder), "bin", "windows-*", "codex.exe")))
-        if exe:
-            return exe[0]
-    return None
-
-
 def claude_session_args(session: str, name: str, config_dir: str | None = None) -> tuple[list[str], bool]:
     """Аргументи сталої сесії Claude Code і ознака «продовження».
 
@@ -98,7 +66,7 @@ def claude_session_args(session: str, name: str, config_dir: str | None = None) 
     `--resume`, інакше `--session-id`: з наявним id другий варіант CLI відхиляє, а перший без
     розмови не має що продовжувати.
     """
-    cfg = config_dir or os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser(r"~\.claude")
+    cfg = config_dir or os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
     exists = bool(glob.glob(os.path.join(glob.escape(cfg), "projects", "*", session + ".jsonl")))
     return (["--resume", session] if exists else ["--session-id", session]) + ["--name", name], exists
 
@@ -130,8 +98,8 @@ def guard_selftest() -> str | None:
     # Через CreateProcess, не через оболонку CLI; той самий вигляд команди мають хуки рядка стану, які працюють у сесіях.
     probe = json.dumps({"tool_name": "Read", "tool_input": {"file_path": str(paths.STATE / agent_guard.STATE_FILES[0])}})
     try:
-        p = subprocess.run(guard_hook()["hooks"][0]["command"], input=probe.encode(), capture_output=True, timeout=20,
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        p = subprocess.run(os_process.command_line(guard_hook()["hooks"][0]["command"]), input=probe.encode(), capture_output=True, timeout=20,
+                           creationflags=os_process.NO_WINDOW)
     except (OSError, subprocess.SubprocessError) as e:
         return repr(e)
     return None if p.returncode == 2 else f"код {p.returncode}: {p.stderr.decode('utf-8', 'replace')[:200]}"
@@ -284,13 +252,14 @@ class AgentRegistry:
                 raise AgentError("Codex не знайдено на цьому комп'ютері.")
             return _wrap(exe) + (self.kit.codex_args() if self.kit is not None else [])
         if prov == "shell":
-            return ["powershell.exe", "-NoLogo"]
+            return ["powershell.exe", "-NoLogo"] if os.name == "nt" else [os_process.login_shell(), "-l"]
         if prov == "custom":
             try:
-                argv = shlex.split(tab.get("command") or "", posix=False)
+                argv = shlex.split(tab.get("command") or "", posix=os.name != "nt")
             except ValueError as e:
                 raise AgentError(f"Не вдалося розібрати команду: {e}") from e
-            argv = [a.strip('"') for a in argv]
+            if os.name == "nt":
+                argv = [a.strip('"') for a in argv]
             if not argv:
                 raise AgentError("Вкажіть команду.")
             found = shutil.which(argv[0]) or argv[0]
@@ -365,10 +334,11 @@ class AgentRegistry:
             cmd = [str(exe if exe.exists() else sys.executable), "-m", "aihome_cc.ptyhost", str(self.port)]
             # Під оболонкою Mozok (AH-177) хост має лишатись у її зв'язці процесів і закриватись разом із нею.
             in_job = os.environ.get("MOZOK_JOB") == "1"
-            for flags in ((_DETACHED,) if in_job else (_DETACHED | _BREAKAWAY, _DETACHED)):
+            nt = os.name == "nt"
+            for flags in ((0,) if not nt else (_DETACHED,) if in_job else (_DETACHED | _BREAKAWAY, _DETACHED)):
                 try:
                     # Ключ власника хост отримує так само, як ядро: через оточення, і одразу його звідти прибирає.
-                    subprocess.Popen(cmd, cwd=str(paths.CODE), creationflags=flags, close_fds=True,
+                    subprocess.Popen(cmd, cwd=str(paths.CODE), creationflags=flags, start_new_session=not nt, close_fds=True,
                                      env=dict(os.environ, MOZOK_OWNER_KEY=OWNER_KEY) if OWNER_KEY else None,
                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                     break

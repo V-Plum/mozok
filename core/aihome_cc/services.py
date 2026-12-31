@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import re
 import signal
 import subprocess
 import sys
@@ -21,36 +22,42 @@ import threading
 import time
 
 from . import paths
+from .os_process import NO_WINDOW, list_processes
 
 _STATE = paths.STATE / "services.json"
 _LOGS = paths.LOGS / "jobs"
-_NO_WINDOW = 0x08000000
 _LOG_KEEP = 256 * 1024
 BACKOFF = (5, 10, 20, 40, 80, 160, 300)      # с між спробами після падіння
 STABLE_SEC = 60                               # стільки пропрацювала — лічильник падінь скидається
 EXTERNAL_RECHECK = 60                         # с між перевірками, чи чужа копія ще працює
-
-_PS_PROCS = ("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine } | "
-             "ForEach-Object { '{0}`t{1}' -f $_.ProcessId, $_.CommandLine }")
-
-
-def list_processes() -> list[tuple[int, str]]:
-    """(pid, командний рядок) усіх процесів — одним прихованим запитом."""
-    r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", _PS_PROCS],
-                       capture_output=True, timeout=30, creationflags=_NO_WINDOW)
-    out = []
-    for line in r.stdout.decode("utf-8", errors="replace").splitlines():
-        pid, _, cmd = line.partition("\t")
-        if pid.strip().isdigit():
-            out.append((int(pid), cmd))
-    return out
-
 
 def _kill(pid: int) -> None:
     try:
         os.kill(pid, signal.SIGTERM)          # на Windows — TerminateProcess
     except OSError:
         pass
+
+
+def _runs(cmd: str, match: str, command: list) -> bool:
+    """Чи це справді служба, а не редактор чи агент, у чиєму рядку команди згадано її файл."""
+    words = [w.strip('"') for w in re.findall(r'(?:[^\s"]|"[^"]*")+', cmd.lower())]
+    if not words:
+        return False
+    exe = _program(words[0])
+    if match in re.split(r"[/\\]", words[0])[-1]:                          # служба — сама програма
+        return True
+    args = words[1:]
+    if re.fullmatch(r"node|bun|deno|perl|ruby|cmd|sh|bash|dash", exe):      # у цих файл служби — перше слово, решта — його аргументи
+        args = [w for w in args if not re.match(r"-|/\w$", w)][:1]
+    elif exe != _program(str(command[0]).lower()) and not re.fullmatch(r"python[\d.]*w?|pyw?", exe):
+        return False
+    own = {str(a).lower() for a in command[1:]}
+    # Файл служби — окреме слово («тека з пробілом\\x.py» теж), а не згадка всередині тексту чи команди.
+    return any(match in w and (" " not in w or w in own or match in _program(w) and " " not in _program(w)) for w in args) or " " in match and match in cmd.lower()
+
+
+def _program(path: str) -> str:
+    return re.split(r"[/\\]", path)[-1].removesuffix(".exe")
 
 
 class ServiceSupervisor:
@@ -109,8 +116,8 @@ class ServiceSupervisor:
                 i.update(note="не вдалося перевірити, чи служба вже працює", retry_at=self._now() + EXTERNAL_RECHECK)
                 self.log.warning("служба '%s': перелік процесів недоступний: %r", sid, e)
                 return
-            same = [pid for pid, cmd in procs if match in cmd.lower() and pid != os.getpid()]
-            mine = self._pids.get(sid)
+            mine = self._pids.get(sid)        # свою впізнаємо за номером і згадкою файла, чужу — лише за справжнім запуском
+            same = [pid for pid, cmd in procs if pid != os.getpid() and (pid == mine and match in cmd.lower() or _runs(cmd, match, d["command"]))]
             if mine in same:             # лишилась від попереднього запуску ядра — це наша, перезапускаємо під наглядом
                 self.log.info("служба '%s': знайдено копію від попереднього запуску ядра (pid %s) — зупиняю", sid, mine)
                 self._kill(mine)
@@ -128,7 +135,7 @@ class ServiceSupervisor:
             out.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} · старт служби\n".encode("utf-8"))
             out.flush()
             # Без DETACHED і без BREAKAWAY: служба лишається у зв'язці оболонки й закривається разом із Mozok.
-            p = subprocess.Popen(self._argv(d), cwd=d.get("cwd") or None, creationflags=_NO_WINDOW,
+            p = subprocess.Popen(self._argv(d), cwd=d.get("cwd") or None, creationflags=NO_WINDOW,
                                  stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                                  env=dict(os.environ, PYTHONIOENCODING="utf-8"))
             out.close()

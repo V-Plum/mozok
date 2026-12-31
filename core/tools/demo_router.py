@@ -196,7 +196,7 @@ class DemoRouter(Router):
 
 def install() -> None:
     """У демо-ядрі інших роутерів немає: справжній пароль туди не введуть, а шлюз комп'ютера ніхто не шукає."""
-    from aihome_cc import network, routers
+    from aihome_cc import default_gateway, routers
     routers.TYPES.clear()
     routers.register(DemoRouter)
-    network._gateways = lambda: []
+    default_gateway.gateways = lambda: []

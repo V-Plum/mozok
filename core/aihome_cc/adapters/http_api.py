@@ -22,6 +22,7 @@
 from __future__ import annotations
 import asyncio
 import math
+import os
 import time
 import pathlib
 import secrets
@@ -189,6 +190,8 @@ class HttpApi:
                                                  and asyncio.get_running_loop().time() - failed[1] < 30):
                         try:
                             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                            if os.name != "nt":      # інакше порт, який щойно закрили, Linux тримає ще хвилину; у Windows ця позначка пустила б на порт і чужу програму
+                                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                             sock.bind(("0.0.0.0", want[0]))
                         except OSError as e:
                             sock.close()

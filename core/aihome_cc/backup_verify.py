@@ -36,6 +36,7 @@ import time
 from . import backup_records as br
 from . import backup_run as run
 from . import paths
+from .os_process import NO_WINDOW
 
 FILE = paths.STATE / "restore_verify.json"
 ACTION = "backups.verify"
@@ -52,7 +53,6 @@ OFFLINE = "Сховище зараз недоступне: перевірку в
 BUSY = "Копія саме робиться: перевірку відкладено."
 WARN_DAYS = 45
 FULL_DAYS = 365
-NO_WINDOW = 0x08000000
 _GLOB = set("*?[]\\")
 
 
@@ -365,7 +365,7 @@ class Verify:
 
     def _pull_restic(self, t: dict, sid: str, picks: list[dict], tmp: pathlib.Path) -> None:
         for source in dict.fromkeys(p["source"] for p in picks):
-            s = pathlib.PureWindowsPath(source)
+            s = pathlib.PurePath(source)
             inner = "/" + "/".join(x for x in (s.drive.strip("\\:").replace("\\", "/"), *s.parts[1:]) if x)
             args = ["restore", f"{sid}:{inner}", "--target", str(tmp / s.name), "--no-lock"]
             for p in picks:

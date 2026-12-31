@@ -24,7 +24,7 @@ import pathlib
 import sys
 import time
 
-from .. import paths
+from .. import paths, sole_writer
 
 _BEHAVIOR_DIR = str(paths.house("behavior"))
 # с: за скільки зміна точно потрапляє в історію Home Assistant (recorder: commit_interval, буває до 15)
@@ -186,15 +186,8 @@ class CollectorEngine:
 
     def _acquire_mutex(self) -> bool:
         """Не-фатальний: True якщо ми власники стору (можна писати), False якщо зайнято."""
-        try:
-            import ctypes
-            h = ctypes.windll.kernel32.CreateMutexW(None, False, self.mutex_name)
-            if ctypes.windll.kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
-                return False
-            self._mutex = h
-            return True
-        except Exception:
-            return True  # поза Windows не блокуємо
+        self._mutex = sole_writer.take(self.mutex_name, getattr(self._C, "STORE_DIR", None))
+        return self._mutex is not None
 
     async def run(self, stop: asyncio.Event):
         C = self.module() or self._load()

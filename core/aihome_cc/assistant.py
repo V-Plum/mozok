@@ -9,7 +9,6 @@
 Плагін вмикається теж лише для неї: увімкнений для всіх сесій, він забирав би повідомлення (Telegram віддає їх одному слухачеві).
 """
 from __future__ import annotations
-import ctypes
 import json
 import re
 import shutil
@@ -17,7 +16,7 @@ import subprocess
 import os
 import pathlib
 
-from . import paths
+from . import os_process, paths
 from .agents import AgentError, _claude_exe
 from .engines.base import Engine
 from .skills import bridge, build
@@ -112,7 +111,7 @@ class Assistant:
             raise AssistantError("Claude Code не знайдено на цьому комп'ютері.")
         steps = (["marketplace", "add", "anthropics/claude-plugins-official"], ["install", PLUGIN], ["disable", PLUGIN])
         for i, s in enumerate(steps):
-            r = run([exe, "plugin", *s], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180, creationflags=0x08000000)
+            r = run([exe, "plugin", *s], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180, creationflags=os_process.NO_WINDOW)
             if r.returncode and i:              # каталог міг бути доданий раніше — це не помилка
                 raise AssistantError("Плагін Telegram для Claude Code не встановився: " + ((r.stderr or r.stdout or "").strip().splitlines() or ["без пояснення"])[-1][:200])
 
@@ -130,7 +129,7 @@ class Assistant:
         argv = [exe, "--channels", "plugin:" + PLUGIN, "--settings", str(settings), "--tools", "Skill,ToolSearch", *kit, "--allowedTools=" + allowed,
                 "--append-system-prompt", role(self.conf().get("name") or "Mozok", self.facade.config.get("ui.lang", "uk"))]
         bun = pathlib.Path.home() / ".bun" / "bin"
-        env = {"TELEGRAM_BOT_TOKEN": self.token() or "", "TELEGRAM_STATE_DIR": str(CHANNEL), "PATH": f"{bun};{os.environ.get('PATH', '')}"}
+        env = {"TELEGRAM_BOT_TOKEN": self.token() or "", "TELEGRAM_STATE_DIR": str(CHANNEL), "PATH": f"{bun}{os.pathsep}{os.environ.get('PATH', '')}"}
         return argv, env, str(FOLDER)
 
     def alive(self) -> bool | None:
@@ -148,15 +147,7 @@ class Assistant:
             pid = int((CHANNEL / "bot.pid").read_text(encoding="ascii").strip())
         except (OSError, ValueError):
             return False
-        k = ctypes.windll.kernel32
-        k.OpenProcess.restype = ctypes.c_void_p
-        h = k.OpenProcess(0x1000, False, pid)            # QUERY_LIMITED_INFORMATION
-        if not h:
-            return False
-        code = ctypes.c_ulong()
-        k.GetExitCodeProcess(ctypes.c_void_p(h), ctypes.byref(code))
-        k.CloseHandle(ctypes.c_void_p(h))
-        return code.value == 259                         # STILL_ACTIVE
+        return os_process.alive(pid)
 
     def ensure(self) -> bool:
         """Сесія має працювати. True — працює або щойно запущена."""

@@ -1,4 +1,5 @@
-"""Хост терміналів (AH-157): окремий процес без вікна, що тримає сесії агентів у ConPTY.
+"""Хост терміналів (AH-157): окремий процес без вікна, що тримає сесії агентів у псевдотерміналі
+(ConPTY у Windows, pty у Linux — pseudo_terminal.py).
 
 Навіщо окремо від ядра: сесія в псевдоконсолі живе, поки живий процес, що її відкрив. Ядро
 перезапускають (оновлення, розробка) — помічник і вкладки власника від цього вмирати не повинні.
@@ -34,7 +35,7 @@ import time
 
 import uvicorn
 
-from . import OWNER_KEY, owner as owner_mod, paths
+from . import OWNER_KEY, owner as owner_mod, paths, pseudo_terminal
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.cors import CORSMiddleware
@@ -66,7 +67,6 @@ def _log(msg: str) -> None:
 class Session:
     def __init__(self, sid: str, title: str, argv: list[str], cwd: str | None, env: dict | None,
                  cols: int, rows: int, meta: dict | None, loop: asyncio.AbstractEventLoop):
-        from winpty import PtyProcess
         self.id, self.title, self.argv, self.cwd = sid, title, argv, cwd
         self.meta = meta or {}
         self.cols, self.rows = cols, rows
@@ -81,7 +81,7 @@ class Session:
         full_env = dict(os.environ)
         full_env.update({"COLORTERM": "truecolor", "TERM": "xterm-256color"})
         full_env.update({str(k): str(v) for k, v in (env or {}).items()})
-        self.proc = PtyProcess.spawn(argv, cwd=cwd, env=full_env, dimensions=(rows, cols))
+        self.proc = pseudo_terminal.spawn(argv, cwd, full_env, rows, cols)
         self.pid = self.proc.pid
         threading.Thread(target=self._reader, daemon=True, name=f"pty-{sid}").start()
 
@@ -103,7 +103,8 @@ class Session:
                 if not self.proc.isalive():
                     break
                 time.sleep(0.1)
-            code = self.proc.exitstatus
+            code = pseudo_terminal.exit_code(self.proc)
+            pseudo_terminal.done(self.proc)
         except Exception:                   # noqa: BLE001
             pass
         self._loop.call_soon_threadsafe(self._on_exit, code)

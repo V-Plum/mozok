@@ -432,8 +432,8 @@ cm.meta["allow_until"] = {"Edit": clock[0] + 600}; e7._get(b7)["allow"] = ["Bash
 cm.forget("Edit")
 check("removing an hourly permission leaves the errand's own one", row(b7)["allow"] == ["Bash: x", "Edit"])
 e7._get(b7)["allow"] = ["Bash: x"]
-e7.save({**good, "id": b7, "title": "B", "cwd": str(tmp7).upper() + "/"}, "ui")
-check("the same folder spelled differently is the same task", row(b7)["allow"] == ["Bash: x"] or os.name != "nt")
+e7.save({**good, "id": b7, "title": "B", "cwd": (str(tmp7).upper() if os.name == "nt" else str(tmp7)) + "/"}, "ui")
+check("the same folder spelled differently is the same task", row(b7)["allow"] == ["Bash: x"])
 e7.save({**good, "id": b7, "title": "B", "cwd": str(tmp7), "prompt": "Інше"}, "ui")
 f7.chats.rule_changed(cm, "Bash: x", True)
 check("a run of the old task cannot give permissions to the new one", row(b7)["allow"] == [])

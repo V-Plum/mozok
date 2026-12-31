@@ -1,5 +1,5 @@
 """AH-231: пам'ять агента — перелік, правка з перевіркою версії, видалення й повернення. Усі записи вигадані."""
-import json, pathlib, tempfile
+import json, os, pathlib, tempfile
 import _env  # noqa: F401 — ізольована тека даних
 from aihome_cc import agent_memory as am
 
@@ -15,11 +15,11 @@ def raises(kind, f, *a, **kw):
     return False
 
 tmp = pathlib.Path(tempfile.mkdtemp())
-CWD, OTHER, FOREIGN = r"D:\My Home", r"D:\Other", r"D:\Secret project"
+CWD, OTHER, FOREIGN = (r"D:\My Home", r"D:\Other", r"D:\Secret project") if os.name == "nt" else ("/srv/My Home", "/srv/Other", "/srv/Secret project")
 clock = [1_000_000_000.0]
 m = am.AgentMemory(lambda: [CWD, OTHER, CWD.lower(), ""], root=tmp / "projects", trash=tmp / "trash", now=lambda: clock[0])
 P = am.slug(CWD)
-check("folder name as Claude Code builds it", P == "D--My-Home")
+check("folder name as Claude Code builds it", P == ("D--My-Home" if os.name == "nt" else "-srv-My-Home"))
 d = tmp / "projects" / P / "memory"
 
 e = m.describe()
@@ -171,7 +171,7 @@ repo, tree = tmp / "repo", tmp / "tree"
 (repo / ".git" / "worktrees" / "tree" / "commondir").write_text("../..\n", encoding="utf-8")
 (tree / ".git").write_text(f"gitdir: {(repo / '.git' / 'worktrees' / 'tree').as_posix()}\n", encoding="utf-8")
 check("a subfolder and a worktree lead to the main copy", am.project_root(str(repo / "sub" / "deep")) == str(repo) and am.project_root(str(tree)) == str(repo))
-check("a trailing slash changes nothing", am.project_root("D:\\My Home\\") == CWD)
+check("a trailing slash changes nothing", am.project_root(CWD + os.sep) == CWD)
 m3 = am.AgentMemory(lambda: [str(tree)], root=tmp / "projects", trash=tmp / "trash3")
 check("the page opens the memory of the repository", m3.describe()["place"] == am.slug(str(repo)))
 m3.settings = tmp / "settings.json"; m3.settings.write_text('{"autoMemoryDirectory": "~/m"}', encoding="utf-8")

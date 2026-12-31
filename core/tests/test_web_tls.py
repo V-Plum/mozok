@@ -185,7 +185,10 @@ def until(fn, sec=10):
         if fn(): return True
         time.sleep(0.05)
     return False
-check("the port opens", until(lambda: w.listening and live.context) and w.describe()["error"] == "")
+def answers():
+    try: socket.create_connection(("127.0.0.1", PORT), timeout=1).close(); return True
+    except OSError: return False
+check("the port opens", until(lambda: w.listening and live.context and answers()) and w.describe()["error"] == "")
 def trust():
     c = ssl.create_default_context(cadata=live.ca_pem()); return c
 def get(path, tls=True, method="GET", body=None, headers=None, h="127.0.0.1", ctx=None):
@@ -270,7 +273,7 @@ check("open channels are closed within seconds, hanging strangers do not hold th
 def up():
     try: return get("/api/v1/web/hello")[0] == 200
     except OSError: return False
-check("the port is back", until(up))
+check("the port is back", until(lambda: all(up() and not time.sleep(0.4) for _ in range(4))))      # перша відповідь може бути ще від старого сервера
 st, hd, b = get("/settings?x=1", tls=False, headers={"Accept": "text/html,*/*", "Cookie": old_ck})
 check("a browser is led to https on the same address", st == 307 and hd["location"].startswith(f"https://127.0.0.1:{PORT}/settings") and hd["location"].endswith("?x=1"))
 check("everything else is refused in the clear", get("/api/v1/web/me", tls=False, headers={"Cookie": old_ck})[0] == 403

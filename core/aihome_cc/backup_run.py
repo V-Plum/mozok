@@ -22,11 +22,11 @@ import tarfile
 import tempfile
 import time
 
-from . import backup_records as br
+from . import backup_records as br, mirror_copy, mount_point
 from . import paths
 from .config import Config
+from .os_process import NO_WINDOW
 
-NO_WINDOW = 0x08000000
 GB = 2 ** 30
 MARK = "=== старт"
 OK = "копію зроблено"
@@ -83,6 +83,8 @@ def restic_exe() -> str:
 def long(p) -> str:
     """Шлях довший за 260 символів: лише з префіксом \\\\?\\."""
     p = os.path.abspath(str(p))
+    if os.name != "nt":
+        return p
     return p if p.startswith("\\\\?\\") else "\\\\?\\UNC\\" + p[2:] if p.startswith("\\\\") else "\\\\?\\" + p
 
 
@@ -106,7 +108,7 @@ def walk(source: str, ex: br.Excludes):
                 continue
             if e.is_dir(follow_symlinks=False):
                 dirs.append((full, f"{arc}/{e.name}"))
-            else:
+            elif os.name == "nt" or e.is_file(follow_symlinks=False):      # у Linux бувають канали й сокети: читання каналу чекало б вічно
                 yield full, f"{arc}/{e.name}", False
         stack.extend(reversed(dirs))
 
@@ -173,6 +175,8 @@ class Runner:
                     if self.plan or read_state(rid).get("last_ok") or not self.root.parent.is_dir():
                         raise Stop(f"сховище недоступне: {self.root}", alert=False)
                     self.root.mkdir()
+                if mount_point.lost(self.root, read_state(rid).get("mount")):
+                    raise Stop(f"сховище не під'єднано: {self.root}", alert=False)
                 self.remote_log = self.rec["type"] != "archive"
             self.log(f"{MARK}: {self.rec['title']} ===")
             self.export_tasks()
@@ -191,7 +195,7 @@ class Runner:
             self.log(f"ПОМИЛКА: {text}")
         if not self.plan:
             now = time.time()
-            write_state(rid, last_end=now, ok=ok, error=text, alert=not ok and alert, **({"last_ok": now} if ok else {}))
+            write_state(rid, last_end=now, ok=ok, error=text, alert=not ok and alert, **({"last_ok": now, "mount": mount_point.of(self.root) if self.root is not None else ""} if ok else {}))
         return 0 if ok else 1
 
     def guard(self, new: float, first: bool) -> None:
@@ -357,7 +361,11 @@ class Runner:
             if br.norm(s) not in mine and dst.is_dir() and any(os.scandir(dst)):
                 raise Stop(f"у теці {dst} вже щось лежить, і це не копія, яку робив Mozok. Вкажіть порожню теку")
         new = 0
+        plans = {} if os.name == "nt" else {s: mirror_copy.plan(s, str(dst), self.ex) for s, dst in pairs}
         for s, dst in pairs:
+            if plans:
+                new += plans[s].bytes
+                continue
             r = self.sh([*self.robocopy(s, dst), "/L", "/BYTES"])
             rows = re.findall(r"^[^:\n]+:\s+(\d+)\s+(\d+)\s+\d+\s+\d+\s+\d+\s+\d+\s*$", r.stdout, re.M)
             if len(rows) < 3:                # теки, файли, байти — за порядком, бо підписи залежать від мови Windows
@@ -370,13 +378,20 @@ class Runner:
             marker.write_text(json.dumps({"source": self.rec["sources"][0], "sources": self.rec["sources"]}), encoding="utf-8")
         code = 0
         for s, dst in pairs:
+            if plans:
+                bad = mirror_copy.apply(s, str(dst), self.ex, plans[s])
+                for line in bad[:6]:
+                    self.log(f"  {line[:200]}")
+                if bad:
+                    raise Stop(f"частину файлів не скопійовано: {len(bad)}")
+                continue
             r = self.sh([*self.robocopy(s, dst), "/NJS"], 6 * 3600)
             code = max(code, r.returncode)
             if r.returncode >= 8:            # 0–7 — успіх (біти: скопійовано, зайве, відмінності)
                 for line in [x.strip() for x in r.stdout.splitlines() if x.strip()][-6:]:
                     self.log(f"  {line[:200]}")
                 raise Stop(f"robocopy завершився з кодом {r.returncode}: частину файлів не скопійовано")
-        self.log(f"robocopy OK, код {code}")
+        self.log("дзеркало OK" if plans else f"robocopy OK, код {code}")
         marker.write_text(json.dumps({"last_backup": f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S}", "source": self.rec["sources"][0],
                                       "sources": self.rec["sources"], "robocopy_code": code}, ensure_ascii=False), encoding="utf-8")
 

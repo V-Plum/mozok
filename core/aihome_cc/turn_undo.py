@@ -269,7 +269,11 @@ def apply(directory: pathlib.Path, since: float, state_dir: str = "", now=time.t
             else:
                 os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
                 tmp = f"{path}.mozok-undo.tmp"
+                if os.name != "nt" and os.path.exists(path) and not os.access(path, os.W_OK):      # Linux замінив би й файл «лише для читання»
+                    raise PermissionError(path)
                 shutil.copyfile(directory / item["copy"], tmp)
+                if os.name != "nt" and os.path.exists(path):
+                    shutil.copymode(path, tmp)             # сценарій має лишитись виконуваним, а закритий файл — закритим
                 os.replace(tmp, path)
                 done["restored"].append(path)
         except OSError:

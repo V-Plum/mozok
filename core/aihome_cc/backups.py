@@ -24,14 +24,15 @@ import time
 import uuid
 
 from . import backup_records as br
-from . import backup_run as run
+from . import backup_run as run, mirror_copy
 from . import paths
+from .os_process import NO_WINDOW
 
 CHECK_FILE = paths.STATE / "restic_check.json"     # останній `restic check`: пише і ядро, і завдання за розкладом
 CHECK_TIMEOUT = 2 * 3600
 CHECK_ACTION = "backups.restic_check"
-NO_WINDOW = 0x08000000
 WARN_H, CRIT_H = 26, 50                 # добовий розклад: >26 год — пропущено запуск; >50 — як у вартового
+_NOT_NAME = re.compile(r'[<>:"|?*\x00-\x1f]' if os.name == "nt" else r"\x00")      # назви, яких ця система не приймає
 _TS = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\s+(.*)$")
 
 def load_targets(rows) -> list[dict]:
@@ -124,7 +125,7 @@ class Backups:
         self.targets: list[dict] = []
         self._edit = threading.Lock()
         self.reload(conf)
-        self.source = pathlib.PureWindowsPath(conf.get("source") or paths.HOUSE or paths.DATA)      # що копіюється
+        self.source = pathlib.PurePath(conf.get("source") or paths.HOUSE or paths.DATA)      # що копіюється
         self.restore_root = restore_root or pathlib.Path(conf.get("restore_root") or paths.DATA / "restore")
         self._run = runner or self._restic
         self._lock = threading.Lock()
@@ -214,7 +215,7 @@ class Backups:
                     raise NeedsConfirmation(reasons)
                 if old["dest"] != rec["dest"]:              # нове місце — нова історія: сховище можна створити
                     rec["create"] = True
-                    run.write_state(rec["id"], last_ok=None, alert=False, error="", since=self._now())
+                    run.write_state(rec["id"], last_ok=None, mount=None, alert=False, error="", since=self._now())
             else:
                 rec["id"] = f"{rec['type']}-{uuid.uuid4().hex[:6]}"
                 rec["create"] = True
@@ -502,15 +503,15 @@ class Backups:
     # ---- відновлення в окрему теку ----
     @staticmethod
     def _rel(path: str) -> str:
-        path = (path or "").strip().replace("\\", "/").strip("/")
-        if path and (len(path) > 300 or any(p in ("", ".", "..") or re.search(r'[<>:"|?*\x00-\x1f]', p) for p in path.split("/"))):
+        path = (path or "").strip().replace(os.sep, "/").strip("/")
+        if path and (len(path) > 300 or any(p in ("", ".", "..") or _NOT_NAME.search(p) for p in path.split("/"))):
             raise BackupError("Шлях має бути відносним до теки, що копіюється: наприклад «docs» або «repo/scripts».")
         return path
 
-    def _split(self, t: dict, path: str) -> tuple[pathlib.PureWindowsPath, str]:
+    def _split(self, t: dict, path: str) -> tuple[pathlib.PurePath, str]:
         """(тека, що копіюється; шлях у ній). Копіюється кілька тек — шлях починається з назви однієї з них."""
         rel = self._rel(path)
-        src = [pathlib.PureWindowsPath(s) for s in t["rec"]["sources"]] if "rec" in t else [self.source]
+        src = [pathlib.PurePath(s) for s in t["rec"]["sources"]] if "rec" in t else [self.source]
         if len(src) == 1:
             return src[0], rel
         head, _, rest = rel.partition("/")
@@ -562,7 +563,7 @@ class Backups:
 
     def _from_restic(self, t: dict, sid: str, path: str | None, target: pathlib.Path) -> str:
         """Береться підтека знімка (`знімок:/C/House`): з повним шляхом restic спотикається об права на C:\\Users."""
-        src = [(pathlib.PureWindowsPath(s), "") for s in t["rec"]["sources"]] if "rec" in t and not path else [self._split(t, path or "")]
+        src = [(pathlib.PurePath(s), "") for s in t["rec"]["sources"]] if "rec" in t and not path else [self._split(t, path or "")]
         tail = ""
         for source, rel in src:
             inner = "/" + "/".join(p for p in (source.drive.strip("\\:").replace("\\", "/"), *source.parts[1:]) if p)
@@ -588,38 +589,52 @@ class Backups:
                                    timeout=6 * 3600, stdin=subprocess.DEVNULL)
                 if r.returncode:
                     raise BackupError("Архів не передався через SSH: " + ((r.stderr or "").strip().splitlines() or ["невідома помилка"])[-1][:200])
-            files = size = 0
+            files = size = skipped = 0
+            modes = []
             with tarfile.open(tmp or pathlib.Path(a["dir"]) / name, "r|gz") as tar:
                 for m in tar:
                     low = m.name.lower()
                     if want and low != want and not low.startswith(want + "/"):
                         continue
                     parts = m.name.split("/")
-                    if any(p in ("", ".", "..") or re.search(r'[<>:"|?*\\\x00-\x1f]', p) for p in parts):
+                    if any(p in ("", ".", "..") or _NOT_NAME.search(p) or os.sep in p for p in parts):
+                        skipped += m.isreg()
                         continue
                     dst = target.joinpath(*parts)
                     if m.isdir():
                         os.makedirs(run.long(dst), exist_ok=True)
+                        modes.append((dst, m.mode))
                     elif m.isreg():
                         os.makedirs(run.long(dst.parent), exist_ok=True)
                         with open(run.long(dst), "wb") as f:
                             shutil.copyfileobj(tar.extractfile(m), f, 1 << 20)
                         os.utime(run.long(dst), (m.mtime, m.mtime))
+                        if os.name != "nt" and m.mode & 0o777:
+                            mirror_copy.set_mode(dst, m.mode)
                         files, size = files + 1, size + m.size
+            for d, mode in reversed(modes) if os.name != "nt" else ():      # наприкінці: у теку без права запису файли вже не лягли б
+                mirror_copy.set_mode(d, mode | 0o700)
         except tarfile.TarError as e:
             raise BackupError(f"Архів пошкоджений: {e}") from None
         finally:
             if tmp is not None:
                 tmp.unlink(missing_ok=True)
+        if skipped:                        # таких назв ця система не приймає: мовчки втрачати файл не можна
+            return f"Відновлено файлів: {files}, {size / 2**30:.2f} ГБ. Пропущено через назву: {skipped}"
         return f"Відновлено файлів: {files}, {size / 2**30:.2f} ГБ" if files else ""
 
     def _from_mirror(self, t: dict, _sid: str, path: str | None, target: pathlib.Path) -> str:
-        jobs = [(pathlib.PureWindowsPath(s), "") for s in t["rec"]["sources"]] if not path else [self._split(t, path)]
+        jobs = [(pathlib.PurePath(s), "") for s in t["rec"]["sources"]] if not path else [self._split(t, path)]
         for source, rel in jobs:
             src, dst = t["mirror"] / source.name / rel, target / source.name / rel
             one = src.is_file()
             if not one and not src.is_dir():
                 return ""
+            if os.name != "nt":
+                bad = mirror_copy.back(str(src), str(dst))
+                if bad:
+                    raise BackupError(f"Частину файлів не скопійовано: {bad[0][:200]}")
+                continue
             cmd = ["robocopy", str(src.parent if one else src), str(dst.parent if one else dst), *([src.name] if one else ["/E"]),
                    "/XJ", "/R:1", "/W:1", "/COPY:DAT", "/DCOPY:DAT", "/NFL", "/NDL", "/NP", "/NJH", "/NJS"]
             r = subprocess.run(cmd, capture_output=True, creationflags=NO_WINDOW, timeout=6 * 3600, stdin=subprocess.DEVNULL)

@@ -6,7 +6,8 @@ uvicorn
 websockets
 mcp
 keyring
-pywinpty
+pywinpty; sys_platform == "win32"
+ptyprocess; sys_platform != "win32"
 duckdb
 zeroconf
 pywhispercpp
