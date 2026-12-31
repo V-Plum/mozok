@@ -4,9 +4,11 @@
 Сталого дозволу («Завжди», «На годину») із Telegram дати не можна: це вирішують у вікні.
 
 Кому віримо. Бот — окремий, його вводить людина у вікні; власник — той, хто надіслав ботові одноразовий код особистим
-повідомленням. Натискання приймається, лише якщо збіглось усе: номер людини, приватний чат, номер повідомлення, випадковий
-ключ кнопки і ТЕКСТ повідомлення — хто має токен бота, міг би переписати текст над справжньою кнопкою, і людина дозволила б
-не те, що прочитала. Запит, який не вміщається цілком, кнопки «Дозволити» не має.
+повідомленням; він рівний вікну, тож вирішує й запити «написати іншому агентові». Натискання «Дозволити» приймається, лише
+якщо збіглось усе: номер людини, приватний чат, номер повідомлення, випадковий ключ кнопки, ТЕКСТ, його оформлення й самі
+кнопки — хто має токен бота, міг би переписати текст, сховати рядок під «спойлер» чи поміняти підписи кнопок, і людина
+дозволила б не те, що прочитала. Запит, який не вміщається цілком, кнопки «Дозволити» не має. Слова агента йдуть із
+рискою «│» на початку рядка: видати їх за слова Mozok не можна.
 
 Налаштування запечатано (seal.py): змінені не через Mozok не діють. Бота слухаємо лише доки є відкриті повідомлення: Telegram
 віддає натискання одному слухачеві, тож бот помічника чи Home Assistant не підходить, і про це кажемо одразу.
@@ -15,6 +17,7 @@ from __future__ import annotations
 import json
 import pathlib
 import secrets
+import re
 import threading
 import time
 import unicodedata
@@ -23,7 +26,7 @@ from . import i18n, paths
 from .actions import ORIGIN
 from .engines.base import Engine
 from .telegram import TelegramError, TelegramSettings, _keyring
-from .tg_pair import Pairing
+from .tg_pair import Pairing, same_bot
 
 NAME = "tg_approve"
 SEAL = "tg_approve"
@@ -37,15 +40,40 @@ _SERVICE, _ACCOUNT = "Mozok", "approvals-bot-token"
 _STATE = paths.STATE / "tg_approve.json"
 _OPEN = paths.STATE / "tg_approve_open.json"
 CHANGED = "Налаштування схвалень у Telegram змінено не через Mozok: вони не діють. Під'єднайте бота заново."
+NO_VAULT = "Сховище облікових даних Windows недоступне: схвалення в Telegram поки не діють."
+REFUSED = "Telegram не прийняв одне з повідомлень. Цей запит можна вирішити лише у вікні Mozok."
+SAME = "Цього бота вже під'єднано. Щоб змінити власника, спершу від'єднайте його."
+LEFT = "Схвалення від'єднано, але токен бота лишився у сховищі облікових даних Windows. Відкличте його в @BotFather."
+DEAD = "Цей запит уже не діє. Якщо нижче є новіше повідомлення, дивіться його."
 BUSY = "Цього бота вже слухає інша програма. Створіть для схвалень окремого бота в @BotFather."
 TAKEN = "Це бот помічника: він сам агент і схвалювати запити не може. Створіть окремого бота в @BotFather."
 OUTCOME = {"done": "✅ Дозволено", "failed": "⚠️ Дозволено, але не вдалося", "unknown": "⚠️ Дозволено; чи виконалось — невідомо", "approved": "⏳ Дозволено, виконую…",
            "denied": "❌ Відхилено", "expired": "⌛ Час минув, нічого не виконано"}
 
 
+# Літери й знаки, які виглядають порожнім місцем, хоч за класом Unicode — звичайні.
+_BLANK = {0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x2800, 0x3164, 0xFFA0, *range(0x180B, 0x1810), *range(0xFE00, 0xFE0E), *range(0xE0100, 0xE01F0)}
+
+
 def visible(s) -> str:
-    """Знаки, яких людина не побачить (керівні, перемикачі напряму письма), показуємо: сховати в запиті нічого не можна."""
-    return "".join(c if c == "\n" or unicodedata.category(c) not in ("Cc", "Cf", "Cs", "Co", "Zl", "Zp") else "�" for c in str(s or ""))
+    """Знаки, яких людина не побачить (керівні, перемикачі напряму письма, «порожні» літери), показуємо: сховати в запиті нічого не можна."""
+    return "".join(c if c == "\n" or unicodedata.category(c) not in ("Cc", "Cf", "Cs", "Co", "Zl", "Zp") and ord(c) not in _BLANK else "�" for c in str(s or ""))
+
+
+def _line(s) -> str:
+    """Один рядок: ім'я чи назва з розривами рядків удавала б окремий розділ повідомлення."""
+    return " ".join(str(s or "").split())
+
+
+def _shown(m: dict) -> tuple:
+    """Що людина бачить у повідомленні: текст, оформлення, підписи кнопок і що за ними."""
+    rows = (m.get("reply_markup") or {}).get("inline_keyboard") or []
+    return m.get("text"), m.get("entities") or [], [[(b.get("text"), b.get("callback_data")) for b in r] for r in rows]
+
+
+def _lost(e: TelegramError) -> bool:
+    """Не це повідомлення погане, а сам чат недосяжний."""
+    return getattr(e, "code", 0) != 400 or bool(re.search(r"chat not found|peer_id_invalid|user (is deactivated|not found)|chat_id is empty", str(e), re.I))
 
 
 def _units(s: str) -> int:
@@ -60,13 +88,13 @@ class TgApprove(Engine):
         super().__init__(facade, log, 30)
         self._file, self._open_file, self._api, self._kr, self._now, self.seal = state, opened, api, kr, now, seal
         self._spawn = spawn or (lambda fn, *a: threading.Thread(target=fn, args=a, name="tg-approve", daemon=True).start())
-        self._lock = threading.RLock()       # налаштування й перелік повідомлень
         self._turn = threading.Lock()        # один прохід за раз: перевірка бота не має з'їсти натискання
         self.pair = Pairing(api=api, now=now)
-        self.error, self._retry = "", 0.0
-        self.changed = False
+        self.error, self._retry, self._fails = "", 0.0, 0
+        self.changed = ""                    # чому збережені налаштування не діють
+        self.told: set[str] = set()          # про ці запити вже сказано звичайним сповіщенням
         self._offset = 0
-        self._open: dict[str, dict] = {}     # запит → {message, text, key, chat, allow}; ключі — лише в пам'яті
+        self._open: dict[str, dict] = {}     # запит → {message, chat, shown, body, key, allow}; ключі — лише в пам'яті
         self._gaveup: set[str] = set()       # Telegram не прийняв саме це повідомлення: вдруге не шлемо
         self._conf = self._load()
         self._stale = self._load_open()      # повідомлення минулого запуску: їхні кнопки вже мертві
@@ -76,13 +104,17 @@ class TgApprove(Engine):
         try:
             raw = json.loads(self._file.read_text(encoding="utf-8"))
         except FileNotFoundError:
+            if self.seal is not None and self.seal.missing(SEAL):
+                self.changed = CHANGED
             return {}
         except (OSError, ValueError):
             raw = None
-        if not isinstance(raw, dict) or not raw:
+        if not isinstance(raw, dict):         # зіпсований файл — не те саме, що «ще не під'єднували»
+            self.changed = CHANGED
             return {}
-        if self.seal is not None and self.seal.check(SEAL, self._payload(raw)) != "ok":
-            self.changed = True
+        st = self.seal.check(SEAL, self._payload(raw)) if self.seal is not None else "ok"
+        if st != "ok" and (raw or st == "bad"):
+            self.changed = NO_VAULT if st == "off" else CHANGED
             return {}
         return raw
 
@@ -100,7 +132,7 @@ class TgApprove(Engine):
             tmp.replace(self._file)
         except OSError:
             raise TelegramError("Налаштування не записались на диск. Спробуйте ще раз.") from None
-        self._conf, self.changed = conf, False
+        self._conf, self.changed, self._retry, self._fails = conf, "", 0.0, 0
 
     def _load_open(self) -> list[dict]:
         try:
@@ -111,7 +143,7 @@ class TgApprove(Engine):
 
     def _save_open(self) -> None:
         try:
-            self._open_file.write_text(json.dumps([{"message": o["message"], "chat": o["chat"]} for o in self._open.values()] + self._stale), encoding="utf-8")
+            self._open_file.write_text(json.dumps([{"message": o["message"], "chat": o["chat"], "request": rid} for rid, o in self._open.items()] + self._stale), encoding="utf-8")
         except OSError as e:                  # гірше не стане: ключі кнопок однаково живуть лише в пам'яті
             self.log.info("схвалення в Telegram: перелік повідомлень не записано: %r", e)
 
@@ -125,11 +157,16 @@ class TgApprove(Engine):
     def on(self) -> bool:
         return bool(self._conf.get("enabled") and self._conf.get("chat"))
 
+    @property
+    def healthy(self) -> bool:
+        """Запит справді дійде: інакше шлюз каже про нього звичайним сповіщенням."""
+        return self.on and not self.error
+
     def describe(self) -> dict:
         p = self.pair.public()
         c = self._conf
         return {"configured": bool(c.get("chat")), "enabled": self.on, "bot": c.get("bot"), "owner": c.get("name"), "delay": c.get("delay", 60),
-                "error": CHANGED if self.changed else self.error, "pair": p and {"bot": p["bot"], "code": p["code"], "found": p["found"]}}
+                "error": self.changed or self.error, "pair": p and {"bot": p["bot"], "code": p["code"], "found": p["who"]}}
 
     # ---- під'єднання й зміни: лише з вікна ----
     def set(self, body: dict, actor: str, lang: str = "uk") -> dict:
@@ -141,7 +178,9 @@ class TgApprove(Engine):
         elif body.get("save"):
             with self._turn:
                 c = self.pair.take()
+                self._other(c["token"])       # поки чекали коду, цього бота могли віддати помічникові
                 old = self.token()
+                self._strip(old, "Схвалення в Telegram під'єднано заново.")
                 try:
                     self._kr().set_password(_SERVICE, _ACCOUNT, c["token"])
                 except Exception:             # noqa: BLE001 — текст помилки сховища токена не показуємо
@@ -151,32 +190,37 @@ class TgApprove(Engine):
                 except TelegramError:
                     self._put_back(old)
                     raise
-                self._open, self._stale, self._offset, self.error, self._retry, self._gaveup = {}, [], 0, "", 0.0, set()
+                self._open, self._stale, self._offset, self.error, self._gaveup = {}, [], 0, "", set()
                 self._save_open()
             self._note(actor, f"Схвалення агентів у Telegram під'єднано: {c['bot']}, «{c['chat']['title'][:60]}»")
             self.wake()
         elif body.get("remove"):
             with self._turn:
-                self._strip("Схвалення в Telegram вимкнено.")
+                token, off = self.token(), self._tr("Схвалення в Telegram вимкнено.")
                 self._save({})
-                self._put_back(None)
-                self.error = ""
+                self._strip(token, off)
+                self._stale, self.error = [], ""      # без токена гасити більше нічим
+                self._save_open()
+                gone = self._put_back(None)
             self._note(actor, "Схвалення агентів у Telegram від'єднано")
+            if not gone:
+                raise TelegramError(LEFT)
         elif body.get("test"):
             self._need()
             self._api(self.token(), "sendMessage", {"chat_id": self._conf["chat"], "text": self._tr("Mozok: зв'язок є. Сюди приходитимуть запити агентів на дозвіл.")})
-            self.error, self._retry = "", 0.0
+            self.error, self._retry, self._fails = "", 0.0, 0
         elif isinstance(body.get("enabled"), bool) or body.get("delay") in DELAYS and not isinstance(body.get("delay"), bool):
             self._need()
-            conf = dict(self._conf, lang=lang)
-            if isinstance(body.get("enabled"), bool):
-                conf["enabled"] = body["enabled"]
-            else:
-                conf["delay"] = body["delay"]
             with self._turn:
-                if not conf["enabled"]:
-                    self._strip("Схвалення в Telegram вимкнено.")
+                self._need()                  # поки чекали черги, бота могли від'єднати
+                conf = dict(self._conf, lang=lang)
+                if isinstance(body.get("enabled"), bool):
+                    conf["enabled"] = body["enabled"]
+                else:
+                    conf["delay"] = body["delay"]
                 self._save(conf)
+                if not conf["enabled"]:
+                    self._strip(self.token(), self._tr("Схвалення в Telegram вимкнено."))
             self._note(actor, "Схвалення агентів у Telegram: " + ("вимкнено" if not conf["enabled"] else "одразу" if not conf["delay"] else f"якщо не вирішено у вікні за {conf['delay'] // 60} хв"))
             self.wake()
         else:
@@ -185,28 +229,38 @@ class TgApprove(Engine):
         return self.describe()
 
     def _begin(self, token: str) -> None:
-        helper = getattr(self.facade, "assistant", None)
-        if helper is not None and token and token == helper.token():
-            raise TelegramError(TAKEN)
-        self.pair.begin(token, private=True)
+        self._other(token)
+        if self.on and token == self.token():  # код і натискання загубилися б одне через одного
+            raise TelegramError(SAME)
         try:                                  # другий слухач виявляє себе тим, що Telegram обриває наше очікування
-            self._api(token, "getUpdates", {"timeout": 5, "allowed_updates": '["message","callback_query"]'})
+            self.pair.begin(token, private=True)
+            self._api(token, "getUpdates", {"timeout": 5, "offset": self.pair.offset, "allowed_updates": '["message","callback_query"]'})
         except TelegramError as e:
             self.pair.cancel()
             raise TelegramError(BUSY) if getattr(e, "code", 0) == 409 else e
 
-    def _put_back(self, token: str | None) -> None:
+    def _other(self, token: str) -> None:
+        helper = getattr(self.facade, "assistant", None)
+        if helper is not None and same_bot(token, helper.token()):
+            raise TelegramError(TAKEN)
+
+    def _put_back(self, token: str | None) -> bool:
+        """Повернути давній токен або прибрати нинішній. False — сховище не послухалось."""
         try:
             if token:
                 self._kr().set_password(_SERVICE, _ACCOUNT, token)
             else:
                 self._kr().delete_password(_SERVICE, _ACCOUNT)
-        except Exception:                     # noqa: BLE001 — немає чого прибирати
+        except Exception:                     # noqa: BLE001 — може, просто немає чого прибирати: перевіряємо нижче
             pass
+        try:
+            return (self._kr().get_password(_SERVICE, _ACCOUNT) or None) == token
+        except Exception:                     # noqa: BLE001
+            return False
 
     def _need(self) -> None:
         if not self._conf.get("chat") or not self.token():
-            raise TelegramError(CHANGED if self.changed else "Бота для схвалень ще не під'єднано.")
+            raise TelegramError(self.changed or "Бота для схвалень ще не під'єднано.")
 
     def _note(self, actor: str, text: str) -> None:
         self.facade.journal.add(actor, "approvals.telegram", True, text)
@@ -221,13 +275,13 @@ class TgApprove(Engine):
     def render(self, rec: dict) -> tuple[str, bool]:
         """Текст запиту й чи можна дозволити його звідси: рівно те саме, що на картці у вікні."""
         tr = self._tr
-        who = str(rec["actor"]).removeprefix("mcp:")
-        text = tr("Агент просить дозволу") + f": {who}\n\n{tr(rec['title'])}: {tr(rec['target'])}"
-        if rec.get("summary"):
-            text += "\n\n" + tr(rec["summary"])
-        notes = [tr(e["note"]) for e in rec.get("effects") or [] if e.get("note")]
+        who = _line(rec["actor"]).removeprefix("mcp:")
+        text = tr("Агент просить дозволу") + f": {who}\n\n{_line(tr(rec['title']))}: {_line(tr(rec['target']))}"
+        if rec.get("summary"):                # тут бувають слова агента: кожен рядок із рискою, порожні підряд — один
+            text += "\n\n" + "\n".join("│ " + x for x in re.sub(r"\n\s*\n+", "\n\n", "\n".join(str(tr(rec["summary"])).splitlines()).strip()).split("\n"))
+        notes = [_line(tr(e["note"])) for e in rec.get("effects") or [] if e.get("note")]
         if notes:
-            text += "\n\n" + tr("Якщо дозволити:") + "".join(f"\n• {n}" for n in notes)
+            text += "\n\n" + tr("Якщо дозволити") + f" ({tr('стан на')} {time.strftime('%H:%M', time.localtime(rec['created']))}):" + "".join(f"\n• {n}" for n in notes)
         text = visible(text).strip()
         if _units(text) <= MAX_TEXT:
             return text, True
@@ -237,16 +291,22 @@ class TgApprove(Engine):
         age = self._now() - rec["created"]
         return age >= self._conf.get("delay", 60) and ("effects" in rec or age >= EFFECTS_WAIT) and rec["expires"] - self._now() > 15
 
-    def _send(self, token: str, rec: dict) -> None:
-        text, allow = self.render(rec)
-        key = secrets.token_urlsafe(12)
+    def _put(self, token: str, rec: dict, o: dict | None = None) -> None:
+        """Надіслати запит або (o) доповнити вже надісланий: «що сталося б» могло порахуватись пізніше."""
+        body, allow = self.render(rec)
+        key = o["key"] if o else secrets.token_urlsafe(12)
         row = [{"text": self._tr("Відхилити"), "callback_data": key + ":n"}]
         if allow:
             row.append({"text": self._tr("Дозволити"), "callback_data": key + ":y"})
-        got = self._api(token, "sendMessage", {"chat_id": self._conf["chat"], "text": text, "link_preview_options": '{"is_disabled": true}',
-                                               "reply_markup": json.dumps({"inline_keyboard": [row]})}).get("result") or {}
-        # Текст беремо з відповіді Telegram: він міг прибрати зайві пробіли, а порівнюватимемо саме з тим, що показано.
-        self._open[rec["id"]] = {"message": got["message_id"], "chat": self._conf["chat"], "text": got.get("text") or text, "key": key, "allow": allow}
+        p = {"chat_id": self._conf["chat"], "text": body, "link_preview_options": '{"is_disabled": true}', "reply_markup": json.dumps({"inline_keyboard": [row]})}
+        got = self._api(token, "editMessageText", dict(p, message_id=o["message"])) if o else self._api(token, "sendMessage", p)
+        got = got.get("result") if isinstance(got.get("result"), dict) else {}
+        # Вигляд беремо з відповіді Telegram: він міг прибрати зайві пробіли, а порівнюватимемо саме з тим, що показано.
+        shown = _shown({"text": body, "reply_markup": {"inline_keyboard": [row]}, **got})
+        if o:
+            o.update(was=o["shown"], shown=shown, body=body, allow=allow)
+            return
+        self._open[rec["id"]] = {"message": got["message_id"], "chat": self._conf["chat"], "shown": shown, "body": body, "key": key, "allow": allow}
         self._save_open()
 
     def _edit(self, token: str, o: dict, text: str | None) -> None:
@@ -258,14 +318,17 @@ class TgApprove(Engine):
             if getattr(e, "code", 0) != 400:  # 400 — повідомлення вже видалено чи не змінилось: гасити нема чого
                 raise
 
-    def _strip(self, note: str) -> None:
-        token = self.token()
+    def _strip(self, token: str | None, note: str) -> None:
+        """Погасити все відкрите. Перша ж невдача спиняє: решту погасить наступний прохід, а вікно не чекає хвилинами."""
         for rid, o in list(self._open.items()):
             try:
                 if token:
-                    self._edit(token, o, o["text"] + "\n\n" + self._tr(note))
+                    self._edit(token, o, o["body"] + "\n\n" + note)
             except TelegramError as e:
                 self.log.info("схвалення в Telegram: кнопки не погашено: %s", e)
+                self._stale = [{"message": x["message"], "chat": x["chat"], "request": r} for r, x in self._open.items()] + self._stale
+                self._open.clear()
+                break
             self._open.pop(rid, None)
         self._save_open()
 
@@ -288,63 +351,101 @@ class TgApprove(Engine):
         gw = getattr(self.facade, "gateway", None)
         return [r["id"] for r in gw.approvals.pending()] if gw is not None else []
 
+    def _closing(self) -> bool:
+        return bool(getattr(getattr(self.facade, "lifecycle", None), "closing", None))
+
     def tick(self) -> dict:
-        if not self.on or self._now() < self._retry or not self._turn.acquire(blocking=False):
+        self.pair.public()                    # код, якого не дочекались, разом із токеном із пам'яті зникає
+        work = self.on or self._stale and self._conf.get("chat")      # вимкнено без зв'язку: погасити кнопки ще треба
+        if not work or self._closing() or self._now() < self._retry or not self._turn.acquire(blocking=False):
             return {}
         try:
             token = self.token()
             if not token:
                 raise TelegramError("Токен бота зі сховища облікових даних Windows зник. Під'єднайте бота заново.")
-            self._sync(token)
-            if self._open:
-                self._listen(token)
-            self.error = ""
+            self._put_out(token)
+            if self.on:
+                self._sync(token)
+                if self._open:
+                    self._listen(token)
+                elif self._offset:            # після тижня тиші Telegram нумерує заново з випадкового місця: давній номер з'їв би натискання
+                    self._api(token, "getUpdates", {"timeout": 0, "limit": 1, "offset": self._offset, "allowed_updates": '["callback_query"]'})
+                    self._offset = 0
+            self.error, self._fails = REFUSED if self._gaveup else "", 0
         except TelegramError as e:
-            self.error = BUSY if getattr(e, "code", 0) == 409 else str(e)
-            self._retry = self._now() + RETRY
+            code = getattr(e, "code", 0)
+            self.error = BUSY if code == 409 else str(e)
+            self._fails += 1                  # збій мережі минає за секунди, а натискання чекає
+            self._retry = self._now() + (max(getattr(e, "after", 0), 5) if code == 429 else RETRY if code else min(RETRY, 5 * 2 ** (self._fails - 1)))
             self.log.warning("схвалення в Telegram: %s", self.error)
+            self._fallback()
         finally:
             self._turn.release()
         return {"open": len(self._open)}
 
-    def _sync(self, token: str) -> None:
+    def _fallback(self, only: set | None = None) -> None:
+        """Запити, які сюди не дійшли, — звичайним сповіщенням, якщо його ввімкнено. По разу."""
+        say = getattr(self.facade.gateway, "notify_lost", None) if getattr(self.facade, "gateway", None) is not None else None
+        for rec in self.facade.gateway.approvals.pending() if say else []:
+            if rec["id"] not in self._open and rec["id"] not in self.told and self._due(rec) and (only is None or rec["id"] in only):
+                self.told.add(rec["id"])
+                say(rec)
+
+    def _record(self, rid) -> dict | None:
+        try:
+            return self.facade.gateway.approvals.get(rid)
+        except KeyError:
+            return None
+
+    def _put_out(self, token: str) -> None:
+        """Повідомлення минулого запуску. У файлі лише номери, тому текст складаємо заново із самого запиту."""
         while self._stale:
-            self._edit(token, self._stale[0], None)
+            o = self._stale[0]
+            rec = self._record(o["request"]) if o.get("request") else None
+            if str(o["chat"]) == str(self._conf.get("chat")):
+                self._edit(token, o, None if rec is None or rec["state"] == "pending" else self.render(rec)[0] + "\n\n" + self._outcome(rec))
             self._stale.pop(0)
             self._save_open()
-        ap = self.facade.gateway.approvals
-        pending = {r["id"]: r for r in ap.pending()}
+
+    def _sync(self, token: str) -> None:
+        pending = {r["id"]: r for r in self.facade.gateway.approvals.pending()}
         self._gaveup &= set(pending)
+        self.told &= set(pending)
         for rid, o in list(self._open.items()):
             if rid in pending:
+                if not o.get("pressed") and self.render(pending[rid])[0] != o["body"]:
+                    try:
+                        self._put(token, pending[rid], o)
+                    except TelegramError as e:
+                        if _lost(e):
+                            raise
+                        o["body"], o["allow"] = self.render(pending[rid])[0], False      # показати нове не вдалось: дозволити наосліп не можна
                 continue
-            try:
-                rec = ap.get(rid)
-            except KeyError:
-                rec = None
+            rec = self._record(rid)
             if rec is not None and rec["state"] == "approved":
                 if not o.get("said"):         # виконується: кнопки гаснуть одразу, підсумок допишемо
-                    self._edit(token, o, o["text"] + "\n\n" + self._outcome(rec))
+                    self._edit(token, o, o["body"] + "\n\n" + self._outcome(rec))
                     o["said"] = True
                 continue
-            self._edit(token, o, o["text"] + "\n\n" + self._outcome(rec))
+            self._edit(token, o, o["body"] + "\n\n" + self._outcome(rec))
             self._open.pop(rid, None)
             self._save_open()
         for rid, rec in pending.items():
             if rid not in self._open and rid not in self._gaveup and self._due(rec):
                 try:
-                    self._send(token, rec)
+                    self._put(token, rec)
                 except TelegramError as e:
-                    if getattr(e, "code", 0) != 400:
+                    if _lost(e):
                         raise
                     self._gaveup.add(rid)     # саме цей текст Telegram не бере: решта запитів має йти далі
                     self.log.warning("схвалення в Telegram: запит %s не надіслано: %s", rid, e)
+                    self._fallback({rid})
 
     def _listen(self, token: str) -> None:
         for u in self._api(token, "getUpdates", {"timeout": LONG_POLL, "offset": self._offset, "allowed_updates": '["callback_query"]'}, LONG_POLL + 15).get("result") or []:
             self._offset = max(self._offset, int(u["update_id"]) + 1)
             q = u.get("callback_query")
-            if not isinstance(q, dict):
+            if not isinstance(q, dict) or self._closing():      # ядро вже зупиняється: почате обірвалось би посередині
                 continue
             say, act = self._press(q)
             try:
@@ -364,10 +465,18 @@ class TgApprove(Engine):
         key, _, verdict = str(q.get("data") or "").partition(":")
         rid, o = next(((r, o) for r, o in self._open.items() if secrets.compare_digest(o["key"].encode(), key.encode())), (None, None))
         if o is None or o["message"] != m.get("message_id") or verdict not in ("y", "n") or o.get("pressed") or verdict == "y" and not o["allow"]:
-            return "Цей запит уже не діє.", None
-        if verdict == "y" and m.get("text") != o["text"]:
-            self._note("telegram", "Текст запиту в Telegram змінено не ядром: натискання «Дозволити» відкинуто")
-            return "Текст цього повідомлення хтось змінив. Вирішіть запит у вікні Mozok.", None
+            return DEAD, None
+        if (self._record(rid) or {}).get("state") != "pending":      # щойно вирішено у вікні
+            return DEAD, None
+        shown = _shown(m)
+        if shown != o["shown"]:
+            if shown == o.get("was"):         # ми самі саме доповнювали текст, коли людина натискала
+                if verdict == "y":
+                    return "Запит щойно доповнено. Прочитайте його ще раз.", None
+            else:
+                self._note("telegram", "Повідомлення із запитом у Telegram змінено не ядром: відкличте токен бота в @BotFather")
+                if verdict == "y":
+                    return "Це повідомлення хтось змінив. Вирішіть запит у вікні Mozok.", None
         o["pressed"] = True
         return ("Дозволено, виконую." if verdict == "y" else "Відхилено."), (rid, verdict == "y")
 
@@ -376,12 +485,15 @@ class TgApprove(Engine):
         mark = ORIGIN.set({"approval": rid, "chat": ASKED_IN.get(rid)})
         try:
             self.facade.gateway.decide(rid, approve, "telegram")
-        except (GatewayError, KeyError) as e:  # тим часом вирішено у вікні або запит згорів: підсумок покаже наступний прохід
-            self.log.info("схвалення в Telegram: %s уже вирішено: %s", rid, e)
-        except Exception as e:                # noqa: BLE001
-            self.log.warning("схвалення в Telegram: рішення щодо %s не записалось: %r", rid, e)
-            if (o := self._open.get(rid)) is not None:
-                o["pressed"] = False
+        except Exception as e:                # noqa: BLE001 — вирішено у вікні, запит згорів або рішення не записалось
+            self.log.info("схвалення в Telegram: рішення щодо %s не прийнято: %r", rid, e if not isinstance(e, GatewayError) else str(e))
+            o = self._open.get(rid)
+            if o is not None and (self._record(rid) or {}).get("state") == "pending":
+                o["pressed"] = False          # кнопки ще живі: кажемо, що натиснути треба знову
+                try:
+                    self._api(self.token(), "sendMessage", {"chat_id": o["chat"], "text": self._tr("Рішення не записалось, запит ще чекає. Натисніть кнопку ще раз.")})
+                except TelegramError:
+                    pass
         finally:
             ORIGIN.reset(mark)
         self.wake()

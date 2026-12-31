@@ -14,7 +14,10 @@
 
   $effect(() => {
     if (!core.online) return;
-    tgApprove().then((i) => (info = i)).catch(() => {}); // ядро старішої версії: картки просто немає
+    const load = () => !busy && tgApprove().then((i) => !busy && (info = i)).catch(() => {}); // ядро старішої версії: картки просто немає
+    load();
+    const id = setInterval(load, 30000); // помилка зв'язку з ботом з'являється й минає без нас
+    return () => clearInterval(id);
   });
   // Поки показано код, питаємо, чи він уже прийшов ботові.
   $effect(() => {
@@ -25,8 +28,12 @@
         const next = await tgApprove({});
         if (!busy) info = next;
       } catch (e) {
-        if (info) info = { ...info, pair: null };
-        toast(false, why(e, t("Ядро не відповіло.")));
+        // Один збій мережі коду не скасовує: питаємо ядро, чи він ще чекає.
+        const now = await tgApprove().catch(() => null);
+        if (now && !busy) {
+          info = now;
+          if (!now.pair) toast(false, why(e, t("Ядро не відповіло.")));
+        }
       }
     }, 3000);
     return () => clearInterval(id);

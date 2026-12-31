@@ -83,10 +83,18 @@ class Assistant:
         return [n for n, ok in (("claude", bool(_claude_exe())), ("bun", bool(shutil.which("bun") or pathlib.Path.home().joinpath(".bun/bin/bun.exe").is_file())),
                                 ("plugin", plugin_installed())) if not ok]
 
+    def refuse(self, token: str) -> None:
+        """Бот схвалень (AH-170) помічникові не дається: з його токеном агент міг би підмінити запит, який читає власник."""
+        from .tg_pair import same_bot
+        tg = getattr(self.facade, "tg_approve", None)
+        if tg is not None and same_bot(token, tg.token()):
+            raise AssistantError("Цей бот схвалює запити агентів, помічникові його дати не можна. Створіть окремого бота в @BotFather.")
+
     def save(self, name: str, token: str, owner: str) -> None:
         name = clean_name(name)
         if not re.fullmatch(r"\d{4,20}", str(owner)):
             raise AssistantError("Код треба надіслати боту особистим повідомленням.")
+        self.refuse(token)
         try:
             self._kr().set_password(_SERVICE, _ACCOUNT, token)
         except Exception:                       # noqa: BLE001

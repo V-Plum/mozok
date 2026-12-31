@@ -14,6 +14,11 @@ from .telegram import _TOKEN_RE, TelegramError, TelegramSettings
 TTL = 15 * 60
 
 
+def same_bot(a: str | None, b: str | None) -> bool:
+    """Той самий бот — за номером до двокрапки: після перевипуску токена секрет інший, а слухач однаково один."""
+    return bool(a and b) and a.strip().split(":")[0] == b.strip().split(":")[0]
+
+
 class Pairing:
     def __init__(self, api=TelegramSettings._api, now=time.time):
         self._api, self._now = api, now
@@ -26,16 +31,25 @@ class Pairing:
         if not _TOKEN_RE.match(token):
             raise TelegramError("Це не схоже на токен бота. Він має вигляд 123456789:AA… — його дає @BotFather.")
         me = self._api(token, "getMe").get("result") or {}
+        # Телеграм віддає щонайбільше сто найдавніших оновлень: за чужими повідомленнями коду було б не видно. Починаємо з останнього.
+        last = self._api(token, "getUpdates", {"timeout": 0, "offset": -1, "allowed_updates": '["message","channel_post"]'}).get("result") or []
         with self._lock:
-            self._cur = {"token": token, "bot": "@" + (me.get("username") or "bot"), "code": f"{secrets.randbelow(10**6):06d}",
+            self._cur = {"offset": int(last[-1].get("update_id") or 0) + 1 if last else 0, "token": token, "bot": "@" + (me.get("username") or "bot"), "code": f"{secrets.randbelow(10**6):06d}",
                          "private": private, "until": self._now() + TTL, "since": self._now() - 60, "chat": None}
         return self.public()
 
+    @property
+    def offset(self) -> int:
+        return (self._cur or {}).get("offset", 0)
+
     def public(self) -> dict | None:
-        c = self._cur
+        with self._lock:
+            if self._cur is not None and self._now() > self._cur["until"]:      # і знайдений код не чекає вічно: з ним у пам'яті токен
+                self._cur = None
+            c = self._cur
         if c is None:
             return None
-        return {"bot": c["bot"], "code": c["code"], "private": c["private"], "found": c["chat"] and c["chat"]["title"]}
+        return {"bot": c["bot"], "code": c["code"], "private": c["private"], "found": c["chat"] and c["chat"]["title"], "who": c["chat"] and c["chat"]["who"]}
 
     def poll(self) -> dict:
         with self._lock:
@@ -44,16 +58,19 @@ class Pairing:
             self._cur = None
             raise TelegramError("Час на код минув. Почніть спочатку.")
         if c["chat"] is None:
-            res = self._api(c["token"], "getUpdates", {"timeout": 0, "allowed_updates": '["message","channel_post"]'}).get("result") or []
+            res = self._api(c["token"], "getUpdates", {"timeout": 0, "offset": c["offset"], "allowed_updates": '["message","channel_post"]'}).get("result") or []
             for u in res:
+                c["offset"] = int(u.get("update_id") or 0) + 1
                 m = u.get("message") or u.get("channel_post") or {}
                 chat = m.get("chat") or {}
                 if (m.get("text") or "").strip() != c["code"] or (m.get("date") or 0) < c["since"]:
                     continue
                 if c["private"] and chat.get("type") != "private":
                     continue
-                c["chat"] = {"id": str(chat["id"]), "type": chat.get("type"),
-                             "title": chat.get("title") or " ".join(x for x in (chat.get("first_name"), chat.get("last_name")) if x) or str(chat["id"])}
+                title = chat.get("title") or " ".join(x for x in (chat.get("first_name"), chat.get("last_name")) if x) or str(chat["id"])
+                # Ім'я кожен вигадує сам; @ім'я чи номер підробити не можна.
+                c["chat"] = {"id": str(chat["id"]), "type": chat.get("type"), "title": title,
+                             "who": f"{title} ({'@' + chat['username'] if chat.get('username') else 'id ' + str(chat['id'])})"}
                 break
         return self.public()
 
@@ -61,7 +78,7 @@ class Pairing:
         """Забрати результат для збереження. Одноразово."""
         with self._lock:
             c = self._cur
-            if c is None or c["chat"] is None:
+            if c is None or c["chat"] is None or self._now() > c["until"]:
                 raise TelegramError("Код ще не прийшов.")
             self._cur = None
             return c

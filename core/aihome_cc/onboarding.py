@@ -633,6 +633,8 @@ class Onboarding:
         elif isinstance(body.get("token"), str):
             if body.get("purpose") == "assistant" and self._no_agents():
                 raise SetupError("Агентів вимкнено")
+            if body.get("purpose") == "assistant" and self.facade.assistant is not None:
+                self.facade.assistant.refuse(body["token"])
             self.pair.begin(body["token"], private=body.get("purpose") == "assistant")
         elif body.get("save"):
             name = body.get("name")

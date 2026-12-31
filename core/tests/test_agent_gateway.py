@@ -529,7 +529,7 @@ order = []; f298.actions.preview = meanwhile; r = gw232.call("action_run", {"id"
 check("the request is journalled before the consequences are worked out", "mcp.request" in str(order))
 check("a request decided meanwhile is not touched by them", "effects" not in gw232.approvals.get(r["approval_id"]) and gw232.approvals.get(r["approval_id"])["state"] != "pending")
 f298.actions.preview = lambda *a: 1 / 0
-check("a preview that fails does not stop the request", gw232.call("action_run", {"id": "plex.restart"}, "mcp:Y")["status"] == "approval_required" and "effects" not in gw232.approvals.pending()[1])
+check("a preview that fails does not stop the request", gw232.call("action_run", {"id": "plex.restart"}, "mcp:Y")["status"] == "approval_required" and gw232.approvals.pending()[1]["effects"] == [])
 f298.actions = Actions()
 gw298._last_fail = None; add298 = f298.journal.add
 def busy(*a, **k): raise OSError("журнал зайнятий")

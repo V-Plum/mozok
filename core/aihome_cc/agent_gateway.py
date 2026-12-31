@@ -143,9 +143,7 @@ class Approvals:
             return dict(rec), True
 
     def describe(self, rid: str, effects: list[str]) -> dict | None:
-        """Доповнити запит, що чекає, рядками «що сталося б»."""
-        if not effects:
-            return None
+        """Доповнити запит, що чекає, рядками «що сталося б». Порожньо — теж відповідь: пораховано, казати нічого."""
         with self._lock:
             for r in self._items:
                 if r["id"] == rid and r["state"] == "pending":
@@ -184,7 +182,11 @@ class Approvals:
                     if r["state"] != "pending":
                         raise GatewayError("Запит уже вирішено або він згорів.")
                     r.update(state="approved" if approve else "denied", decided_by=by, decided_at=self._now())
-                    self._save()
+                    try:
+                        self._save()
+                    except OSError as e:     # на диску рішення немає — і в пам'яті не має бути: інакше запит завис би назавжди
+                        r.update(state="pending", decided_by=None, decided_at=None)
+                        raise GatewayError(DECIDE_FAILED) from e
                     return dict(r)
         raise KeyError(rid)
 
@@ -207,12 +209,16 @@ class Approvals:
             for r in self._items:
                 if r["id"] == rid:
                     r.update(state="done" if ok else "failed", ok=ok, result=result)
-                    self._save()
+                    try:
+                        self._save()
+                    except OSError:          # дію вже виконано: підсумок має дійти, а на диск він ляже з наступним записом
+                        pass
                     return dict(r)
         raise KeyError(rid)
 
 
 MAX_FAIL = 500                 # стільки тексту помилки йде в журнал
+DECIDE_FAILED = "Рішення не записалось на диск, запит ще чекає. Спробуйте ще раз."
 FAIL_AGAIN = 600
 MAX_RULE_MINUTES = 24 * 60     # довший «тимчасовий» дозвіл — це вже сталий: його дають свідомо
 SEAL_RULES = "approval_rules"
@@ -851,11 +857,18 @@ class AgentGateway:
         return {"would": would, "title": title, "target": target, "summary": summary, "effects": [] if risk == "dangerous" else self._effects(tool, clean),
                 "note": "Нічого не виконано." + (" Ця дія агентам недоступна: її виконує лише власник у вікні застосунку." if would == "refuse" else "")}
 
-    def _notify(self, rec: dict) -> None:
+    def notify_lost(self, rec: dict) -> None:
+        self._notify(rec, lost=True)
+
+    def _notify(self, rec: dict, lost: bool = False) -> None:
         """За налаштуванням approvals.telegram — коротке повідомлення в Telegram (типово вимкнено)."""
         try:
             buttons = getattr(self.facade, "tg_approve", None)      # AH-170: той самий запит уже йде з кнопками
-            if self.facade.config.get("approvals.telegram", False) and not (buttons is not None and buttons.on):
+            if buttons is not None and buttons.on:
+                if buttons.healthy and not lost:
+                    return
+                buttons.told.add(rec["id"])  # чат із кнопками не відповідає: кажемо звичайним шляхом, але по разу
+            if self.facade.config.get("approvals.telegram", False):
                 self.facade.telegram.send(f"Mozok: {rec['actor']} просить дозволу — {rec['title']}: {rec['target']}. "
                                           "Відкрийте Mozok, щоб дозволити або відхилити.")
         except Exception as e:           # noqa: BLE001 — сповіщення не має ламати запит
@@ -879,7 +892,10 @@ class AgentGateway:
         if not approve:
             self.facade.journal.add(by, "mcp.deny", True, f"Відхилено запит {rec['actor']}: {rec['title']} — {rec['target']}")
             return rec
-        self.facade.journal.add(by, "mcp.approve", True, f"Дозволено запит {rec['actor']}: {rec['title']} — {rec['target']}")
+        try:
+            self.facade.journal.add(by, "mcp.approve", True, f"Дозволено запит {rec['actor']}: {rec['title']} — {rec['target']}")
+        except Exception as e:           # noqa: BLE001 — рішення вже записано: дія без рядка журналу краща за запит, що завис
+            self.log.warning("схвалення %s: рядок журналу не записано: %r", rid, e)
         try:
             # Виконується рівно те, що лежить у записі: параметри зафіксовано в момент запиту.
             # Клас ризику дій і завдань та захист пристроїв HA виконавець звіряє ще раз, уже на зараз (_execute).
