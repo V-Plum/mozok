@@ -196,8 +196,6 @@ class WatchdogEngine(Engine):
                 self._drop([k for k in self._prev_problems if k.startswith(c.prefixes)])
                 results[c.id] = {"status": "paused"}
                 continue
-            if c.retired is not None:             # AH-197: власну перевірку прибрали чи змінили — її проблема не «відновилась»
-                self._drop([k for k in self._prev_problems if k.startswith(c.prefixes) and c.retired(k)])
             t0 = time.time()
             try:
                 out = c.run(wd, mem, authoritative)
@@ -213,6 +211,8 @@ class WatchdogEngine(Engine):
                     for k, msg in out:
                         problems[k] = msg
                     results[c.id] = {"status": "ok"}
+                    if c.retired is not None:     # AH-197: власну перевірку прибрали чи змінили — її проблема не «відновилась»
+                        self._drop([k for k in self._prev_problems if k.startswith(c.prefixes) and c.retired(k)])
             results[c.id].update(ran_at=time.strftime("%Y-%m-%d %H:%M:%S"),
                                  ms=int((time.time() - t0) * 1000))
         self._prev_frigate_high = mem["frigate_high"]
@@ -227,9 +227,11 @@ class WatchdogEngine(Engine):
         if off_grid or wd.in_maintenance("ha_until"):
             hold = getattr(wd, "HOLD_PREFIXES", ("integration:", "camera:", "frigate:"))
             if wd.in_maintenance("ha_until"):     # перезапуск HA чи її машини гасить і брокера, і Zigbee2MQTT
-                hold = (*hold, "mqtt:", "zigbee:", "radio:", "thread:", "protect:stale", "own:")      # сутності ще не всі повернулись
+                hold = (*hold, "mqtt:", "zigbee:", "radio:", "thread:", "protect:stale")      # сутності ще не всі повернулись
             for k in list(problems):
-                if k not in self._prev_problems and k.startswith(hold):
+                # власна перевірка мовчить лише про те, що спричиняє сам перезапуск; протікання чи спека — ні
+                away = k.startswith("own:") and wd.in_maintenance("ha_until") and problems[k].endswith((": немає відповіді", " більше немає"))
+                if k not in self._prev_problems and (k.startswith(hold) or away):
                     self.log.info("вартовий: %s — очікувано, без нотиф.: %s",
                                   "блекаут" if off_grid else "вікно тиші", problems.pop(k))
 

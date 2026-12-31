@@ -66,7 +66,9 @@ class Adapt:
         self._gone: set[str] = set()             # перевірки, чиєї сутності в Home Assistant більше немає
         self._miss: set[str] = set()             # не знайдено вперше: після перезапуску дому сутність може з'явитись пізніше
         self._seen: set[str] = set()             # про які щось відомо; решта — «ще не перевірено»
-        self._drop: set[str] = set()             # умову змінено: стару проблему зняти тихо, це не «відновлено»
+        self._told: dict[str, str] = {}          # за якою умовою проблему сказано востаннє; "" — умову відтоді змінено
+        self._retired: set[str] = set()          # ключі, які останній обхід наказав зняти тихо: це не «відновлено»
+        self._auto = False                       # шар вимкнуло саме ядро, а записати це не вдалося
         self.forced = os.environ.get("MOZOK_STANDARD") == "1"
         if self.changed:
             self._note("ядро", "adapt.standard", self._trouble())
@@ -93,7 +95,7 @@ class Adapt:
             self.log.warning("адаптація: рядок журналу не записано: %r", e)
 
     def _trouble(self) -> str:
-        return {"bad": CHANGED, "off": NO_VAULT}.get(self.changed) or (AUTO if self._d["standard"] and self._d["reason"] else "")
+        return {"bad": CHANGED, "off": NO_VAULT}.get(self.changed) or (AUTO if self._auto or self._d["standard"] and self._d["reason"] else "")
 
     # ---- сховище ----
     @staticmethod
@@ -168,7 +170,8 @@ class Adapt:
                 self._save(dict(self._d, standard=True, reason=AUTO))
                 self._note("ядро", "adapt.standard", "Адаптацію вимкнено: ядро кілька разів поспіль не втрималось після старту")
             except AdaptError:
-                self.forced = True
+                self.forced = self._auto = True
+                self._note("ядро", "adapt.standard", "Адаптацію вимкнено: ядро кілька разів поспіль не втрималось після старту")
             n = 0
         self._mark(n + 1)
 
@@ -383,7 +386,7 @@ class Adapt:
         self._bad.pop(cid, None)
         for x in (self._gone, self._miss, self._seen):
             x.discard(cid)
-        self._drop.add(cid)
+        self._told[cid] = ""
 
     def put(self, name: str, value, actor: str, why: str = "", expect: int | None = None) -> str:
         value = self.clean(name, value)
@@ -407,7 +410,7 @@ class Adapt:
         return what
 
     def _snap(self, sid) -> dict:
-        s = next((x for x in self._d["snaps"] if x["id"] == sid), None)
+        s = next((dict(x, layer=self._known(x["layer"])) for x in self._d["snaps"] if x["id"] == sid), None)
         if s is None:
             raise AdaptError("Такого знімка вже немає.")
         return s
@@ -479,12 +482,16 @@ class Adapt:
         """Проблеми за власними перевірками. Без відповіді сутності «відновленням» нічого не вважається: лишається останнє
         відоме — зокрема те, що вартовий пам'ятав до перезапуску ядра (known)."""
         now, out = self._now(), []
-        self._drop.clear()                       # старе вартовий щойно зняв; далі йде вже нова проблема
+        self._retire(known)
         for c in self.section("checks") or []:
             s, cid = states.get(c["entity"]), c["id"]
-            was = known.get(PREFIX + cid)
-            if was and cid not in self._seen and cid not in self._bad:
-                self._bad[cid] = was.partition("»: ")[2] or was
+            was = known.get(PREFIX + cid) if PREFIX + cid not in self._retired else None
+            if was and cid not in self._seen and cid not in self._bad and cid not in self._gone:
+                if was.endswith(" більше немає"):
+                    self._gone.add(cid)
+                    self._miss.add(cid)
+                else:
+                    self._bad[cid] = was.partition("»: ")[2] or was
             if s is None and cid in self._miss:
                 self._gone.add(cid)
                 self._seen.add(cid)
@@ -505,33 +512,36 @@ class Adapt:
                 out.append((PREFIX + cid, f"Власна перевірка «{c['title']}»: сутності {c['entity']} більше немає"))
             elif cid in self._bad:
                 out.append((PREFIX + cid, f"Власна перевірка «{c['title']}»: {self._bad[cid]}"))
+            if cid in self._gone or cid in self._bad:
+                self._told[cid] = self._cond(c)
         return out
+
+    def _retire(self, known: dict) -> None:
+        """Чиї проблеми більше не наші: перевірку прибрано, вимкнено чи змінено. Рахує той самий обхід, що й дивиться на умови:
+        зміна посеред обходу дістанеться або цьому, або наступному, але не загубиться між ними."""
+        now = {PREFIX + c["id"]: self._cond(c) for c in self.section("checks") or []}
+        self._retired = {k for k in known if k.startswith(PREFIX) and k != LAYER and (k not in now or self._told.get(k.removeprefix(PREFIX), now[k]) != now[k])}
 
     def run(self, _wd=None, mem=None, _auth=True) -> list[tuple[str, str]]:
         if self.changed == "off":                    # сховище паролів могло прокинутись
             with self._lock:
                 self._d = self._load()
-        if self._trouble():                          # шар вимкнула не людина: мовчати про це не можна
-            return [(LAYER, self._trouble())]
-        if not self.section("checks"):
-            return []
+        known = (mem or {}).get("known") or {}
+        with self._lock:
+            self._retired = set()
+            if self._trouble() or not self.section("checks"):
+                self._retire(known)
+                return [(LAYER, self._trouble())] if self._trouble() else []      # шар вимкнула не людина: мовчати про це не можна
         ops = getattr(self.facade, "ops", None)
         if ops is not None and ops.settling():
             raise RuntimeError("Home Assistant перезапускається")      # вартовий лишить те, що знав
         states = {s["entity_id"]: s for s in ht._states()}
         with self._lock:
-            return self._look(states, (mem or {}).get("known") or {})
+            return self._look(states, known)
 
     def retired(self, key: str) -> bool:
-        """Чи тихо зняти відому проблему: перевірку прибрано, змінено чи вимкнено — це не «відновлено»."""
-        cid = key.removeprefix(PREFIX)
-        if key == LAYER:
-            return False
-        with self._lock:
-            if cid in self._drop:
-                self._drop.discard(cid)
-                return True
-            return not any(c["id"] == cid for c in self.section("checks") or [])
+        """Чи тихо зняти відому проблему — за останнім обходом."""
+        return key in self._retired
 
     def rows(self) -> list[dict]:
         """Живі рядки картки: кожна перевірка своїм рядком."""
