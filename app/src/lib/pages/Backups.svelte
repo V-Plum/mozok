@@ -141,6 +141,35 @@
       },
     };
   }
+  // Перевірка відновлення (AH-262): нічого не змінює, тож без підтвердження.
+  let verifying = $state(false);
+  async function verify(x: BackupTarget) {
+    verifying = true;
+    try {
+      const r = await runAction("backups.verify", false, { target: x.id });
+      toast(r.ok, r.result);
+      await refresh();
+    } catch (e) {
+      toast(false, why(e, t("Не вдалося запустити перевірку.")));
+    } finally {
+      verifying = false;
+    }
+  }
+  function fullDone() {
+    ask = {
+      def: { id: "backups.full_restore_done", title: t("Повне відновлення перевірено"), risk: "confirm", target: t("усі копії"), running: false,
+        summary: t("Запише, що ви відновили все з копії на іншому комп'ютері. Нагадування повернеться за рік.") },
+      run: async () => {
+        try {
+          const r = await runAction("backups.full_restore_done", true, {});
+          toast(r.ok, r.result);
+          await refresh();
+        } catch (e) {
+          toast(false, why(e, t("Не вдалося записати.")));
+        }
+      },
+    };
+  }
   function run(x: BackupTarget) {
     ask = {
       def: { id: x.job, title: t("Зробити копію зараз"), risk: "confirm", target: x.title, running: false,
@@ -192,6 +221,18 @@
 {#if info === null}
   <p class="muted empty">{core.online ? t("Завантажую…") : t("Ядро не відповідає")}</p>
 {:else}
+  {#if info.verify?.full.due}
+    <article class="card glass-2 rise banner">
+      <div class="row">
+        <Dot state="warn" size="s" />
+        <div class="it">
+          <span>{t("Час перевірити повне відновлення")}</span>
+          <span class="muted">{t("Раз на рік варто відновити все з копії на іншому комп'ютері: щомісячна вибірка файлів не доводить, що з копії підніметься вся система.")}</span>
+        </div>
+        {#if canAct}<Button kind="ghost" onclick={fullDone}>{t("Позначити: перевірено")}</Button>{/if}
+      </div>
+    </article>
+  {/if}
   {#if info.restore}
     <article class="card glass-2 rise banner">
       <div class="row">
@@ -256,6 +297,15 @@
               {:else}{t("Перевірка сховища {t}: {r}", { t: when(x.check.finished ?? x.check.started), r: x.check.result })}{/if}
             </span>
           {/if}
+          {#if x.verify}
+            <span class={["check", info.verify?.running ? "muted" : x.verify.bad || x.verify.stale ? "bad" : x.verify.last?.ok ? "good" : "muted"]}>
+              {#if info.verify?.running}{t("Перевірка відновлення триває…")}
+              {:else if x.verify.last && x.verify.last.ok === null}{t("Перевірка відновлення {t}: {r}", { t: when(x.verify.last.at), r: x.verify.last.result })}
+              {:else if x.verify.last}{t("Відновлення перевірено {t}: {r}", { t: when(x.verify.last.at), r: x.verify.last.result })}
+              {:else if x.verify.stale}{t("Відновлення з цієї копії не перевірялось {n} дн.", { n: x.verify.days })}
+              {:else}{t("Відновлення з цієї копії ще не перевірялось: перша перевірка — за розкладом.")}{/if}
+            </span>
+          {/if}
         </div>
         {#if x.lines.length}
           <Button kind="ghost" onclick={() => (logs[x.id] = !logs[x.id])}>{logs[x.id] ? t("Сховати журнал") : t("Журнал")}</Button>
@@ -266,6 +316,9 @@
         {/if}
         {#if x.checkable && canAct}
           <Button kind="ghost" busy={x.check?.state === "running"} disabled={x.running} onclick={() => checkRepo(x)}>{t("Перевірити")}</Button>
+        {/if}
+        {#if x.verify && canAct}
+          <Button kind="ghost" busy={verifying || !!info.verify?.running} disabled={x.running || !x.last_ok} onclick={() => verify(x)}>{t("Перевірити відновлення")}</Button>
         {/if}
         {#if canAct && record(x.id)}
           <Button kind="ghost" onclick={() => (editing = editing === x.id ? "" : x.id)}>{editing === x.id ? t("Згорнути") : t("Налаштувати")}</Button>

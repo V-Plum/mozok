@@ -135,6 +135,7 @@ class Backups:
         self._archives: dict[str, tuple[float, list[dict]]] = {}
         self._check_file = check_file
         self._checking = False                      # перевірка йде в ЦЬОМУ процесі
+        self.verify = None                          # перевірка відновлення (backup_verify.Verify) — ставить ядро
         self._register_check()
 
     def _register_check(self) -> None:
@@ -171,6 +172,9 @@ class Backups:
         jobs = getattr(self.facade, "jobs", None)
         if hasattr(jobs, "replace_defs"):
             jobs.replace_defs("backup", [br.job_row(r) for r in self.records])
+        if getattr(self, "verify", None) is not None:       # перша копія з'явилась чи останню прибрано
+            from . import backup_verify
+            backup_verify.sync_job(self.facade, self.verify)
 
     def _busy(self, rec: dict) -> bool:
         return any(j["id"] == br.job_id(rec) and j.get("running") for j in self.facade.jobs.list())
@@ -289,6 +293,8 @@ class Backups:
             elif last and now - last > t["limits"][1] * 3600:
                 n = round((now - last) / 86400)
                 out.append((f"backup:{rec['id']}", f"Копія «{rec['title']}» не оновлювалась {n} дн." + (f" Остання помилка: {st['error']}" if st.get("error") else "")))
+        if self.verify is not None:                 # AH-262: чи з копії справді відновлюється
+            out += self.verify.problems()
         return out
 
     def last_ok_for_job(self, job_id: str) -> float | None:
@@ -310,7 +316,13 @@ class Backups:
                      next=j.get("next"), can_run=bool(j.get("can_run")))
             if x["checkable"]:
                 x["check"] = self.check_state(x["id"])
-        return {"targets": targets, "restore": self.restore, "restore_root": str(self.restore_root),
+        vs = self.verify.state() if self.verify is not None else None
+        for x in targets:
+            v = vs["targets"].get(x["id"]) if vs else None
+            x["verify"] = v
+            if v and (v["bad"] or v["stale"]) and x["state"] == "ok":
+                x["state"] = "warn"                 # копія свіжа, але чи відновиться з неї — не перевірено або ні
+        return {"verify": {k: vs[k] for k in ("running", "warn_days", "full")} if vs else None, "targets": targets, "restore": self.restore, "restore_root": str(self.restore_root),
                 "check": self.check_state() if any("restic" in t for t in self.targets) else None,
                 "records": [{k: r.get(k) for k in ("id", "title", "type", "sources", "dest", "schedule", "exclude", "keep", "max_gb")} for r in self.records],
                 "exclude": self.shared, "defaults": {"keep": br.KEEP, "max_gb": br.MAX_GB, "source": str(self.source)}}
@@ -650,8 +662,11 @@ def register(reg, backups: Backups) -> None:
         out = []
         for x in backups.describe()["targets"]:
             key = f"backup:{x['id']}"
+            key = key if key in bad or key + ":verify" not in bad else key + ":verify"      # копія свіжа, але не відновлюється (AH-262)
             out.append({"id": key, "title": bad.get(key) or x["title"], "state": "warn" if key in bad else "ok" if x["last_ok"] else "unknown",
                         "detail": "" if x["last_ok"] is None else f"остання копія {time.strftime('%d.%m %H:%M', time.localtime(x['last_ok']))}"})
+        if "backup:full-restore" in bad:
+            out.append({"id": "backup:full-restore", "title": bad["backup:full-restore"], "state": "warn", "detail": ""})
         return out
     reg.register(Check("backups", "Свіжість копій", "backups", ("backup:",), "Копії свіжі", lambda _wd, _mem, _auth: backups.problems(),
                        "Кожна копія: чи робилась вчасно й чи не зупинив її запобіжник.", rows))

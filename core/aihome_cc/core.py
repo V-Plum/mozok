@@ -20,7 +20,7 @@ from . import voice as voice_mod
 from .home import link
 from .plugins import Plugins
 from .telegram import TelegramSettings
-from .actions import Action, ActionRegistry, Journal
+from .actions import Action, ActionRegistry, Journal, when as actions_when
 from . import builtin_actions
 from .engines.watchdog_engine import WatchdogEngine
 from .engines.collector_client import CollectorClient
@@ -87,12 +87,22 @@ class AppCore:
         self.facade.mcp = McpRegistry(self.log)
         self.notifier = Notifier(self.log, self.config, self.facade.mute_until, self.facade.telegram)
         self.facade.journal = Journal()
+        for j in self.facade.jobs.interrupted():     # завдання, які застав минулий збій ядра (AH-260)
+            try:
+                at = actions_when(j["started"])
+                self.facade.journal.add("ядро", "jobs.interrupted", None, f"Завдання «{j['title']}»" + (f" (розпочато о {at})" if at else "")
+                                        + ": ядро перезапустилось під час запуску — невідомо, чи воно завершилось. Перевірте журнал завдання.")
+            except Exception as e:                   # noqa: BLE001
+                self.log.warning("завдання: запис про перерваний запуск не потрапив у журнал: %r", e)
         self.facade.actions = ActionRegistry(self.facade.journal, self.log)
         builtin_actions.register(self.facade)
         self.facade.gateway = AgentGateway(self.facade, self.log)
         self.facade.links = Links()
         self.facade.backups = Backups(self.facade, self.log)
         backups_mod.register(self.facade.checks, self.facade.backups)
+        from . import backup_verify                                            # AH-262: чи з копій справді відновлюється
+        self.facade.backups.verify = backup_verify.Verify(self.facade.backups, self.log)
+        backup_verify.register(self.facade, self.facade.backups.verify)
         self.facade.jobs.last_ok_fn = self.facade.backups.last_ok_for_job      # AH-177: надолуження за журналами копій
         self.facade.updates = Updates(self.log)
         from .update_review import Reviews

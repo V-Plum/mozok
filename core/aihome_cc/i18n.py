@@ -336,6 +336,8 @@ EN = {
     "ядро перезапустилось під час запуску: підсумок невідомий": "the core restarted during the run: the outcome is unknown",
     "Ядро перезапустилось під час прогону. Плановий перезапуск комп'ютера міг запуститись — перевірте.":
         "The core restarted during the run. The planned restart of the computer may have started — check.",
+    "Сховище зараз недоступне: перевірку відкладено.": "The storage is not reachable now: the check is postponed.",
+    "Копія саме робиться: перевірку відкладено.": "The copy is being made right now: the check is postponed.",
     "Ядро перезапустилось до дії: команду не надіслано. Запустіть прогін ще раз.":
         "The core restarted before the action: the command was not sent. Start the run again.",
     "Ядро перезапустилось під час прогону. Дію Home Assistant міг завершити сам — перевірте стан.":
@@ -455,8 +457,8 @@ EN = {
     "Перевірку відновлення запущено: підсумок з'явиться в картках копій.": "Restore check started: the result will appear in the cards of the copies.",
     "Записано. Наступне нагадування — за рік.": "Saved. The next reminder comes in a year.",
     "Перевірити відновлення копій": "Check that copies restore",
-    "Дістане з кожної копії кілька файлів у тимчасову теку й звірить з оригіналами. Нічого не змінює.":
-        "Takes a few files out of every copy into a temporary folder and compares them with the originals. Changes nothing.",
+    "Прочитає з кожної копії кілька файлів і звірить з оригіналами. Нічого не змінює.":
+        "Reads a few files from every copy and compares them with the originals. Changes nothing.",
     "Повне відновлення перевірено": "Full restore tested",
     "Запише, що ви відновили все з копії на іншому комп'ютері. Нагадування повернеться за рік.":
         "Records that you restored everything from a copy on another computer. The reminder returns in a year.",
@@ -469,7 +471,7 @@ EN = {
     "Усі файли вибірки змінились, поки йшла перевірка: звірити не вдалося. Запустіть ще раз.":
         "All sampled files changed while the check ran: nothing could be compared. Run it again.",
     "Повне відновлення з копії перевірено; наступне нагадування — за рік": "Full restore from a copy tested; the next reminder comes in a year",
-    "Раз на рік варто відновити все з копії на іншому комп'ютері: вибірка файлів цього не доводить. Зробивши, відмітьте це на сторінці «Бекапи».":
+    "Раз на рік варто відновити все з копії на іншому комп'ютері: вибірка файлів цього не доводить. Зробивши, позначте це на сторінці «Бекапи».":
         "Once a year it is worth restoring everything from a copy on another computer: a sample of files does not prove it. When done, mark it on the Backups page.",
     "пн": "Mon", "вт": "Tue", "ср": "Wed", "чт": "Thu", "пт": "Fri", "сб": "Sat", "нд": "Sun",
     "restic перечитує структуру сховища на NAS і перевіряє, що знімки цілі. Нічого не змінює; кілька хвилин.":
@@ -619,6 +621,7 @@ EN = {
 
 # Шаблони з числами й часом; групи, позначені T, перекладаються рекурсивно.
 _PATTERNS = [
+    (re.compile(r"^Файл у дзеркалі не читається: (.+) \((\w+)\)$", re.S), "A file in the mirror cannot be read: {0} ({1})", ()),
     (re.compile(r"^(.+) \(запис дописано після перезапуску ядра\)$", re.S), "{0} (recorded after a core restart)", (0,)),
     (re.compile(r"^Ядро перезапустилось під час цієї дії \(розпочато о (\d\d:\d\d \d\d\.\d\d)\): невідомо, чи вона завершилась\. Перевірте стан самі; повторно Mozok її не запускає\.$"),
      "The core restarted during this action (started at {0}): it is unknown whether it finished. Check the state yourself; Mozok does not start it again.", ()),
