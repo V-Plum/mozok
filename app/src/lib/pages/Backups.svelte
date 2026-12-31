@@ -32,6 +32,8 @@
   let lastCheck = "";
 
   const canAct = $derived(!isWeb || core.web.can_act);
+  // Додати чи змінити копію — це назвати теки й місце, куди вони поїдуть: лише вікно й пристрій із повним рівнем (AH-286).
+  const canEdit = $derived(!isWeb || core.web.level === "full");
 
   function when(ts: number): string {
     const d = new Date(ts * 1000);
@@ -252,7 +254,7 @@
       <div class="row top">
         <div class="it"><h3>{okCount === info.targets.length ? t("Усі копії свіжі") : t("Свіжих копій: {a} з {b}", { a: okCount, b: info.targets.length })}</h3>
           <span class="muted">{t("кільце — свіжість копії: порожніє, коли копія задавніла")}</span></div>
-        {#if canAct && editing !== "new"}<Button onclick={() => (editing = "new")}>{t("Додати копію")}</Button>{/if}
+        {#if canEdit && editing !== "new"}<Button onclick={() => (editing = "new")}>{t("Додати копію")}</Button>{/if}
       </div>
       <div class="tiles">
         {#each info.targets as x (x.id)}
@@ -273,7 +275,7 @@
       <div class="row">
         <div class="it"><h3>{t("Копій ще немає")}</h3>
           <span class="muted">{t("Mozok може щодня складати архів, тримати дзеркало теки або вести історію версій через restic.")}</span></div>
-        {#if canAct}<Button kind="accent" onclick={() => (editing = "new")}>{t("Додати копію")}</Button>{/if}
+        {#if canEdit}<Button kind="accent" onclick={() => (editing = "new")}>{t("Додати копію")}</Button>{/if}
       </div>
     </article>
   {/if}
@@ -320,7 +322,7 @@
         {#if x.verify && canAct}
           <Button kind="ghost" busy={verifying || !!info.verify?.running} disabled={x.running || !x.last_ok} onclick={() => verify(x)}>{t("Перевірити відновлення")}</Button>
         {/if}
-        {#if canAct && record(x.id)}
+        {#if canEdit && record(x.id)}
           <Button kind="ghost" onclick={() => (editing = editing === x.id ? "" : x.id)}>{editing === x.id ? t("Згорнути") : t("Налаштувати")}</Button>
         {/if}
         {#if x.can_run && canAct}
@@ -377,7 +379,7 @@
           <span class="muted">{t("Спільне для всіх копій: кеші й те, що легко створити знову. Власні виключення — у налаштуваннях кожної копії.")}</span>
           {#if common === null}<span class="muted selectable">{info.exclude?.join(" · ") || t("нічого не виключено")}</span>{/if}
         </div>
-        {#if canAct && common === null}<Button kind="ghost" onclick={() => (common = (info?.exclude ?? []).join("\n"))}>{t("Змінити")}</Button>{/if}
+        {#if canEdit && common === null}<Button kind="ghost" onclick={() => (common = (info?.exclude ?? []).join("\n"))}>{t("Змінити")}</Button>{/if}
       </div>
       {#if common !== null}
         <div class="restore" transition:slide={{ duration: prefs.motion ? 160 : 0 }}>

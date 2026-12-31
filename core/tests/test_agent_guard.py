@@ -29,7 +29,7 @@ check("the owner's token by any path spelling", B({"file_path": SD + "\\" + TOKE
 check("spellings Windows reads as the same file", B({"file_path": SD + "\\" + TOKEN + "."}) and B({"file_path": SD + "\\" + TOKEN + "::$DATA"})
       and B({"file_path": SD + "\\.\\" + TOKEN}))
 check("agent links, bridge keys, sessions, terminal host", all(B({"file_path": SD + "/" + n}) for n in (
-    "agent" + "_token", "agent_links.json", "web_sessions.json", "ptyhost.json", "agent_chats/abc.mcp.json", "agent_chats/guard.settings.json")))
+    "agent" + "_token", "agent_links.json", "web_sessions.json", "web_access.json", "ptyhost.json", "agent_chats/abc.mcp.json", "agent_chats/guard.settings.json")))
 check("files whose edit equals an approval, and their temporary copies", B({"file_path": SD + "/approvals.json", "content": "{}"})
       and B({"file_path": SD + "/approval_rules.json"}) and B({"file_path": SD + "/approvals.tmp"}) and B({"file_path": SD + "/approval_rules.tmp"}))
 check("local secrets and the update signing key, wherever they lie", cmd("more " + LOCAL) and B({"path": "keys/mozok_updater" + ".key"}) and cmd("more data/secrets.loc*"))

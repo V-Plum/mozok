@@ -193,26 +193,66 @@ class Approvals:
 
 
 MAX_RULE_MINUTES = 24 * 60     # довший «тимчасовий» дозвіл — це вже сталий: його дають свідомо
+SEAL_RULES = "approval_rules"
+RULES_CHANGED = ("Сталі дозволи агентів змінено не через Mozok: жоден із них не діє, агенти знову питають про кожну дію. "
+                 "Потрібні дозволи дайте заново, коли агент попросить")
 
 
 class Rules:
     """Сталі дозволи (AH-168): дія, яку агенти виконують без запиту. Прив'язані до дії, не до агента."""
 
-    def __init__(self, path: pathlib.Path = _RULES, now=time.time):
+    def __init__(self, path: pathlib.Path = _RULES, now=time.time, seal=None):
         self.path, self._now = path, now
         self._lock = threading.RLock()
+        self.seal = seal                    # seal.Seal або None (тести без печатки)
+        self.changed = False                # файл змінено чи стерто не через Mozok: жоден дозвіл із нього не діє (AH-287)
+        self.notes: list[tuple[str, bool, str]] = []      # рядки журналу; забирає AgentGateway
+        raw, there = None, True
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
-            # Запис із незрозумілим терміном не стає сталим дозволом — він просто не діє.
-            self._items: list[dict] = [r for r in raw if isinstance(r, dict) and r.get("key") and ("until" not in r or self._timed(r["until"]))]
+        except FileNotFoundError:
+            there = False
         except (OSError, ValueError):
-            self._items = []
+            pass
+        listed = raw if isinstance(raw, list) else []
+        # Запис із незрозумілим терміном не стає сталим дозволом — він просто не діє.
+        self._items: list[dict] = [r for r in listed if isinstance(r, dict) and r.get("key") and ("until" not in r or self._timed(r["until"]))]
+        if seal is None:
+            return
+        # Сталий дозвіл, дописаний у файл не через Mozok, — це дія агента без запиту власникові. Печатка (seal.py)
+        # лежить лише в сховищі паролів: вигляд файла той самий, що й раніше.
+        st = seal.check(SEAL_RULES, self._payload(listed)) if there else ("bad" if seal.missing(SEAL_RULES) else "ok")
+        if st == "bad" or (there and not isinstance(raw, list) and st != "off" and seal.missing(SEAL_RULES)):
+            self.changed, self._items = True, []
+            self.notes.append(("mcp.rules.unsigned", False, RULES_CHANGED))
+        elif there and (st == "new" or listed != self._items):      # файл із версії без печатки або з непридатними рядками: запечатуємо те, що діє
+            try:
+                self._save()
+                if st == "new" and seal.check(SEAL_RULES, self._payload(self._items)) == "ok":
+                    self.notes.append(("mcp.rules.seal", True, "Сталі дозволи агентів запечатано: зміни не через Mozok тепер буде видно"))
+            except OSError:
+                pass
+
+    @staticmethod
+    def _payload(items) -> bytes:
+        return json.dumps(items, ensure_ascii=False, sort_keys=True).encode("utf-8")
 
     def _save(self) -> None:
+        """Відбиток у сховище, потім файл. Сховище щойно зникло (SealDown, це OSError) — нічого не записано."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        mac = self.seal.stamp(SEAL_RULES, self._payload(self._items)) if self.seal is not None else None
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self._items, ensure_ascii=False, indent=1), encoding="utf-8")
-        tmp.replace(self.path)
+        try:
+            tmp.write_text(json.dumps(self._items, ensure_ascii=False, indent=1), encoding="utf-8")
+            tmp.replace(self.path)
+        except OSError:
+            if mac:                         # сховище вже знає нове, а файл лишився старим: повертаємо відбиток того, що на диску
+                try:
+                    self.seal.stamp(SEAL_RULES, self._payload(json.loads(self.path.read_text(encoding="utf-8"))))
+                except (OSError, ValueError):
+                    pass
+            raise
+        self.changed = False                # власник щойно сам змінив дозволи: файл знову з печаткою
 
     @staticmethod
     def _timed(v) -> bool:
@@ -225,7 +265,10 @@ class Rules:
         live = [r for r in self._items if "until" not in r or now < r["until"] <= now + MAX_RULE_MINUTES * 60 + 60]
         if len(live) != len(self._items):
             self._items = live
-            self._save()
+            try:
+                self._save()
+            except OSError:               # у пам'яті вже вужче, ніж на диску; запишеться з наступною зміною
+                pass
 
     def has(self, key: str, errand: bool = False) -> bool:
         """errand — питає розмова доручення (AH-244): їй досить лише дозволу, який власник окремо позначив для доручень."""
@@ -281,15 +324,24 @@ class Rules:
                 raise GatewayError("Забагато сталих дозволів. Відкличте зайві в налаштуваннях.")
             self._items.append({"key": rule["key"], "title": rule["title"], "target": rule["target"],
                                 "by": by, "created": self._now(), **({"until": until} if until else {})})
-            self._save()
+            try:
+                self._save()
+            except OSError:               # не записалось — не діє: дозвіл, якого немає на диску, зник би з перезапуском
+                self._items.pop()
+                raise
             return dict(self._items[-1])
 
     def remove(self, key: str) -> dict:
         with self._lock:
             for r in self._items:
                 if r["key"] == key:
+                    at = self._items.index(r)
                     self._items.remove(r)
-                    self._save()
+                    try:
+                        self._save()
+                    except OSError:       # не записалось — відкликання не відбулось: інакше дозвіл повернувся б із перезапуском
+                        self._items.insert(at, r)
+                        raise
                     return r
         raise KeyError(key)
 
@@ -389,6 +441,15 @@ class AgentGateway:
         self.log = log
         self.approvals = approvals or Approvals()
         self.rules = rules or Rules()
+        for action, ok, text in getattr(self.rules, "notes", ()):      # печатка сталих дозволів (AH-287)
+            if not ok:
+                self.log.error("сталі дозволи агентів: файл змінено не через Mozok — жоден із них не діє")
+            try:
+                self.facade.journal.add("ядро", action, ok, text)
+            except Exception as e:                # noqa: BLE001
+                self.log.warning("сталі дозволи: рядок журналу не записано: %r", e)
+        if hasattr(self.rules, "notes"):
+            self.rules.notes = []
         for r in getattr(self.approvals, "interrupted", ()):     # що застав перезапуск ядра — у журнал, і чесно: «не розпочато» чи «невідомо»
             try:
                 self.facade.journal.add("ядро", "mcp.interrupted", None if r["state"] == "unknown" else False,
@@ -721,4 +782,5 @@ class AgentGateway:
         return r
 
     def describe(self) -> dict:
-        return {"pending": self.approvals.pending(), "recent": self.approvals.recent(), "rules": self.rules.list()}
+        return {"pending": self.approvals.pending(), "recent": self.approvals.recent(), "rules": self.rules.list(),
+                "rules_changed": bool(getattr(self.rules, "changed", False))}      # файл дозволів змінено не через Mozok: жоден не діє

@@ -1,7 +1,7 @@
 <script lang="ts">
   // Налаштування → сталі дозволи агентам (AH-168): дії, які агенти виконують без запиту.
   import { onMount } from "svelte";
-  import { approvalRules, core, isWeb, revokeRule, ruleErrands, why } from "$lib/core.svelte";
+  import { approvalRulesInfo, core, isWeb, revokeRule, ruleErrands, why } from "$lib/core.svelte";
   import { locale, t } from "$lib/i18n.svelte";
   import type { ApprovalRule } from "$lib/types";
   import Button from "$lib/ui/Button.svelte";
@@ -9,12 +9,15 @@
   let { toast }: { toast: (ok: boolean, text: string) => void } = $props();
 
   let rules = $state<ApprovalRule[] | null>(null);
+  let changed = $state(false); // файл дозволів змінено не через Mozok: жоден не діє (AH-287)
   let busy = $state<string | null>(null);
   const canAct = $derived(!isWeb || core.web.level === "full"); // розмови й термінал агентів — лише повний рівень (AH-257)
 
   async function load() {
     try {
-      rules = await approvalRules();
+      const got = await approvalRulesInfo();
+      rules = got.rules;
+      changed = !!got.rules_changed;
     } catch {
       rules = null;
     }
@@ -68,6 +71,9 @@
   <h3>{t("Дозволи агентам")}</h3>
   <p class="muted">{t("Дії, які агенти виконують без запиту. Дозвіл з'являється, коли на картці запиту ви натискаєте «Завжди дозволяти» або «На годину».")}
     {t("У дорученнях, які агент виконує без вас, дозвіл діє, лише якщо ви це окремо позначили.")}</p>
+  {#if changed}
+    <p class="changed">{t("Файл дозволів змінено не через Mozok (або відновлено зі старої копії), тому жоден сталий дозвіл не діє: агенти знову питають про кожну дію. Потрібні дозволи дайте заново, коли агент попросить.")}</p>
+  {/if}
   {#if rules && rules.length}
     {#each rules as r (r.key)}
       <div class="field">
@@ -89,6 +95,7 @@
 </article>
 
 <style>
+  .changed { color: var(--crit); }
   .card { border-radius: var(--r-m); }
   .form { display: grid; gap: var(--s3); padding: var(--s4); }
   h3 { font-size: var(--f-m); font-weight: 600; }

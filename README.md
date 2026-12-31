@@ -110,7 +110,7 @@ really stand.
   yourself (the Home Assistant OS image, the Whisper model, the Claude Code and Bun installers).
 - **Home network access is off by default.** When you turn it on, the app opens a second port for devices on your
   LAN. Each device is paired with a one-time code, and you choose its level when you issue the code: **view**
-  (state only), **actions** (also runs actions and updates, approves agents' requests one at a time; "always allow" and lifting
+  (state only), **actions** (also runs actions and updates, approves agents' requests one at a time; setting up backups, "always allow" and lifting
   protection from agents stay with the full level) or **full** — the latter
   includes agents' conversations and terminals, **that is, a command line on this PC**, so give it only to your
   own devices. A new install offers view; you can change a device's level or revoke it in Settings at any time.

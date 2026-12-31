@@ -300,6 +300,8 @@ export interface WebAccessInfo {
   code: { code: string; until: number; level?: "view" | "act" | "full" } | null;
   /** Рівень, який вікно пропонує для нового пристрою (AH-257). */
   default_level?: "view" | "act" | "full";
+  /** Що з файлів доступу змінено не через Mozok і тому не діє (AH-287). */
+  changed?: ("sessions" | "settings")[];
   sessions: WebSession[];
 }
 export interface McpServer {

@@ -1365,6 +1365,8 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
 
     async def backups_set(r):
         """Налаштування копій (AH-179): {"save": запис} | {"delete": id} | {"exclude": [...]} | {"probe": місце}.
+        З пристрою мережі — лише повний рівень: запис копії називає теки й місце призначення, а перевірка місця
+        звертається до названої адреси. Запуск і перевірка наявних копій — це завдання й дії, вони лишаються рівню «дії».
         Зміна, що послаблює захист, без "confirmed" повертає 409 з переліком наслідків."""
         from ..backup_records import RecordError
         from ..backups import BackupError, NeedsConfirmation
@@ -1374,6 +1376,8 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             body = {}
         if not isinstance(body, dict):
             body = {}
+        if level_of(r) != "full":      # нова копія — це «ці теки — у те місце», тобто винесення файлів (AH-286): рівень «дії» лише запускає наявні
+            return deny(i18n.tr(FULL_ONLY, lang_of(r)), "full_only")
         sure, by, bk = body.get("confirmed") is True, r.state.actor, facade.backups
         try:
             if isinstance(body.get("save"), dict):

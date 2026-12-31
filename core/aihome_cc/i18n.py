@@ -468,6 +468,18 @@ EN = {
     'Жодного файла повернути не вдалося.': 'No file could be restored.',
     "Агентів у цьому Mozok вимкнено (agents.enabled у налаштуваннях ядра).":
         "Agents are switched off in this Mozok (agents.enabled in the core's settings).",
+    "Перелік під'єднаних пристроїв змінено не через Mozok: жоден пристрій із нього не має доступу. Під'єднайте потрібні пристрої заново у вікні застосунку":
+        "The list of paired devices was changed outside Mozok: no device from it has access. Pair the devices you need again in the app window",
+    "Налаштування доступу з мережі змінено не через Mozok: доступ вимкнено. Увімкніть його заново у вікні застосунку, якщо він потрібен":
+        "The network access settings were changed outside Mozok: access is off. Switch it on again in the app window if you need it",
+    "Сеанси під'єднаних пристроїв запечатано: зміни не через Mozok тепер буде видно":
+        "The paired devices' sessions are sealed: a change made outside Mozok will now show",
+    "Налаштування доступу з мережі запечатано: зміни не через Mozok тепер буде видно":
+        "The network access settings are sealed: a change made outside Mozok will now show",
+    "Сталі дозволи агентів змінено не через Mozok: жоден із них не діє, агенти знову питають про кожну дію. Потрібні дозволи дайте заново, коли агент попросить":
+        "The agents' standing permissions were changed outside Mozok: none of them is in force, agents ask about every action again. Grant the ones you need anew when an agent asks",
+    "Сталі дозволи агентів запечатано: зміни не через Mozok тепер буде видно":
+        "The agents' standing permissions are sealed: a change made outside Mozok will now show",
     "Спершу ввімкніть плагін.":
         "Switch the plugin on first.",
     "Список захищеного від агентів не читається: агентам закрито всі вимикачі, кнопки, скрипти й автоматизації, доки файл не прочитається або власник не почне список заново":

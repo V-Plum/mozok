@@ -1,6 +1,7 @@
 """Печатка файлів стану (AH-269).
 
-Список захищеного від агентів і перелік увімкнених плагінів — звичайні файли в теці стану. Вартовий файлів не пускає
+Список захищеного від агентів, перелік увімкнених плагінів, сеанси під'єднаних пристроїв, налаштування доступу з мережі
+й сталі дозволи агентів (AH-287) — звичайні файли в теці стану. Вартовий файлів не пускає
 туди агентів, запущених із Mozok, але будь-яка інша програма користувача могла б їх тихо переписати чи стерти.
 Тому поруч із вмістом лежить його відбиток, порахований із секретом зі сховища паролів Windows, а в самому сховищі —
 останній відбиток кожного файла. Звідси висновки під час читання:
@@ -106,6 +107,22 @@ class Seal:
             want = self._mac(rec["key"], name, payload)
             same = hmac.compare_digest(got.encode("utf-8"), want.encode("utf-8")) and hmac.compare_digest(got.encode("utf-8"), str(last).encode("utf-8"))
             return OK if same else BAD
+
+    def check(self, name: str, payload: bytes) -> str:
+        """Те саме для файла, що не носить відбитка в собі (його вигляд має лишатись зрозумілим старішому ядру):
+        звіряється лише з останнім відбитком у сховищі."""
+        with self._lock:
+            try:
+                rec = self._read()
+            except Exception as e:               # noqa: BLE001
+                self._warn(e)
+                return OFF
+            last = self._known(rec, name)
+            if last is None:
+                return NEW
+            if not rec["key"]:
+                return BAD
+            return OK if hmac.compare_digest(self._mac(rec["key"], name, payload).encode("utf-8"), str(last).encode("utf-8")) else BAD
 
     def missing(self, name: str) -> bool:
         """Файла немає, а він був запечатаний: його стерли не через Mozok."""

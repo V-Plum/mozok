@@ -14,6 +14,11 @@
     зміни, лишаються з повним контролем (рішення власника 25.12.2026): «дії дозволено» означало саме його.
   • З'єднання — звичайний HTTP: лише для домашньої мережі, якій довіряють. В інтернет цей порт не виставляти.
 
+  • Обидва файли стану запечатано (seal.py, AH-287). Сеанс, дописаний у файл не через Mozok, дав би програмі на цьому
+    комп'ютері повний контроль через мережевий порт, де підпис власника не потрібен. Тому файл сеансів, змінений чи
+    стертий не через Mozok, не дає жодного сеансу (пристрої під'єднують заново), а змінені налаштування означають
+    «вимкнено». Вигляд файлів той самий, що й раніше: відбиток лежить лише в сховищі паролів.
+
 Файли: state/web_access.json (увімкнено, порт), state/web_sessions.json (сеанси).
 """
 from __future__ import annotations
@@ -28,6 +33,12 @@ import threading
 import time
 
 from . import paths
+
+SEAL_SESSIONS, SEAL_SETTINGS = "web_sessions", "web_access"
+SESSIONS_CHANGED = ("Перелік під'єднаних пристроїв змінено не через Mozok: жоден пристрій із нього не має доступу. "
+                    "Під'єднайте потрібні пристрої заново у вікні застосунку")
+SETTINGS_CHANGED = ("Налаштування доступу з мережі змінено не через Mozok: доступ вимкнено. "
+                    "Увімкніть його заново у вікні застосунку, якщо він потрібен")
 
 _SETTINGS = paths.STATE / "web_access.json"
 _SESSIONS = paths.STATE / "web_sessions.json"
@@ -107,6 +118,28 @@ def _load(path: pathlib.Path, default):
         return default
 
 
+def _read(path: pathlib.Path):
+    """(вміст, чи файл є). Файл, що є, але не читається, — (None, True)."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8")), True
+    except FileNotFoundError:
+        return None, False
+    except (OSError, ValueError):
+        return None, True
+
+
+def _sessions_payload(items) -> bytes:
+    """Те, що покриває печатка сеансів: хто під'єднаний і з яким рівнем. «Востаннє бачили» й адреса змінюються
+    щохвилини й прав не дають."""
+    rows = [{k: s.get(k) for k in ("id", "hash", "level", "can_act", "name", "created")} for s in items if isinstance(s, dict)]
+    return json.dumps(sorted(rows, key=lambda r: str(r.get("id"))), ensure_ascii=False, sort_keys=True).encode("utf-8")
+
+
+def _settings_payload(data) -> bytes:
+    d = data if isinstance(data, dict) else {}
+    return json.dumps({k: d.get(k) for k in ("enabled", "port", "default_level")}, ensure_ascii=False, sort_keys=True).encode("utf-8")
+
+
 def _save(path: pathlib.Path, data) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
@@ -116,15 +149,28 @@ def _save(path: pathlib.Path, data) -> None:
 
 class WebAccess:
     def __init__(self, log, settings_path: pathlib.Path = _SETTINGS,
-                 sessions_path: pathlib.Path = _SESSIONS, clock=time.time):
+                 sessions_path: pathlib.Path = _SESSIONS, clock=time.time, seal=None):
         self.log = log
         self._sp, self._ssp, self._now = settings_path, sessions_path, clock
         self._lock = threading.RLock()
-        s = _load(settings_path, {})
+        self.seal = seal                          # seal.Seal або None (тести без печатки)
+        self.changed: list[str] = []              # що з файлів змінено не через Mozok: "sessions", "settings" — для вікна
+        self.notes: list[tuple[str, bool, str]] = []      # рядки журналу; ядро забирає їх, щойно журнал готовий
+        s, there = _read(settings_path)
+        if self._sealed_bad(SEAL_SETTINGS, _settings_payload(s), there, s is None or not isinstance(s, dict)):
+            self.changed.append("settings")
+            self.log.error("доступ із мережі: файл налаштувань змінено не через Mozok — доступ вимкнено")
+            self.notes.append(("web.unsigned", False, SETTINGS_CHANGED))
+            s = {"port": s.get("port")} if isinstance(s, dict) else {}       # порт лишається: він нічого не відкриває
         s = s if isinstance(s, dict) else {}
         self._enabled = bool(s.get("enabled", False))
-        self._port = s.get("port") if isinstance(s.get("port"), int) else DEFAULT_PORT
-        raw = _load(sessions_path, [])
+        self._port = s.get("port") if isinstance(s.get("port"), int) and not isinstance(s.get("port"), bool) and 1024 <= s["port"] <= 65535 and s["port"] != 8787 else DEFAULT_PORT
+        raw, there = _read(sessions_path)
+        if self._sealed_bad(SEAL_SESSIONS, _sessions_payload(raw if isinstance(raw, list) else []), there, not isinstance(raw, list)):
+            self.changed.append("sessions")
+            self.log.error("доступ із мережі: файл сеансів змінено не через Mozok — жоден пристрій із нього не має доступу")
+            self.notes.append(("web.unsigned", False, SESSIONS_CHANGED))
+            raw = []
         self._sessions: list[dict] = [x for x in raw if isinstance(x, dict) and x.get("hash")] \
             if isinstance(raw, list) else []
         for x in self._sessions:                  # запис, зроблений проміжною версією: «дії» не мають бути «can_act» для старішого ядра
@@ -138,6 +184,60 @@ class WebAccess:
         self._dirty_at = 0.0
         self.listening: bool = False              # виставляє HTTP-адаптер
         self.listen_error: str = ""
+        if seal is not None:                      # файли з версії без печатки приймаємо й запечатуємо (один раз)
+            for name, part, payload, there in ((SEAL_SETTINGS, "settings", self._settings_now(), settings_path.exists()),
+                                               (SEAL_SESSIONS, "sessions", _sessions_payload(self._sessions), sessions_path.exists())):
+                if part not in self.changed and there and seal.check(name, payload) != "ok":      # "ok" лишається лише тому, що файл уже саме такий
+                    fresh = seal.check(name, payload) == "new" and not seal.missing(name)
+                    try:                          # запис, а не лише відбиток: у пам'яті файл уже впорядковано, на диску має бути те саме
+                        self._save_settings() if part == "settings" else self._commit(self._sessions, "")
+                        if fresh and seal.check(name, payload) == "ok":
+                            self.notes.append(("web.seal", True, "Сеанси під'єднаних пристроїв запечатано: зміни не через Mozok тепер буде видно"
+                                               if part == "sessions" else "Налаштування доступу з мережі запечатано: зміни не через Mozok тепер буде видно"))
+                    except (OSError, WebAccessError) as e:
+                        self.log.error("доступ із мережі: файл не запечатано (%r)", e)
+
+    def _sealed_bad(self, name: str, payload: bytes, there: bool, unreadable: bool) -> bool:
+        """Чи файл змінено, стерто або зіпсовано не через Mozok (лише коли його вже запечатували)."""
+        if self.seal is None:
+            return False
+        if not there:
+            return self.seal.missing(name)
+        st = self.seal.check(name, payload)
+        return st == "bad" or (unreadable and st != "off" and self.seal.missing(name))
+
+    def _settings_now(self) -> bytes:
+        return _settings_payload({"enabled": self._enabled, "port": self._port, "default_level": self._default})
+
+    def _stamped(self, name: str, payload: bytes, old: bytes, write) -> None:
+        """Відбиток у сховище, потім файл. Сховище щойно зникло — WebAccessError, і нічого не записано."""
+        from .seal import SealDown
+        mac = None
+        if self.seal is not None:
+            try:
+                mac = self.seal.stamp(name, payload)
+            except SealDown as e:
+                raise WebAccessError(str(e)) from None
+        try:
+            write()
+        except OSError:
+            if mac:                               # сховище вже знає нове, а файл лишився старим: повертаємо відбиток старого
+                try:
+                    self.seal.stamp(name, old)
+                except OSError:
+                    pass
+            raise
+
+    def _commit(self, sessions: list[dict], part: str = "sessions") -> None:
+        """Записати новий перелік сеансів і лише тоді взяти його в роботу: у пам'яті не має бути того, чого немає на диску."""
+        self._stamped(SEAL_SESSIONS, _sessions_payload(sessions), _sessions_payload(self._sessions), lambda: _save(self._ssp, sessions))
+        self._sessions = sessions
+        self._settled(part)
+
+    def _settled(self, part: str) -> None:
+        """Власник щойно сам змінив цю частину у вікні — позначка «змінено не через Mozok» своє відслужила."""
+        if part in self.changed:
+            self.changed.remove(part)
 
     # ---- налаштування ----
     @property
@@ -150,6 +250,7 @@ class WebAccess:
 
     def configure(self, enabled: bool | None = None, port: int | None = None) -> None:
         with self._lock:
+            was = (self._enabled, self._port)
             if port is not None:
                 if not isinstance(port, int) or isinstance(port, bool) or not 1024 <= port <= 65535:
                     raise WebAccessError("Порт — число від 1024 до 65535.")
@@ -158,12 +259,19 @@ class WebAccess:
                 self._port = port
             if enabled is not None:
                 self._enabled = bool(enabled)
-                if not self._enabled:
-                    self._code = None
-            self._save_settings()
+            try:
+                self._save_settings(was)
+            except (OSError, WebAccessError):
+                self._enabled, self._port = was
+                raise
+            if not self._enabled:
+                self._code = None
+            self._settled("settings")
 
-    def _save_settings(self) -> None:
-        _save(self._sp, {"enabled": self._enabled, "port": self._port, "default_level": self._default})
+    def _save_settings(self, was: tuple | None = None) -> None:
+        data = {"enabled": self._enabled, "port": self._port, "default_level": self._default}
+        old = _settings_payload({"enabled": was[0], "port": was[1], "default_level": was[2] if len(was) > 2 else self._default}) if was else _settings_payload(data)
+        self._stamped(SEAL_SETTINGS, _settings_payload(data), old, lambda: _save(self._sp, data))
 
     # ---- під'єднання ----
     def new_code(self, level: str | None = None) -> dict:
@@ -175,8 +283,13 @@ class WebAccess:
                 raise WebAccessError("Рівень пристрою: view, act або full.")
             level = level or self._default
             if level != self._default:
+                was = (self._enabled, self._port, self._default)
                 self._default = level
-                self._save_settings()
+                try:
+                    self._save_settings(was)
+                except (OSError, WebAccessError):
+                    self._default = was[2]
+                    raise
             self._code = {"code": f"{secrets.randbelow(10**6):06d}", "until": self._now() + CODE_TTL, "tries": 0, "level": level}
             return {"code": self._code["code"], "until": self._code["until"], "level": level}
 
@@ -205,22 +318,25 @@ class WebAccess:
                 raise WebAccessError("Код не підходить або вже не діє. Отримайте новий у вікні застосунку.")
             level = c.get("level") if c.get("level") in LEVELS else "view"
             self._code = None                       # код одноразовий
-            self._prune()
-            if len(self._sessions) >= MAX_SESSIONS:
+            live = self._pruned()
+            if len(live) >= MAX_SESSIONS:
                 raise WebAccessError("Під'єднано забагато пристроїв. Відкличте зайві у вікні застосунку.")
             token = secrets.token_urlsafe(32)
             name = " ".join(str(name or "").split())[:40] or "Пристрій"
             sess = {"id": secrets.token_hex(6), "hash": _hash(token), "name": name, "created": now,
                     "seen": now, "ip": ip, "agent": str(agent or "")[:200], "level": level, "can_act": level == "full"}
-            self._sessions.append(sess)
-            _save(self._ssp, self._sessions)
+            self._commit([*live, sess])
             self.log.info("доступ із мережі: під'єднано пристрій «%s» (%s), рівень %s", name, ip, level)
             return token, self._public(sess)
 
     # ---- сеанси ----
-    def _prune(self) -> None:
+    def _pruned(self) -> list[dict]:
         limit = self._now() - IDLE_DAYS * 86400
-        self._sessions = [s for s in self._sessions if s.get("seen", 0) >= limit]
+        return [s for s in self._sessions if s.get("seen", 0) >= limit]
+
+    def _prune(self) -> None:
+        """Давно не бачені сеанси зникають із пам'яті; на диск це піде з наступним записом."""
+        self._sessions = self._pruned()
 
     def auth(self, token: str, ip: str = "") -> dict | None:
         """Сеанс за ключем або None. Оновлює «останній раз бачили»."""
@@ -238,7 +354,10 @@ class WebAccess:
                         s["ip"] = ip
                     if now - self._dirty_at > SEEN_SAVE_SEC:
                         self._dirty_at = now
-                        _save(self._ssp, self._sessions)
+                        try:                      # «востаннє бачили» — не привід відмовити пристроєві у вході
+                            self._commit(self._sessions, "")
+                        except (OSError, WebAccessError) as e:
+                            self.log.warning("доступ із мережі: «востаннє бачили» не записано (%r)", e)
                     return self._public(s)
         return None
 
@@ -246,8 +365,7 @@ class WebAccess:
         with self._lock:
             for s in self._sessions:
                 if s["id"] == sid:
-                    self._sessions.remove(s)
-                    _save(self._ssp, self._sessions)
+                    self._commit([x for x in self._sessions if x is not s])
                     self.log.info("доступ із мережі: відкликано пристрій «%s»", s["name"])
                     return s["name"]
         raise KeyError(sid)
@@ -255,8 +373,7 @@ class WebAccess:
     def revoke_token(self, token: str) -> None:
         h = _hash(token)
         with self._lock:
-            self._sessions = [s for s in self._sessions if not hmac.compare_digest(s["hash"], h)]
-            _save(self._ssp, self._sessions)
+            self._commit([s for s in self._sessions if not hmac.compare_digest(s["hash"], h)], "")
 
     def set_level(self, sid: str, level: str) -> str:
         if level not in LEVELS:
@@ -264,8 +381,8 @@ class WebAccess:
         with self._lock:
             for s in self._sessions:
                 if s["id"] == sid:
-                    s["level"], s["can_act"] = level, level == "full"      # can_act — для старішого ядра (див. level_of)
-                    _save(self._ssp, self._sessions)
+                    new = dict(s, level=level, can_act=level == "full")      # can_act — для старішого ядра (див. level_of)
+                    self._commit([new if x is s else x for x in self._sessions])
                     return s["name"]
         raise KeyError(sid)
 
@@ -290,6 +407,7 @@ class WebAccess:
                 "urls": [f"http://{ip}:{self._port}" for ip in lan_addresses()],
                 "code": {"code": code["code"], "until": code["until"], "level": code.get("level", "view")} if code else None,
                 "default_level": self._default,
+                "changed": list(self.changed),       # що змінено не через Mozok і тому не діє: вікно каже про це
                 "sessions": sorted((self._public(s) for s in self._sessions),
                                    key=lambda x: -x["seen"]),
             }

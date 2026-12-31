@@ -150,6 +150,12 @@
         {#if info.urls.length === 0}<span class="muted">{t("Комп'ютер не має адреси в локальній мережі.")}</span>{/if}
       </div>
     </div>
+    {#if info.changed?.includes("settings")}
+      <p class="err">{t("Налаштування доступу з мережі змінено не через Mozok, тому доступ вимкнено. Якщо він потрібен, увімкніть його заново.")}</p>
+    {/if}
+    {#if info.changed?.includes("sessions")}
+      <p class="err">{t("Перелік під'єднаних пристроїв змінено не через Mozok (або відновлено зі старої копії), тому жоден пристрій із нього не має доступу. Під'єднайте потрібні пристрої заново.")}</p>
+    {/if}
     {#if info.enabled}
       <div transition:slide={{ duration: prefs.motion ? 180 : 0 }} class="inner">
         {#if info.error}

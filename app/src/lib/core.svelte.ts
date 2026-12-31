@@ -545,6 +545,10 @@ export async function setAgentSkills(enabled: boolean): Promise<AgentSkills> {
 export async function approvalRules(): Promise<ApprovalRule[]> {
   return (await call<{ rules: ApprovalRule[] }>("/api/v1/approvals")).rules;
 }
+/** Дозволи й позначка «файл дозволів змінено не через Mozok, жоден не діє» (AH-287). */
+export async function approvalRulesInfo(): Promise<{ rules: ApprovalRule[]; rules_changed?: boolean }> {
+  return call<{ rules: ApprovalRule[]; rules_changed?: boolean }>("/api/v1/approvals");
+}
 export async function ruleErrands(key: string, on: boolean): Promise<ApprovalRule[]> {
   return (await call<{ rules: ApprovalRule[] }>("/api/v1/approvals/rules", { key, errands: on })).rules;
 }

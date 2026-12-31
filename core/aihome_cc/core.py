@@ -89,7 +89,9 @@ class AppCore:
         self.facade.services = self.facade.jobs.services = ServiceSupervisor(self.log)      # AH-177
         self.facade.lifecycle = Lifecycle(self.facade, self.log)
         self.facade.jobs.hold_fn = self.facade.lifecycle.held
-        self.facade.web = WebAccess(self.log)
+        from .seal import Seal
+        self.seal = Seal(self.log)                                             # AH-269: печатка файлів стану
+        self.facade.web = WebAccess(self.log, seal=self.seal)                  # AH-287: і сеансів пристроїв
         # agents.enabled: false — агентів немає зовсім: хост терміналів не запускається, запити до агентів відхиляє API.
         self.facade.agents_on = bool(self.config.get("agents.enabled", True))
         self.facade.agents = AgentRegistry(self.log, self.config.get("agents.host_port", 8791), spawn_host=self.facade.agents_on)
@@ -105,7 +107,11 @@ class AppCore:
                 self.log.warning("завдання: запис про перерваний запуск не потрапив у журнал: %r", e)
         self.facade.actions = ActionRegistry(self.facade.journal, self.log)
         builtin_actions.register(self.facade)
-        self.facade.gateway = AgentGateway(self.facade, self.log)
+        for action, ok, text in self.facade.web.notes:                         # що печатка сказала про файли доступу з мережі
+            self.facade.journal.add("ядро", action, ok, text)
+        self.facade.web.notes = []
+        from .agent_gateway import Rules
+        self.facade.gateway = AgentGateway(self.facade, self.log, rules=Rules(seal=self.seal))      # AH-287: і сталих дозволів
         self.facade.links = Links()
         self.facade.backups = Backups(self.facade, self.log)
         backups_mod.register(self.facade.checks, self.facade.backups)
@@ -117,8 +123,6 @@ class AppCore:
         from .update_review import Reviews
         self.facade.reviews = Reviews(self.facade, self.log)
         from . import protect as protect_mod
-        from .seal import Seal
-        self.seal = Seal(self.log)                                             # AH-269: печатка файлів стану
         self.facade.protect = protect_mod.Protect(self.facade, self.log, seal=self.seal)
         protect_mod.register(self.facade.checks, self.facade.protect)
         self.facade.ops = HaOps(self.facade, self.log)

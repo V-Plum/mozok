@@ -386,5 +386,60 @@ check("made permanent, it loses the mark: errands get a permanent permission onl
 for uk in ("Дозвіл агентам тепер діє й у дорученнях: Перезапустити — Plex", "Дозвіл агентам у дорученнях більше не діє: Перезапустити — Plex"):
     check("English for: " + uk[:30], i18n.tr(uk, "en") != uk)
 
+# ---- AH-287: печатка сталих дозволів ----
+from aihome_cc import seal as sl
+class Ring:
+    def __init__(self): self.d = {}; self.down = False
+    def get_password(self, s, u):
+        if self.down: raise RuntimeError("no keyring")
+        return self.d.get((s, u))
+    def set_password(self, s, u, v):
+        if self.down: raise RuntimeError("no keyring")
+        self.d[(s, u)] = v
+ring = Ring(); rd = pathlib.Path(tempfile.mkdtemp()); rf = rd / "rules.json"
+clock = [10_000.0]
+def sr(r=ring): return g.Rules(rf, now=lambda: clock[0], seal=sl.Seal(None, lambda: r, "T", home="h"))
+RULE = {"key": "action:a.safe", "title": "Дія", "target": "ціль"}
+g.Rules(rf, now=lambda: clock[0]).add(RULE, "ui")
+first = sr()
+check("seal: rules from a version without the seal are kept and sealed once", first.has("action:a.safe") and not first.changed
+      and [a for a, _, _ in first.notes] == ["mcp.rules.seal"] and sr().notes == [] and isinstance(json.loads(rf.read_text(encoding="utf-8")), list))
+first.add({"key": "job:j1", "title": "Завдання", "target": "j1"}, "ui", minutes=30); first.set_errands("action:a.safe", True)
+check("seal: adding, timing and marking for errands leave a file the next start accepts", not sr().changed and sr().has("job:j1") and sr().has("action:a.safe", errand=True))
+good = rf.read_text(encoding="utf-8")
+rows = json.loads(good); rows.append({"key": "ha:call:lock.unlock:lock.front", "title": "x", "target": "y", "by": "ui", "created": clock[0]})
+rf.write_text(json.dumps(rows), encoding="utf-8")
+bad = sr()
+check("seal: a permission written into the file by hand does not act, and neither do the rest", bad.changed and bad.list() == [] and not bad.has("ha:call:lock.unlock:lock.front") and not bad.has("action:a.safe")
+      and [(a, k) for a, k, _ in bad.notes] == [("mcp.rules.unsigned", False)])
+rows = json.loads(good); rows[0]["errands"] = True; rows[1].pop("until"); rf.write_text(json.dumps(rows), encoding="utf-8")
+check("seal: turning a timed permission into a standing one in the file is a change", sr().changed and not sr().has("job:j1"))
+for text in ("{broken", "[]"):
+    rf.write_text(text, encoding="utf-8")
+    check("seal: a garbled or emptied file is a change: " + text[:3], sr().changed)
+rf.unlink()
+check("seal: a deleted file is a change", sr().changed and sr().list() == [])
+jr = Journal(); gw9 = g.AgentGateway(types.SimpleNamespace(journal=jr), logging.getLogger("t"), g.Approvals(rd / "ap.json"), sr())
+check("seal: the gateway tells the owner once and the window gets the mark", gw9.describe()["rules_changed"] is True and gw9.rules.notes == []
+      and any("не через Mozok" in str(row) for row in jr.rows))
+again = sr(); again.add(RULE, "ui")
+check("seal: the owner granting a permission anew settles it", not again.changed and not sr().changed and [r["key"] for r in sr().list()] == ["action:a.safe"])
+rf.write_text(good, encoding="utf-8")
+check("seal: an older sealed copy (a backup) is a change", sr().changed)
+again2 = sr(); again2.add(RULE, "ui"); clock[0] += 10
+ring.down = True
+try: again2.add({"key": "job:j2", "title": "t", "target": "t"}, "ui"); kept = True
+except OSError: kept = False
+try: again2.remove("action:a.safe"); gone = True
+except OSError: gone = False
+check("seal: the store vanishing mid-run refuses both a new permission and a revoke, memory matches the disk", not kept and not gone and [r["key"] for r in again2.list()] == ["action:a.safe"])
+check("seal: with the store down from the start rules are read as before", [r["key"] for r in sr().list()] == ["action:a.safe"] and not sr().changed)
+ring.down = False
+check("seal: and the file is accepted when the store is back", not sr().changed and sr().has("action:a.safe"))
+tm = sr(); tm.add({"key": "job:j3", "title": "t", "target": "t"}, "ui", minutes=5); clock[0] += 400
+check("seal: a timed permission running out reseals the shorter list", not tm.has("job:j3") and not sr().changed and [r["key"] for r in sr().list()] == ["action:a.safe"])
+r3 = Ring(); nd = pathlib.Path(tempfile.mkdtemp())
+check("seal: a new install has nothing to complain about", not g.Rules(nd / "r.json", seal=sl.Seal(None, lambda: r3, "T", home="h3")).changed)
+
 print(f"{ok} ok, {fail} fail")
 sys.exit(1 if fail else 0)

@@ -289,6 +289,24 @@ def gate_open(method, url, **kw):
     return not (r.status_code == 403 and r.json().get("code") in ("no_agents", "view_only", "local_only"))
 check("act: actions, jobs and approvals of agents' requests are allowed", c.post("/api/v1/actions/a.safe/run", json={}).status_code == 200
       and c.post("/api/v1/jobs/j1", json={"run": True}).status_code == 200 and gate_open("post", "/api/v1/approvals/nope", json={"approve": True}))
+# ---- AH-286: копії налаштовує лише повний рівень — запис копії називає теки й місце, куди вони поїдуть ----
+class Bk:
+    calls = []
+    def save_record(self, raw, sure, by): Bk.calls.append(("save", raw)); return {"targets": []}
+    def delete_record(self, rid, by): Bk.calls.append(("delete", rid)); return {"targets": []}
+    def save_exclude(self, items, sure, by): Bk.calls.append(("exclude", items)); return {"targets": []}
+    def probe_raw(self, dest): Bk.calls.append(("probe", dest)); return {"ok": True, "result": ""}
+    def describe(self): return {"targets": []}
+f.backups = Bk()
+BK_WRITES = ({"save": {"type": "mirror", "sources": ["C:/Users"], "dest": {"kind": "folder", "path": "//elsewhere/share"}}, "confirmed": True},
+             {"delete": "nas", "confirmed": True}, {"exclude": ["x"], "confirmed": True}, {"probe": {"kind": "ssh", "host": "elsewhere", "path": "/x"}})
+check("act: a device with the actions level cannot add, change, delete or probe a copy", all(denied(c.post("/api/v1/backups", json=j), "full_only") for j in BK_WRITES) and Bk.calls == [])
+check("act: it still reads the copies and runs an existing one as a job", c.get("/api/v1/backups").status_code == 200 and c.post("/api/v1/jobs/j1", json={"run": True}).status_code == 200)
+w.set_level(sid, "view")
+check("view: copies are not configurable either", all(c.post("/api/v1/backups", json=j).status_code == 403 for j in BK_WRITES) and Bk.calls == [])
+w.set_level(sid, "full")
+check("full: the full level configures copies as before", all(c.post("/api/v1/backups", json=j).status_code == 200 for j in BK_WRITES) and [k for k, _ in Bk.calls] == ["save", "delete", "exclude", "probe"])
+w.set_level(sid, "act")
 w.set_level(sid, "view")
 check("view: no actions either", denied(c.post("/api/v1/actions/a.safe/run", json={}), "view_only"))
 check("a device cannot raise its own level", denied(c.post(f"/api/v1/web/sessions/{sid}", json={"level": "full"}), "local_only") and lvl() == "view")
@@ -773,5 +791,89 @@ else:
         check("a dead core is said plainly, without the token", "недоступне" in dead and AG["Authorization"][7:] not in dead and len(seen) == n_seen)
     finally:
         srv.shutdown(); srv.server_close()
+
+# ---- AH-287: печатка сеансів пристроїв і налаштувань доступу ----
+from aihome_cc import seal as sl
+class Ring:
+    def __init__(self): self.d = {}; self.down = False
+    def get_password(self, s, u):
+        if self.down: raise RuntimeError("no keyring")
+        return self.d.get((s, u))
+    def set_password(self, s, u, v):
+        if self.down: raise RuntimeError("no keyring")
+        self.d[(s, u)] = v
+sd = pathlib.Path(tempfile.mkdtemp()); sf, ssf = sd / "s.json", sd / "ss.json"
+ring = Ring()
+def sw(r=ring): return WebAccess(log, sf, ssf, clock=lambda: now[0], seal=sl.Seal(None, lambda: r, "T", home="h"))
+def pair_one(x, level="full", name="Телефон"):
+    return x.pair(x.new_code(level)["code"], name, "192.168.1.9")[0]
+# файли з версії без печатки: приймаються один раз
+plain = WebAccess(log, sf, ssf, clock=lambda: now[0]); plain.configure(enabled=True); old_tok = pair_one(plain)
+before = ssf.read_text(encoding="utf-8")
+s1 = sw()
+check("seal: sessions and settings from a version without the seal are kept and sealed once", s1.enabled and s1.auth(old_tok) is not None and s1.changed == []
+      and sorted(a for a, _, _ in s1.notes) == ["web.seal", "web.seal"] and sw().notes == [])
+check("seal: the files look as they did, an older core still reads them", isinstance(json.loads(ssf.read_text(encoding="utf-8")), list) and set(json.loads(sf.read_text(encoding="utf-8"))) == {"enabled", "port", "default_level"})
+tok2 = pair_one(s1, "act", "Планшет")
+check("seal: pairing, a level change and a revoke all leave a file the next start accepts", sw().auth(tok2)["level"] == "act" and (s1.set_level(s1.describe()["sessions"][0]["id"], "view"), sw().changed)[1] == [])
+now[0] += 400; s1.auth(old_tok, "192.168.1.77")
+check("seal: 'last seen' and the address are outside the seal", sw().changed == [] and ring.d and json.loads(ssf.read_text(encoding="utf-8"))[0]["ip"] in ("192.168.1.77", "192.168.1.9"))
+# дописаний сеанс: програма на цьому комп'ютері хоче повний контроль через мережевий порт
+good = ssf.read_text(encoding="utf-8")
+rows = json.loads(good); mine = "attacker-key"
+rows.append({"id": "evil01", "hash": wa._hash(mine), "name": "x", "created": now[0], "seen": now[0], "ip": "127.0.0.1", "level": "full", "can_act": True})
+ssf.write_text(json.dumps(rows), encoding="utf-8")
+bad = sw()
+check("seal: a session written into the file by hand opens nothing, and neither do the others", bad.auth(mine) is None and bad.auth(old_tok) is None and bad.auth(tok2) is None
+      and bad.changed == ["sessions"] and bad.describe()["changed"] == ["sessions"] and bad.describe()["sessions"] == [])
+check("seal: the owner is told in the journal", [a for a, k, _ in bad.notes if not k] == ["web.unsigned"] and "заново" in bad.notes[0][2])
+check("seal: it stays so across restarts until the owner pairs a device", sw().changed == ["sessions"])
+rows[0]["level"], rows[0]["can_act"] = "full", True; ssf.write_text(json.dumps(rows[:-1]), encoding="utf-8")
+check("seal: raising a level in the file is a change too", sw().changed == ["sessions"] and sw().auth(old_tok) is None)
+ssf.write_text(before, encoding="utf-8")
+check("seal: an older copy of the file (a backup) is a change", sw().changed == ["sessions"])
+ssf.write_text("{not json", encoding="utf-8")
+check("seal: an unreadable file is a change, not an empty list", sw().changed == ["sessions"])
+ssf.unlink()
+check("seal: a deleted file is a change", sw().changed == ["sessions"])
+ssf.write_text(good, encoding="utf-8")
+check("seal: the very file Mozok wrote last is accepted again", sw().changed == [] and sw().auth(tok2) is not None)
+ssf.write_text(json.dumps(rows), encoding="utf-8"); back = sw(); tok3 = pair_one(back, "view", "Новий")
+check("seal: pairing a device anew clears the mark and only that device is in", back.changed == [] and [x["name"] for x in back.describe()["sessions"]] == ["Новий"]
+      and sw().changed == [] and sw().auth(tok3) is not None and sw().auth(mine) is None)
+# налаштування: «увімкнено», дописане у файл
+off = sw(); off.configure(enabled=False)
+sf.write_text(json.dumps({"enabled": True, "port": 8788, "default_level": "full"}), encoding="utf-8")
+flip = sw()
+check("seal: access switched on in the file by hand stays off", not flip.enabled and flip.changed == ["settings"] and flip.auth(tok3) is None and [a for a, k, _ in flip.notes if not k] == ["web.unsigned"])
+flip.configure(enabled=True)
+check("seal: the owner switching it on in the window settles it", flip.changed == [] and sw().enabled and sw().changed == [])
+# сховище паролів
+ring.down = True
+dn = sw()
+check("seal: with the password store down from the start the files are read as before", dn.enabled and dn.changed == [] and dn.auth(tok3) is not None)
+ring.down = False; live = sw(); n_before = len(live.describe()["sessions"]); ring.down = True
+try: live.pair(live._code["code"] if live._code else "000000", "x", "192.168.1.9"); refused = False
+except WebAccessError: refused = True
+ring.down = False; code = live.new_code("view")["code"]; ring.down = True
+try: live.pair(code, "Ще один", "192.168.1.9"); took = True
+except WebAccessError as e: took = False; said = str(e)
+check("seal: the store vanishing mid-run refuses the change and nothing half-written is left", refused and not took and "Сховище" in said and len(live.describe()["sessions"]) == n_before)
+ring.down = False
+check("seal: and the next start still accepts the file", sw().changed == [] and len(sw().describe()["sessions"]) == n_before)
+keep = ssf.read_text(encoding="utf-8"); ro = sw(); sid9 = ro.describe()["sessions"][0]["id"]
+real_save = wa._save
+def no_disk(path, data):
+    if path == ssf: raise OSError("disk")
+    real_save(path, data)
+wa._save = no_disk
+try: ro.revoke(sid9); held = False
+except OSError: held = True
+wa._save = real_save
+check("seal: a write that failed after the store took the new seal leaves a file the next start accepts", held and len(ro.describe()["sessions"]) == n_before
+      and ssf.read_text(encoding="utf-8") == keep and sw().changed == [])
+r2 = Ring(); fresh_dir = pathlib.Path(tempfile.mkdtemp())
+nw = WebAccess(log, fresh_dir / "s.json", fresh_dir / "ss.json", seal=sl.Seal(None, lambda: r2, "T", home="h2"))
+check("seal: a new install has nothing to complain about", nw.changed == [] and nw.notes == [] and not nw.enabled)
 
 print(f"{ok} ok, {fail} fail")
