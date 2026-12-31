@@ -22,6 +22,7 @@
 власник писав сам, від доручення відв'язується й лишається звичайною розмовою.
 """
 from __future__ import annotations
+import contextlib
 import hashlib
 import json
 import math
@@ -111,7 +112,7 @@ POLICY_KEY = "agents.errand_allow"
 POLICIES = ("errand", "run")       # дозвіл «завжди дозволяти», даний у розмові доручення: на всі запуски чи на один
 MAX_ALLOW = 40
 SEAL_ALLOW = "errand_allow"        # назва печатки (seal.py): хто, що й де має робити без запиту
-ALLOW_CHANGED = ("Сталі дозволи доручень змінено не через Mozok: жоден із них не діє, доручення знову питають про кожну команду. "
+ALLOW_CHANGED = ("Сталі дозволи доручень не підтверджено печаткою Mozok: жоден із них не діє, доручення знову питають про кожну команду. "
                  "Потрібні дайте заново, коли агент спитає")
 
 
@@ -141,6 +142,7 @@ class Errands:
         self._frozen = ""                      # файл є, але не читається: нічого не записуємо поверх
         self._items: list[dict] = []
         self.seal = seal                       # seal.Seal або None (тести без печатки)
+        self._unchecked: bytes | None = None   # сховище на старті мовчало: цей вміст звіримо перед першою печаткою
         self._sealed: bytes | None = None      # останній вміст, відомий сховищу паролів
         self.notes: list[tuple[str, bool, str]] = []      # рядки журналу; забирає ядро
         raw, text = [], None
@@ -207,7 +209,7 @@ class Errands:
         was = self._allow_payload()
         st = self.seal.check(SEAL_ALLOW, was)
         if st in ("ok", "off"):
-            self._sealed = was if st == "ok" else None
+            self._sealed, self._unchecked = (was, None) if st == "ok" else (None, was)
             return
         if any(r.get("allow") for r in self._items):
             for r in self._items:
@@ -224,8 +226,21 @@ class Errands:
     def _stamp(self) -> bytes | None:
         """Відбиток поточних дозволів — у сховище. Повертає попередній вміст, якщо він змінився (щоб повернути, коли файл
         не запишеться). Сховище зникло посеред роботи — ErrandError, і файл не пишеться."""
+        if self.seal is None:
+            return None
+        if self._unchecked is not None:        # сховище мовчало на старті: не запечатати того, чого ніхто не перевірив
+            st = self.seal.check(SEAL_ALLOW, self._unchecked)
+            if st == "off":
+                return None
+            if st == "ok":
+                self._sealed = self._unchecked
+            elif any(r.get("allow") for r in self._items):
+                for r in self._items:
+                    r["allow"] = []
+                self.log.error("доручення: сталі дозволи не підтверджено печаткою — жоден із них не діє")
+                self.facade.journal.add("ядро", "errand.allow.unsigned", False, ALLOW_CHANGED)
         payload = self._allow_payload()
-        if self.seal is None or payload == self._sealed:
+        if payload == self._sealed:
             return None
         before = self._sealed
         try:
@@ -249,6 +264,8 @@ class Errands:
         try:
             tmp.write_text(json.dumps(self._items, ensure_ascii=False, indent=1), encoding="utf-8")
             tmp.replace(self.path)
+            if self._sealed is not None:
+                self._unchecked = None
         except OSError:
             if before is not None:             # на диску лишився попередній вміст: сховище має знати саме його
                 try:
@@ -257,6 +274,23 @@ class Errands:
                 except OSError:
                     pass
             raise
+
+    @contextlib.contextmanager
+    def _change(self):
+        """Зміна від власника: або записана вся, або її не було. Без цього вікно казало б «помилка», а половина змін діяла б."""
+        with self._lock:
+            was = [(r, dict(r)) for r in self._items]
+            try:
+                yield
+                self._save()
+            except BaseException as e:
+                for r, old in was:
+                    r.clear()
+                    r.update(old)
+                self._items[:] = [r for r, _ in was]
+                if isinstance(e, OSError):
+                    raise ErrandError(f"Зміну не записано: {e}") from e
+                raise
 
     def _save_quiet(self) -> bool:
         """Запис стану з розкладу: збій диска не має зупинити ні крок, ні запуск."""
@@ -325,11 +359,9 @@ class Errands:
         if value not in POLICIES:
             raise ErrandError("Невідоме значення: дозвіл діє або в усіх запусках доручення, або в одному.")
         if value == "run":                     # «лише в цьому запуску»: раніше запам'ятане не чекає тихо, поки перемкнуть назад
-            with self._lock:
-                if any(r.get("allow") for r in self._items):
-                    for r in self._items:
-                        r["allow"] = []
-                    self._save()
+            with self._change():
+                for r in self._items:
+                    r["allow"] = []
         self.facade.config.set(POLICY_KEY, value)
         return value
 
@@ -344,13 +376,16 @@ class Errands:
             have = list(r.get("allow") or []) if r else []
             if r is None or (tool in have) == on or (on and len(have) >= MAX_ALLOW) or self._owner_spoke(chat):
                 return
-            if on and chat.meta.get("errand_task") != _task(r):      # завдання змінили, поки ця розмова виконувала попереднє
-                return
-            r["allow"] = sorted([*have, tool]) if on else [x for x in have if x != tool]
-            saved, title = self._save_quiet(), r["title"]
-            if on and not saved:
-                r["allow"] = have              # не записалось — не обіцяємо: наступний запуск спитає
-        if on and not saved:
+            title, saved = r["title"], False
+            if not on or chat.meta.get("errand_task") == _task(r):      # інакше завдання змінили, поки розмова виконувала попереднє
+                r["allow"] = sorted([*have, tool]) if on else [x for x in have if x != tool]
+                saved = self._save_quiet()
+                if on and not saved:
+                    r["allow"] = have          # не записалось — не обіцяємо: наступний запуск спитає
+        if not on and not saved:               # знятий дозвіл уже не діє, але на диску лишився: сказати, а не мовчати
+            self.facade.journal.add(by, "errand.allow", False, f"Доручення «{title}»: дозвіл на {tool} знято, але не записано; після перезапуску Mozok перевірте його на картці доручення")
+            return
+        if not saved:
             self.facade.journal.add(by, "errand.allow", False, f"Доручення «{title}»: дозвіл на {tool} не запам'ятався, наступний запуск спитає знову")
             return
         self.facade.journal.add(by, "errand.allow", True, f"Доручення «{title}»: інструмент {tool} дозволено без запиту в усіх наступних запусках" if on
@@ -358,17 +393,11 @@ class Errands:
 
     def forget(self, eid: str, tool: str) -> str:
         """Зняти сталий дозвіл доручення — і з нього самого, і з його розмов, що ще живі."""
-        with self._lock:
+        with self._change():
             r = self._get(eid)
             if tool not in (r.get("allow") or []):
                 raise ErrandError("Такого дозволу в цього доручення немає.")
-            have = r["allow"]
-            r["allow"] = [x for x in have if x != tool]
-            try:
-                self._save()
-            except (OSError, ErrandError):
-                r["allow"] = have
-                raise
+            r["allow"] = [x for x in r["allow"] if x != tool]
             live, title = self._chats(r), r["title"]
         for c in live:
             try:
@@ -402,7 +431,7 @@ class Errands:
     # ---- дії власника ----
     def save(self, raw: dict, by: str) -> dict:
         new = clean(raw)
-        with self._lock:
+        with self._change():
             eid = str(raw.get("id") or "") if isinstance(raw, dict) else ""
             if eid:
                 r = self._get(eid)
@@ -420,18 +449,16 @@ class Errands:
                 r = {"id": uuid.uuid4().hex[:10], **new, "created": round(self._now()), "by": by, "chats": []}
                 self._items.append(r)
             r["next"] = r.get("next") or _next_run(r, self._now())
-            self._save()
-            return dict(r, **({"allow_reset": True} if eid and reset else {}))
+        return dict(r, **({"allow_reset": True} if eid and reset else {}))
 
     def remove(self, eid: str) -> str:
-        with self._lock:
+        with self._change():
             r = self._get(eid)
             self._items.remove(r)
-            self._save()
-            return r["title"]
+        return r["title"]
 
     def set_paused(self, eid: str, paused: bool) -> str:
-        with self._lock:
+        with self._change():
             r = self._get(eid)
             r["paused"] = bool(paused)
             r.pop("queued", None)
@@ -439,8 +466,7 @@ class Errands:
                 r["next"] = _next_run(r, self._now())
                 if (r.get("last") or {}).get("ok") is False:
                     r.pop("last", None)
-            self._save()
-            return r["title"]
+        return r["title"]
 
     def run_now(self, eid: str, by: str) -> dict:
         """Запуск кнопкою. Власник просить сам, тож пауза всього Mozok тут не заважає; решта меж діє."""

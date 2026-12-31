@@ -58,7 +58,7 @@ const NAMES: Record<string, () => string> = {
   "errand.pause": () => t("Пауза доручення"),
   "errand.run": () => t("Запуск доручення"),
   "errand.allow": () => t("Дозвіл доручення"),
-  "errand.allow.unsigned": () => t("Дозволи доручень змінено не через Mozok"),
+  "errand.allow.unsigned": () => t("Дозволи доручень не підтверджено"),
   "errand.policy": () => t("Довіра до доручень"),
   "agents.skills": () => t("Скіли агентів"),
   "backups.settings": () => t("Налаштування копій"),

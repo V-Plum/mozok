@@ -681,8 +681,8 @@ EN = {
     'Такого дозволу в цього доручення немає.': 'This errand has no such permission.',
     'Доручення: дозвіл, даний у розмові, діє в усіх наступних запусках': 'Errands: a permission given in the chat holds in every later run',
     "Доручення: дозвіл, даний у розмові, діє лише в цьому запуску; запам'ятані дозволи скинуто": 'Errands: a permission given in the chat holds in this run only; the remembered permissions were reset',
-    "Сталі дозволи доручень змінено не через Mozok: жоден із них не діє, доручення знову питають про кожну команду. Потрібні дайте заново, коли агент спитає":
-        "The errands' standing permissions were changed outside Mozok: none of them is in force, errands ask about every command again. Grant the ones you need anew when an agent asks",
+    "Сталі дозволи доручень не підтверджено печаткою Mozok: жоден із них не діє, доручення знову питають про кожну команду. Потрібні дайте заново, коли агент спитає":
+        "The errands' standing permissions are not confirmed by Mozok's seal: none of them is in force, errands ask about every command again. Grant the ones you need anew when an agent asks",
     'Перелік користувачів Home Assistant отримати не вдалося: користувачів не перевірено.': 'The list of Home Assistant users could not be read: users were not checked.',
     'Безпека дому: перевіряти нічого': 'Home security: nothing to check',
     "під'єднайте роутер або Home Assistant": 'connect a router or Home Assistant',
@@ -832,6 +832,7 @@ EN = {
 _THING = {"автоматизація": "automation", "скрипт": "script", "сцена": "scene"}
 _PATTERNS = [
     (re.compile('^Доручення «(.+)»: інструмент (.+) дозволено без запиту в усіх наступних запусках$', re.S), 'Errand “{0}”: the tool {1} is allowed without asking in every later run', ()),
+    (re.compile('^Доручення «(.+)»: дозвіл на (.+) знято, але не записано; після перезапуску Mozok перевірте його на картці доручення$', re.S), 'Errand “{0}”: the permission for {1} was removed but not written; check it on the errand card after Mozok restarts', ()),
     (re.compile("^Доручення «(.+)»: дозвіл на (.+) не запам'ятався, наступний запуск спитає знову$", re.S), 'Errand “{0}”: the permission for {1} was not remembered, the next run will ask again', ()),
     (re.compile('^Доручення «(.+)»: дозвіл на (.+) без запиту знято$', re.S), 'Errand “{0}”: the permission for {1} without asking was removed', ()),
     (re.compile('^(Доручення «.+»: збережено \\(.+\\)) · дозволи без запиту скинуто, бо змінилась задача$', re.S), '{0} · permissions without asking were reset because the task changed', (0,)),

@@ -474,10 +474,32 @@ try: s5._save(); down = False
 except er.ErrandError: down = True
 vault.down = False
 check("the password store gone in the middle: nothing is written", down and "Bash" not in sf.read_text(encoding="utf-8"))
+# сховище мовчить на старті: підкладене не отримає печатки, коли воно повернеться
+s5._save(); edit_file(lambda r: r.update(allow=["Bash", "PowerShell"])); vault.down = True; sd = se(); vault.down = False
+sd.set_paused(sid, True)
+check("a list nobody could check at start is checked before its first seal", allow_of(sd) == [] and Journal.rows[-1][1] == "errand.allow.unsigned" and allow_of(se()) == [])
+sd._get(sid)["allow"] = ["Bash"]; sd._save(); vault.down = True; sk = se(); vault.down = False; sk.set_paused(sid, False)
+check("…and a genuine one stays", allow_of(sk) == ["Bash"] and allow_of(se()) == ["Bash"])
+# невдалий запис: зміни або немає зовсім, або про це сказано
+vault.down = True
+def fails(fn):
+    try: fn(); return False
+    except er.ErrandError: return True
+check("«this run only» that could not be saved changes nothing", fails(lambda: sk.set_policy("run")) and allow_of(sk) == ["Bash"] and sk.policy() == "errand")
+check("…neither does a new task or a removal", fails(lambda: sk.save({**good, "id": sid, "title": "S", "cwd": str(tmp7), "prompt": "X"}, "ui")) and fails(lambda: sk.remove(sid))
+      and allow_of(sk) == ["Bash"] and sk._get(sid)["prompt"] != "X")
+class Talk: meta = {"errand": sid, "id": "t"}; events = []
+sk.rule_changed(Talk(), "Bash", False)
+check("a removed permission stops at once, and the journal says it was not written", allow_of(sk) == [] and Journal.rows[-1][2] is False)
+vault.down = False; sk._save()
+sk._get(sid)["allow"] = ["Bash"]; sk._save(); real_path = sk.path
+sk.path = tmp7 / "nodir.json"; (tmp7 / "nodir.json").mkdir()
+check("a disk error is an error with words, and the seal still knows the old content", fails(lambda: sk.forget(sid, "Bash")) and allow_of(sk) == ["Bash"] and allow_of(se()) == ["Bash"])
+sk.path = real_path
 edit_file(lambda r: r.update(allow="Bash")); s6 = se()
 check("a malformed list is no list", allow_of(s6) == [])
 from aihome_cc import i18n
-for uk in (er.ALLOW_CHANGED, "Доручення «A»: дозвіл на Bash не запам'ятався, наступний запуск спитає знову", "Доручення: дозвіл, даний у розмові, діє лише в цьому запуску; запам'ятані дозволи скинуто"):
+for uk in (er.ALLOW_CHANGED, "Доручення «A»: дозвіл на Bash не запам'ятався, наступний запуск спитає знову", "Доручення «A»: дозвіл на Bash знято, але не записано; після перезапуску Mozok перевірте його на картці доручення", "Доручення: дозвіл, даний у розмові, діє лише в цьому запуску; запам'ятані дозволи скинуто"):
     check("English for: " + uk[:30], i18n.tr(uk, "en") != uk)
 
 print(f"{ok} ok, {fail} fail")
