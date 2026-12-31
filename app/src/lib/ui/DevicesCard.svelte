@@ -15,19 +15,24 @@
   const rest = $derived((info?.batteries ?? []).filter((b) => b.state === "later" || b.state === "ok"));
   const calm = $derived(!!info && !due.length && !info.silent.length && !info.links.length);
 
+  let turn = 0; // відповідь на старіше запитання не має стерти щойно збережене
   async function load() {
+    const mine = turn;
     try {
-      info = await deviceHealth();
+      const got = await deviceHealth();
+      if (mine === turn && !busy) info = got;
     } catch {
       /* ядро старішої версії або не відповідає: картки просто немає */
     }
   }
   async function set(id: string, what: { type?: string; muted?: boolean }) {
     busy = id;
+    turn++;
     try {
       info = await deviceSet(id, what);
     } catch (e) {
       toast(false, why(e, t("Ядро не відповіло.")));
+      if (info) info = { ...info, batteries: info.batteries.map((b) => ({ ...b })) };
     } finally {
       busy = "";
     }
@@ -49,13 +54,17 @@
   });
 </script>
 
+{#snippet mute(d: { id: string; name: string })}
+  <span title={t("Ні про батарейку, ні про мовчання цього пристрою нагадувань не буде, доки не ввімкнете знову.")}>
+    <Button kind="ghost" busy={busy === d.id} label={t("Не стежити: {name}", { name: d.name })} onclick={() => set(d.id, { muted: true })}>{t("Не стежити")}</Button></span>
+{/snippet}
 {#snippet battery(b: BatteryRow)}
   <li><div class="row"><Dot state={b.state === "now" ? "warn" : b.state === "soon" ? "unknown" : "ok"} size="s" />
       <div class="it"><span class="selectable">{b.name}</span><span class="muted num selectable">{about(b)}</span></div>
       {#if canAct}
-        <input class="kind" value={b.type} maxlength="20" placeholder={t("тип, напр. 2×AAA")} aria-label={t("Тип батарейок: {name}", { name: b.name })} disabled={busy === b.id}
+        <input class="kind" value={b.type} maxlength="20" placeholder={t("тип, напр. 2×AAA")} aria-label={t("Тип батарейок: {name}", { name: b.name })} readonly={busy === b.id}
                onchange={(e) => set(b.id, { type: e.currentTarget.value.trim() })} />
-        <Button kind="ghost" busy={busy === b.id} onclick={() => set(b.id, { muted: true })}>{t("Не нагадувати")}</Button>
+        {@render mute(b)}
       {:else if b.type}<span class="muted num">{b.type}</span>{/if}
     </div></li>
 {/snippet}
@@ -63,7 +72,7 @@
 {#if info?.at && (info.batteries.length || info.silent.length || info.links.length || info.muted.length)}
   <article class="card glass-2 rise">
     <h3>{t("Батарейки й пристрої")}</h3>
-    {#if calm}<p class="muted">{t("Усі пристрої на зв'язку, батарейки міняти не треба.")}</p>{/if}
+    {#if calm}<p class="muted">{info.gaps.length ? t("Батарейки міняти не треба.") : t("Датчики на зв'язку, батарейки міняти не треба.")}</p>{/if}
     {#if info.buy.length}
       <p class="buy selectable"><b>{t("Що купити:")}</b> {info.buy.map((x) => (x.type ? `${x.type} × ${x.n}` : t("тип не вказано: {names}", { names: x.names.join(", ") }))).join(" · ")}</p>
     {/if}
@@ -78,7 +87,7 @@
           <li><div class="row"><Dot state="warn" size="s" />
               <div class="it"><span class="selectable">{s.name}</span>
                 <span class="muted num selectable">{[s.area, quiet(s.since), s.flat ? t("ймовірно, сіла батарейка") : s.battery ? t("перевірте батарейку й чи пристрій на місці") : t("перевірте живлення")].filter(Boolean).join(" · ")}</span></div>
-              {#if canAct}<Button kind="ghost" busy={busy === s.id} onclick={() => set(s.id, { muted: true })}>{t("Не нагадувати")}</Button>{/if}
+              {#if canAct}{@render mute(s)}{/if}
             </div></li>
         {/each}
       </ul>
@@ -103,7 +112,7 @@
           {#each rest as b (b.id)}{@render battery(b)}{/each}
           {#each info.muted as m (m.id)}
             <li><div class="row"><Dot state="unknown" size="s" /><div class="it"><span class="selectable">{m.name}</span><span class="muted">{t("без нагадувань")}</span></div>
-                {#if canAct}<Button kind="ghost" busy={busy === m.id} onclick={() => set(m.id, { muted: false })}>{t("Стежити знову")}</Button>{/if}</div></li>
+                {#if canAct}<Button kind="ghost" busy={busy === m.id} label={t("Стежити знову: {name}", { name: m.name })} onclick={() => set(m.id, { muted: false })}>{t("Стежити знову")}</Button>{/if}</div></li>
           {/each}
         </ul>
         <p class="muted note">{t("Дату видно лише там, де розряд помітний: багато батарейок тримають 100 % і сідають за кілька днів.")}</p>

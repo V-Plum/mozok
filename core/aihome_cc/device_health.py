@@ -2,8 +2,9 @@
 
 Лише читає. Навантаження на Zigbee2MQTT — жодного: усе береться з того, що він і так публікує.
   * рівні батарейок — чинні стани Home Assistant, нахил розряду — його ж добова статистика (раз на добу одним запитом);
-  * «коли востаннє чули» пристрій Zigbee — лічильник повідомлень у звіті `bridge/health` (раз на 10 хв, отримує radio.py):
-    лічильник виріс — пристрій живий. Для решти пристроїв — коли всі їхні сутності стали недоступні;
+  * «коли востаннє чули» датчик Zigbee — лічильник повідомлень у звіті `bridge/health` (раз на 10 хв, отримує radio.py):
+    лічильник змінився — пристрій живий; час, коли звітів не було, мовчанням не вважається. Лампи й розетки можуть нічого не
+    слати тижнями, тож про них, як і про датчики інших інтеграцій, судимо лише з того, що всі сутності недоступні;
   * якість ланок — число linkquality в повідомленнях, які пристрої й так шлють; зберігається лише середнє за добу.
 
 Прогноз чесний у своїх межах: розряд рахується від останньої заміни за останні WINDOW днів, і лише коли він помітний.
@@ -33,7 +34,8 @@ REPLACED = 25                     # стрибок рівня вгору, яки
 CHARGED = 4                       # стільки стрибків за WINDOW — це акумулятор, який заряджають, а не батарейка
 SILENT_BATTERY, SILENT_MAINS = 3 * 86400, 86400
 LQI_KEEP, LQI_WEAK, LQI_DROP = 40, 40, 0.6
-MANY = 3                          # більше проблем одразу — одне сповіщення
+BATCH = 50                        # стільки датчиків — один запит статистики
+RECENT = 14                       # днів: розряд, що пришвидшився, видно на них, а не на WINDOW
 _STATE = paths.STATE / "device_health.json"
 _IEEE = re.compile(r"^zigbee2mqtt_(0x[0-9a-f]{16})$")
 _LQI = re.compile(rb'"linkquality"\s*:\s*(\d{1,3})\b')
@@ -75,17 +77,24 @@ def forecast(days: list[tuple[float, float]], today: float, level: float | None 
     jumps = _jumps(days)
     if sum(days[i][0] >= today - WINDOW for i in jumps) >= CHARGED:
         return dict(out, charged=True)
+    if days and level is not None and level - statistics.median(x[1] for x in days[-3:]) >= REPLACED:
+        return dict(out, replaced=today)          # щойно замінено: добова статистика цього ще не бачить
     if jumps:
         out["replaced"], days = days[jumps[-1]][0], days[jumps[-1]:]
     near = [x for x in days if x[0] >= today - WINDOW]
     if len(near) < 14 or near[-1][0] < today - 7:
         return out
-    slopes = [(b[1] - a[1]) / (b[0] - a[0]) for i, a in enumerate(near) for b in near[i + 1:] if b[0] - a[0] >= 7]
-    slope = statistics.median(slopes) if slopes else 0.0
+    def fall(rows, apart, least):
+        """Нахил, %/добу, або 0, коли розряд за ці дні непомітний."""
+        slopes = [(b[1] - a[1]) / (b[0] - a[0]) for i, a in enumerate(rows) for b in rows[i + 1:] if b[0] - a[0] >= apart]
+        slope = statistics.median(slopes) if slopes else 0.0
+        drop = statistics.median(x[1] for x in rows[:3]) - statistics.median(x[1] for x in rows[-3:])
+        return slope if drop >= least and slope <= -0.05 else 0.0
     last = statistics.median(x[1] for x in near[-3:])
-    if statistics.median(x[1] for x in near[:3]) - last < 5 or slope > -0.05:
+    slope = min(fall(near, 7, 5), fall([x for x in near if x[0] >= today - RECENT], 4, 10))      # наприкінці розряд пришвидшується
+    if not slope:
         return out                               # розряд непомітний: дати не вигадуємо
-    left = ((last if level is None else min(level, last + 5)) - EMPTY) / -slope
+    left = ((last if level is None else level) - EMPTY) / -slope
     return dict(out, days=max(0, round(left))) if left <= FAR_DAYS else out
 
 
@@ -96,44 +105,91 @@ class DeviceHealth(Engine):
         super().__init__(facade, log, TICK)
         self._file, self._now = state, now
         self._lock = threading.RLock()
-        try:
-            raw = json.loads(state.read_text(encoding="utf-8"))
-            raw = raw if isinstance(raw, dict) else {}
-        except (OSError, ValueError):
-            raw = {}
+        raw = self._read()
 
         def part(key):
             return raw[key] if isinstance(raw.get(key), dict) else {}
-        self._heard: dict[str, list] = {k: v for k, v in part("heard").items() if isinstance(v, list) and len(v) == 2 and all(isinstance(x, (int, float)) for x in v)}      # ieee → [коли чули, лічильник]
-        self._gone: dict[str, float] = {k: v for k, v in part("gone").items() if isinstance(v, (int, float))}      # пристрій → відколи недоступний увесь
-        self._lqi: dict[str, dict[str, list]] = {k: {d: x for d, x in v.items() if isinstance(x, list) and len(x) == 2 and d.isdigit()} for k, v in part("lqi").items() if isinstance(v, dict)}      # ieee → доба → [сума, скільки]
+        num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and x == x and abs(x) < 1e12      # noqa: E731
+        self._heard: dict[str, list] = {k: v for k, v in part("heard").items() if isinstance(v, list) and len(v) == 2 and num(v[0]) and (v[1] is None or num(v[1]))}      # ieee → [коли чули, лічильник]
+        self._gone: dict[str, float] = {k: v for k, v in part("gone").items() if num(v)}      # пристрій → відколи недоступний увесь
+        self._lqi: dict[str, dict[str, list]] = {k: {d: x for d, x in v.items() if isinstance(x, list) and len(x) == 2 and all(map(num, x)) and re.fullmatch(r"[0-9]{1,6}", d)}
+                                                 for k, v in part("lqi").items() if isinstance(v, dict)}      # ieee → доба → [сума, скільки]
         self._types: dict[str, str] = {k: v for k, v in part("types").items() if isinstance(v, str)}
         self._muted: dict[str, dict] = {k: v for k, v in part("muted").items() if isinstance(v, dict)}
-        self._level: dict[str, float] = {k: v for k, v in part("level").items() if isinstance(v, (int, float))}      # останній відомий рівень: замовклий пристрій його вже не каже
-        self._report_at = 0.0                     # час останнього звіту моста
+        self._level: dict[str, float] = {k: v for k, v in part("level").items() if num(v)}      # сутність → останній відомий рівень: замовклий пристрій його вже не каже
+        self._low: dict[str, bool] = {k: v for k, v in part("low").items() if isinstance(v, bool)}      # те саме для датчика «батарейка сідає»
+        self._quiet: dict[str, float] = {k: v for k, v in part("quiet").items() if num(v)}      # хто вже мовчить: без нових звітів «відновлено» не кажемо
+        self._report_at = raw["report"] if num(raw.get("report")) and raw["report"] <= now() + 600 else 0.0      # час останнього звіту моста
+        self._up = raw["up"] if num(raw.get("up")) else 0.0      # скільки тоді працював міст
+        self._total = raw["total"] if num(raw.get("total")) else 0
+        self._period = 600.0
+        self._doubt: set[str] = set()             # сутність раптом показала майже нуль: віримо з другого разу
         self._names: dict[str, str] = {}          # назва в Zigbee2MQTT → ieee
         self._devices: dict[str, dict] = {}
         self._reg_at = self._stat_at = 0.0
-        self._fc: dict[str, dict] = {}            # сутність → прогноз
-        self._has_stats = True
+        self._days: dict[str, list] = {}          # сутність → добова статистика
+        self._asked: set[str] = set()             # про кого статистику вже питали (дехто її не має)
         self.confirmed: dict[str, str] = {}
         self._view: dict = {"batteries": [], "silent": [], "links": []}
         self._at: float | None = None
         self.error = ""
 
+    def _read(self) -> dict:
+        """Збережений стан. Нечитний файл відкладаємо поруч (`.bad`): у ньому — рішення людини, і наступний запис їх стер би."""
+        self._hold = False
+        for again in range(5):
+            try:
+                raw = json.loads(self._file.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    return raw
+                break
+            except FileNotFoundError:
+                return {}
+            except ValueError:
+                break
+            except OSError:
+                if again == 4:
+                    self._hold = True             # файл є, але зайнятий: цього запуску нічого в нього не пишемо
+                    self.log.warning("здоров'я пристроїв: стан не прочитано, зміни цього запуску не збережуться")
+                    return {}
+                time.sleep(0.1)
+        try:
+            self._file.replace(self._file.with_suffix(".bad"))
+        except OSError:
+            self._hold = True
+        self.log.warning("здоров'я пристроїв: файл стану пошкоджено, його відкладено")
+        return {}
+
+    def _fresh(self, now: float) -> bool:
+        """Звіти моста йдуть: лічильникам можна вірити."""
+        return now - self._report_at < max(3600, 2.5 * self._period)
+
     # ---- повідомлення Zigbee2MQTT: з потоку адаптера MQTT, через radio.py ----
-    def on_health(self, report: dict) -> None:
+    def on_health(self, report: dict, period: float = 600, reset: bool = False) -> None:
         at = float(report["response_time"]) / 1000
+        devices = {k: int(d.get("messages") or 0) for k, d in (report.get("devices") or {}).items()}
+        up, total = float((report.get("process") or {}).get("uptime_sec") or 0), sum(devices.values())
         with self._lock:
-            if at <= self._report_at:
+            self._period = period if 0 < period < 7 * 86400 else 600.0
+            if at <= self._report_at or at > self._now() + 600:
                 return
-            self._report_at = at
-            for ieee, d in (report.get("devices") or {}).items():
-                n, was = int(d.get("messages") or 0), self._heard.get(ieee)
+            gap = at - self._report_at if self._report_at else 0
+            if gap > max(3600, 2.5 * self._period):      # звітів не було: стільки ж ніхто нікого й не чув
+                for row in self._heard.values():
+                    row[0] = min(at, row[0] + gap)
+            # Міст перезапустився або сам обнуляє лічильники після звіту: старе число ні про що не каже, будь-яке ненульове — новий голос.
+            fresh = reset or up < self._up or total < self._total or bool(self._up and gap > up > 0)
+            self._report_at, self._up, self._total = at, up, total
+            for ieee in self._heard.keys() - devices.keys():      # після перезапуску міст пропускає тих, кого ще не чув: це нуль, а не старе число
+                self._heard[ieee][1] = 0
+            for ieee, n in devices.items():
+                was = self._heard.get(ieee)
                 if was is None:
                     self._heard[ieee] = [at, n]              # відлік мовчання — від першого звіту, який ми бачили
-                elif n != was[1]:                            # менше — міст перезапустився, і лічильник почався з нуля
-                    self._heard[ieee] = [at if n > was[1] or n else was[0], n]
+                elif n and (fresh or was[1] is None or n > was[1]):
+                    self._heard[ieee] = [at, n]
+                else:
+                    was[1] = n
 
     def on_payload(self, name: str, payload: bytes) -> None:
         m = _LQI.search(payload)
@@ -146,9 +202,16 @@ class DeviceHealth(Engine):
             row[0] += int(m[1])
             row[1] += 1
 
+    @staticmethod
+    def _ask(*commands: dict) -> list:
+        got = ht._ws(*commands)
+        if any(x is None for x in got):              # відмова — не порожній перелік: старе лишається чинним
+            raise ht.HaToolError("Home Assistant не віддав перелік пристроїв або статистику.")
+        return got
+
     # ---- Home Assistant ----
     def _registry(self, states: dict) -> None:
-        areas, devices, ents = ht._ws({"type": "config/area_registry/list"}, {"type": "config/device_registry/list"}, {"type": "config/entity_registry/list"})
+        areas, devices, ents = self._ask({"type": "config/area_registry/list"}, {"type": "config/device_registry/list"}, {"type": "config/entity_registry/list"})
         rooms = {a["area_id"]: a["name"] for a in areas or []}
         by: dict[str, list] = {}
         for e in ents or []:
@@ -160,7 +223,7 @@ class DeviceHealth(Engine):
                 continue
             ieee = next((m[1] for i in d.get("identifiers") or [] if len(i) == 2 and (m := _IEEE.match(str(i[1])))), None)
             mine = by.get(d["id"], [])
-            level = low = kind = None
+            level, low, kind = [], [], None
             for e in mine:
                 eid, a = e["entity_id"], (states.get(e["entity_id"]) or {}).get("attributes") or {}
                 if a.get("battery_type"):                    # інтеграція Battery Notes знає, які батарейки в пристрої
@@ -170,30 +233,38 @@ class DeviceHealth(Engine):
                     continue
                 # Батарея самого пристрою — діагностична сутність; заряд авто чи домашнього накопичувача — ні.
                 if eid.startswith("sensor.") and e.get("entity_category") == "diagnostic" and e.get("platform") != "battery_notes":
-                    level = level or eid
+                    level.append(eid)
                 elif eid.startswith("binary_sensor."):
-                    low = low or eid
+                    low.append(eid)
             if any((states.get(e["entity_id"]) or {}).get("attributes", {}).get("device_class") == "battery" and e["entity_id"].startswith("sensor.") and not e.get("entity_category") for e in mine):
-                level = low = None                           # заряд — головний показник пристрою: авто, накопичувач, телефон, а не батарейка в датчику
-            if ieee is None and level is None and low is None:
+                level, low = [], []                          # заряд — головний показник пристрою: авто, накопичувач, телефон, а не батарейка в датчику
+            if ieee is None and not level and not low:
                 continue
+            home = {"mqtt"} if ieee else {e.get("platform") for e in mine if e["entity_id"] in level + low}      # сутності інших інтеграцій на тому ж пристрої живі й тоді, коли його немає
             name = d.get("name_by_user") or d.get("name") or "?"
             out[d["id"]] = {"name": _clip(name), "area": _clip(rooms.get(d.get("area_id")), 40), "ieee": ieee, "level": level, "low": low, "kind": kind or "",
-                            "ents": [e["entity_id"] for e in mine if e["entity_id"] in states]}
+                            "ents": [e["entity_id"] for e in mine if e["entity_id"] in states and e.get("platform") in home]}
             if ieee:
                 names[str(d.get("name") or "")] = ieee
-        self._devices, self._names = out, names
+        with self._lock:
+            self._devices, self._names = out, names
+            if out:                                          # пристроїв, яких уже немає, не пам'ятаємо; рішення людини (тип, «не стежити») — пам'ятаємо
+                alive, ents_ = {d["ieee"] for d in out.values()}, {e for d in out.values() for e in d["level"] + d["low"]}
+                for store, keep in ((self._lqi, alive), (self._heard, alive), (self._gone, out), (self._quiet, out), (self._level, ents_), (self._low, ents_)):
+                    for k in [k for k in store if k not in keep]:
+                        del store[k]
 
     def _statistics(self, now: float) -> None:
-        ids = [d["level"] for d in self._devices.values() if d["level"]]
+        ids = [e for d in self._devices.values() for e in d["level"]]
         start = datetime.datetime.fromtimestamp(now - HISTORY * 86400, datetime.timezone.utc).isoformat()
-        got = ht._ws({"type": "recorder/statistics_during_period", "start_time": start, "statistic_ids": ids, "period": "day", "types": ["mean"]})[0] if ids else {}
-        self._fc = {}
-        self._has_stats = bool(got) or not ids
-        for eid, rows in (got or {}).items():
-            days = [(r["start"] / 86400000, float(r["mean"])) for r in rows if r.get("mean") is not None]
-            if days:
-                self._fc[eid] = forecast(days, now / 86400)
+        out: dict[str, list] = {}
+        for i in range(0, len(ids), BATCH):
+            got = self._ask({"type": "recorder/statistics_during_period", "start_time": start, "statistic_ids": ids[i:i + BATCH], "period": "day", "types": ["mean"]})[0]
+            for eid, rows in (got or {}).items():
+                days = [(r["start"] / 86400000, float(r["mean"])) for r in rows if r.get("mean") is not None]
+                if days:
+                    out[eid] = days
+        self._days, self._asked = out, set(ids)
 
     def tick(self) -> dict:
         if not ht.link.configured():
@@ -211,13 +282,12 @@ class DeviceHealth(Engine):
             if now - self._reg_at >= SLOW:
                 self._registry(states)
                 self._reg_at = now
-            if now - self._stat_at >= DAILY or any(d["level"] and d["level"] not in self._fc for d in self._devices.values()) and now - self._stat_at >= DAILY / 4:
+            if now - self._stat_at >= DAILY or any(e not in self._asked for d in self._devices.values() for e in d["level"]) and now - self._stat_at >= DAILY / 4:
                 try:
                     self._statistics(now)
                     self._stat_at = now
                 except ht.HaToolError as e:              # рівні й мовчання видно й без історії
                     self._stat_at = now - DAILY + RETRY
-                    self._has_stats = bool(self._fc)
                     self.log.info("здоров'я пристроїв: статистики немає: %r", e)
         except ht.HaToolError as e:
             self.error = str(e)
@@ -236,38 +306,56 @@ class DeviceHealth(Engine):
     # ---- висновок ----
     def _look(self, states: dict, now: float) -> None:
         batteries, silent, links = [], [], []
-        fresh = now - self._report_at < 3600             # звіти моста йдуть: лічильникам можна вірити
+        fresh = self._fresh(now)
         today = int(now // 86400)
         for days in self._lqi.values():
             for k in [k for k in days if int(k) < today - LQI_KEEP]:
                 del days[k]
-        for key in [k for k in self._gone if k not in self._devices]:
-            del self._gone[key]
+        if fresh:                                        # датчик, про якого міст мовчить від свого старту: відлік — звідси
+            for d in self._devices.values():
+                if d["ieee"]:
+                    self._heard.setdefault(d["ieee"], [self._report_at, None])
         for did, d in self._devices.items():
             row = {"id": did, "name": d["name"], "area": d["area"]}
             alive = [s for s in (states.get(e) for e in d["ents"]) if s and s["state"] != "unavailable"]
-            if alive or not d["ents"]:
+            blind = bool(d["ieee"]) and not fresh        # міст зупинено: недоступне все, і винен не пристрій
+            if alive or not d["ents"] or blind:
                 self._gone.pop(did, None)
             else:
                 self._gone.setdefault(did, now)
-            fc = self._fc.get(d["level"] or "") or {}
             powered = bool(d["level"] or d["low"])
-            level = _pct((states.get(d["level"] or "") or {}).get("state"))
-            if level is not None:
-                self._level[did] = level
-            known = self._level.get(did) if d["level"] else None
-            low = (states.get(d["low"] or "") or {}).get("state") == "on"
-            since = self._gone.get(did)
+            low = False
+            for e in d["low"]:                           # замовклий датчик рівня вже не каже — віримо останньому слову
+                st = (states.get(e) or {}).get("state")
+                if st in ("on", "off"):
+                    self._low[e] = st == "on"
+                low = low or self._low.get(e, False)
+            cells = []                                   # батарейок у пристрої може бути кілька (замок і клавіатура): показуємо найгіршу
+            for e in d["level"]:
+                known, fc = self._reading(e, _pct((states.get(e) or {}).get("state"))), {}
+                if e in self._days:
+                    fc = forecast(self._days[e], now / 86400, known)
+                if not fc.get("charged") and not (fc.get("dead") and not known):
+                    cells.append((known, fc.get("days") if known is not None else None, fc.get("replaced")))
+            known = min((c[0] for c in cells if c[0] is not None), default=None)
+            left = min((c[1] for c in cells if c[1] is not None), default=None)
+            changed_at = max((c[2] for c in cells if c[2]), default=None)
             heard = self._heard.get(d["ieee"] or "")
-            if heard and fresh and (since is None or heard[0] < since):
+            since = self._gone.get(did)
+            if powered and heard and fresh and (since is None or heard[0] < since):
                 since = heard[0]
             quiet = since is not None and now - since >= (SILENT_BATTERY if powered else SILENT_MAINS)
-            if powered and not fc.get("charged") and not (fc.get("dead") and not level):
-                left = fc.get("days") if known is not None else None
-                st = ("now" if low or known is not None and known <= EMPTY else "soon" if known is not None and known <= LOW or left is not None and left <= SOON_DAYS
+            if blind and did in self._quiet:             # перевірити нема чим: хто мовчав, той і мовчить
+                quiet, since = True, self._quiet[did]
+            if quiet:
+                self._quiet[did] = since
+            else:
+                self._quiet.pop(did, None)
+            if cells or d["low"]:
+                st = ("now" if low or known is not None and known <= EMPTY else "soon" if (left <= SOON_DAYS if left is not None else known is not None and known <= LOW)
                       else "later" if left is not None else "ok")
                 batteries.append({**row, "level": None if known is None else round(known), "state": st, "days": left,
-                                  "replaced": round(fc["replaced"] * 86400) if fc.get("replaced") else None, "type": self._types.get(did) or d["kind"]})
+                                  "replaced": round(changed_at * 86400) if changed_at else None, "type": self._types.get(did) or d["kind"]})
             if quiet:
                 silent.append({**row, "since": round(since), "battery": powered, "level": None if known is None else round(known),
                                "flat": powered and (low or known is not None and known <= LOW)})
@@ -278,6 +366,18 @@ class DeviceHealth(Engine):
         order = {"now": 0, "soon": 1, "later": 2, "ok": 3}
         batteries.sort(key=lambda b: (order[b["state"]], b["days"] if b["days"] is not None else 999, b["level"] if b["level"] is not None else 101, b["name"]))
         self._view = {"batteries": batteries, "silent": sorted(silent, key=lambda s: s["since"]), "links": sorted(links, key=lambda x: x["lqi"])}
+
+    def _reading(self, eid: str, level: float | None) -> float | None:
+        """Рівень, якому віримо: останній відомий, якщо зараз його немає; раптовий провал — лише з другого разу."""
+        was = self._level.get(eid)
+        if level is None:
+            return was
+        if was is not None and was - level > REPLACED and eid not in self._doubt:
+            self._doubt.add(eid)
+            return was
+        self._doubt.discard(eid)
+        self._level[eid] = level
+        return level
 
     def _link(self, ieee: str, today: int) -> dict | None:
         """Слабка чи помітно ослабла ланка: середнє за тиждень проти попередніх чотирьох; замало даних — нічого."""
@@ -298,21 +398,20 @@ class DeviceHealth(Engine):
         for b in self._view["batteries"]:
             if b["state"] == "now" and b["id"] not in self._muted:
                 bad["dev:bat:" + b["id"]] = f"Замініть батарейку: «{b['name']}»"
-        flat = len(bad)
         for s in self._view["silent"]:
             if s["id"] not in self._muted and "dev:bat:" + s["id"] not in bad:
                 bad["dev:quiet:" + s["id"]] = f"Пристрій давно мовчить: «{s['name']}»"
-        out = {k: v for k, v in bad.items() if k.startswith("dev:bat:")} if flat <= MANY else {"dev:bat": f"Замініть батарейки, пристроїв: {flat}"}
-        quiet = {k: v for k, v in bad.items() if k.startswith("dev:quiet:")}
-        out.update(quiet if len(quiet) <= MANY else {"dev:quiet": f"Пристроїв, що давно мовчать: {len(quiet)}"})
-        changed, self.confirmed = set(out) != set(self.confirmed), out
+        changed, self.confirmed = set(bad) != set(self.confirmed), bad
         return changed
 
     def _save(self) -> None:
+        if self._hold:
+            return
         tmp = self._file.with_suffix(".tmp")
         try:
             self._file.parent.mkdir(parents=True, exist_ok=True)
-            tmp.write_text(json.dumps({"heard": self._heard, "gone": self._gone, "lqi": self._lqi, "types": self._types, "muted": self._muted, "level": self._level},
+            tmp.write_text(json.dumps({"heard": self._heard, "gone": self._gone, "lqi": self._lqi, "types": self._types, "muted": self._muted, "level": self._level,
+                                       "low": self._low, "quiet": self._quiet, "report": self._report_at, "up": self._up, "total": self._total},
                                       ensure_ascii=False), encoding="utf-8")
             tmp.replace(self._file)
         except OSError as e:
@@ -336,10 +435,15 @@ class DeviceHealth(Engine):
             gaps = []
             if self.error:
                 gaps.append({"title": self.error})
-            elif self._at is not None and not self._has_stats and v["batteries"]:
+            if self._blind():
+                gaps.append({"title": "Zigbee2MQTT не надсилає звітів: чи не замовк котрийсь датчик Zigbee, зараз не видно."})
+            if not self.error and self._at is not None and not self._days and v["batteries"]:
                 gaps.append({"title": "Home Assistant не має статистики розряду: прогнозу дати заміни немає, видно лише рівень."})
             return {**v, "at": self._at, "buy": sorted(buy.values(), key=lambda x: (not x["type"], x["type"].casefold())),
                     "muted": [{"id": k, "name": names.get(k) or _clip(m.get("name")), "at": m.get("at")} for k, m in self._muted.items()], "gaps": gaps}
+
+    def _blind(self) -> bool:
+        return self._at is not None and any(d["ieee"] for d in self._devices.values()) and not self._fresh(self._now())
 
     def rows(self) -> list[dict]:
         with self._lock:
@@ -347,8 +451,10 @@ class DeviceHealth(Engine):
                 return [{"id": "dev:state", "state": "unknown", "title": "Пристрої: ще не перевірено", "detail": ""}]
             out = [{"id": k, "state": "warn", "title": t, "detail": ""} for k, t in self.confirmed.items()]
             soon = sum(b["state"] == "soon" and b["id"] not in self._muted for b in self._view["batteries"])
-            if not out:
-                out.append({"id": "dev:state", "state": "ok", "title": "Пристрої на зв'язку, батарейки заряджені", "detail": f"замінити цього місяця: {soon}" if soon else ""})
+            if not out and self._blind():
+                out.append({"id": "dev:state", "state": "unknown", "title": "Датчики Zigbee: зв'язок не перевіряється", "detail": "Zigbee2MQTT не надсилає звітів"})
+            elif not out:
+                out.append({"id": "dev:state", "state": "ok", "title": "Батарейки заряджені, датчики на зв'язку", "detail": f"замінити цього місяця: {soon}" if soon else ""})
             return out
 
     def set(self, device: str, actor: str, kind: str | None = None, muted: bool | None = None) -> dict:
@@ -391,5 +497,5 @@ def register(reg, dev: DeviceHealth) -> None:
         if dev._at is None:
             raise RuntimeError("пристрої ще не перевірено")      # порожній перелік вартовий прийняв би за «все минуло»
         return list(dev.confirmed.items())
-    reg.register(Check("devices", "Батарейки й мовчазні пристрої", GROUP, ("dev:",), "Пристрої на зв'язку, батарейки заряджені", run,
-                       "Сіла батарейка або пристрій, якого не чути кілька днів. Прогноз замін і слабкі ланки Zigbee — у картці на сторінці «Огляд».", rows=dev.rows))
+    reg.register(Check("devices", "Батарейки й мовчазні пристрої", GROUP, ("dev:",), "Батарейки заряджені, датчики на зв'язку", run,
+                       "Сіла батарейка або датчик, якого не чути кілька днів. Прогноз замін і слабкі ланки Zigbee — у картці на сторінці «Огляд».", rows=dev.rows))

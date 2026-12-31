@@ -151,7 +151,8 @@ class RadioWatch(Engine):
                 port = str((conf.get("serial") or {}).get("port") or "")
                 host = urllib.parse.urlsplit(port).hostname if port.startswith("tcp://") else None
                 self.bridge = {**self.bridge, "version": d.get("version"),
-                               "health_min": float((conf.get("health") or {}).get("interval") or 10)}
+                               "health_min": float((conf.get("health") or {}).get("interval") or 10),
+                               "health_reset": (conf.get("health") or {}).get("reset_on_check") is True}
                 if host != self.known.get("host"):
                     self.known.pop("hub", None)      # інша адреса — ще не знаємо, чи це SLZB
                     self._know(host=host)
@@ -159,7 +160,7 @@ class RadioWatch(Engine):
                 report = json.loads(payload)
                 self._on_health(report)
                 if self.devices is not None:
-                    self.devices.on_health(report)
+                    self.devices.on_health(report, self.bridge.get("health_min", 10) * 60, bool(self.bridge.get("health_reset")))
             elif self.devices is not None and "/" not in topic[len(self.base) + 1:]:
                 self.devices.on_payload(topic[len(self.base) + 1:], payload)
         except (ValueError, AttributeError, TypeError) as e:
