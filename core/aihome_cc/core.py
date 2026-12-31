@@ -79,6 +79,8 @@ class AppCore:
                 self.log.error("порт %s уже тримає %s — це ядро не запускається", self.config.get("http.port", 8787),
                                "інше ядро Mozok" if holder == "mozok" else "інша програма")
                 raise SystemExit(startup.EXIT_SECOND if holder == "mozok" else startup.EXIT_PORT)
+        from . import vault_file
+        vault_file.install()                                                   # AH-317: у Linux без сховища паролів ядро не працює
         from .seal import Seal
         self.seal = Seal(self.log)                                             # AH-269: печатка файлів стану
         from . import profile                                                  # AH-218: до модулів — вони читають файли один раз
