@@ -199,6 +199,7 @@ export interface ApprovalRule {
   by: string;
   created: number;
   until?: number; // AH-240: тимчасовий дозвіл діє до цього часу
+  errands?: boolean; // AH-244: діє й у дорученнях, які агент виконує без власника
 }
 /** Запит агента, що чекає рішення власника (AH-164). */
 export interface Approval {

@@ -755,5 +755,57 @@ h7.send("два", "ui"); gate.set(); t1.join(3)
 both = [m["message"]["content"] for m in procs[-1].sent if m.get("type") == "user"]
 check("two first messages at once: the snapshot is built once and sent once", len(slow) == 1 and sorted(x.startswith(SNAP) for x in both) == [False, True])
 
+# ---- AH-244: розмова доручення — свій Mozok і лише своя тека ----
+import types
+edir = pathlib.Path(tempfile.mkdtemp()); (edir / "work").mkdir(); (edir / "other").mkdir()
+class Kit:
+    def servers(self, agent): return {}                      # ніби Mozok уже зареєстровано в Claude Code окремо
+    def claude_args(self): return ["--plugin-dir", "x"]
+regE = ch.ChatRegistry(log, state=edir / "state", exe=lambda: "claude.exe", spawn=spawn, ask_wait=0.3, reaper=False)
+regE.kit = Kit()
+ce = regE.create(title="Доручення", cwd=str(edir / "work")); ce.meta["errand"] = "e1"
+plain = regE.create(title="Звичайна", cwd=str(edir / "work"))
+ce.key, plain.key = "k" * 24, "p" * 24                     # як після старту: ключ одноразовий, на час життя процесу
+av = ce.argv(); conf = json.loads(pathlib.Path(av[av.index("--mcp-config") + 1]).read_text(encoding="utf-8"))["mcpServers"]
+check("an errand's conversation loads only Mozok's own servers and its Mozok knows which conversation it is", "--strict-mcp-config" in av and "--allowedTools=mcp__mozok" in av
+      and set(conf) == {"mozok_ask", "mozok"} and conf["mozok"]["env"]["MOZOK_CHAT"] == ce.meta["id"] and conf["mozok"]["env"]["MOZOK_CHAT_KEY"] == ce.key
+      and conf["mozok"]["env"]["MOZOK_AGENT"] == "Доручення")
+pv = plain.argv(); pconf = json.loads(pathlib.Path(pv[pv.index("--mcp-config") + 1]).read_text(encoding="utf-8"))["mcpServers"]
+check("an ordinary conversation is launched as before", "--strict-mcp-config" not in pv and set(pconf) == {"mozok_ask"})
+out = ce.ask("Write", {"file_path": str(edir / "other" / "a.txt"), "content": "x"}, "t1")
+check("an errand's edit outside its folder is refused at once, without a card for the owner", out["allow"] is False and "лише у своїй теці" in out["message"] and not ce.pending)
+check("…by a relative path climbing out, by a missing path and for notebooks too", not ce.ask("Edit", {"file_path": "..\\other\\a.txt"}, "t2")["allow"]
+      and not ce.ask("Write", {"content": "x"}, "t3")["allow"] and not ce.ask("NotebookEdit", {"notebook_path": str(edir / "other" / "n.ipynb")}, "t4")["allow"] and not ce.pending)
+import threading as _th
+got = {}
+th = _th.Thread(target=lambda: got.update(ce.ask("Write", {"file_path": "notes\\a.txt", "content": "x"}, "t5")), daemon=True); th.start()
+check("inside its folder the errand asks the owner as usual", settle(lambda: len(ce.pending) == 1))
+th.join(3)
+check("…and without an answer it is a refusal, not a silent pass", got.get("allow") is False)
+th = _th.Thread(target=lambda: got.update(plain.ask("Write", {"file_path": str(edir / "other" / "a.txt"), "content": "x"}, "t6")), daemon=True); th.start()
+check("an ordinary conversation may ask about any folder", settle(lambda: len(plain.pending) == 1)); th.join(3)
+check("inside(): the folder itself and its children, nothing else", ch.inside(".", str(edir / "work")) and ch.inside("a\\b.txt", str(edir / "work"))
+      and not ch.inside(str(edir / "work2" / "a.txt"), str(edir / "work")) and not ch.inside("D:\\elsewhere\\a.txt" if _os.name == "nt" else "/elsewhere", str(edir / "work")))
+try:
+    from starlette.testclient import TestClient as _TC
+    from aihome_cc.adapters import http_api as _api
+    from aihome_cc import agent_gateway as _gw
+    seen = []
+    class Gate:
+        def call(self, tool, args, actor, errand=False): seen.append((tool, actor, errand)); return {"status": "ok", "result": {}}
+    fe = types.SimpleNamespace(chats=regE, gateway=Gate(), journal=types.SimpleNamespace(add=lambda *a, **k: None), web=None, agents=None)
+    tokf = _gw.load_agent_token()
+    appE = _TC(_api.build_app(fe, "T" * 40), base_url="http://127.0.0.1:8787")
+    call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "mozok_jobs_list", "arguments": {}}}
+    H0 = {"Authorization": "Bearer " + tokf, "X-Mozok-Client": "Claude%20Code"}
+    appE.post("/api/agent/mcp", json=call, headers={**H0, "X-Mozok-Chat": ce.meta["id"], "X-Mozok-Chat-Key": ce.key})
+    appE.post("/api/agent/mcp", json=call, headers={**H0, "X-Mozok-Chat": plain.meta["id"], "X-Mozok-Chat-Key": plain.key})
+    appE.post("/api/agent/mcp", json=call, headers={**H0, "X-Mozok-Chat": ce.meta["id"], "X-Mozok-Chat-Key": "wrong"})
+    appE.post("/api/agent/mcp", json=call, headers=H0)
+    check("the core tells an errand's call from the others by the conversation key", seen == [("jobs_list", "mcp:Доручення", True), ("jobs_list", "mcp:Claude Code", False),
+          ("jobs_list", "mcp:Claude Code", False), ("jobs_list", "mcp:Claude Code", False)])
+except ImportError:
+    print("starlette is not installed: route checks skipped")
+
 print(f"{ok} ok, {fail} fail")
 sys.exit(1 if fail else 0)

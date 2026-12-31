@@ -339,5 +339,31 @@ got = gw._read("state", {})
 g.state_mod.build = _build
 check("the state tool does not hand the owner's inbox to agents", "inbox" not in got and got["state"] == "ok")
 
+# ---- AH-244: доручення мають окремий перелік сталих дозволів ----
+er_rules = g.Rules(tmp / "rules244.json"); ap5 = g.Approvals(tmp / "ap244.json", ttl=900, now=lambda: clock[0])
+gw5 = g.AgentGateway(f, logging.getLogger("t"), ap5, er_rules)
+er_rules.add({"key": "action_run:plex.restart", "title": "Перезапустити", "target": "Plex"}, "ui")
+n = len(ran)
+check("an ordinary agent uses the standing permission", gw5.call("action_run", {"id": "plex.restart"}, "mcp:Jarvis")["status"] == "ok" and len(ran) == n + 1)
+r = gw5.call("action_run", {"id": "plex.restart"}, "mcp:Доручення", errand=True)
+check("an errand does not: nobody is there to watch, so the same action becomes a request", r["status"] == "approval_required" and len(ran) == n + 1
+      and ap5.get(r["approval_id"])["actor"] == "mcp:Доручення")
+check("safe actions and reads stay as they are for an errand", gw5.call("jobs_list", {}, "mcp:Доручення", errand=True)["status"] == "ok"
+      and gw5.call("check_set", {"id": "frigate", "enabled": True}, "mcp:Доручення", errand=True)["status"] == "ok")
+gw5.decide(r["approval_id"], False, "ui")
+row = gw5.rule_errands("action_run:plex.restart", True, "ui")
+check("the owner marks the permission for errands: journaled, saved, shown in the list", row["errands"] is True and er_rules.list()[0]["errands"] is True
+      and g.Rules(tmp / "rules244.json").has("action_run:plex.restart", True) and "у дорученнях" in f.journal.rows[-1][3])
+check("now the errand runs it at once", gw5.call("action_run", {"id": "plex.restart"}, "mcp:Доручення", errand=True)["status"] == "ok" and "plex.restart" in str(ran[-1]))
+gw5.rule_errands("action_run:plex.restart", False, "ui")
+check("unmarked again: the errand asks, other agents do not", gw5.call("action_run", {"id": "plex.restart"}, "mcp:Доручення", errand=True)["status"] == "approval_required"
+      and "errands" not in er_rules.list()[0] and gw5.call("action_run", {"id": "plex.restart"}, "mcp:Jarvis")["status"] == "ok")
+try: gw5.rule_errands("nope", True, "ui"); check("an unknown permission cannot be marked", False)
+except KeyError: check("an unknown permission cannot be marked", True)
+er_rules._items[0]["errands"] = "yes"
+check("a garbled mark in the file is not a mark", not er_rules.has("action_run:plex.restart", True))
+for uk in ("Дозвіл агентам тепер діє й у дорученнях: Перезапустити — Plex", "Дозвіл агентам у дорученнях більше не діє: Перезапустити — Plex"):
+    check("English for: " + uk[:30], i18n.tr(uk, "en") != uk)
+
 print(f"{ok} ok, {fail} fail")
 sys.exit(1 if fail else 0)

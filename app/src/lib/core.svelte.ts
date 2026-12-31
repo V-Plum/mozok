@@ -540,6 +540,9 @@ export async function setAgentSkills(enabled: boolean): Promise<AgentSkills> {
 export async function approvalRules(): Promise<ApprovalRule[]> {
   return (await call<{ rules: ApprovalRule[] }>("/api/v1/approvals")).rules;
 }
+export async function ruleErrands(key: string, on: boolean): Promise<ApprovalRule[]> {
+  return (await call<{ rules: ApprovalRule[] }>("/api/v1/approvals/rules", { key, errands: on })).rules;
+}
 export async function revokeRule(key: string): Promise<ApprovalRule[]> {
   return (await call<{ rules: ApprovalRule[] }>("/api/v1/approvals/rules", { revoke: key })).rules;
 }

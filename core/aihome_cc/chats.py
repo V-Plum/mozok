@@ -125,6 +125,18 @@ def limit_info(raw) -> dict | None:
     return out or None
 
 
+FILE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
+
+
+def inside(path: str, root: str) -> bool:
+    """Чи лежить шлях (відносний — від root) у теці root; посилання розгортаються. Незрозумілий шлях — ні."""
+    try:
+        r = os.path.normcase(os.path.realpath(root))
+        return os.path.commonpath([os.path.normcase(os.path.realpath(os.path.join(root, path))), r]) == r
+    except (ValueError, OSError):
+        return False
+
+
 class Chat:
     """Одна розмова: налаштування, події, процес CLI."""
 
@@ -215,6 +227,12 @@ class Chat:
                 argv += [flag, m[key]]
         if self.reg.kit is not None:
             argv += self.reg.kit.claude_args()       # сервер MCP уже у файлі містка
+        if m.get("errand"):
+            # Доручення працює без власника: лише сервери з нашого файла (місток дозволів і Mozok, що знає цю розмову).
+            # Інакше той самий Mozok, зареєстрований у Claude Code окремо, обійшов би перелік дозволів для доручень.
+            argv += ["--strict-mcp-config"]
+            if "--allowedTools=mcp__mozok" not in argv:
+                argv += ["--allowedTools=mcp__mozok"]
         return argv
 
     def start(self):
@@ -642,6 +660,12 @@ class Chat:
 
     def ask(self, tool: str, data, tool_id: str | None) -> dict:
         """Запит дозволу від CLI: показати картку й чекати відповіді власника (викликається з потоку запиту містка)."""
+        if self.meta.get("errand") and tool in FILE_TOOLS:      # доручення править файли лише у своїй теці (AH-244)
+            root = self.meta.get("cwd") or DEFAULT_CWD
+            path = (data.get("file_path") or data.get("notebook_path")) if isinstance(data, dict) else None
+            if not isinstance(path, str) or not inside(path, root):
+                return {"allow": False, "message": f"Доручення править файли лише у своїй теці ({root}). Цю правку не виконано й власника про неї не питали: "
+                                                   "якщо вона потрібна, напишіть про це у відповіді."}
         asks = tool == QUESTION_TOOL and bool(questions_of(data))
         # План (AH-223) — рішення власника щоразу: жодне правило «завжди» чи «на годину» його не покриває.
         plans = tool == PLAN_TOOL
@@ -943,11 +967,17 @@ class ChatRegistry:
     def perm_config(self, chat: Chat) -> pathlib.Path:
         """Файл `--mcp-config` для містка дозволів; ключ у ньому одноразовий, на час життя процесу."""
         p = self.dir / f"{chat.meta['id']}.mcp.json"
+        extra = self.kit.servers("Claude Code") if self.kit is not None else {}
+        if chat.meta.get("errand"):                # Mozok для доручення — завжди наш місток, і він називає ядру цю розмову
+            from . import skills
+            b = skills.bridge(self.core_url, "Доручення")
+            b["env"].update(MOZOK_CHAT=chat.meta["id"], MOZOK_CHAT_KEY=chat.key)
+            extra = {"mozok": b}
         p.write_text(json.dumps({"mcpServers": {"mozok_ask": {
             "command": sys.executable.replace("pythonw.exe", "python.exe"),
             "args": [str(pathlib.Path(__file__).with_name("chat_perm.py"))],
             "env": {"MOZOK_CORE": self.core_url, "MOZOK_CHAT": chat.meta["id"], "MOZOK_CHAT_KEY": chat.key}},
-            **(self.kit.servers("Claude Code") if self.kit is not None else {})}}), encoding="utf-8")
+            **extra}}), encoding="utf-8")
         return p
 
     def get(self, cid: str) -> Chat:

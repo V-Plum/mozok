@@ -1525,4 +1525,8 @@ export const EN: Record<string, string> = {
   "Печатки на переліку ввімкнених плагінів немає: сховище паролів Windows недоступне.": "The list of enabled plugins has no seal: the Windows password store is unavailable.",
   "Видати код повного рівня": "Issue a full-level code",
   "Це повідомлення одного агента іншому: вирішити запит можна у вікні Mozok або з пристрою з повним рівнем.": "This is a message from one agent to another: the request can be decided in the Mozok window or from a device with the full level.",
+  "Не вдалося змінити дозвіл: ядро не відповіло.": "Could not change the permission: the core did not answer.",
+  "Доручення агент виконує без вас. Позначте, якщо цю дію він може робити й тоді; інакше в дорученні він попросить дозволу й чекатиме.": "An agent runs an errand without you. Tick this if it may do this action then as well; otherwise in an errand it will ask for permission and wait.",
+  "і в дорученнях": "in errands too",
+  "У дорученнях, які агент виконує без вас, дозвіл діє, лише якщо ви це окремо позначили.": "In errands, which an agent runs without you, a permission applies only if you ticked it separately.",
 };

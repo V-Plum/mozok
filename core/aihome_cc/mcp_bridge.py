@@ -12,13 +12,16 @@ import urllib.request
 
 CORE = os.environ.get("MOZOK_CORE", "http://127.0.0.1:8787")
 CLIENT = os.environ.get("MOZOK_AGENT") or "агент"
+# Розмова доручення називає себе ядру (AH-244): для неї сталі дозволи діють лише ті, що власник позначив для доручень.
+CHAT = {"X-Mozok-Chat": os.environ["MOZOK_CHAT"], "X-Mozok-Chat-Key": os.environ["MOZOK_CHAT_KEY"]} \
+    if os.environ.get("MOZOK_CHAT") and os.environ.get("MOZOK_CHAT_KEY") else {}
 
 
 def send(msg: dict):
     # Токен читається щоразу: ядро могло його змінити, поки агент працює.
     token = pathlib.Path(os.environ["MOZOK_AGENT_TOKEN_FILE"]).read_text(encoding="ascii").strip()
     req = urllib.request.Request(CORE + "/api/agent/mcp", method="POST", data=json.dumps(msg).encode("utf-8"),
-                                 headers={"Authorization": "Bearer " + token, "Content-Type": "application/json", "X-Mozok-Client": urllib.request.quote(CLIENT)})
+                                 headers={"Authorization": "Bearer " + token, "Content-Type": "application/json", "X-Mozok-Client": urllib.request.quote(CLIENT), **CHAT})
     with urllib.request.urlopen(req, timeout=180) as r:
         raw = r.read()
     return json.loads(raw) if raw else None

@@ -227,10 +227,25 @@ class Rules:
             self._items = live
             self._save()
 
-    def has(self, key: str) -> bool:
+    def has(self, key: str, errand: bool = False) -> bool:
+        """errand — питає розмова доручення (AH-244): їй досить лише дозволу, який власник окремо позначив для доручень."""
         with self._lock:
             self._sweep()
-            return any(r["key"] == key for r in self._items)
+            return any(r["key"] == key and (not errand or r.get("errands") is True) for r in self._items)
+
+    def set_errands(self, key: str, on: bool) -> dict:
+        """Чи діє цей дозвіл і в дорученнях, які агент виконує без власника. Позначає лише власник у вікні."""
+        with self._lock:
+            self._sweep()
+            for r in self._items:
+                if r["key"] == key:
+                    if on:
+                        r["errands"] = True
+                    else:
+                        r.pop("errands", None)
+                    self._save()
+                    return dict(r)
+        raise KeyError(key)
 
     def temporary(self, key: str) -> bool:
         with self._lock:
@@ -594,7 +609,9 @@ class AgentGateway:
                 "ok": r["ok"], "result": r["result"]}
 
     # ---- вхід від агента ----
-    def call(self, tool: str, args, actor: str) -> dict:
+    def call(self, tool: str, args, actor: str, errand: bool = False) -> dict:
+        """errand — виклик із розмови доручення (AH-244): власника поруч немає, тому сталий чи тимчасовий дозвіл діє
+        лише той, який він окремо позначив для доручень; решта стає запитом, як і без дозволу."""
         if tool not in TOOLS:
             raise GatewayError(f"Інструмента «{tool}» немає.")
         if args is None:
@@ -618,7 +635,7 @@ class AgentGateway:
             except Exception as e:       # noqa: BLE001 — текст помилки завдання/хоста має дійти до агента
                 raise GatewayError(str(e) or repr(e)) from e
         rule = self._rule(tool, clean, title, target)
-        if rule and self.rules.has(rule["key"]):          # власник дозволив цю дію: назавжди або на час
+        if rule and self.rules.has(rule["key"], errand):  # власник дозволив цю дію: назавжди або на час
             try:
                 result = self._execute(tool, clean, f"{actor} ({'тимчасовий' if self.rules.temporary(rule['key']) else 'сталий'} дозвіл)")
             except Exception as e:       # noqa: BLE001
@@ -686,6 +703,12 @@ class AgentGateway:
     def revoke(self, key: str, by: str) -> dict:
         r = self.rules.remove(key)
         self.facade.journal.add(by, "mcp.rule", True, f"Відкликано {'тимчасовий' if 'until' in r else 'сталий'} дозвіл агентам: {r['title']} — {r['target']}")
+        return r
+
+    def rule_errands(self, key: str, on: bool, by: str) -> dict:
+        r = self.rules.set_errands(key, on)
+        self.facade.journal.add(by, "mcp.rule", True, ("Дозвіл агентам тепер діє й у дорученнях" if on else "Дозвіл агентам у дорученнях більше не діє")
+                                + f": {r['title']} — {r['target']}")
         return r
 
     def describe(self) -> dict:

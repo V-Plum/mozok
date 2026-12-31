@@ -61,6 +61,19 @@ COOKIE_AGE = 90 * 86400
 VIEW_ONLY = "Цей пристрій під'єднано лише для перегляду. Дозволити дії можна у вікні застосунку на самому комп'ютері."
 LOCAL_ONLY = "Це доступно лише у вікні застосунку на самому комп'ютері."
 NO_AGENTS = "Цей пристрій не має права на розмови й термінал агентів. Дати його можна у вікні застосунку на самому комп'ютері."
+class _AsErrand:
+    """Шлюз для розмови доручення: той самий, але кожен виклик позначено як «без власника поруч» (AH-244)."""
+
+    def __init__(self, gateway):
+        self._g = gateway
+
+    def __getattr__(self, name):
+        return getattr(self._g, name)
+
+    def call(self, tool, args, actor):
+        return self._g.call(tool, args, actor, errand=True)
+
+
 FULL_ONLY = "Для цього потрібен повний рівень пристрою. Дати його можна у вікні застосунку на самому комп'ютері."
 # Рядки журналу з назвами розмов, доручень і сесій агентів: пристрій без повного рівня їх не бачить (AH-257).
 AGENT_ROWS = ("chats.", "errand.", "errands.", "agents.", "updates.review")
@@ -1193,7 +1206,13 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             return _Json({"error": "bad json"}, status_code=400)
         name = urllib.parse.unquote(r.headers.get("x-mozok-client", ""))
         client = "".join(ch for ch in name if ch.isprintable())[:40].strip() or "агент"
-        out = await run_in_threadpool(mcp_mod.handle, facade.gateway, msg, "mcp:" + client)
+        gateway = facade.gateway
+        cid, key = r.headers.get("x-mozok-chat", ""), r.headers.get("x-mozok-chat-key", "")
+        chats = getattr(facade, "chats", None)
+        chat = chats.by_key(cid, key) if chats is not None and cid and key else None
+        if chat is not None and chat.meta.get("errand"):     # доручення: сталі дозволи — лише позначені для доручень (AH-244)
+            gateway, client = _AsErrand(facade.gateway), "Доручення"
+        out = await run_in_threadpool(mcp_mod.handle, gateway, msg, "mcp:" + client)
         return _Json(out) if out is not None else Response(status_code=202)
 
     async def skills_get(_r):
@@ -1257,6 +1276,12 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             body = await r.json()
         except ValueError:
             body = {}
+        if isinstance(body, dict) and isinstance(body.get("key"), str) and isinstance(body.get("errands"), bool):
+            try:                                   # {key, errands}: чи діє дозвіл і в дорученнях (AH-244)
+                await run_in_threadpool(facade.gateway.rule_errands, body["key"], body["errands"], r.state.actor)
+            except KeyError:
+                return _Json({"error": "unknown rule"}, status_code=404)
+            return _Json(await run_in_threadpool(facade.gateway.describe))
         if not isinstance(body, dict) or not isinstance(body.get("revoke"), str):
             return _Json({"error": "revoke: ключ дозволу"}, status_code=400)
         try:
