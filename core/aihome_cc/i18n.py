@@ -1189,6 +1189,8 @@ def _adapt_text(body: str) -> str:
 _PATTERNS = [
     (re.compile(r"^Ключ сховища паролів не читається \((\w+)\)\. Перевірте /etc/mozok/vault\.key\.$"), "The key to the password store cannot be read ({0}). Check /etc/mozok/vault.key.", ()),
     (re.compile(r"^Файл паролів не (читається|записується) \((\w+)\): (.+)\.$"), lambda how, e, p: f"The password file cannot be {'read' if how == 'читається' else 'written'} ({e}): {p}.", ()),
+    (re.compile(r"^Файл паролів зник: (.+)\. Поверніть його з копії\. Щоб почати з порожнього й ввести паролі заново, видаліть (.+)\.$"),
+     "The password file is gone: {0}. Put it back from a backup. To start with an empty one and enter the passwords again, delete {1}.", ()),
     (re.compile(r"^Файл паролів не відкривається: ключ від іншої установки або файл зіпсовано \((.+)\)\. Поверніть ключ відновлення або файл із копії\.$"),
      "The password file does not open: the key is from another installation or the file is damaged ({0}). Put back the recovery key or the file from a backup.", ()),
     (re.compile(r"^Завдання «(.+)» не запускається\. (.+)$", re.S), "The job “{0}” does not run. {1}", (0, 1)),
