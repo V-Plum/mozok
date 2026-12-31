@@ -643,7 +643,8 @@ export interface ChatMeta {
 }
 export interface ChatEvent {
   seq: number; t: number;
-  kind: "user" | "text" | "tool" | "tool_result" | "ask" | "answer" | "auto" | "result" | "error" | "note" | "thought" | "taken" | "dropped" | "snapshot";
+  kind: "user" | "text" | "tool" | "tool_result" | "ask" | "answer" | "auto" | "result" | "error" | "note" | "thought" | "taken" | "dropped" | "snapshot" | "compact";
+  manual?: boolean;
   queued?: boolean; context?: string; stopped?: boolean; of?: number | number[]; tokens?: number;
   always?: boolean;
   question?: boolean; answers?: Record<string, string>; // AH-222: питання агента з варіантами

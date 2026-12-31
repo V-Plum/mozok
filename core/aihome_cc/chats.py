@@ -161,6 +161,8 @@ class Chat:
         self.errand_run = False
         self.last_io = 0.0
         self.info: dict = {}              # із system/init і підсумків: модель, контекст, ліміти
+        if isinstance(meta.get("context_window"), int):
+            self.info["context_window"] = meta["context_window"]
         self._load()
 
     # ---- події ----
@@ -454,8 +456,17 @@ class Chat:
             elif et == "content_block_delta" and delta.get("type") == "thinking_delta" and delta.get("estimated_tokens"):
                 self._phase("thinking", tokens=delta["estimated_tokens"])
         elif kind == "system" and sub == "status":
-            if m.get("status") == "requesting" and self.busy:
+            if m.get("status") == "compacting" and self.busy:      # CLI стискає розмову: це може тривати з хвилину
+                self._phase("compacting")
+            elif m.get("status") == "requesting" and self.busy:
                 self._phase("waiting")
+        elif kind == "system" and sub == "compact_boundary":
+            # Розмова стиснулась (AH-227): далі агент пам'ятає раніше сказане лише в переказі — власник має це бачити в стрічці.
+            cm = m.get("compact_metadata") if isinstance(m.get("compact_metadata"), dict) else {}
+            pre = cm.get("pre_tokens") if isinstance(cm.get("pre_tokens"), int) and not isinstance(cm.get("pre_tokens"), bool) else None
+            with self.lock:
+                self.info.pop("context_tokens", None)             # скільки зайнято тепер, скаже наступна відповідь
+            self.emit("compact", **({"tokens": pre} if pre else {}), **({"manual": True} if cm.get("trigger") == "manual" else {}))
         elif kind == "assistant":
             parent = m.get("parent_tool_use_id")
             msg = m.get("message") or {}
@@ -531,7 +542,7 @@ class Chat:
                     self.turn_since = round(self.reg.now(), 1)
                 for name, mu in (m.get("modelUsage") or {}).items():
                     if mu.get("contextWindow"):
-                        self.info["context_window"] = mu["contextWindow"]
+                        self.info["context_window"] = self.meta["context_window"] = mu["contextWindow"]   # і після перезапуску ядра
             self.emit("result", ok=halted or bool(over) or not m.get("is_error"), subtype=sub, **({"stopped": True} if halted or over else {}), **({"budget": over} if over else {}), ms=m.get("duration_ms"), turns=m.get("num_turns"),
                       out_tokens=usage.get("output_tokens"), cost=m.get("total_cost_usd"),
                       **({"text": str(m.get("result"))[:TEXT_CAP]} if m.get("is_error") and m.get("result") and not halted and not over else {}))

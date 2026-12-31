@@ -98,6 +98,22 @@ p.stdout.put({"type": "result", "subtype": "success", "is_error": False, "durati
 check("tool result capped, turn result closes the turn", settle(lambda: c.events[-1]["kind"] == "result") and not c.busy
       and c.events[-2]["more"] == 1000 and len(c.events[-2]["text"]) == 4000 and c.events[-1]["out_tokens"] == 42)
 check("limits and context window kept", reg.rate_limit == {"status": "allowed", "resetsAt": 123} and c.info["context_window"] == 200000 and c.meta["last"])
+# ---- стиснення розмови (AH-227) ----
+check("the context size survives a core restart: it is kept with the conversation", c.meta["context_window"] == 200000 and ch.Chat(reg, dict(c.meta)).info.get("context_window") == 200000
+      and "context_window" not in ch.Chat(reg, {**c.meta, "context_window": "big"}).info)
+c.info["context_tokens"] = 190000; c.busy = True
+c.handle({"type": "system", "subtype": "status", "status": "compacting"})
+check("while the CLI compacts, the conversation says so", c.phase.get("what") == "compacting")
+c.handle({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"trigger": "auto", "pre_tokens": 190000}})
+ev_c = c.events[-1]
+check("compaction leaves a mark in the feed with how much there was; the old fill figure is dropped until the next answer",
+      ev_c["kind"] == "compact" and ev_c["tokens"] == 190000 and "manual" not in ev_c and "context_tokens" not in c.info and c.info["context_window"] == 200000)
+c.handle({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"trigger": "manual", "pre_tokens": "many"}})
+c.handle({"type": "system", "subtype": "compact_boundary"})
+check("a manual one is marked as such; odd or missing figures are simply left out", c.events[-2].get("manual") is True and "tokens" not in c.events[-2] and c.events[-1]["kind"] == "compact" and "tokens" not in c.events[-1])
+c.handle({"type": "system", "subtype": "status", "status": "requesting"})
+check("after it the phase goes back to waiting for the model", c.phase.get("what") == "waiting")
+c.busy = False; c.phase = {}
 
 v = c.view(after=2)
 check("view returns events after seq", [e["seq"] for e in v["events"]][0] == 3 and v["chat"]["title"] == "Перша" and v["pending"] == [])

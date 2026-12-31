@@ -1550,4 +1550,11 @@ export const EN: Record<string, string> = {
   "Розбір агента": "Agent's review",
   "Показати всі: {n}": "Show all: {n}",
   "Відкрити крок": "Open the step",
+  "Стискає розмову": "Compacting the conversation",
+  "Розмову стиснуто на ваше прохання": "The conversation was compacted at your request",
+  "Розмову стиснуто: контекст заповнився": "The conversation was compacted: the context filled up",
+  "Було {n} токенів. Сказане вище агент далі пам'ятає лише в короткому переказі.": "It held {n} tokens. From here on the agent remembers what is above only as a short summary.",
+  "Сказане вище агент далі пам'ятає лише в короткому переказі.": "From here on the agent remembers what is above only as a short summary.",
+  "Зайнято контексту: {n} %": "Context used: {n}%",
+  "Коли контекст заповниться, розмова стиснеться: раніше сказане лишиться в переказі.": "When the context fills up the conversation is compacted: what was said earlier stays as a summary.",
 };

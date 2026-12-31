@@ -93,7 +93,7 @@
 
   // ---- показ: події → блоки стрічки ----
   type Block =
-    | { kind: "text" | "error" | "note" | "thought" | "snapshot"; ev: ChatEvent }
+    | { kind: "text" | "error" | "note" | "thought" | "snapshot" | "compact"; ev: ChatEvent }
     | { kind: "user"; ev: ChatEvent; state?: "queued" | "lost" }
     | { kind: "tool"; ev: ChatEvent; result?: ChatEvent; ask?: ChatEvent; answer?: ChatEvent; auto?: ChatEvent; children: ChatEvent[] }
     | { kind: "result"; ev: ChatEvent };
@@ -211,6 +211,7 @@
     const ph = view?.phase;
     if (ph?.what === "stopping") return t("Зупиняється");
     if (view?.pending.length) return asksQuestion ? t("Чекає вашої відповіді") : t("Чекає вашого дозволу");
+    if (ph?.what === "compacting") return t("Стискає розмову");
     if (ph?.what === "thinking") return t("Думає");
     if (ph?.what === "writing") return t("Пише відповідь");
     if (ph?.what === "tool") return ph.name === "Agent" || ph.name === "Task" ? t("Працює субагент") : t("Виконує {tool}", { tool: toolName(ph.name) });
@@ -781,7 +782,8 @@
           </div>
           <button class={["icon", { on: finding }]} title={t("Пошук у розмові (Ctrl+F)")} aria-label={t("Пошук у розмові (Ctrl+F)")} onclick={() => find(!finding)}>⌕</button>
           {#if ctx != null}
-            <div class="ctx" title={t("Зайнято контексту: {a} з {b} токенів", { a: num(view?.info.context_tokens ?? 0), b: num(view?.info.context_window ?? 0) })}>
+            <div class="ctx" role="img" aria-label={t("Зайнято контексту: {n} %", { n: Math.round(ctx) })}
+                 title={t("Зайнято контексту: {a} з {b} токенів", { a: num(view?.info.context_tokens ?? 0), b: num(view?.info.context_window ?? 0) }) + (ctx > 80 ? ". " + t("Коли контекст заповниться, розмова стиснеться: раніше сказане лишиться в переказі.") : "")}>
               <Ring value={ctx} size={34} thick={4} color={ctx > 80 ? "var(--warn)" : "var(--accent)"}><b class="num">{Math.round(ctx)}</b></Ring>
             </div>
           {/if}
@@ -893,6 +895,11 @@
               {#if !b.ev.ok && b.ev.text}<div class="msg err selectable">{b.ev.text}</div>{/if}
             {:else if b.kind === "error"}
               <div class="msg err selectable">{b.ev.text}</div>
+            {:else if b.kind === "compact"}
+              <div class="compact" role="separator">
+                <b>{b.ev.manual ? t("Розмову стиснуто на ваше прохання") : t("Розмову стиснуто: контекст заповнився")}</b>
+                <span class="muted">{b.ev.tokens ? t("Було {n} токенів. Сказане вище агент далі пам'ятає лише в короткому переказі.", { n: num(b.ev.tokens) }) : t("Сказане вище агент далі пам'ятає лише в короткому переказі.")}</span>
+              </div>
             {:else if b.kind === "snapshot"}
               <!-- Текст знімка — українською: це дослівно те, що отримав агент. -->
               <details class="snap"><summary class="muted">{t("Агент отримав знімок стану дому")}</summary><pre class="selectable">{b.ev.text}</pre></details>
@@ -1096,6 +1103,9 @@
   :is(.msg.agent, .plan) :global(.code .k) { color: var(--viz-1); font-weight: 600; }
   select, input { background: var(--hover); border: 0; border-radius: var(--r-s); padding: 6px 10px; color: var(--text); font: inherit; box-shadow: inset 0 0 0 1px var(--line); }
   .opt { max-width: 150px; font-size: var(--f-xs); }
+  .compact { align-self: stretch; display: grid; gap: 2px; justify-items: center; text-align: center; padding: var(--s2) var(--s3); font-size: var(--f-xs);
+             border-block: 1px dashed color-mix(in oklch, var(--warn) 55%, transparent); }
+  .compact b { font-weight: 600; color: var(--warn); }
   .snap { align-self: center; max-width: min(720px, 100%); font-size: var(--f-xs); }
   .snap summary { cursor: pointer; text-align: center; }
   .snap pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: var(--s2) 0 0; padding: var(--s3); border-radius: 10px; background: color-mix(in srgb, var(--text) 5%, transparent); }
