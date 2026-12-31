@@ -127,7 +127,8 @@ def service(srv: str, ids: list[str], data: dict | None = None) -> list[str]:
     if dom == "script" and srv in rows:
         ids, verb = [srv, *ids], "turn_on"
     flip = verb in ("turn_on", "turn_off", "toggle")
-    for eid in ids:
+    todo = list(ids)
+    for eid in todo:                             # росте: скрипти й автоматизації з груп — окремими рядками, як названі прямо
         s = rows.get(eid)
         if s is None:
             continue
@@ -149,11 +150,15 @@ def service(srv: str, ids: list[str], data: dict | None = None) -> list[str]:
         elif kind not in _STATELESS:
             want, seen = _want(kind, dom, verb, now, data), _state(now)
             # Група «увімкнена», коли ввімкнено хоч одне, тож дивимось на кожен пристрій у ній (і в групах усередині).
-            inner = {m: _want(m.split(".")[0], m.split(".")[0] if dom == kind else dom, verb, str(rows[m].get("state")), data)
-                     for m in _leaves(rows, eid) if not flip or m.split(".")[0] in _CAN_SWITCH}
+            leaves = _leaves(rows, eid)
+            runs = [m for m in leaves if m.split(".")[0] in ("script", "automation")] if flip else []
+            todo += [m for m in runs if m not in todo]
+            each = {"on": "turn_off", "off": "turn_on"}.get(now, verb) if verb == "toggle" and kind != "group" else verb      # група ламп перемикається вся разом, за власним станом
+            inner = {m: _want(m.split(".")[0], m.split(".")[0] if dom == kind else dom, each, str(rows[m].get("state")), data)
+                     for m in leaves if not flip or m.split(".")[0] in _CAN_SWITCH}
             rest = {m: w for m, w in inner.items() if w is None or rows[m].get("state") != w}
             sure = [m for m, w in rest.items() if w is not None]
-            if kind == "group" and verb == "toggle" or rest and not sure:
+            if kind == "group" and verb == "toggle" or rest and not sure or leaves and not inner or runs and not sure:
                 want = None                      # кожен перемкнеться окремо або стан після команди наперед невідомий
             if now == "unknown":
                 out.append(f"«{name}»: стан зараз невідомий.")

@@ -1311,6 +1311,7 @@ _PATTERNS = [
     (re.compile(r"^Home Assistant працює в машині «(.+)»$", re.S), "Home Assistant runs in the machine “{0}”", ()),
     (re.compile(r"^Створюю віртуальну машину в (.+)$", re.S), "Creating a virtual machine in {0}", ()),
     (re.compile(r"^(\S.{0,40}) не запущений$", re.S), "{0} is not running", ()),
+    (re.compile(r"^Доручення «(.+)» не запускається$", re.S), "Errand “{0}” does not start", ()),
     (re.compile(r"^(\S.{0,40}) запускається$", re.S), "{0} is starting", ()),
     (re.compile(r"^(\S.{0,40}) вимкнена$", re.S), "{0} is off", ()),
     (re.compile(r"^(\S.{0,40}) працює$", re.S), "{0} is running", ()),
@@ -1377,8 +1378,7 @@ _PATTERNS = [
     (re.compile(r"^(.+[.]) Попередній текст збережено: версія (\S+?)\.(?: Причина: (.+))?$", re.S), lambda a, v, w: f"{tr(a, 'en')} The previous text is kept: version {v}." + (f" Reason: {tr(w, 'en')}" if w else ""), ()),
     (re.compile(r"^(.+ Зараз там новий\.) Причина: (.+)$", re.S), "{0} Reason: {1}", (0, 1)),
     (re.compile(r"^Тексти автоматизацій недоступні, тож видно лише, що саме змінилось\. (.+)$", re.S), "The automation texts are not available, so only what changed can be seen. {0}", (0,)),
-    (re.compile(r"^(.+?) \(роль: ([^()]+)\)((?: → .*)?)$", re.S), "{0} (role: {1}){2}", (1,)),
-    (re.compile(r"^Доручення «(.+)» не запускається$", re.S), "Errand “{0}” does not start", ()),
+    (re.compile(r"^Home Assistant замовк під час видалення: чи видалено, невідомо\. Текст збережено: версія (.+)\.$", re.S), "Home Assistant went silent during the deletion: whether it is deleted is unknown. The text is kept: version {0}.", ()),
     (re.compile(r"^Файл налаштувань розмови не записався, тож вона не запускається\. Спробуйте за мить\. \((.*)\)$", re.S), "The settings file of the conversation could not be written, so it does not start. Try again in a moment. ({0})", ()),
     (re.compile(r"^Роль «(.+)» не має інструмента (.+): відмовлено\.$", re.S), "The “{0}” role does not have the tool {1}: refused.", (0,)),
     (re.compile('^«(.+)»: у групі (увімкнеться|вимкнеться): (\\d+) з (\\d+)\\.$', re.S), lambda n, a, k, m: f"“{n}”: {k} of {m} in the group will turn {'on' if a[0] == 'у' else 'off'}.", ()),
@@ -1511,12 +1511,16 @@ _RAW = ("records", "input")   # налаштування копій (їх ред
 _FIELDS = ("title", "detail", "label", "summary", "target", "result", "error", "schedule", "note", "keeps", "reason", "hint")
 
 
+_ROLE_IN = re.compile(r"^(.+?) \(роль: ([^()]+)\)((?: → .*)?)$", re.S)      # рядок доручення у вмісті профілю: решта — слова людини
+
+
 def localize(obj, lang: str = "uk"):
     """Перекладає текстові поля у відповіді API (на місці не міняє — повертає копію)."""
     if lang == "uk":
         return obj
     if isinstance(obj, dict):
         return {k: (v if k in _RAW else [tr_log(x, lang) if isinstance(x, str) else localize(x, lang) for x in v] if k == "lines" and isinstance(v, list)
+                    else [_ROLE_IN.sub(lambda m: f"{m[1]} (role: {tr(m[2], lang)}){m[3]}", x) if isinstance(x, str) else localize(x, lang) for x in v] if k == "errands" and isinstance(v, list)
                     else (_log_text(v) or tr(v, lang)) if k == "detail" and "last_ok" in obj and isinstance(v, str)      # стан копії: підсумок із її журналу
                     else tr(v, lang) if k in _FIELDS and isinstance(v, str)
                     # стрічка розмови: зауваження пише Mozok, а в підсумках ходу й дій — слова агента, тож лише точний збіг

@@ -1138,7 +1138,8 @@ def _entity_of(kind: str, cid: str) -> tuple[str, bool]:
 def _loaded(kind: str, cid: str, wait: float, want: dict, was: str | None, sleep=time.sleep) -> str | None:
     """Чи Home Assistant працює вже з новим текстом: id сутності або None; досі зі старим, хоч сутність здорова, — Unsure. Він відповідає на запис раніше, ніж перечитає
     файл, тож сама наявність сутності нічого не доводить: чекаємо на новий текст (was — відбиток того, що діяв до запису)."""
-    end, named = time.time() + wait, _entity_of(kind, cid)
+    # Нової чи зламаної до того сутності немає й доти, доки Home Assistant перечитує файл: від хиби це не відрізнити, тож ждемо вдвічі довше.
+    end, named = time.time() + wait * (2 if was is None else 1), _entity_of(kind, cid)
     if named[1]:                                 # вимкнена в реєстрі: не завантажується зовсім, перевіряти нічого
         return named[0]
     bad, end2 = 0, end + wait                    # здорова сутність зі старим текстом — радше довге перечитування, ніж хиба: чекаємо вдвічі довше
@@ -1210,7 +1211,15 @@ def remove(kind: str, cid: str, old: dict) -> str:
     """Видалити, лишивши копію; повертає її версію."""
     ver = _save_backup(kind, cid, old)
     _same(kind, cid, old)
-    _api("DELETE", _path(kind, cid))
+    try:
+        _api("DELETE", _path(kind, cid))
+    except HaToolError as e:
+        try:
+            left = _config(kind, cid)
+        except HaToolError:
+            raise Unsure(f"Home Assistant замовк під час видалення: чи видалено, невідомо. Текст збережено: версія {ver}.") from None
+        if left is not None:
+            raise e
     return ver
 
 

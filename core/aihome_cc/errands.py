@@ -448,6 +448,10 @@ class Errands:
 
     # ---- дії власника ----
     def save(self, raw: dict, by: str) -> dict:
+        if isinstance(raw, dict) and raw.get("id") and "role" not in raw:      # старіше вікно ролей не знає: мовчання — не «зняти роль»
+            with self._lock:
+                role = agent_roles.role_of(self._get(str(raw["id"])))
+            raw = {**raw, "role": role} if role else raw
         new = clean(raw)
         with self._change():
             eid = str(raw.get("id") or "") if isinstance(raw, dict) else ""

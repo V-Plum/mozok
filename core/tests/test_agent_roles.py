@@ -115,8 +115,9 @@ for v in ("", None, [], 0, "gone", ["watcher"], {"a": 1}, True):
 x = reg.create("Зайнято", cwd, role="watcher"); x.meta["preface"] = "Переказ"; keep_gs = reg.guard_settings
 def busy(*a, **k): raise PermissionError("зайнято")
 reg.guard_settings = busy; check("a busy settings file is explained, and the story of the branch waits", nochat(x.send, "привіт", "ui", part="не записався") and x.meta["preface"] == "Переказ"); reg.guard_settings = keep_gs
-n = reg.create("Мережа", cwd, role="network"); lone = pathlib.Path(tempfile.mkdtemp()) / "a.txt"; lone.write_text("x"); n._attach = lambda files: ([], [{"name": "a.txt"}], [str(lone)])
-check("the network role takes no files it cannot read", nochat(n.send, "глянь", "ui", files=[{}], part="не читає") and not lone.exists())
+n = reg.create("Мережа", cwd, role="network"); two = [{"name": "p.png", "type": "image/png", "data": "AAAA"}, {"name": "a.txt", "type": "text/plain", "data": "AAAA"}]
+check("the network role takes no files it cannot read, and none is left on the disk", nochat(n.send, "глянь", "ui", files=two, part="не читає") and n.files_bytes() == 0 and len(n._attach(two[:1])[0]) == 1)
+x = reg.create("Ш", cwd, role="network"); x.meta["role"] = "gone"; check("an unknown role is the first reason", nochat(x.send, "глянь", "ui", files=two, part="невідома"))
 import os
 p = subprocess.run([sys.executable, "-c", "from aihome_cc import mcp_bridge as b; print(len(b.CHAT))"], env=dict(os.environ, MOZOK_CHAT="x", MOZOK_CHAT_KEY=""), capture_output=True, text=True, cwd=pathlib.Path(g.__file__).parents[1])
 check("a bridge without the key does not turn into an ordinary agent", p.stdout.strip() == "2" or print(p))
@@ -151,7 +152,9 @@ e = er.Errands(types.SimpleNamespace(chats=reg, config=fac.config, journal=fac.j
 row = e.save(dict(raw, role="maker"), "ui"); e._items[0]["allow"] = ["Bash"]; with_role = e._allow_payload()
 check("the seal covers the role", b"maker" in with_role)
 again = e.save(dict(raw, id=row["id"], role="watcher"), "ui")
-check("changing the role drops the standing permissions; an errand can lose its role", again.get("allow_reset") and "allow" not in e._items[0] and e.describe()["items"][0]["role"] == "watcher" and "role" not in (e.save(dict(raw, id=row["id"]), "ui") and e._items[0]))
+check("changing the role drops the standing permissions; an errand can lose its role", again.get("allow_reset") and "allow" not in e._items[0] and e.describe()["items"][0]["role"] == "watcher" and "role" not in (e.save(dict(raw, id=row["id"], role=""), "ui") and e._items[0]))
+e.save(dict(raw, id=row["id"], role="watcher"), "ui"); e.save(dict(raw, id=row["id"], title="Інша назва"), "ui")
+check("a window that knows nothing of roles does not take the role away", e._items[0]["role"] == "watcher" and e._items[0]["title"] == "Інша назва")
 f = pathlib.Path(tempfile.mkdtemp()) / "e.json"; made = json.loads(e.path.read_text(encoding="utf-8"))[0]
 f.write_text(json.dumps([dict(made, id=f"e{k}", role=v, paused=False) for k, v in enumerate(("gone", "", None, ["watcher"]))] + [dict({k: v for k, v in made.items() if k != "role"}, id="fine", paused=False)]), encoding="utf-8")
 e2 = er.Errands(e.facade, logging.getLogger("t"), path=f); e2.set_paused("fine", True); left = json.loads(f.read_text(encoding="utf-8"))
@@ -164,6 +167,9 @@ for r in e2._items[:4]:
 check("…even by hand", ran_ok == [True] * 4 and len(reg.chats) == n)
 fixed = e2.save(dict(raw, id="e0", role="watcher"), "ui"); check("…until a role is picked", len(e2.problems()) >= 3 and fixed["role"] == "watcher" and not any(x["id"] == "errand:e0" and "виберіть роль" in x["detail"] for x in e2.problems()))
 from aihome_cc import profile
-check("a profile carries the role", "role" in profile.ERRAND)
+from aihome_cc import i18n
+said = profile.summary(profile.check({"v": 1, "errands": [{"id": "a", "title": 5, "prompt": "п"}, {"id": "b", "title": "Звіт", "prompt": "зроби", "role": "watcher"}, {"id": "c", "title": "В", "role": None}]}))["errands"]
+check("a profile carries the role and names it", said == ["5 → п", "Звіт (роль: Наглядач) → зроби", "В (роль: невідома)"] and i18n.localize({"errands": said}, "en")["errands"][1:] == ["Звіт (role: Watcher) → зроби", "В (role: unknown)"] or print(said))
+check("the problem has an English title", i18n.tr("Доручення «B» не запускається", "en") == "Errand “B” does not start")
 print(f"{ok} ok, {fail} fail")
 raise SystemExit(1 if fail else 0)

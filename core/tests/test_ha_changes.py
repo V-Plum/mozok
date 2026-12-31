@@ -257,13 +257,26 @@ d8 = pathlib.Path(tempfile.mkdtemp()); e8 = fresh(d8); step(e8); old = h._config
 def unsure(): ha.conf[A()] = auto("За два дні"); raise h.Unsure("не перечитав")
 refused(e8.write, *A(), "mcp:Z", old, auto("За два дні"), unsure, kind=h.Unsure); step(e8); e8 = fresh(d8); ha.reload()
 check("a write found two days later is still signed", step(e8, 2 * 86400) == 1 and top(e8)["who"] == "mcp:Z" and e8._owed == {})
+# запису не було: підпису не лишається
+old = h._config(*A())
+def silent(): raise h.HaToolError("не відповідає")
+refused(e8.write, *A(), "mcp:N", old, auto("Те саме"), silent); ha.edit(A(), auto("Те саме"))
+check("a write that never happened signs nothing", step(e8, 2 * 86400) == 1 and top(e8)["who"] == "")
+real_api = h._api
+def deaf(m, p, *a, **k):
+    if m == "DELETE": ha.rest_down = True
+    return real_api(m, p, *a, **k)
+ha.edit(A("d"), auto("Зникне", i="d")); step(e8); old = h._config(*A("d")); h._api = deaf
+check("silence during a deletion is called so", refused(h.remove, *A("d"), old, part="чи видалено", kind=h.Unsure)); h._api = real_api; ha.rest_down = False; ha.edit(A("d"), None); step(e8)
 # тексту на мить не віддали, але попередній відомий
 ha.no_text = {"automation"}; ha.edit(A(), auto("Поки не читалось")); n8 = step(e8); r8 = top(e8)["id"]; d1 = e8.detail(r8); ha.no_text = set(); d2 = e8.detail(r8)
 check("a change whose new text was refused can be undone once texts are back", n8 == 1 and d1["undo"] is None and d1["parts"] == ["alias"] and d1["lines"] == [] and d2["undo"] and not d2["undo"]["later"])
 step(e8); ha.edit(A(), auto("Ще новіше")); step(e8); check("…and it warns about newer ones", e8.detail(r8)["undo"]["later"] is True)
 with (d8 / "l.jsonl").open("ab") as f: f.write('{"id": "x", "name": "Кі'.encode()[:-1])
-(d8 / "c.json").unlink(); e8 = fresh(d8); check("a row cut in the middle of a letter stops neither the start nor the journal", step(e8) == 0 and len(e8.describe()["items"]) == 3)
-ha.edit(A(), auto("Після обриву")); check("…and nothing is written twice", step(e8) == 1 and step(e8) == 0 and top(e8)["name"] == "Після обриву"); step(e)
+(d8 / "c.json").unlink(); e8 = fresh(d8); check("a row cut in the middle of a letter stops neither the start nor the journal", step(e8) == 0 and "torn" not in str(e8._rows()))
+ha.edit(A(), auto("Після обриву"))
+with (d8 / "l.jsonl").open("ab") as f: f.write('{"id": "x", "name": "Кі'.encode()[:-1])
+check("…and nothing is written twice, nor glued to the torn line", step(e8) == 1 and step(e8) == 0 and top(e8)["name"] == "Після обриву"); step(e)
 
 # сховище
 check("search works by name and entity", len(e.describe("другий")["items"]) == 2 and e.describe("нема такого")["items"] == [])

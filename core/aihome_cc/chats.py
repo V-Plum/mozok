@@ -276,8 +276,7 @@ class Chat:
     def start(self):
         if self.alive():
             return
-        if not agent_roles.known(agent_roles.role_of(self.meta)):
-            raise ChatError("Роль цієї розмови невідома цій версії Mozok, тож вона не запускається. Створіть нову розмову.")
+        self._known_role()
         self.key = secrets.token_urlsafe(24)
         # Процес, запущений як доручення, лишається ним до свого кінця: власник, що написав у розмову посеред ходу,
         # знімає позначку з розмови, але вже запущений хід не має від цього отримати ширші права.
@@ -664,7 +663,7 @@ class Chat:
         import binascii
         if len(files) > MAX_FILES:
             raise ChatError(f"Забагато вкладень: щонайбільше {MAX_FILES}.")
-        blocks, shown, paths, raws = [], [], [], []
+        reads, blocks, shown, paths, raws = agent_roles.reads_files(agent_roles.role_of(self.meta)), [], [], [], []
         for f in files:                   # спершу все перевірити: відхилене повідомлення не лишає файлів на диску
             if not isinstance(f, dict):
                 raise ChatError("Вкладення не розібрано.")
@@ -676,6 +675,8 @@ class Chat:
                 raise ChatError("Порожнє вкладення.")
             if len(raw) > MAX_FILE_BYTES:
                 raise ChatError(f"Вкладення більше за {MAX_FILE_BYTES // 2 ** 20} МБ.")
+            if not reads and not (str(f.get("type") or "") in IMAGE_TYPES and len(raw) <= MAX_IMAGE_BYTES):
+                raise ChatError("Ця роль не читає файлів: надіслати їй можна лише текст і невеликі зображення.")
             raws.append(raw)
         have = self.files_bytes()
         if have + sum(map(len, raws)) > MAX_CHAT_BYTES:
@@ -697,11 +698,16 @@ class Chat:
                           "thumb": path.suffix.lower() in IMAGE_EXT})
         return blocks, shown, paths
 
+    def _known_role(self) -> None:
+        if not agent_roles.known(agent_roles.role_of(self.meta)):
+            raise ChatError("Роль цієї розмови невідома цій версії Mozok, тож вона не запускається. Створіть нову розмову.")
+
     def send(self, text: str, by: str, files: list | None = None, context: str = ""):
         """context — довідка від ядра (AH-212): агент отримує її перед текстом, а в стрічці вона окремим полем події, не в словах людини."""
         text = (text or "").strip()
         if not text and not files:
             raise ChatError("Порожнє повідомлення.")
+        self._known_role()
         if len(text) > 200_000:
             raise ChatError("Повідомлення задовге.")
         limit = (self.meta.get("budget") or {}).get("limit")
@@ -714,10 +720,6 @@ class Chat:
             if self.undoing:
                 raise ChatError("Саме скасовуються правки файлів; надішліть повідомлення за мить.")
         blocks, shown, paths = self._attach(files) if files else ([], [], [])
-        if paths and not agent_roles.reads_files(agent_roles.role_of(self.meta)):
-            for p in paths:
-                pathlib.Path(p).unlink(missing_ok=True)
-            raise ChatError("Ця роль не читає файлів: надіслати їй можна лише текст і невеликі зображення.")
         with self.lock:                   # що власник скасував чи звідки гілка — агент дізнається з першим же повідомленням;
             taken = {k: self.meta.pop(k) for k in ("preface", "undo_note") if self.meta.get(k)}   # забираємо одразу: друге одночасне надсилання їх не повторить
         notes = list(taken.values())

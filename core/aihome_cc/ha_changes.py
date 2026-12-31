@@ -300,8 +300,13 @@ class HaChanges(Engine):
     def _append(self, rows: list[dict]) -> bool:
         try:
             self._log.parent.mkdir(parents=True, exist_ok=True)
+            torn = False
+            if self._log.exists() and self._log.stat().st_size:
+                with self._log.open("rb") as f:
+                    f.seek(-1, 2)
+                    torn = f.read(1) != b"\n"        # останній рядок обірвано (зникло живлення): новий не має до нього приклеїтись
             with self._log.open("a", encoding="utf-8", newline="\n") as f:
-                f.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+                f.write(("\n" if torn else "") + "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
         except OSError as e:
             self.log.warning("зміни HA: журнал не записався: %r", e)
             return False
@@ -362,7 +367,9 @@ class HaChanges(Engine):
         with self._busy:
             try:
                 out = fn()
-            except (ht.NotLoaded, ht.Stale):                 # усе лишилось чи повернулось, як було
+            except ht.HaToolError as e:                      # решта відмов — нічого не записано або повернуто, як було
+                if isinstance(e, ht.Unsure):
+                    self._owe(key, actor, new)
                 raise
             except Exception:                                # чи записалось — невідомо: як знайдеться саме цей текст, автор відомий
                 self._owe(key, actor, new)
