@@ -33,7 +33,7 @@ def make_certificates(folder: pathlib.Path) -> tuple[str, ssl.SSLContext]:
             .add_extension(x509.BasicConstraints(ca=ca, path_length=0 if ca else None), critical=True)
         )
         if not ca:
-            built = built.add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]), critical=False)
+            built = built.add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1")), x509.DNSName("localhost")]), critical=False)
         return built.sign(signer, hashes.SHA256())
 
     ca_key, key = ec.generate_private_key(ec.SECP256R1()), ec.generate_private_key(ec.SECP256R1())
@@ -54,7 +54,8 @@ class FakeMozok:
 
     def __init__(self, folder: pathlib.Path) -> None:
         self.ca, self.tls = make_certificates(folder)
-        self.uid, self.level, self.mqtt, self.api = "a1b2c3d4e5f60718", "full", False, 1
+        self.uid, self.level, self.elsewhere, self.voice, self.api = "a1b2c3d4e5f60718", "full", False, True, 1
+        self.cookies: list[str | None] = []  # what every request brought along
         self.keys: set[str] = set()
         self.sockets: list[web.WebSocketResponse] = []
         self.calls: list[tuple[str, dict]] = []
@@ -67,11 +68,16 @@ class FakeMozok:
     def state(self) -> dict:
         return {
             "type": "state", "state": "warn", "problems": len(self.problems), "titles": self.problems, "waiting": 1,
-            "mute": {"active": self.muted, "until": None}, "level": self.level, "mqtt": self.mqtt, "version": "0.3.0",
+            "mute": {"active": self.muted, "until": None}, "level": self.level, "version": "0.3.0", "state_elsewhere": self.elsewhere, "voice": self.voice,
         }
 
     async def start(self, port: int = 0) -> None:
-        app = web.Application()
+        @web.middleware
+        async def note(request, handler):
+            self.cookies.append(request.headers.get("Cookie"))
+            return await handler(request)
+
+        app = web.Application(middlewares=[note])
 
         async def ca(_):
             return web.Response(text=self.ca)
@@ -98,7 +104,7 @@ class FakeMozok:
             return inner
 
         async def info(_):
-            return web.json_response({"api": self.api, "id": self.uid, "name": "srv", "version": "0.3.0", "level": self.level, "mqtt": self.mqtt})
+            return web.json_response({"api": self.api, "id": self.uid, "name": "srv", "version": "0.3.0", "level": self.level, "state_elsewhere": self.elsewhere, "voice": self.voice})
 
         async def logout(request):
             self.keys.discard(request.cookies[COOKIE])

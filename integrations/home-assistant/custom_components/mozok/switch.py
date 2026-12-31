@@ -1,4 +1,4 @@
-"""The same "notifications" switch as in the Mozok window."""
+"""Quiet mode: the same mute as in the Mozok window. MQTT has a different switch, for the watchdog's messages only."""
 
 from __future__ import annotations
 
@@ -20,19 +20,19 @@ PARALLEL_UPDATES = 1
 
 async def async_setup_entry(hass: HomeAssistant, entry: MozokConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback) -> None:
     """Only for a device that may act."""
-    one = MozokNotifications(entry, "notifications")
+    one = MozokQuiet(entry, "quiet")
     if one.unique_id not in unwanted(entry):
         async_add_entities([one])
 
 
-class MozokNotifications(MozokEntity, SwitchEntity):
-    """Off — Mozok is muted until turned on here or there."""
+class MozokQuiet(MozokEntity, SwitchEntity):
+    """On — no notifications until it is turned off here or there."""
 
     @property
     def is_on(self) -> bool | None:
         """Mozok's own word, whoever changed it."""
         mute = (self.link.data or {}).get("mute")
-        return None if mute is None else not mute.get("active")
+        return None if mute is None else bool(mute.get("active"))
 
     async def _mute(self, minutes: int | None) -> None:
         try:
@@ -44,9 +44,9 @@ class MozokNotifications(MozokEntity, SwitchEntity):
         self.async_write_ha_state()
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        """Notifications on."""
-        await self._mute(None)
+        """Quiet until turned off."""
+        await self._mute(0)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        """Muted until turned on."""
-        await self._mute(0)
+        """Notifications again."""
+        await self._mute(None)

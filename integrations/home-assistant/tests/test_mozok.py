@@ -5,12 +5,15 @@ from __future__ import annotations
 from ipaddress import ip_address
 import json
 import pathlib
+import socket
+import time
 
+import aiohttp
 from conftest import FakeMozok, until
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.mozok import coordinator
+from custom_components.mozok import config_flow, coordinator
 from custom_components.mozok.client import short_key
 from custom_components.mozok.const import DOMAIN
 from homeassistant.components import conversation
@@ -26,13 +29,14 @@ from homeassistant.setup import async_setup_component
 @pytest.fixture(autouse=True)
 async def _quick(hass, monkeypatch):
     monkeypatch.setattr(coordinator, "RETRY", (0.05,))
+    monkeypatch.setattr(coordinator, "REFUSED_RETRY", 0.05)
     assert await async_setup_component(hass, "homeassistant", {})
 
 
-def entry_for(server: FakeMozok, **data) -> MockConfigEntry:
+def entry_for(server: FakeMozok, options=None, **data) -> MockConfigEntry:
     server.keys.add("key")
     return MockConfigEntry(domain=DOMAIN, title="Mozok (srv)", unique_id=server.uid, data={
-        "host": "127.0.0.1", "port": server.port, "ca": server.ca, "token": "key", "level": server.level, "mqtt": server.mqtt, **data})
+        "host": "127.0.0.1", "port": server.port, "ca": server.ca, "token": "key", "level": server.level, "state_elsewhere": server.elsewhere, "voice": server.voice, **data}, options=options or {})
 
 
 async def setup(hass, entry) -> MockConfigEntry:
@@ -103,33 +107,103 @@ async def test_discovery_follows_the_address(hass, mozok) -> None:
     assert flow["reason"] == "already_configured" and entry.data["port"] == mozok.port
 
 
+async def test_discovery_leaves_a_working_address_alone(hass, mozok) -> None:
+    entry = await setup(hass, entry_for(mozok))
+    info = found(mozok)
+    info.port = 1
+    await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_ZEROCONF}, data=info)
+    assert entry.data["port"] == mozok.port and entry.runtime_data.connected
+
+
+async def test_forged_announcement(hass, mozok, tmp_path) -> None:
+    """Someone announces our id while Mozok is off: the address stays, no request to pair again, no key sent."""
+    entry = entry_for(mozok)
+    port = mozok.port
+    await mozok.stop()
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    (tmp_path / "other").mkdir()
+    other = FakeMozok(tmp_path / "other")
+    await other.start()
+    await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_ZEROCONF}, data=found(other))
+    assert entry.data["port"] == port and not hass.config_entries.flow.async_progress() and not any(other.cookies)
+    await other.stop()
+    await mozok.start(port)
+    await until(lambda: entry.runtime_data.connected)
+
+
+async def test_discovery_tries_every_address(hass, mozok, monkeypatch) -> None:
+    real = config_flow.fetch_ca
+
+    async def fetch(session, host, port):
+        if host != "127.0.0.1":
+            raise config_flow.CannotConnect("no answer")
+        return await real(session, host, port)
+
+    monkeypatch.setattr(config_flow, "fetch_ca", fetch)
+    info = found(mozok)
+    info.ip_address, info.ip_addresses = ip_address("172.20.0.1"), [ip_address("172.20.0.1"), ip_address("127.0.0.1")]
+    flow = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_ZEROCONF}, data=info)
+    flow = await hass.config_entries.flow.async_configure(flow["flow_id"], {"code": "123456"})
+    assert flow["data"]["host"] == "127.0.0.1"
+
+
+async def test_the_key_never_goes_to_another_server(hass, mozok, tmp_path, monkeypatch) -> None:
+    """Paired by name; then another server answers at that name, and the person starts pairing again."""
+
+    async def here(_self, host, port, traces=None):
+        return [{"hostname": host, "host": "127.0.0.1", "port": port, "family": socket.AF_INET, "proto": 0, "flags": 0}]
+
+    monkeypatch.setattr(aiohttp.TCPConnector, "_resolve_host", here)
+    flow = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    flow = await hass.config_entries.flow.async_configure(flow["flow_id"], {"host": "localhost", "port": mozok.port})
+    flow = await hass.config_entries.flow.async_configure(flow["flow_id"], {"code": "123456"})
+    entry = flow["result"]
+    await until(lambda: entry.runtime_data.connected)
+    port = mozok.port
+    await mozok.stop()
+    (tmp_path / "other").mkdir()
+    other = FakeMozok(tmp_path / "other")
+    await other.start(port)
+    await until(lambda: hass.config_entries.flow.async_progress())
+    flow = await hass.config_entries.flow.async_configure(hass.config_entries.flow.async_progress()[0]["flow_id"], {})
+    assert flow["step_id"] == "pair" and flow["description_placeholders"]["key"] == short_key(other.ca)
+    assert other.cookies and not any(other.cookies)
+    await other.stop()
+    await mozok.start(port)
+
+
 async def test_entities(hass, mozok) -> None:
     entry = await setup(hass, entry_for(mozok))
-    assert (value(hass, "state"), value(hass, "problems"), value(hass, "waiting"), value(hass, "notifications")) == ("running", "1", "1", "on")
+    assert (value(hass, "state"), value(hass, "problems"), value(hass, "waiting"), value(hass, "quiet")) == ("running", "1", "1", "off")
     mozok.problems = []
     await mozok.push()
     await until(lambda: value(hass, "problems") == "0")
     switch = next(r.entity_id for r in er.async_get(hass).entities.values() if r.domain == "switch")
-    await hass.services.async_call("switch", "turn_off", {"entity_id": switch}, blocking=True)
-    assert mozok.calls[-1] == ("mute", {"minutes": 0}) and value(hass, "notifications") == "off"
     await hass.services.async_call("switch", "turn_on", {"entity_id": switch}, blocking=True)
-    assert mozok.calls[-1] == ("mute", {"minutes": None}) and value(hass, "notifications") == "on"
+    assert mozok.calls[-1] == ("mute", {"minutes": 0}) and value(hass, "quiet") == "on"
+    await hass.services.async_call("switch", "turn_off", {"entity_id": switch}, blocking=True)
+    assert mozok.calls[-1] == ("mute", {"minutes": None}) and value(hass, "quiet") == "off"
     mozok.muted = True
     await mozok.push()
-    await until(lambda: value(hass, "notifications") == "off")
+    await until(lambda: value(hass, "quiet") == "on")
     mozok.keys.clear()
     with pytest.raises(HomeAssistantError):
         await hass.services.async_call("switch", "turn_on", {"entity_id": switch}, blocking=True)
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
-async def test_no_duplicates_with_mqtt_and_no_extra_rights(hass, mozok) -> None:
+async def test_no_duplicates_and_no_extra_rights(hass, mozok) -> None:
     entry = await setup(hass, entry_for(mozok))
-    mozok.mqtt, mozok.level = True, "view"
+    mozok.elsewhere = None  # not known yet: nothing changes
     await mozok.push()
-    await until(lambda: value(hass, "state") is None and entry.data["mqtt"] is True and value(hass, "waiting") == "1")
+    await hass.async_block_till_done()
+    assert value(hass, "state") == "running" and entry.data["state_elsewhere"] is False
+    mozok.elsewhere, mozok.level = True, "view"
+    await mozok.push()
+    await until(lambda: value(hass, "state") is None and entry.data["state_elsewhere"] is True and value(hass, "waiting") == "1")
     left = {r.unique_id.rsplit("_", 1)[1] for r in er.async_get(hass).entities.values() if r.platform == DOMAIN}
-    assert left == {"waiting"}
+    assert left == {"waiting", "problems"}
 
 
 def issue(hass, entry):
@@ -140,10 +214,12 @@ async def test_gone_and_back(hass, mozok, monkeypatch) -> None:
     entry = await setup(hass, entry_for(mozok))
     link, port = entry.runtime_data, mozok.port
     await mozok.stop()
-    await until(lambda: value(hass, "state") == "lost")
-    assert value(hass, "problems") == "unavailable"
+    await until(lambda: value(hass, "problems") == "unavailable")
     link.check()
-    assert issue(hass, entry) is None  # not yet
+    assert value(hass, "state") == "running"  # a short break is not an alarm
+    monkeypatch.setattr(coordinator, "LOST_AFTER", 0)
+    link.check()
+    assert value(hass, "state") == "lost" and issue(hass, entry) is None  # not yet
     monkeypatch.setattr(coordinator, "GONE_AFTER", 0)
     link.check()
     assert issue(hass, entry) is not None
@@ -152,18 +228,31 @@ async def test_gone_and_back(hass, mozok, monkeypatch) -> None:
     assert issue(hass, entry) is None
 
 
-async def test_switched_off_on_purpose(hass, mozok, monkeypatch, hass_storage) -> None:
+async def test_starting_is_not_lost(hass, mozok) -> None:
+    """A restart or a reload does not pass through "lost"."""
+    seen = []
+    hass.bus.async_listen("state_changed", lambda event: seen.append(event.data["new_state"].state if event.data["new_state"] else None))
     entry = await setup(hass, entry_for(mozok))
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await until(lambda: entry.runtime_data.connected)
+    await hass.async_block_till_done()
+    assert "lost" not in seen and value(hass, "state") == "running"
+
+
+@pytest.mark.parametrize("word", ["stopped", "access_off"])
+async def test_switched_off_on_purpose(hass, mozok, monkeypatch, hass_storage, word) -> None:
+    entry = await setup(hass, entry_for(mozok))
+    monkeypatch.setattr(coordinator, "LOST_AFTER", 0)
     monkeypatch.setattr(coordinator, "GONE_AFTER", 0)
-    await mozok.stop("stopped")
-    await until(lambda: value(hass, "state") == "stopped" and not entry.runtime_data.connected)
+    await mozok.stop(word)
+    await until(lambda: value(hass, "state") == word and not entry.runtime_data.connected)
     entry.runtime_data.check()
     assert issue(hass, entry) is None
     # Home Assistant restarts while Mozok is still off: still on purpose.
-    hass_storage[f"{DOMAIN}.{entry.entry_id}"] = {"version": 1, "data": {"life": "stopped"}}
+    await until(lambda: hass_storage.get(f"{DOMAIN}.{entry.entry_id}", {}).get("data") == {"life": word})
     assert await hass.config_entries.async_reload(entry.entry_id)
     entry.runtime_data.check()
-    assert value(hass, "state") == "stopped" and issue(hass, entry) is None
+    assert value(hass, "state") == word and issue(hass, entry) is None
     await mozok.start(mozok.port)
 
 
@@ -195,7 +284,27 @@ async def test_revoked(hass, mozok, monkeypatch) -> None:
     await until(lambda: entry.runtime_data.connected)
 
 
-async def test_another_certificate(hass, mozok, tmp_path) -> None:
+async def test_a_refusal_that_passes(hass, mozok, monkeypatch) -> None:
+    """Closed with "not paired" once, the key is still good: back without a person, and silence is noticed again."""
+    entry = await setup(hass, entry_for(mozok))
+    link, port = entry.runtime_data, mozok.port
+    mozok.keys.clear()
+    for ws in mozok.sockets:
+        await ws.close(code=4401)
+    await until(lambda: hass.config_entries.flow.async_progress())
+    assert value(hass, "state") == "unknown"
+    mozok.keys.add("key")
+    await until(lambda: link.connected)
+    assert not hass.config_entries.flow.async_progress()
+    await mozok.stop()
+    await until(lambda: not link.connected)
+    monkeypatch.setattr(coordinator, "GONE_AFTER", 0)
+    link.check()
+    assert issue(hass, entry) is not None
+    await mozok.start(port)
+
+
+async def test_another_certificate(hass, mozok, tmp_path, monkeypatch) -> None:
     """Something else answers at the address: it gets no key."""
     folder = tmp_path / "other"
     folder.mkdir()
@@ -203,17 +312,38 @@ async def test_another_certificate(hass, mozok, tmp_path) -> None:
     entry.add_to_hass(hass)
     await hass.config_entries.async_setup(entry.entry_id)
     await until(lambda: hass.config_entries.flow.async_progress())
-    assert mozok.sockets == [] and not entry.runtime_data.connected
+    assert mozok.sockets == [] and not entry.runtime_data.connected and not any(mozok.cookies)
+    entry.runtime_data._quiet_since = time.monotonic() - coordinator.GONE_AFTER
+    entry.runtime_data.check()
+    assert issue(hass, entry) is not None  # whoever answers there is not our Mozok: it is still silent
 
 
 async def test_agent(hass, mozok) -> None:
     assert await async_setup_component(hass, "conversation", {})
-    await setup(hass, entry_for(mozok))
+    entry = await setup(hass, entry_for(mozok))
+    assert value(hass, "agent", "conversation") is None  # off until someone chooses
+
+    async def choose(who):
+        flow = await hass.config_entries.options.async_init(entry.entry_id)
+        await hass.config_entries.options.async_configure(flow["flow_id"], {"agent": who})
+        await hass.async_block_till_done()
+        await until(lambda: entry.runtime_data.connected)
+
+    await choose("admins")
     agent = next(r.entity_id for r in er.async_get(hass).entities.values() if r.domain == "conversation" and r.platform == DOMAIN)
+    admin = await hass.auth.async_create_user("Olha", group_ids=["system-admin"])
+    guest = await hass.auth.async_create_user("Guest", group_ids=["system-users"])
 
-    async def ask(text, language="en"):
-        return await conversation.async_converse(hass, text, None, Context(), agent_id=agent, language=language)
+    async def ask(text, language="en", user=None):
+        return await conversation.async_converse(hass, text, None, Context(user_id=user.id if user else None), agent_id=agent, language=language)
 
+    for who in (guest, None):  # a voice device has no user
+        got = await ask("How warm is it?", user=who)
+        assert got.response.error_code and "administrators" in got.response.speech["plain"]["speech"]
+    assert not [c for c in mozok.calls if c[0] == "ask"]
+    await ask("How warm is it?", user=admin)
+    assert mozok.calls[-1] == ("ask", {"text": "How warm is it?", "device": "Home Assistant, Olha", "speak": False})
+    await choose("everyone")
     got = await ask("How warm is it?")
     assert got.response.speech["plain"]["speech"] == "It is warm."
     assert mozok.calls[-1] == ("ask", {"text": "How warm is it?", "device": "Home Assistant", "speak": False})
@@ -224,6 +354,10 @@ async def test_agent(hass, mozok) -> None:
     await mozok.stop()
     assert "не відповідає" in (await ask("?", "uk")).response.speech["plain"]["speech"]
     await mozok.start(port)
+    await until(lambda: entry.runtime_data.connected)
+    mozok.voice = False  # turned off in Mozok: no agent that would only refuse
+    await mozok.push()
+    await until(lambda: value(hass, "agent", "conversation") is None and entry.data["voice"] is False)
 
 
 def test_texts() -> None:

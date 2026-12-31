@@ -5,12 +5,12 @@ from __future__ import annotations
 from homeassistant.const import CONF_HOST, CONF_PORT, CONF_TOKEN, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er, issue_registry as ir
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 
 from .client import Client, MozokError
-from .const import CONF_CA, CONF_LEVEL, CONF_MQTT, DOMAIN
+from .const import AGENT_OFF, CONF_AGENT, CONF_CA, CONF_ELSEWHERE, CONF_LEVEL, CONF_VOICE, DOMAIN
 from .coordinator import MozokConfigEntry, MozokLink
+from .session import session_of
 
 PLATFORMS = [Platform.CONVERSATION, Platform.SENSOR, Platform.SWITCH]
 
@@ -18,18 +18,18 @@ PLATFORMS = [Platform.CONVERSATION, Platform.SENSOR, Platform.SWITCH]
 def client_of(hass: HomeAssistant, entry: MozokConfigEntry) -> Client:
     """The connection this entry was paired for."""
     data = entry.data
-    return Client(async_get_clientsession(hass), data[CONF_HOST], data[CONF_PORT], data[CONF_CA], data[CONF_TOKEN], hass.config.language)
+    return Client(session_of(hass), data[CONF_HOST], data[CONF_PORT], data[CONF_CA], data[CONF_TOKEN], hass.config.language)
 
 
 def unwanted(entry: MozokConfigEntry) -> set[str]:
-    """Unique ids that must not exist now: MQTT already brings them, or this device has no right to them."""
+    """Unique ids that must not exist now: already there by another way, no right to them, or not turned on."""
     level, uid = entry.data.get(CONF_LEVEL), entry.unique_id
     out = set()
-    if entry.data.get(CONF_MQTT):
-        out |= {f"{uid}_state", f"{uid}_problems"}
+    if entry.data.get(CONF_ELSEWHERE):
+        out.add(f"{uid}_state")
     if level not in ("act", "full"):
-        out.add(f"{uid}_notifications")
-    if level != "full":
+        out.add(f"{uid}_quiet")
+    if level != "full" or not entry.data.get(CONF_VOICE) or entry.options.get(CONF_AGENT, AGENT_OFF) == AGENT_OFF:
         out.add(f"{uid}_agent")
     return out
 
@@ -43,8 +43,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: MozokConfigEntry) -> boo
         if row.unique_id in extra:
             registry.async_remove(row.entity_id)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entry.async_on_unload(entry.add_update_listener(_changed))
     entry.async_create_background_task(hass, link.run(), "mozok link")
     return True
+
+
+async def _changed(hass: HomeAssistant, entry: MozokConfigEntry) -> None:
+    """Options, the level or the address changed: set up again."""
+    hass.config_entries.async_schedule_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: MozokConfigEntry) -> bool:

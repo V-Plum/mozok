@@ -1,7 +1,8 @@
 """Mozok's agent as a conversation agent: any voice assistant of Home Assistant can talk to it.
 
 Home Assistant hears and speaks; Mozok gets the text and answers with a short one. Actions that need consent still wait
-for it in the Mozok window: a voice does not prove who is speaking.
+for it in the Mozok window: a voice does not prove who is speaking. Off until someone chooses in the options who may
+ask: only administrators of Home Assistant, or everyone who can use its assistant, voice devices and access from outside included.
 """
 
 from __future__ import annotations
@@ -16,14 +17,16 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import unwanted
 from .client import CannotConnect, MozokError
+from .const import AGENT_ALL, CONF_AGENT
 from .coordinator import MozokConfigEntry
 from .entity import MozokEntity
 
+ADMINS = {"uk": "Говорити з Mozok тут можуть лише адміністратори Home Assistant.", "en": "Only administrators of Home Assistant can talk to Mozok here."}
 SILENT = {"uk": "Mozok зараз не відповідає.", "en": "Mozok is not answering right now."}
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: MozokConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback) -> None:
-    """Only for a device of the full level: a question is a turn of the agent."""
+    """Only for a device of the full level, and only when turned on: a question is a turn of the agent."""
     one = MozokAgent(entry, "agent")
     if one.unique_id not in unwanted(entry):
         async_add_entities([one])
@@ -43,11 +46,15 @@ class MozokAgent(MozokEntity, conversation.ConversationEntity):
         device = dr.async_get(self.hass).async_get(user_input.device_id) if user_input.device_id else None
         name = (device.name_by_user or device.name) if device else None
         answer = intent.IntentResponse(language=user_input.language)
+        lang = "uk" if user_input.language.startswith("uk") else "en"
+        user = await self.hass.auth.async_get_user(user_input.context.user_id) if user_input.context.user_id else None
         try:
-            text = await self.link.client.ask(user_input.text, name or "Home Assistant")
+            if self.link.entry.options.get(CONF_AGENT) != AGENT_ALL and not (user and user.is_admin):
+                raise MozokError(ADMINS[lang])
+            # Who asked goes into the journal of Mozok.
+            text = await self.link.client.ask(user_input.text, ", ".join(x for x in (name or "Home Assistant", user.name if user else None) if x))
         except MozokError as err:
-            silent = SILENT["uk" if user_input.language.startswith("uk") else "en"]
-            text = silent if isinstance(err, CannotConnect) else str(err)
+            text = SILENT[lang] if isinstance(err, CannotConnect) else str(err)
             answer.async_set_error(intent.IntentResponseErrorCode.FAILED_TO_HANDLE, text)
         else:
             answer.async_set_speech(text)

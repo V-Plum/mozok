@@ -9,7 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import unwanted
-from .const import LOST, RESTARTING, RUNNING, STOPPED
+from .const import ACCESS_OFF, LOST, RESTARTING, RUNNING, STOPPED
 from .coordinator import MozokConfigEntry
 from .entity import MozokEntity
 
@@ -17,7 +17,7 @@ PARALLEL_UPDATES = 0
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: MozokConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback) -> None:
-    """Skip what MQTT already provides."""
+    """Skip what is already there by another way."""
     skip = unwanted(entry)
     every = [MozokState(entry, "state"), MozokCount(entry, "problems"), MozokCount(entry, "waiting")]
     async_add_entities(one for one in every if one.unique_id not in skip)
@@ -27,11 +27,11 @@ class MozokState(MozokEntity, SensorEntity):
     """Always available: "lost" has to be visible, not "unavailable"."""
 
     _attr_device_class = SensorDeviceClass.ENUM
-    _attr_options = [RUNNING, STOPPED, RESTARTING, LOST]
+    _attr_options = [RUNNING, STOPPED, ACCESS_OFF, RESTARTING, LOST]
     available = True
 
     @property
-    def native_value(self) -> str:
+    def native_value(self) -> str | None:
         """The last word of Mozok."""
         return self.link.life
 

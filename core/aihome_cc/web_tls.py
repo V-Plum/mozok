@@ -411,6 +411,11 @@ class Tls:
         if made and had:
             self.notes.append(("web.tls", True, NEW_CA))
 
+    def covers(self, ip: str) -> bool:
+        """Чи нинішній сертифікат діє для цієї адреси. Без замка, як і describe()."""
+        sig = self._sig
+        return self.context is not None and bool(sig) and ip in sig[1]
+
     def ca_pem(self) -> str | None:
         return _pem(self._ca) if self._ca is not None else None
 
