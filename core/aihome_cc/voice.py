@@ -321,14 +321,16 @@ class Voice:
         while True:
             try:
                 st = json.loads((self._state / f"{JARVIS_ID}.json").read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                st = {}
-            st = st if isinstance(st, dict) else {}
-            if not st.get("working"):
+            except FileNotFoundError:            # сесія про себе ще нічого не казала
                 break
+            except (OSError, ValueError):        # саме пишеться: не знаємо — не набираємо
+                st = {"working": True}
+            st = st if isinstance(st, dict) else {}
             att = st.get("attention")
             if isinstance(att, dict) and att.get("type") in ASKS:
                 raise VoiceError(f"{name} чекає на вашу відповідь у своїй сесії. Голосом її не дати.")
+            if not st.get("working") and not st.get("subagents"):      # фоновий субагент питає дозволу в тому самому терміналі
+                break
             if time.monotonic() >= end:
                 raise VoiceError(f"{name} ще зайнятий. Повторіть звернення пізніше.")
             if t.state != "queued":
@@ -360,7 +362,7 @@ class Voice:
                     continue
                 if d.get("id") == t.id and "reply" in d:
                     if d.get("broken"):
-                        raise VoiceError(STOPPED)
+                        raise VoiceError(STOPPED if d["broken"] == "Interrupt" else f"{ag.helper_name()} не зміг завершити хід. Подробиці — в його сесії.")
                     if not str(d["reply"]).strip():
                         raise VoiceError(f"{ag.helper_name()} завершив хід без відповіді.")
                     return str(d["reply"])
@@ -379,6 +381,8 @@ class Voice:
             self.facade.config.set("voice.chat", chat.meta["id"])
         with chat.lock:
             start = chat.seq
+            if len(chat.owed) >= MAX_LINE:       # агент стоїть (скажімо, чекає дозволу): не накопичувати того, що він виконає разом
+                raise VoiceError("Забагато звернень у черзі: зачекайте на відповідь.")
         said = f"{text}\n\n{NOTE.format(device=t.device)}"
         chat.send(said, "voice:" + t.device)
         mine = next((e for e in chat.wait(start, -1, 0)["events"] if e["kind"] == "user" and e.get("text") == said), {})
@@ -393,15 +397,14 @@ class Voice:
             # Хід скінчився без нас: агента зупинено або розмова не змогла почати наш хід. Підсумок ходу приходить
             # трохи пізніше за «вільна», тож висновок — не з першого погляду.
             with chat.lock:
-                gone = chat.replays and not chat.busy and all(o[0] != start for o in chat.owed)
+                gone = (chat.replays or chat.proc is None) and not chat.busy and all(o[0] != start for o in chat.owed)
             idle = (idle or time.monotonic()) if gone else None
             lost = idle is not None and time.monotonic() - idle > 1.5
             if queued:
                 got = self._taken(chat, start, v["events"])
                 if got is None:
                     if lost:
-                        why = next((e.get("text") for e in reversed(v["events"]) if e["kind"] in ("result", "error") and e.get("text")), "")
-                        raise VoiceError(why or STOPPED)
+                        raise VoiceError(self._why(v["events"]))
                     if v["pending"]:
                         return ASKING
                     if time.monotonic() >= end:
@@ -424,19 +427,26 @@ class Voice:
             if v["pending"]:
                 raise VoiceError("Агент просить дозволу: відповідь чекає у вікні Mozok, у розмові «Голос».")
             if lost:
-                raise VoiceError(STOPPED)
+                raise VoiceError(self._why([e for e in v["events"] if e["seq"] > start]))
             if time.monotonic() >= end:
                 break
         raise VoiceError(f"Агент не відповів за {int(timeout)} с. Відповідь буде в розмові «Голос».")
 
     @staticmethod
+    def _why(events: list[dict]) -> str:
+        """Чому відповіді не буде: причина останнього невдалого ходу (ліміт, помилка), а без неї — агента зупинено."""
+        last = next((e for e in reversed(events) if e["kind"] in ("result", "error")), {})
+        failed = last.get("kind") == "error" or last.get("ok") is False
+        return str(last.get("text") or "") if failed and last.get("text") else STOPPED
+
+    @staticmethod
     def _taken(chat, mine: int, events: list[dict]) -> int | None:
         """Коли агент узяв повідомлення mine з черги: номер події, після якої починається відповідь; None — ще ні."""
-        for e in events:
+        for i, e in enumerate(events):
             if e["kind"] == "taken" and e.get("of") == mine:
                 return e["seq"]
             if e["kind"] == "dropped" and mine in (e.get("of") or []):
-                raise VoiceError(STOPPED)
+                raise VoiceError(Voice._why(events[:i]))
             if e["kind"] == "result" and not chat.replays:      # старий CLI не каже, що взяв: чуже скінчилось — далі наше
                 return e["seq"]
         return None

@@ -62,7 +62,7 @@ class Agents:
         if body["data"] == "\r" and self.answer is not None:      # сесія відповіла: Claude Code викликає хук Stop
             threading.Timer(0.05, lambda: agent_status.voice_reply("jarvis", {"hook_event_name": "Stop", "last_assistant_message": self.answer}, time.time())).start()
 class Chat:
-    def __init__(self): self.lock = threading.Condition(); self.seq = 0; self.busy = False; self.events = []; self.sent = []; self.meta = {"id": "c1"}; self.script = None; self.pending = []; self.replays = True; self.rev = 0; self.owed = []
+    def __init__(self): self.lock = threading.Condition(); self.seq = 0; self.busy = False; self.events = []; self.sent = []; self.meta = {"id": "c1"}; self.script = None; self.pending = []; self.replays = True; self.rev = 0; self.owed = []; self.proc = 1
     def add(self, *rows):                                      # події, як їх пише chats.py
         with self.lock:
             for kind, kw in rows: self.seq += 1; self.events.append({"seq": self.seq, "kind": kind, **kw})
@@ -142,12 +142,16 @@ check("помічник у ході — звернення в черзі", vo.tu
 busy(working=False); check("помічник звільнився", done(t)["reply"] == "Так." and len(f.agents.typed) == n + 2)
 busy(attention={"type": "permission_prompt", "text": "?"}); n = len(f.agents.typed); p = done(vo.submit("ПК", "ui", text="так"))
 check("голос не відповідає на запит дозволу в терміналі", "чекає на вашу відповідь" in p["error"] and len(f.agents.typed) == n)
+st = {}; [agent_status.apply_hook(st, x, 1.0) for x in ({"hook_event_name": "UserPromptSubmit"}, {"hook_event_name": "SubagentStart", "agent_id": "a1"}, {"hook_event_name": "Stop"})]; f.config.set("voice.timeout", 0.5)
+busy(**st); p = done(vo.submit("ПК", "ui", text="так")); check("фоновий субагент ще працює — не набираємо", not st["working"] and "ще зайнятий" in p["error"] and len(f.agents.typed) == n)
+agent_status.apply_hook(st, {"hook_event_name": "Notification", "notification_type": "permission_prompt"}, 2.0); busy(**st); p = done(vo.submit("ПК", "ui", text="так")); check("запит дозволу поза ходом", "чекає на вашу відповідь" in p["error"] and len(f.agents.typed) == n)
+(tmp / "agents" / "jarvis.json").write_text("{", encoding="utf-8"); p = done(vo.submit("ПК", "ui", text="так")); check("стан не прочитати — не набираємо", "ще зайнятий" in p["error"] and len(f.agents.typed) == n)
 f.config.set("voice.timeout", 0.5); busy(); p = done(vo.submit("ПК", "ui", text="агов")); check("помічник не звільнився вчасно", "ще зайнятий" in p["error"] and len(f.agents.typed) == n); f.config.set("voice.timeout", 120)
 f.config.set("voice.timeout", 0.5); busy(updated=time.time() - 9999); n = len(f.agents.typed); p = done(vo.submit("ПК", "ui", text="так")); f.config.set("voice.timeout", 120)
 check("скільки б сесія не мовчала — посеред ходу не набираємо", "ще зайнятий" in p["error"] and len(f.agents.typed) == n)
 st = {}; [agent_status.apply_hook(st, {"hook_event_name": x}, 1.0) for x in ("UserPromptSubmit", "Interrupt")]; busy(**st); check("Esc звільняє чергу", done(vo.submit("ПК", "ui", text="агов"))["reply"] == "Так.")
 f.agents.answer = None; t = vo.submit("ПК", "ui", text="агов"); time.sleep(0.7); agent_status.voice_reply("jarvis", {"hook_event_name": "StopFailure"}, time.time())
-check("хід обірвався — сказати одразу", "зупинено" in done(t)["error"]); f.agents.answer = "Так."
+check("хід обірвався — сказати одразу", "не зміг завершити хід" in done(t)["error"]); f.agents.answer = "Так."
 busy(working=False, attention={"type": "idle_prompt"}); check("помічник просто чекає", done(vo.submit("ПК", "ui", text="агов"))["reply"] == "Так."); (tmp / "agents" / "jarvis.json").unlink()
 p = done(vo.submit("ПК", "ui", text="скажи без голосу", speak=False)); check("лише текст (для Home Assistant)", p["state"] == "done" and p["reply"] == "Так." and not p["audio"])
 n = len(f.agents.typed); p = done(vo.submit("ПК", "ui", say="Перевірка **голосу**")); check("перевірка голосу агента не турбує", p["audio"] and p["reply"] == "Перевірка голосу" and len(f.agents.typed) == n)
@@ -210,6 +214,8 @@ r = f.chats.create("Голос", str(tmp)); f.config.set("voice.chat", r.meta["i
 r.send("набране", "ui"); procs[-1].took(); t = real("голосом"); check("справжня черга", vo.turn(t.id)["state"] == "queued")
 procs[-1].says("Чуже."); time.sleep(0.1); procs[-1].took(); procs[-1].says("Наше."); check("відповідь на наше", done(t)["reply"] == "Наше.")
 t = real("довго думай"); procs[-1].took(); time.sleep(0.2); r.stop("Зупинено"); t0 = time.time(); p = done(t); check("агента зупинили під час відповіді", "зупинено" in p["error"] and time.time() - t0 < 4)
+t = real("перше після запуску"); r.stop("Зупинено"); t0 = time.time(); p = done(t); check("зупинили, доки CLI ще нічого не підтвердив", "зупинено" in p["error"] and time.time() - t0 < 4)
+r.send("набране", "ui"); [r.send(f"черга {i}", "ui") for i in range(3)]; n = r.seq; check("агент стоїть — нових звернень не накопичуємо", "Забагато" in done(vo.submit("ПК", "ui", text="ще одне"))["error"] and r.seq == n); r.stop("x")
 
 # ---- текст для озвучення ----
 s = v.spoken("## Стан\n- **Світло** у `kitchen` увімкнено\n- Див. [журнал](http://x/y) та https://example.com/z\n```\ncode\n```\nУсе гаразд!", 500)

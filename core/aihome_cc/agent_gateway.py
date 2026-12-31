@@ -128,15 +128,16 @@ class Approvals:
     def request(self, actor: str, tool: str, args: dict, title: str, target: str, summary: str,
                 risk: str, rule: dict | None = None) -> tuple[dict, bool]:
         """Повертає (запис, чи він новий)."""
+        chat = (ORIGIN.get() or {}).get("chat") or ""      # у самому записі: власник може вирішити ще до кінця виклику, а ядро — перезапуститись
         with self._lock:
             self._sweep()
             for r in self._items:           # той самий запит повторно — той самий запис, без дублів
-                if r["state"] == "pending" and (r["actor"], r["tool"], r["args"]) == (actor, tool, args) and (r.get("rule") is None) == (rule is None):      # запит майстра не позичає чужої кнопки «завжди»
+                if r["state"] == "pending" and (r["actor"], r["tool"], r["args"], r.get("chat") or "") == (actor, tool, args, chat) and (r.get("rule") is None) == (rule is None):      # запит майстра не позичає чужої кнопки «завжди»
                     return dict(r), False
             if sum(r["state"] == "pending" for r in self._items) >= MAX_PENDING:
                 raise GatewayError("Забагато запитів чекає на схвалення. Дочекайтеся рішення власника.")
             now = self._now()
-            rec = {"id": "ap_" + secrets.token_hex(6), "created": now, "expires": now + self.ttl, "actor": actor,
+            rec = {"id": "ap_" + secrets.token_hex(6), "created": now, "expires": now + self.ttl, "actor": actor, "chat": chat,
                    "tool": tool, "args": args, "title": title, "target": target, "summary": summary, "risk": risk,
                    "rule": rule,       # сталий дозвіл, який можна дати на цю дію; None — лише разовий
                    "state": "pending", "decided_by": None, "decided_at": None, "ok": None, "result": None}

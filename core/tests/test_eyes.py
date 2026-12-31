@@ -19,6 +19,7 @@ SEEN = []
 PAGE = """<!doctype html><meta name="viewport" content="width=device-width"><title>x</title><body style="margin:0"><script>
 fetch('/told?'+(localStorage.getItem('hassTokens')?'key':'none')+'&'+location.pathname);
 if(location.pathname==='/lovelace/alert')setTimeout(()=>alert('x'),500);
+if(location.pathname==='/lovelace/storm')setTimeout(()=>{for(;;)alert('x')},500);
 if(location.pathname!=='/never')setTimeout(()=>{const r=document.createElement('home-assistant');document.body.append(r);const s=r.attachShadow({mode:'open'});
 s.innerHTML='<hui-view style="display:block;height:'+(location.pathname==='/lovelace/tall'?2000:300)+'px;background:linear-gradient(red,blue)">x</hui-view><iframe src="http://127.0.0.1:PORT2/frame"></iframe>'},300)</script>"""
 class Ha(http.server.BaseHTTPRequestHandler):
@@ -49,7 +50,7 @@ fac = types.SimpleNamespace(journal=types.SimpleNamespace(add=lambda *a, **k: ro
 tmp = pathlib.Path(tempfile.mkdtemp())
 G = gw.AgentGateway(fac, logging.getLogger("t"), approvals=gw.Approvals(tmp / "a.json"), rules=gw.Rules(tmp / "r.json")); G._effects = lambda *a: []
 fac.gateway = G
-def rpc(name, _g=G, _who="mcp:t", **a): return mh.handle(_g, {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "mozok_" + name, "arguments": a}}, _who, sleep=lambda s: None)["result"]
+def rpc(name, _g=None, _who="mcp:t", **a): return mh.handle(_g or G, {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "mozok_" + name, "arguments": a}}, _who, sleep=lambda s: None)["result"]
 def data(r): return json.loads(r["content"][0]["text"])
 def pics(r): return [c for c in r["content"] if c["type"] == "image"]
 
@@ -76,6 +77,17 @@ mine = data(rpc("camera_look", _g=A, entity="camera.yard"))["approval_id"]
 allow(mine)
 check("a conversation sees its own picture; another one, a watcher and a client of the same name do not", len(pics(rpc("approval_status", _g=A, id=mine))) == 1
       and not pics(rpc("approval_status", _g=B, id=mine)) and not pics(rpc("approval_status", _g=W, id=mine)) and not pics(rpc("approval_status", id=mine)))
+# власник вирішив ще до кінця виклику; ядро перезапустилось між запитом і рішенням
+quick = []; G._effects = lambda *a: quick.append(G.approvals.pending()[-1]["id"]) or allow(quick[-1]) and []
+r = rpc("camera_look", _g=A, entity="camera.yard"); G._effects = lambda *a: []
+check("decided while the request is still being made: the conversation gets it, a client of the same name does not", len(pics(rpc("approval_status", _g=A, id=quick[0]))) == 1 and not pics(rpc("approval_status", id=quick[0])))
+late = data(rpc("camera_look", _g=A, entity="camera.yard"))["approval_id"]; _FromChat.ASKED.clear()
+G = fac.gateway = gw.AgentGateway(fac, logging.getLogger("t"), approvals=gw.Approvals(tmp / "a.json"), rules=gw.Rules(tmp / "r.json")); G._effects = lambda *a: []; allow(late)
+A, B, W = _FromChat(G, "chat-a"), _FromChat(G, "chat-b"), _FromChat(G, "chat-w", role="watcher"); r = rpc("approval_status", id=late, _g=G)
+check("the same after a restart of the core; the other is told why", len(pics(rpc("approval_status", _g=A, id=late))) == 1 and not pics(r) and any(c.get("text") == eyes.NOT_YOURS for c in r["content"]))
+x, y = (data(rpc("camera_look", _g=g, entity="camera.yard"))["approval_id"] for g in (A, B)); allow(x); allow(y)
+check("two conversations that ask for the same are two requests, each with its own picture", x != y and pics(rpc("approval_status", _g=A, id=x)) and pics(rpc("approval_status", _g=B, id=y)) and not pics(rpc("approval_status", _g=B, id=x)))
+del G.approvals._items[-1]["chat"]; check("a request of an older version: nobody", eyes._asker.__doc__ and (lambda m: (eyes._asker(fac, "mcp:t"), ORIGIN.reset(m))[0])(ORIGIN.set({"approval": y})) == ("nobody",))
 denied = data(rpc("camera_look", entity="camera.yard"))["approval_id"]; n = len(SEEN); G.decide(denied, False, "власник")
 check("denied: no picture and no call to the camera", not pics(rpc("approval_status", id=denied)) and len(SEEN) == n)
 again = data(rpc("camera_look", entity="camera.yard"))["approval_id"]; G.decide(again, True, "власник", always=True)
@@ -91,7 +103,7 @@ check("kept for a while, then gone", box.get(a, me) and not (clock.__setitem__(0
 many = [box.put(JPEG, "image/jpeg", me) for _ in range(eyes.KEEP + 3)]; check("only a few at a time", box.get(many[0], me) is None and box.get(many[-1], me) and len(box._items) == eyes.KEEP)
 check("too big", refused(box.put, b"0" * (eyes.MAX_BYTES + 1), "image/png", me, part="завелике"))
 pid = eyes.pictures.put(JPEG, "image/jpeg", me)
-check("another tool that repeats the number gets no picture", eyes.attach("camera_look", {"result": pid}, "", "mcp:t") and not eyes.attach("mozok_journal", {"result": pid}, "", "mcp:t") and not eyes.attach("camera_look", {"result": ["x"]}, "", "mcp:t") and not eyes.attach("camera_look", {"result": "pic_" + "0" * 32}, "", "mcp:t"))
+check("another tool that repeats the number gets no picture", eyes.attach("camera_look", {"result": pid}, "", "mcp:t") and not eyes.attach("mozok_journal", {"result": pid}, "", "mcp:t") and not eyes.attach("camera_look", {"result": ["x"]}, "", "mcp:t") and eyes.attach("camera_look", {"result": "pic_" + "0" * 32}, "", "mcp:t")[0]["type"] == "text")
 
 # ---- ролі, перелік ----
 names = lambda role: {t["name"] for t in mh.tool_list(role)}      # noqa: E731
@@ -130,6 +142,7 @@ if eyes.edge():
     check("a phone", size(eyes.dashboard("lovelace", "", "phone")[0]) == (412, 900))
     eyes.WAIT_PAGE = 1.5; check("a page that never draws", refused(eyes.dashboard, "never", "", "wide", part="не відкрився"))
     eyes.WAIT_PAGE = 30.0; check("a page with alert()", len(eyes.dashboard("lovelace", "alert", "wide")[0]) > 1000)
+    was, eyes.Browser.cmd.__defaults__ = eyes.Browser.cmd.__defaults__, (None, 4); t0 = time.time(); check("a page that never stops with alert() does not hold the call", refused(eyes.dashboard, "lovelace", "storm", "wide") and time.time() - t0 < 25 or print("  ", time.time() - t0)); eyes.Browser.cmd.__defaults__ = was
     keep, eyes.link._with_token = eyes.link._with_token, lambda call, t: (_ for _ in ()).throw(urllib.error.URLError("refused"))
     check("HA is down: that is what the text says", refused(eyes.dashboard, "lovelace", "", "wide", part="Home Assistant не відповідає")); eyes.link._with_token = keep
     for _ in range(40):

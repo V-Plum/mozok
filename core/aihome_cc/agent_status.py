@@ -160,7 +160,7 @@ def voice_reply(key: str, d: dict, now: float) -> None:
     path = DIR / f"{key}.voice.json"
     w = _load(path)
     if w.get("id") and "reply" not in w and now >= (_num(w.get("at")) or now):
-        _save(path, {**w, "reply": str(d.get("last_assistant_message") or "")[:8000] if ev == "Stop" else "", **({"broken": True} if ev != "Stop" else {})})
+        _save(path, {**w, "reply": str(d.get("last_assistant_message") or "")[:8000] if ev == "Stop" else "", **({"broken": ev} if ev != "Stop" else {})})
 
 
 def main(argv: list[str]) -> int:

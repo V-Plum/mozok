@@ -105,14 +105,18 @@ pictures = Pictures()
 _CARRY = frozenset({*MCP_TOOLS, "approval_status", "approval_wait"})
 
 
+NOT_YOURS = "Зображення тут немає: його дістає лише той, хто просив, і лише кілька хвилин. Потрібне вам — попросіть своє."
+
+
 def _asker(facade, actor: str) -> tuple:
     """Хто просив подивитись: розмова Mozok (її ключ звірено) або названий клієнт. Після схвалення `actor` уже з припискою
-    «дозволив …», тож ім'я — із запиту."""
+    «дозволив …», тож і розмова, і ім'я — із запису запиту. Запис без поля розмови (старішої версії) — нікому."""
     origin = ORIGIN.get() or {}
+    if origin.get("approval"):
+        rec = facade.gateway.approvals.get(origin["approval"])
+        return ("nobody",) if "chat" not in rec else ("chat", rec["chat"]) if rec["chat"] else ("client", rec["actor"])
     if origin.get("chat"):
         return ("chat", origin["chat"])
-    if origin.get("approval"):
-        return ("client", facade.gateway.approvals.get(origin["approval"])["actor"])
     return ("client", actor.removesuffix(" (сталий дозвіл)").removesuffix(" (тимчасовий дозвіл)"))
 
 
@@ -124,8 +128,10 @@ def attach(tool: str, out: dict, chat: str, actor: str) -> list[dict]:
     if isinstance(text, dict):
         text = text.get("result")
     m = _PIC.search(text) if isinstance(text, str) else None
-    got = pictures.get(m[0], ("chat", chat) if chat else ("client", actor)) if m else None
-    return [{"type": "image", "data": base64.b64encode(got[1]).decode("ascii"), "mimeType": got[0]}] if got else []
+    if not m:
+        return []
+    got = pictures.get(m[0], ("chat", chat) if chat else ("client", actor))
+    return [{"type": "image", "data": base64.b64encode(got[1]).decode("ascii"), "mimeType": got[0]} if got else {"type": "text", "text": NOT_YOURS}]
 
 
 # ---- перевірка запиту ----
@@ -308,6 +314,8 @@ class Browser:
             while raw:
                 raw = raw[os.write(self._in, raw):]
             while True:
+                if time.monotonic() > end:              # сторінка сипле віконцями без кінця — черга порожньою не буде
+                    raise queue.Empty
                 m = self._q.get(timeout=max(0.05, end - time.monotonic()))
                 if m is None:
                     raise OSError("browser closed")
