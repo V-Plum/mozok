@@ -925,6 +925,8 @@ EN = {
     "Codex зупинено.": "Codex is stopped.",
     "Доручення виконує лише Claude Code.": "Only Claude Code runs errands.",
     "між правками агента файл, схоже, змінив хтось іще (ви, інша розмова, команда чи форматувальник): повернення могло б стерти й ту зміну": "someone else (you, another conversation, a command or a formatter) seems to have changed the file between the agent's edits: undoing could wipe that change too",
+    "Стан завдань не читається": "The state of the jobs cannot be read",
+    "файл зайнятий: доки він не звільниться, за розкладом нічого не запускається": "the file is busy: nothing runs on schedule until it is free",
     "стан не читається: файл зайнятий": "the state cannot be read: the file is busy",
     "Перенесення профілю скасовано, але повернуто ще не все: диск або сховище паролів не відповіли. Mozok спробує після перезапуску": "The move of the profile is cancelled, but not everything is back yet: the disk or the password store did not answer. Mozok will try after a restart",
     "Стан завдань зараз не читається (файл зайнятий). Спробуйте за мить.": "The state of the jobs cannot be read right now (the file is busy). Try again in a moment.",

@@ -81,6 +81,8 @@ def job_items(reg) -> list:
     if reg is None:
         return [_item("jobs:off", "Завдання вимкнено", "unknown")]
     jobs = reg.list()
+    if reg.blind:                     # чиї паузи, невідомо, тож ядро нічого й не запускає: «без збоїв» було б неправдою
+        return [_item("jobs:blind", "Стан завдань не читається", "warn", "файл зайнятий: доки він не звільниться, за розкладом нічого не запускається")]
     bad = [j for j in jobs if j["state"] == "warn" and j["watch"]]
     if bad:
         return [_item("job:" + j["id"], f"{j['title']}: збій", "warn", j["result"]) for j in bad]

@@ -84,6 +84,10 @@ try:
     check("a busy state: nothing is due, no service, no manual run, no pause", blind.due(later) == [] and blind.service_defs() == {} and refuses(lambda: blind.start("d")) and refuses(lambda: blind.set_paused("d", False)))
     blind.flush(); called = []; blind._schtasks = lambda *a: called.append(a); blind._defs["dual"] = {"id": "dual", "title": "D", "kind": "wintask", "task": "T", "category": "schedule", "risk": "safe", "native": {"command": ["x"], "daily": "04:00"}}
     check("whose job it is, is unknown too: Windows is not touched", refuses(lambda: blind.run_now("dual")) and refuses(lambda: blind.set_paused("dual", False)) and not called)
+    blind._defs["win"] = {k: v for k, v in blind._defs["dual"].items() if k != "native"}; blind.refresh_windows = lambda force=False: None; blind.run_now("win")
+    check("a plain Windows task does not depend on the file", called == [("/run", "/tn", "T")]); del blind._defs["win"]
+    from aihome_cc import state as j_state
+    seen = [(i["id"], i["state"]) for i in j_state.job_items(blind)]; check("the overview does not say all is well", seen == [("jobs:blind", "warn")])
     del blind._defs["dual"]; row = {r["id"]: r for r in blind.list()}["d"]
     check("and the list says so", row["state"] == "unknown" and "зайнятий" in row["result"] and "busy" in j_i18n.tr(row["result"], "en"))
     try: blind._save(); wrote = True

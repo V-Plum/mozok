@@ -230,6 +230,16 @@ class JobRegistry:
                 self.log.warning("завдання: стан після збою не записано: %r", e)
         return True
 
+    @property
+    def blind(self) -> bool:
+        return self._blind
+
+    def _whose(self, jid: str) -> None:
+        """Подоба завдання (ядра чи Windows) записана там само, де й паузи; для звичайної задачі Windows файл не потрібен."""
+        if self._defs[jid]["kind"] == "native" or self.mode(jid):
+            with self._lock:
+                self._see()
+
     def _see(self) -> None:
         """Перед дією людини: без прочитаних пауз діяти не можна."""
         if self._blind and not self._load():
@@ -543,8 +553,7 @@ class JobRegistry:
     # ---- керування ----
     def run_now(self, jid: str, force: bool = False) -> str:
         """force — для дій ядра з власним підтвердженням (плановий перезапуск комп'ютера)."""
-        with self._lock:
-            self._see()                          # і чия це подоба — ядра чи Windows — теж записано там
+        self._whose(jid)
         d = self._eff(jid)
         if d["risk"] == "dangerous" and not force:
             raise JobError("Це завдання із застосунку не запускається.")
@@ -562,8 +571,7 @@ class JobRegistry:
         return "Завдання запущено."
 
     def set_paused(self, jid: str, paused: bool) -> None:
-        with self._lock:
-            self._see()
+        self._whose(jid)
         d = self._eff(jid)
         if d["kind"] == "native":
             with self._lock:
