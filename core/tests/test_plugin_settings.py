@@ -83,9 +83,10 @@ check("unknown plugins", refused(p.set_settings, "../warm", {"limit": 1}, "ui") 
 # ---- те, що люди вписали в config.yaml руками ----
 hand = F({"key": "n", "title": "Число", "type": "number", "default": 5, "max": 90, "whole": True}, {"key": "t", "title": "Текст"})
 check("a quoted number is a number, a bare one in a text field is text", ps.values(hand, {"n": "20", "t": 7}) == {"n": 20, "t": "7"} and ps.unfit(hand, {"n": "20", "t": 7}) == [])
-check("what does not fit is named", ps.unfit(hand, {"n": "many", "t": None}) == ["Число"] and refused(ps.clean, hand, {"n": 1.5}, part="ціле") and ps.clean(hand, {"n": 3.0}) == {"n": 3} and refused(ps.clean, hand, {"n": 10**400}))
+check("what does not fit is named", ps.unfit(hand, {"n": "many", "t": None}) == ["n"] and refused(ps.clean, hand, {"n": 1.5}, part="ціле") and ps.clean(hand, {"n": 3.0}) == {"n": 3} and refused(ps.clean, hand, {"n": 10**400}))
 cfg.set("plugins.settings.hand", {"n": "many", "other": 1}); ps.save(cfg, "hand", hand, {"t": "x"})
 check("saving one field leaves the rest of the lines alone and writes no defaults", cfg.get("plugins.settings.hand") == {"n": "many", "other": 1, "t": "x"})
+ps.save(cfg, "hand", hand, {"n": 5}); check("agreeing to the default replaces the odd value", cfg.get("plugins.settings.hand.n") == 5 and ps.unfit(hand, cfg.get("plugins.settings.hand")) == [])
 was = cfg.get("plugins"); cfg.set("plugins", {"settings": None}); ps.save(cfg, "hand", hand, {"t": "y"})
 check("an empty «settings:» line does not get in the way", cfg.get("plugins.settings.hand") == {"t": "y"}); cfg.set("plugins", was)
 put("mess", "name: M\nsettings: [{key: a, title: A, type: choice, options: 5}]\nen: [1]"); put("mess2", "name: M\nsettings: {a: 1}\nchecks: 7")
@@ -126,6 +127,13 @@ run = lambda i: [k for k, _ in f.checks.get(i).run(None, {}, True)]
 check("batteries, windows, silence", run("low_batteries.low") == ["low_batteries.low:sensor.b1"] and run("open_too_long.open") == ["open_too_long.open:binary_sensor.w", "open_too_long.open:binary_sensor.d"] and run("silent_sensors.gone") == ["silent_sensors.gone:sensor.x"])
 check("the message carries the setting", f.checks.get("open_too_long.open").run(None, {}, True)[0][1] == "binary_sensor.w: відчинено довше, ніж 30 хв")
 states(S("binary_sensor.bat", "on", "battery")); check("a battery that only says low", run("low_batteries.flag") == ["low_batteries.flag:binary_sensor.bat"] and run("open_too_long.open") == ["open_too_long.open:missing"])
+seen = lambda pid, *xs: (states(*xs), f.checks.get(pid).run(None, {}, True))
+N = lambda e, v, name, dc=None: {**S(e, v, dc), "attributes": {"friendly_name": name, "device_class": dc, "unit_of_measurement": "%"}}
+seen("low_batteries.low", N("sensor.k", "9", "Кухня", "battery")); seen("open_too_long.open", N("binary_sensor.w", "on", "Вікно", "window")); seen("silent_sensors.gone", N("sensor.x", "unavailable", "Плита"))
+from aihome_cc import plugin_checks as pc
+real, pc.time = pc.time, types.SimpleNamespace(sleep=lambda s: None); seen("site_or_device.up"); pc.time = real
+for body in ("notify.mobile\n\nmessage: немає зв'язку", "alias: x\nmessage: заряд 5, вимкни все", "alias: A · увімкнено · Б\nactions: []", "light.turn_on\n\nbrightness: 5"):
+    check("what the owner approves is never rewritten by a plugin's words", i18n.localize({"summary": body}, "en")["summary"] == body)
 for text, eng in (("Кухня: заряд 9 %", "Кухня: charge 9 %"), ("Вікно: відчинено довше, ніж 30 хв", "Вікно: open for more than 30 min"), ("Плита: немає зв'язку", "Плита: no connection"),
                   ("sensor.x: не відповідає", "sensor.x: does not answer"), ("Сутностей для перевірки «Важливі датчики на зв'язку» немає в Home Assistant", "Home Assistant has no entities for the check “Important sensors are connected”")):
     check(f"a warning in English: {eng}", i18n.tr(text, "en") == eng, i18n.tr(text, "en"))
@@ -138,7 +146,15 @@ def step(v, after, ago=5): return [x for _, x in entity_problems("f", rule, [at(
 check("a changing reading does not restart the clock", step("-11", 0) == [] and step("-10.5", 900) == [] and step("-9", 1800) == ["sensor.f: -9"])
 mem = json.loads(json.dumps(mem))
 check("the sensor went silent: the trouble goes on", step("unavailable", 2700) == ["sensor.f: -9"] and step("unknown", 3600) == ["sensor.f: -9"])
+hole = entity_problems("f", rule, [], T + 3700, json.loads(json.dumps(mem)))
+check("one pass without the entity is not a recovery", [x for _, x in hole] == ["sensor.f: -9"])
 check("cold again: over, and the clock starts anew", step("-18", 4500) == [] and step("-11", 5400) == [])
+m2 = {}
+def two(v, after, r=rule): return entity_problems("z", r, [at(v, 5 - after)] if v else [], T + after, m2)
+two("-11", 0); two(None, 900); check("a missed pass does not lose the start", len(two("-11", 1800)) == 1)
+m2 = {}; two("-11", 0); check("one reading and then silence is not a trouble", two("unavailable", 3000) == [])
+m2 = {}; two("-11", 0); check("a long break starts the clock anew", entity_problems("z", rule, [at("-11", -864000 + 5)], T + 864000, m2) == [])
+m2 = {}; two("-11", 0); check("another limit too", entity_problems("z", {**rule, "above": -13}, [at("-11", 5 - 1800)], T + 1800, m2) == [])
 check("silent without a trouble before is not this check's business", entity_problems("g", rule, [at("unavailable", 9999)], T, {}) == [])
 check("a reading that has stood long enough counts at once", len(entity_problems("h", rule, [at("-5", 3600)], T, {})) == 1)
 states(S("sensor.x", "unavailable")); check("a dead freezer sensor is told", run("freezer_warm.silent") == ["freezer_warm.silent:sensor.x"])

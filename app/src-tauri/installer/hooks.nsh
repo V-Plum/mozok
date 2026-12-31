@@ -74,7 +74,9 @@ FunctionEnd
 ; "Uninstall" chosen in the installer and then the installer closed: the program is gone, its task must go too.
 !define MUI_CUSTOMFUNCTION_ABORT MozokAbort
 Function MozokAbort
-  ${IfNot} ${FileExists} "$INSTDIR\mozok.exe"
+  ; The uninstaller removes this key; $INSTDIR may already be another folder the person was only looking at.
+  ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Mozok" "UninstallString"
+  ${If} $0 == ""
     nsExec::Exec '"$SYSDIR\schtasks.exe" /delete /tn "Mozok" /f'
     Pop $0
   ${EndIf}

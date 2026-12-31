@@ -12,16 +12,16 @@
   const fields = $derived(plugin.settings ?? []);
   let edits = $state<Record<string, SettingValue>>({}); // лише змінене людиною: решта — як у ядрі
   const now = (f: PluginField) => (f.key in edits ? edits[f.key] : f.value);
-  const changed = $derived(fields.filter((f) => f.key in edits && edits[f.key] !== f.value));
+  const changed = $derived(fields.filter((f) => now(f) !== f.value || plugin.unfit?.includes(f.key)));
   const gap = $derived(fields.some((f) => (f.type === "number" && now(f) === null) || (f.required && (now(f) === "" || now(f) === null))));
   const w = (s: string) => words(plugin, s);
 
-  const save = () => onsave(Object.fromEntries(changed.map((f) => [f.key, edits[f.key]])));
+  const save = () => onsave(Object.fromEntries(changed.map((f) => [f.key, now(f)])));
   const idOf = (f: PluginField) => `plugin-${plugin.id}-${f.key}`;
 </script>
 
 <div class="set">
-  {#if plugin.unfit?.length}<p class="error">{t("Збережене значення не підходить, тож діє типове: {list}", { list: plugin.unfit.map(w).join(", ") })}</p>{/if}
+  {#if plugin.unfit?.length}<p class="error">{t("Збережене значення не підходить, тож діє типове: {list}", { list: fields.filter((f) => plugin.unfit!.includes(f.key)).map((f) => w(f.title)).join(", ") })}</p>{/if}
   <!-- Числове поле не отримує назад те, що щойно ввели: недописане «-» чи «4.» браузер віддає як порожнє, і запис стер би його. -->
   {#each fields as f (f.key)}
     <div class="field">
