@@ -17,6 +17,17 @@ never look for one in files, and never call the Home Assistant API around Mozok.
 
 Take entity ids from these answers only. Do not build an id from a room name: ids keep old names after a rename.
 
+## Look with your own eyes
+
+`mozok_camera_look` gives one frame from a camera, `mozok_dashboard_look` a dashboard as a person sees it,
+`mozok_window_look` the Mozok window. Each asks the owner, and the picture goes to your model's service. So:
+
+- Ask only when words are not enough: "is the gate closed" is a state, "did the snow cover the lens" is a picture.
+- Say in your message what you want to see and why before you ask. One look for one question, no series.
+- The picture comes with the answer, or with `mozok_approval_wait` after the owner allows it, for ten minutes.
+- Say only what helps with the task. Do not describe people, plates or papers that happen to be in the frame.
+- Do not look for another way to a frame (camera links, keys, RTSP) when the owner said no.
+
 ## What a state means
 
 - `unavailable`: the integration has lost the device. `unknown`: connected, but no value received yet.

@@ -30,5 +30,5 @@ Mozok does not edit dashboards. Prepare the card's YAML and tell the person wher
 - Show what is needed at a glance, dense and calm. Colour means state, not decoration.
 - A card for a rare event (power cut, leak) appears by condition, below or beside, without shifting the rest.
 - Check every entity id with `mozok_ha_states` before you put it in a card.
-- Look at it on a phone too. Most people use it there.
+- Look at it on a phone too: `mozok_dashboard_look` with `size: phone`, after the person has pasted the change. Most people use it there.
 - Temporary readings and debug values belong to a separate page.

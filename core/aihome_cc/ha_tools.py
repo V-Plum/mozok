@@ -22,7 +22,7 @@ import urllib.parse
 
 import yaml
 
-from . import ha_replay, paths
+from . import eyes, ha_replay, paths
 from .home import HomeError, link
 
 BACKUPS = paths.STATE / "ha_backups"
@@ -277,7 +277,7 @@ def _read_history(args: dict) -> dict:
 
 
 def _read_template(args: dict) -> dict:
-    return {"result": _api("POST", "/api/template", {"template": _s(args, "template", limit=8000)})}
+    return {"result": eyes.hide_keys(_api("POST", "/api/template", {"template": _s(args, "template", limit=8000)}))}
 
 
 def _read_services(args: dict) -> dict:

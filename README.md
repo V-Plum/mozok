@@ -45,7 +45,7 @@ The screenshots show a made-up home from the demo mode (see [Try it without Home
   dropping off.
 - **Agents.** Chats and terminals for AI agents inside the app, running through the official Claude Code CLI under
   your own subscription — agents need no API key. Agents get tools over MCP: read the state, the journal and
-  Home Assistant, and ask to act. You can also call an agent by voice or a hotkey.
+  Home Assistant, and ask to act, or to look: a camera frame, a dashboard, the Mozok window — each only if you allow it. You can also call an agent by voice or a hotkey.
 - **You stay in charge.** Every change an agent wants to make in Home Assistant is a request that you see and
   decide — once, or "always allow" for that action. Harmless actions inside Mozok (running a check, un-muting
   notifications) run without asking. Locks, gates, valves and alarms are closed to agents entirely, and so is

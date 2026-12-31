@@ -24,6 +24,7 @@ import time
 
 from . import paths
 from . import data as data_mod
+from . import eyes as eyes_mod
 from . import foresee
 from . import ha_ops as ops_mod
 from . import ha_tools as ha_mod
@@ -452,6 +453,7 @@ TOOLS["dry_run"] = {"read": True, "description": "Що сталося б: пер
                                                  "інструмента, args — його параметри. Відповідь: пройшов би він межі Mozok, чи питав би власника (ask) чи виконався одразу (run), і наслідки за чинним станом.",
                     "params": {"tool": "string", "args": "object?"}}
 TOOLS.update(ha_mod.MCP_TOOLS)            # AH-184: стани, історія, автоматизації — логіка й межі в ha_tools.py
+TOOLS.update(eyes_mod.MCP_TOOLS)          # AH-230: кадр камери, дашборд, вікно Mozok — eyes.py
 TOOLS.update(net_mod.TOOLS)              # AH-181: мережа дому — логіка й межі в network.py
 TOOLS.update(setup_mod.MCP_TOOLS)         # AH-183: майстер першого запуску — onboarding.py
 TOOLS.update(adapt_mod.MCP_TOOLS)         # AH-197: шар адаптації — межі в adapt.py
@@ -479,6 +481,14 @@ def _ha_call(fn, *a):
     try:
         return fn(*a)
     except ha_mod.HaToolError as e:
+        raise GatewayError(str(e)) from None
+
+
+def _eyes_call(fn, *a):
+    """Виклик в eyes.py: його відмови мають дійти до агента звичайним текстом."""
+    try:
+        return fn(*a)
+    except eyes_mod.EyesError as e:
         raise GatewayError(str(e)) from None
 
 
@@ -538,6 +548,8 @@ class AgentGateway:
             return ha_mod.mcp_rule(tool, clean, title, target)
         if tool in net_mod.TOOLS:
             return net_mod.rule(tool, clean, title, target)
+        if tool in eyes_mod.MCP_TOOLS:
+            return eyes_mod.mcp_rule(tool, clean, title, target)
         if tool in ("action_run", "job_run"):
             return {"key": f"{tool}:{clean['id']}", "title": title, "target": target}
         if tool == "job_pause" and clean["paused"]:
@@ -624,6 +636,8 @@ class AgentGateway:
             return _ha_call(ha_mod.mcp_plan, self.facade, tool, args)
         if tool in net_mod.TOOLS:
             return _net_call(self.facade.network.plan, tool, args)
+        if tool in eyes_mod.MCP_TOOLS:
+            return _eyes_call(eyes_mod.mcp_plan, self.facade, tool, args)
         if tool in setup_mod.MCP_TOOLS:
             return _setup_call(setup_mod.mcp_plan, self.facade, tool, args)
         if tool in adapt_mod.MCP_TOOLS:
@@ -721,6 +735,8 @@ class AgentGateway:
             return _ha_call(ha_mod.mcp_execute, f, tool, args, actor)
         if tool in net_mod.TOOLS:
             return _net_call(f.network.execute, tool, args, actor)
+        if tool in eyes_mod.MCP_TOOLS:
+            return _eyes_call(eyes_mod.mcp_execute, f, tool, args, actor)
         if tool in setup_mod.MCP_TOOLS:
             return _setup_call(setup_mod.mcp_execute, f, tool, args, actor)
         if tool in adapt_mod.MCP_TOOLS:
