@@ -1,36 +1,163 @@
 # Mozok
 
-Мозок розумного дому: стежить, лагодить типове сам, дає керувати людині й агентам.
+**English** · [Українська](README.uk.md)
 
-Настільний застосунок для керування розумним будинком на базі Home Assistant: стан системи, дії,
-завдання за розкладом, бекапи, оновлення, мережа, агенти під вашою підпискою Claude.
+Mozok ("brain" in Ukrainian) is a desktop app that looks after a smart home built on
+[Home Assistant](https://www.home-assistant.io/). It watches the home and the machine it runs on, fixes the usual
+failures by itself, and gives you — and the AI agents you choose to let in — one place to see what is going on and
+to act.
 
-- `docs/ARCHITECTURE.md` — архітектура, вимоги, ітерації.
-- `docs/HATA-NOTES.md` — які ідеї взято з hata (коду звідти немає).
-- `app/` — оболонка (Tauri 2, Rust) та інтерфейс (Svelte 5, TypeScript).
-- `core/` — ядро (Python): вартовий, завдання, бекапи, агенти, API. Тести — `python core/tests/run_all.py`.
-- `docs/PLUGINS.md` — як написати плагін.
+It is for people who already run Home Assistant at home and are tired of being its on-call engineer. It does not
+replace Home Assistant or its dashboards: it sits beside it and takes care of the upkeep.
 
-## Збірка
+> Early version (0.2). Windows 11, 64-bit; Windows 10 (1809 or later) should work but is less tested. The interface
+> is in Ukrainian and English.
 
-Потрібні Rust і Bun (Node не потрібен).
+## What it does
+
+- **Overview.** One screen with the state of the home: Home Assistant, its integrations, Zigbee and Thread, the
+  network, backups, disk space. Problems are named in plain words, with the root cause first.
+- **Watchdog.** Checks run all the time. A problem has to last before you are told; you get one message when it
+  appears and one when it is gone — in Telegram, or, if you have not set Telegram up, as a notification inside
+  Home Assistant. Typical failures are repaired automatically and written to the journal.
+- **Updates under supervision.** Home Assistant Core, OS, add-ons and integrations are updated one at a time:
+  snapshot of the state, quiet window, update, wait, compare, report. If Home Assistant needs a restart afterwards,
+  Mozok says so. An agent can read the release notes for you and say what is risky and what is worth it.
+- **Backups.** Mirror, archive, or [restic](https://restic.net/) with history — to a folder or a network share;
+  archives also over SSH. Guards against filling the disk, restore of a folder or a file from the window, and a
+  monthly check that files really come back from each copy.
+- **Scheduled jobs.** A replacement for a pile of Task Scheduler entries: schedule, pause, log, catch-up after the
+  PC was off, no flashing console windows.
+- **Network.** Routers, access points and clients (UniFi today; others can be added as plugins), devices that keep
+  dropping off.
+- **Agents.** Chats and terminals for AI agents inside the app, running through the official Claude Code CLI under
+  your own subscription — agents need no API key. Agents get tools over MCP: read the state, the journal and
+  Home Assistant, and ask to act. You can also call an agent by voice or a hotkey.
+- **You stay in charge.** Every change an agent wants to make in Home Assistant is a request that you see and
+  decide — once, or "always allow" for that action. Harmless actions inside Mozok (running a check, un-muting
+  notifications) run without asking. Locks, gates, valves and alarms are closed to agents entirely, and so is
+  everything you mark as dangerous. Every action lands in a journal: who, what, with what result.
+- **From other devices at home.** Optional access from a phone or another PC on your home network, paired with a
+  one-time code; agents on other computers can connect over MCP with a token.
+- **Plugins.** Your own checks, actions and jobs in a few lines of YAML or Python — see [docs/PLUGINS.md](docs/PLUGINS.md)
+  (in Ukrainian).
+
+## Requirements
+
+- Windows 11 (or Windows 10 1809+), 64-bit. No administrator rights and no separate Python are needed: the
+  installer carries its own. On Windows 10 the installer downloads Microsoft WebView2 if it is missing.
+- Home Assistant reachable from this PC on your home network. If you do not have one yet, the setup wizard can
+  create a Home Assistant OS virtual machine in VMware Workstation.
+- For agents (optional): [Claude Code](https://claude.com/claude-code) installed and signed in with your own
+  subscription.
+- For backups with history (optional): [restic](https://restic.net/) — `winget install restic.restic`.
+
+## Install
+
+1. Download `Mozok_<version>_x64-setup.exe` from the [latest release](https://github.com/V-Plum/mozok/releases/latest).
+2. Run it. The installer is not signed with a purchased certificate, so Windows SmartScreen will warn about an
+   unknown publisher: choose **More info → Run anyway**. If you would rather not trust a binary, build it yourself
+   (below) — that is why the source is public.
+3. Mozok installs for the current user (`%LOCALAPPDATA%\Mozok`), adds a Start menu shortcut and starts. It lives in
+   the system tray; closing the window does not stop it. To quit, right-click the tray icon.
+
+Updates: the app checks for a new release at start and once a day, and you decide when to install (automatic
+install is an option, off by default). Every update is signed with the project's own key and the signature is
+verified before anything is installed. Your data and settings live apart from the program
+(`%LOCALAPPDATA%\MozokData`) and are not touched by updates.
+
+**Uninstall.** Windows Settings → Apps → Mozok. Then remove what the uninstaller leaves: the scheduled task
+(`schtasks /delete /tn Mozok /f`), the data folder `%LOCALAPPDATA%\MozokData` (settings, journal, logs in `logs\`),
+and in Home Assistant the automation "Mozok: heartbeat" (the entity `sensor.mozok_state` disappears by itself after
+Home Assistant restarts).
+
+## First setup
+
+The **Setup** page opens by itself until Home Assistant is connected, and is always available from Settings.
+
+1. **Agent.** If [Claude Code](https://claude.com/claude-code) is installed and signed in, an agent walks you
+   through the rest in a chat beside the wizard; the wizard can install it and sign you in. This is the one step
+   that cannot be marked as skipped, but the other steps do not need it.
+2. **Home Assistant.** Enter its address and a long-lived access token of an administrator account (Home Assistant → your profile → Security →
+   Long-lived access tokens). The token goes into Windows Credential Manager; the app never shows it again.
+3. **Virtual machine** (optional). If Home Assistant runs in VMware Workstation on this PC, Mozok can watch the
+   machine itself — or create one with the official Home Assistant OS image.
+4. **What is dangerous to switch.** Mozok suggests gate relays, pumps, locks and the like; tick what agents must
+   never touch. Only you can change this list.
+5. **Heartbeat.** Home Assistant will warn you if Mozok itself stops working.
+6. **Start with Windows.**
+7. **Notifications in Telegram** (optional): your own bot and a chat or channel for problems at home. Without it
+   they appear in Home Assistant's own notification panel, and a failure of Home Assistant itself cannot be
+   reported.
+8. **Assistant in Telegram** (optional): talk to your home from the phone. Needs Claude Code and Bun; the wizard
+   offers to install them.
+
+Each step is marked done only when the app has verified it, so an interrupted setup continues from where things
+really stand.
+
+## Security: what to expect, honestly
+
+- **Local by default.** The core listens on `127.0.0.1` only and requires a token that the window reads from your
+  user profile. There is no cloud service of ours and no telemetry. The app contacts the internet only for: GitHub
+  (its own updates), Telegram (if you set it up), your agent's provider (Claude Code), a speech service if you
+  choose a cloud one for voice (Google or OpenAI — the recording goes there), and one-time downloads you start
+  yourself (the Home Assistant OS image, the Whisper model, the Claude Code and Bun installers).
+- **Home network access is off by default.** When you turn it on, the app opens a second port for devices on your
+  LAN. A device paired with the one-time code gets **full control, including agent terminals — that is, a command
+  line on this PC** — unless you limit it to view-only in Settings. The connection is plain HTTP, so anyone on
+  that network can eavesdrop: use it only on a home network you trust. Windows Firewall may ask you to allow the
+  port; Mozok does not open it for you. **Never forward this port to the internet** — use a VPN from outside.
+- **Agents run as you.** An agent started from Mozok is a process under your Windows user. Approvals, the protected
+  device list and an owner key for changes in Mozok itself are guard rails against mistakes and prompt injection —
+  not a sandbox against a hostile program on your PC. Details and known limits: section 12 of
+  [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+- **Physically dangerous devices.** Locks, covers (gates, garage doors, shutters), valves, alarm panels and sirens
+  are closed to agents always, and are never in the app's own action list. A gate or a pump wired as an ordinary
+  switch looks like any other switch: such devices are protected only if you tick them in "What is dangerous to
+  switch". Device firmware is never updated from Mozok.
+- **Secrets.** The Home Assistant token, Telegram bot tokens, router and speech keys are kept in Windows Credential
+  Manager; the API answers only "set / not set". The app's own access tokens are files in your profile. Backups
+  are not protected from whoever can read their destination: mirror and archive are plain copies, and the restic
+  password file lies beside the repository.
+- **Not signed by a certificate authority.** Releases are built by GitHub Actions from this repository and signed
+  with the project's update key, but Windows does not know the publisher.
+- **It is young software.** Keep your own Home Assistant backups. If something looks wrong, the journal shows what
+  Mozok did.
+
+Found a security problem? Open an issue saying you would like to report one privately, and leave the details out of
+the public text.
+
+## Build from source
+
+You need Rust, [Bun](https://bun.sh/) and Python 3.13 (exactly this version).
 
 ```
+python -m pip install --no-deps --only-binary=":all:" -r core/requirements.lock
 cd app
 bun install
-bun run tauri dev            # розробка
-bun run tauri build          # exe та інсталятор у src-tauri/target/release
+bun run tauri dev            # development window
 ```
 
-Ядро має працювати на `127.0.0.1:8787`: `python -m aihome_cc` у теці `core` (дані — `MOZOK_DATA`).
+The core must be running on `127.0.0.1:8787`: `python -m aihome_cc` in `core` (data folder — the `MOZOK_DATA`
+environment variable). Tests: `python core/tests/run_all.py`; interface checks: `bun run check` and `bun run i18n`
+in `app`.
 
-## Збірка й релізи
+A full local build — pages, the embedded Python with the core, the exe and the NSIS installer — is
+`python build.py` in the repository root. Without the project's update key (it is not in the repository) the
+build produces no update files of its own. It still checks for official releases and will offer them when a newer
+version appears; decline, and keep automatic install off, if you want to stay on your own build.
+Releases are built by GitHub Actions when a `vX.Y.Z` tag is pushed (the version lives in
+`app/src-tauri/tauri.conf.json`, `app/src-tauri/Cargo.toml` and `app/package.json`).
 
-- Локально: `python build.py` — сторінки, `stage.py` (вбудований Python 3.13 і ядро), exe, інсталятор NSIS і підпис оновлення (ключ лежить поза репозиторієм).
-- Реліз: підняти `version` у `app/src-tauri/tauri.conf.json`, `Cargo.toml` і `app/package.json`, закомітити, поставити тег `vX.Y.Z` і запушити — GitHub збере підписаний інсталятор і опублікує реліз із `latest.json`.
-- Застосунок перевіряє оновлення при запуску й раз на добу за адресою `releases/latest/download/latest.json`; підпис перевіряється перед встановленням.
+## Layout
 
-## Права
+- `app/` — the window (Tauri 2, Rust) and the interface (Svelte 5, TypeScript).
+- `core/` — the core (Python): watchdog, jobs, backups, agents, API.
+- `docs/ARCHITECTURE.md` — architecture, requirements, security model (in Ukrainian).
+- `docs/PLUGINS.md` — how to write a plugin. `docs/ROUTERS.md` — how to add a router (both in Ukrainian).
 
-© 2026 Vadym Slyva (Plum). Усі права захищено. Код опубліковано, щоб його можна було прочитати й перевірити; це не дозвіл його
-поширювати чи використовувати в інших проєктах. Умови — у файлі [LICENSE](LICENSE).
+## Licence
+
+© 2026 Vadym Slyva (Plum). All rights reserved. The source is published so that you can read and audit what the
+program does and build it for yourself; it is not open source, and it may not be redistributed or reused in other
+projects. Terms: [LICENSE](LICENSE).
