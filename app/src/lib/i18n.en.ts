@@ -2021,4 +2021,12 @@ export const EN: Record<string, string> = {
   "Будь-які команди на годину": "Any commands for an hour",
   "Назавжди не дозволити: команда задовга або її не видно повністю.": "Cannot be allowed for good: the command is too long or not fully visible.",
   "Назавжди не дозволити: перелік сталих дозволів цієї розмови повний. Зніміть зайві в шапці розмови.": "Cannot be allowed for good: this chat's list of standing permissions is full. Remove the ones you do not need in the chat header.",
+  "Налаштування плагіна": "Plugin settings",
+  "Плагін додано з каталогу": "Plugin added from the catalog",
+  "Каталог": "Catalog",
+  "Готові плагіни Mozok. Вони лише стежать і попереджають: нічого в домі не вмикають і коду не мають.": "Ready-made Mozok plugins. They only watch and warn: they switch nothing at home and contain no code.",
+  "Додати плагін «{name}»": "Add the plugin “{name}”",
+  "Налаштування плагіна «{name}»": "Settings of the plugin “{name}”",
+  "Щоб увімкнути, заповніть: {list}": "To turn it on, fill in: {list}",
+  "Збережено": "Saved",
 };

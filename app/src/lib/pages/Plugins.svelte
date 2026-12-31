@@ -1,11 +1,13 @@
 <script lang="ts">
   // Налаштування → Плагіни (AH-159): перевірки, дії й завдання, написані для конкретного дому.
   import { onMount } from "svelte";
-  import { core, isWeb, plugins, pluginSet, pluginsReset, pluginTrust, shutdownCore, why } from "$lib/core.svelte";
+  import { core, isWeb, shutdownCore, why } from "$lib/core.svelte";
   import { t } from "$lib/i18n.svelte";
-  import type { PluginRow, PluginsInfo } from "$lib/types";
+  import { pluginAdd, plugins, pluginSet, pluginSettings, pluginsReset, pluginTrust, words, type PluginOffer, type PluginRow, type PluginsInfo, type SettingValue } from "$lib/plugins";
   import Button from "$lib/ui/Button.svelte";
   import Dot from "$lib/ui/Dot.svelte";
+  import PluginCatalog from "./PluginCatalog.svelte";
+  import PluginForm from "./PluginForm.svelte";
 
   let { toast }: { toast: (ok: boolean, text: string) => void } = $props();
 
@@ -14,6 +16,7 @@
   let ask = $state<PluginRow | null>(null); // код плагіна вмикається лише після попередження
   let askTrust = $state<PluginRow | null>(null); // «довіряти змінам» — теж
   let restarting = $state(false);
+  let open = $state<string | null>(null); // чиї налаштування розгорнуто
   const restart = $derived(!!info?.plugins.some((p) => p.restart));
 
   const load = async () => (info = await plugins().catch(() => null));
@@ -26,36 +29,29 @@
     was = on;
   });
 
-  async function set(p: PluginRow, on: boolean) {
-    ask = null;
-    busy = p.id;
+  async function run(id: string, act: () => Promise<PluginsInfo>): Promise<boolean> {
+    ask = askTrust = null;
+    busy = id;
     try {
-      info = await pluginSet(p.id, on);
+      info = await act();
+      return true;
     } catch (e) {
       toast(false, why(e, t("Ядро не відповіло.")));
+      return false;
     } finally {
       busy = null;
     }
   }
-  async function trust(p: PluginRow, on: boolean) {
-    askTrust = null;
-    busy = p.id;
-    try {
-      info = await pluginTrust(p.id, on);
-    } catch (e) {
-      toast(false, why(e, t("Ядро не відповіло.")));
-    } finally {
-      busy = null;
-    }
+  const set = (p: PluginRow, on: boolean) => run(p.id, () => pluginSet(p.id, on));
+  const trust = (p: PluginRow, on: boolean) => run(p.id, () => pluginTrust(p.id, on));
+  const reset = () => run("*", pluginsReset);
+  async function add(o: PluginOffer) {
+    if ((await run(o.id, () => pluginAdd(o.id))) && info?.plugins.find((p) => p.id === o.id)?.settings?.length) open = o.id;
   }
-  async function reset() {
-    busy = "*";
-    try {
-      info = await pluginsReset();
-    } catch (e) {
-      toast(false, why(e, t("Ядро не відповіло.")));
-    } finally {
-      busy = null;
+  async function save(p: PluginRow, v: Record<string, SettingValue>) {
+    if (await run(p.id, () => pluginSettings(p.id, v))) {
+      open = null;
+      toast(true, t("Збережено"));
     }
   }
   async function apply() {
@@ -86,18 +82,21 @@
       <div class="plugin">
         <div class="field">
           <span class="name"><Dot state={p.error ? "warn" : p.enabled && !p.restart ? "ok" : "unknown"} size="s" />
-            {p.name} <span class="muted num">{p.version}</span></span>
+            {words(p, p.name)} <span class="muted num">{p.version}</span></span>
           {#if !isWeb}
+            {#if p.settings?.length}<Button kind="ghost" expanded={open === p.id} label={t("Налаштування плагіна «{name}»", { name: words(p, p.name) })} disabled={busy !== null} onclick={() => (open = open === p.id ? null : p.id)}>{t("Налаштувати")}</Button>{/if}
             {#if p.enabled && p.has_code}<Button kind="ghost" disabled={busy !== null} onclick={() => (p.trusted ? trust(p, false) : (askTrust = p))}>{p.trusted ? t("Знову підтверджувати зміни") : t("Довіряти змінам…")}</Button>{/if}
             {#if p.enabled && p.changed}<Button kind="accent" busy={busy === p.id} disabled={busy !== null} onclick={() => (ask = p)}>{t("Підтвердити зміни…")}</Button>{/if}
             {#if p.enabled}<Button busy={busy === p.id} disabled={busy !== null} onclick={() => set(p, false)}>{t("Вимкнути")}</Button>
-            {:else}<Button busy={busy === p.id} disabled={busy !== null || !!p.error} onclick={() => (p.has_code ? (ask = p) : set(p, true))}>{t("Увімкнути")}</Button>{/if}
+            {:else}<Button busy={busy === p.id} disabled={busy !== null || !!p.error || !!p.missing?.length} onclick={() => (p.has_code ? (ask = p) : set(p, true))}>{t("Увімкнути")}</Button>{/if}
           {/if}
         </div>
-        {#if p.summary}<p class="muted">{p.summary}</p>{/if}
+        {#if p.summary}<p class="muted">{words(p, p.summary)}</p>{/if}
         {#if p.error}<p class="error">{p.error}</p>
         {:else if parts(p)}<p class="muted num">{parts(p)}</p>{/if}
         {#if p.trusted}<p class="muted">{t("Змінам файлів цього плагіна Mozok довіряє без перепитування.")}</p>{/if}
+        {#if !p.enabled && !p.error && p.missing?.length}<p class="muted">{t("Щоб увімкнути, заповніть: {list}", { list: p.missing.map((x) => words(p, x)).join(", ") })}</p>{/if}
+        {#if open === p.id && p.settings?.length && !isWeb}<PluginForm plugin={p} busy={busy === p.id} disabled={busy !== null} onsave={(v) => save(p, v)} />{/if}
         {#if askTrust?.id === p.id}
           <div class="ask" role="alertdialog" aria-label={p.name}>
             <p>{t("Після цього Mozok запускатиме код плагіна, хай як зміняться його файли, і не перепитуватиме. Вмикайте лише для плагіна, який правите самі: будь-яка програма, що може писати в його теку, отримає права Mozok.")}</p>
@@ -121,6 +120,7 @@
       <div class="field"><span>{t("Зміни діятимуть після перезапуску ядра (кілька секунд, агенти теж перезапустяться).")}</span>
         <Button kind="accent" busy={restarting} onclick={apply}>{t("Перезапустити ядро")}</Button></div>
     {/if}
+    {#if info.offers?.length && !isWeb && !info.unsigned}<PluginCatalog offers={info.offers} {busy} onadd={add} />{/if}
   </article>
 {/if}
 
