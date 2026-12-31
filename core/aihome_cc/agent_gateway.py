@@ -234,16 +234,24 @@ class Rules:
             return any(r["key"] == key and (not errand or r.get("errands") is True) for r in self._items)
 
     def set_errands(self, key: str, on: bool) -> dict:
-        """Чи діє цей дозвіл і в дорученнях, які агент виконує без власника. Позначає лише власник у вікні."""
+        """Чи діє цей дозвіл і в дорученнях, які агент виконує без власника. Позначає той, хто може давати сталі
+        дозволи: власник у вікні або пристрій із повним доступом."""
         with self._lock:
             self._sweep()
             for r in self._items:
                 if r["key"] == key:
+                    was = r.get("errands") is True
                     if on:
                         r["errands"] = True
                     else:
                         r.pop("errands", None)
-                    self._save()
+                    try:
+                        self._save()
+                    except OSError:       # не записалось — не діє: у пам'яті не має лишитись ширший дозвіл, ніж на диску
+                        r.pop("errands", None)
+                        if was:
+                            r["errands"] = True
+                        raise
                     return dict(r)
         raise KeyError(key)
 
@@ -265,7 +273,8 @@ class Rules:
             for r in self._items:
                 if r["key"] == rule["key"]:
                     if "until" in r and (until is None or until > r["until"]):
-                        r.update(until=until, by=by) if until else (r.pop("until"), r.update(by=by))
+                        # тимчасовий став сталим: позначку «і в дорученнях» давали на строк, сталому її ставлять окремо
+                        r.update(until=until, by=by) if until else (r.pop("until"), r.pop("errands", None), r.update(by=by))
                         self._save()
                     return dict(r)
             if len(self._items) >= MAX_RULES:

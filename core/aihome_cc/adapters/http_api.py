@@ -1210,7 +1210,9 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         cid, key = r.headers.get("x-mozok-chat", ""), r.headers.get("x-mozok-chat-key", "")
         chats = getattr(facade, "chats", None)
         chat = chats.by_key(cid, key) if chats is not None and cid and key else None
-        if chat is not None and chat.meta.get("errand"):     # доручення: сталі дозволи — лише позначені для доручень (AH-244)
+        if (cid or key) and chat is None:    # назвалась розмовою, але ключ не її (ядро перезапускалось, процес лишився): не вгадуємо, чи це доручення
+            return _Json({"error": "unknown chat"}, status_code=401)
+        if chat is not None and chat.is_errand():     # доручення: сталі дозволи — лише позначені для доручень (AH-244)
             gateway, client = _AsErrand(facade.gateway), "Доручення"
         out = await run_in_threadpool(mcp_mod.handle, gateway, msg, "mcp:" + client)
         return _Json(out) if out is not None else Response(status_code=202)

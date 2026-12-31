@@ -28,6 +28,7 @@ import uuid
 
 from . import difftext, paths, snapshot
 from .agents import DEFAULT_CWD, EFFORTS, MODELS, MODES, AgentError, _claude_exe, _pick
+from . import agent_guard
 from .agents import guard_selftest as _guard_selftest, guard_settings as _guard_settings
 
 STATE = paths.STATE
@@ -128,13 +129,8 @@ def limit_info(raw) -> dict | None:
 FILE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 
 
-def inside(path: str, root: str) -> bool:
-    """Чи лежить шлях (відносний — від root) у теці root; посилання розгортаються. Незрозумілий шлях — ні."""
-    try:
-        r = os.path.normcase(os.path.realpath(root))
-        return os.path.commonpath([os.path.normcase(os.path.realpath(os.path.join(root, path))), r]) == r
-    except (ValueError, OSError):
-        return False
+inside = agent_guard.inside          # та сама перевірка, що й у хуку доручень
+ERRAND_SERVERS = frozenset({"mozok", "mozok_ask"})   # сервери MCP, які доручення має бачити; інший — обхід переліку дозволів
 
 
 class Chat:
@@ -162,6 +158,7 @@ class Chat:
         self.pending: dict[str, dict] = {}      # req → {event, allow, message, done}
         self.proc: subprocess.Popen | None = None
         self.key = ""
+        self.errand_run = False
         self.last_io = 0.0
         self.info: dict = {}              # із system/init і підсумків: модель, контекст, ліміти
         self._load()
@@ -219,7 +216,8 @@ class Chat:
         argv = [exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                 "--include-partial-messages", "--replay-user-messages", "--mcp-config", str(self.reg.perm_config(self)),
                 "--permission-prompt-tool", "mcp__mozok_ask__ask",
-                "--settings", self.reg.guard_settings()]     # запобіжник: ключі Mozok агентові недоступні
+                # запобіжник: ключі Mozok агентові недоступні; у дорученні — ще й правки лише у своїй теці
+                "--settings", self.reg.guard_settings(m.get("cwd") or DEFAULT_CWD) if m.get("errand") else self.reg.guard_settings()]
         # назва — аргумент командного рядка: без знаків, що мають силу в оболонці (CLI може виявитись .cmd)
         argv += ["--resume", m["id"]] if m.get("started") else ["--session-id", m["id"], "--name", m["title"].translate(_ARG_DROP).strip() or "Mozok"]
         for flag, key in (("--model", "model"), ("--effort", "effort"), ("--permission-mode", "mode")):
@@ -239,6 +237,9 @@ class Chat:
         if self.alive():
             return
         self.key = secrets.token_urlsafe(24)
+        # Процес, запущений як доручення, лишається ним до свого кінця: власник, що написав у розмову посеред ходу,
+        # знімає позначку з розмови, але вже запущений хід не має від цього отримати ширші права.
+        self.errand_run = bool(self.meta.get("errand"))
         argv = self.argv()
         cwd = self.meta.get("cwd") or DEFAULT_CWD
         if not os.path.isdir(cwd):
@@ -430,6 +431,10 @@ class Chat:
                 self.info.update(model=m.get("model"), mode=m.get("permissionMode"), version=m.get("claude_code_version"),
                                  commands=sorted(set(m.get("slash_commands") or []))[:400],
                                  mcp=[{"name": s.get("name"), "status": s.get("status")} for s in m.get("mcp_servers") or []])
+            extra = sorted({str(s.get("name")) for s in m.get("mcp_servers") or [] if isinstance(s, dict)} - ERRAND_SERVERS) if self.errand_run else []
+            if extra:                     # плагін чи налаштування підсунули ще один сервер: доручення з ним не працює
+                self.emit("error", text="Доручення зупинено: Claude Code підключив сторонні сервери MCP ({}), а доручення працює лише з інструментами Mozok.".format(", ".join(extra)[:300]))
+                threading.Thread(target=self.stop, daemon=True).start()
             self.touch()
         elif kind == "stream_event":
             ev = m.get("event") or {}
@@ -658,12 +663,17 @@ class Chat:
             self.reg.save()
         self.touch()
 
+    def is_errand(self) -> bool:
+        """Чи діють для розмови обмеження доручення: позначка розмови або процес, який запущено як доручення."""
+        return bool(self.meta.get("errand")) or (self.errand_run and self.alive())
+
     def ask(self, tool: str, data, tool_id: str | None) -> dict:
         """Запит дозволу від CLI: показати картку й чекати відповіді власника (викликається з потоку запиту містка)."""
-        if self.meta.get("errand") and tool in FILE_TOOLS:      # доручення править файли лише у своїй теці (AH-244)
+        if self.is_errand() and tool in FILE_TOOLS:      # доручення править файли лише у своїй теці (AH-244); перший рубіж — хук
             root = self.meta.get("cwd") or DEFAULT_CWD
             path = (data.get("file_path") or data.get("notebook_path")) if isinstance(data, dict) else None
             if not isinstance(path, str) or not inside(path, root):
+                self.emit("note", text=f"Доручення хотіло правити файл поза своєю текою ({str(path)[:300]}): відмовлено.")
                 return {"allow": False, "message": f"Доручення править файли лише у своїй теці ({root}). Цю правку не виконано й власника про неї не питали: "
                                                    "якщо вона потрібна, напишіть про це у відповіді."}
         asks = tool == QUESTION_TOOL and bool(questions_of(data))
@@ -929,9 +939,9 @@ class ChatRegistry:
         if problem:
             self.log.warning("запобіжник ключів для агентів не працює (%s): сесії йдуть без нього", problem)
 
-    def guard_settings(self) -> str:
+    def guard_settings(self, errand_root: str | None = None) -> str:
         """Файл налаштувань із запобіжником (ключі Mozok агентові недоступні) — для кожного запуску розмови."""
-        return _guard_settings(self.dir)
+        return _guard_settings(self.dir, errand_root)
 
     @staticmethod
     def _spawn(argv: list[str], cwd: str) -> subprocess.Popen:

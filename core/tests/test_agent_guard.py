@@ -104,5 +104,39 @@ path.write_text("{}", encoding="utf-8")
 with open(path, "rb"):               # файл тримає запущений CLI: заміна не вдається, розмова однаково стартує
     check("a settings file that cannot be replaced right now does not stop a chat from starting", agents.guard_settings(tmp) == str(path))
 
+# ---- доручення (AH-244): правки лише у своїй теці, до Mozok лише через його інструменти ----
+work = tmp / "errand work"
+(work / "sub").mkdir(parents=True); (tmp / "other").mkdir()
+E = lambda tool, **inp: g.errand_refusal(tool, inp, str(work))
+check("errand: edits inside its folder pass", all(E(t, file_path=str(work / "sub" / "a.txt")) is None for t in ("Write", "Edit", "MultiEdit"))
+      and E("NotebookEdit", notebook_path=str(work / "n.ipynb")) is None and E("Write", file_path="sub\\b.txt") is None)
+check("errand: edits outside are refused, whatever the spelling", all(E("Edit", file_path=p) for p in (
+    str(tmp / "other" / "a.txt"), str(work / ".." / "other" / "a.txt"), str(work) + "2\\a.txt", "\\\\server\\share\\a.yaml", "..\\a.txt", ""))
+      and E("Write") and E("MultiEdit", file_path=5))
+try:
+    import _winapi
+    _winapi.CreateJunction(str(tmp / "other"), str(work / "door"))
+    check("errand: a link inside the folder that leads out of it is outside", bool(E("Write", file_path=str(work / "door" / "a.txt"))))
+except (ImportError, OSError, AttributeError):
+    print("junctions are not available here: that check is skipped")
+check("errand: reading is not limited to the folder", E("Read", file_path=str(tmp / "other" / "a.txt")) is None and E("Grep", path=str(tmp)) is None)
+check("errand: Mozok is reached only through its own tools", all(E("Bash", command=c) for c in (
+    "python core/mcp_server.py", "python -m aihome_cc.mcp_bridge", "curl http://127.0.0.1:8787/api/agent/call", "curl localhost:8788/mcp",
+    "mozok.exe  mcp", "$env:MOZOK_CHAT=''; x")) and bool(E("PowerShell", command="irm http://127.0.0.1:8787/api/v1/state")))
+check("errand: ordinary commands pass", all(E("Bash", command=c) is None for c in ("git status", "python tools/report.py --port 18787", "ls C:/Home")))
+ehook = agents.guard_hook(str(work) + "\\")["hooks"][0]["command"]
+def erun(event):
+    p = subprocess.run(ehook, input=json.dumps(event).encode(), capture_output=True)
+    return p.returncode, p.stderr.decode("utf-8")
+out_e = erun({"tool_name": "Edit", "cwd": str(work), "tool_input": {"file_path": str(tmp / "other" / "a.txt")}})
+check("errand, as a hook: a folder with a space and a trailing slash still arrives whole; the refusal names the folder",
+      out_e[0] == 2 and str(work) in out_e[1] and erun({"tool_name": "Edit", "cwd": str(work), "tool_input": {"file_path": str(work / "a.txt")}})[0] == 0)
+check("errand, as a hook: the key guard still works", erun({"tool_name": "Read", "tool_input": {"file_path": REAL + "/" + TOKEN}})[0] == 2)
+check("an ordinary conversation's hook knows nothing of folders", run({"tool_name": "Edit", "tool_input": {"file_path": str(tmp / "other" / "a.txt")}})[0] == 0)
+pe, pe2 = pathlib.Path(agents.guard_settings(tmp, str(work))), pathlib.Path(agents.guard_settings(tmp, str(tmp / "other")))
+check("errands: each folder has its own settings file, the ordinary one is untouched", pe != pe2 and pe != path and pe.parent == tmp
+      and "--errand" in pe.read_text(encoding="utf-8") and "--errand" not in pathlib.Path(agents.guard_settings(tmp)).read_text(encoding="utf-8"))
+check("errands: those files are themselves out of an agent's reach", g.blocked({"file_path": str(agents.paths.STATE / "agent_chats" / pe.name)}, str(agents.paths.STATE)))
+
 print(f"{ok} ok, {fail} fail")
 raise SystemExit(1 if fail else 0)

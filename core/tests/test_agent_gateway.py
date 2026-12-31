@@ -362,6 +362,27 @@ try: gw5.rule_errands("nope", True, "ui"); check("an unknown permission cannot b
 except KeyError: check("an unknown permission cannot be marked", True)
 er_rules._items[0]["errands"] = "yes"
 check("a garbled mark in the file is not a mark", not er_rules.has("action_run:plex.restart", True))
+er_rules._items[0].pop("errands")
+keep_save = er_rules._save
+def no_save(): raise OSError("disk")
+er_rules._save = no_save
+try: er_rules.set_errands("action_run:plex.restart", True); check("a mark that could not be saved is an error", False)
+except OSError: check("a mark that could not be saved is an error", True)
+check("and it does not stay in memory either", not er_rules.has("action_run:plex.restart", True))
+er_rules._save = keep_save
+er_rules.set_errands("action_run:plex.restart", True); er_rules._save = no_save
+try: er_rules.set_errands("action_run:plex.restart", False)
+except OSError: pass
+check("a mark that could not be removed stays, as on disk", er_rules.has("action_run:plex.restart", True))
+er_rules._save = keep_save
+tr = g.Rules(tmp / "rules244t.json")
+tr.add({"key": "k:1", "title": "T", "target": "X"}, "ui", minutes=60)
+tr.set_errands("k:1", True)
+check("a timed permission can be marked for errands too", tr.has("k:1", True))
+tr.add({"key": "k:1", "title": "T", "target": "X"}, "ui", minutes=120)
+check("a longer term keeps the mark", tr.has("k:1", True))
+tr.add({"key": "k:1", "title": "T", "target": "X"}, "ui")
+check("made permanent, it loses the mark: errands get a permanent permission only by a separate tick", tr.has("k:1") and not tr.has("k:1", True) and not tr.temporary("k:1"))
 for uk in ("Дозвіл агентам тепер діє й у дорученнях: Перезапустити — Plex", "Дозвіл агентам у дорученнях більше не діє: Перезапустити — Plex"):
     check("English for: " + uk[:30], i18n.tr(uk, "en") != uk)
 

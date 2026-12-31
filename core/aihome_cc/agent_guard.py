@@ -9,11 +9,17 @@
 змінну оточення чи архівування теки рівнем вище хук не розпізнає; вкладки Codex, оболонки й власних команд хуків
 Claude не мають узагалі. Справжня межа — схвалення, якого агент не може підробити (AH-253).
 
-Запуск: python agent_guard.py <тека стану>   (JSON хука на stdin; відмова — код 2 і пояснення в stderr).
+Доручення (AH-244) запускають хук ще й з `--errand <тека>`: тоді він відмовляє правкам файлів поза текою доручення
+і командам, що звертаються до Mozok повз його інструменти. Хук спрацьовує й там, де CLI дозволу не питає (власні
+правила «allow» користувача), тому перевірка теки живе тут, а не лише у відповіді на запит дозволу. Команда оболонки,
+яка пише файл сама (python, перенаправлення), лишається поза цією перевіркою — це та сама планка, не межа.
+
+Запуск: python agent_guard.py <тека стану> [--errand <тека>]   (JSON хука на stdin; відмова — код 2 і пояснення в stderr).
 """
 from __future__ import annotations
 import fnmatch
 import json
+import os
 import pathlib
 import posixpath
 import re
@@ -31,6 +37,12 @@ PATH_KEYS = frozenset({"file_path", "path", "notebook_path", "cwd", "paths", "fi
 COMMAND_KEYS = frozenset({"command"})
 WRITERS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 OWN_TOOLS = ("mcp__mozok__", "mcp__mozok_ask__")      # власні інструменти Mozok ключів не віддають
+
+ERRAND_FILES = "Mozok: доручення править файли лише у своїй теці ({root}). Цю правку не виконано; якщо вона потрібна, напишіть про це у відповіді."
+ERRAND_DOOR = ("Mozok: доручення звертається до Mozok лише через свої інструменти mozok_*: "
+               "сервер MCP, місток і адреси ядра з командного рядка йому недоступні.")
+# Двері до ядра повз інструменти доручення: звідти виклик прийшов би як від звичайного агента, з усіма сталими дозволами.
+_DOORS = re.compile(r"mcp_server|mcp_bridge|mcp_http|agent_gateway|/api/agent|/api/v1|:878[78]\b|\bmozok(?:\.exe)?\S?\s+mcp\b|mozok_chat", re.I)
 
 _TOKEN = re.compile(r"[^\s\"'`;|&()<>=,]+")
 _CD = frozenset({"cd", "pushd", "chdir", "set-location", "sl", "push-location"})
@@ -135,6 +147,28 @@ def blocked(tool_input, state_dir: str = "", cwd: str = "", tool: str = "") -> b
     return False
 
 
+def inside(path: str, root: str) -> bool:
+    """Чи лежить шлях (відносний — від root) у теці root; посилання розгортаються. Незрозумілий шлях — ні."""
+    try:
+        r = os.path.normcase(os.path.realpath(root))
+        return os.path.commonpath([os.path.normcase(os.path.realpath(os.path.join(root, path))), r]) == r
+    except (ValueError, OSError, TypeError):
+        return False
+
+
+def errand_refusal(tool: str, tool_input, root: str) -> str | None:
+    """Чому доручення не може зробити цей виклик (None — може)."""
+    data = tool_input if isinstance(tool_input, dict) else {}
+    if tool in WRITERS:
+        path = data.get("file_path") or data.get("notebook_path")
+        if not isinstance(path, str) or not path.strip() or not inside(path, root):
+            return ERRAND_FILES.format(root=root)
+    command = data.get("command")
+    if isinstance(command, str) and _DOORS.search(command):
+        return ERRAND_DOOR
+    return None
+
+
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     try:
@@ -145,6 +179,11 @@ def main(argv=None) -> int:
     if not isinstance(event, dict) or tool.startswith(OWN_TOOLS):
         return 0
     cwd = event.get("cwd") if isinstance(event.get("cwd"), str) else ""
+    if "--errand" in argv[1:] and argv.index("--errand", 1) + 1 < len(argv):
+        why = errand_refusal(tool, event.get("tool_input"), argv[argv.index("--errand", 1) + 1])
+        if why:
+            sys.stderr.buffer.write(why.encode("utf-8"))
+            return 2
     if blocked(event.get("tool_input"), argv[0] if argv else "", cwd, tool):
         sys.stderr.buffer.write(REASON.encode("utf-8"))
         return 2

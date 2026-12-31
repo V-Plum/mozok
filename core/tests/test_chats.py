@@ -770,6 +770,23 @@ av = ce.argv(); conf = json.loads(pathlib.Path(av[av.index("--mcp-config") + 1])
 check("an errand's conversation loads only Mozok's own servers and its Mozok knows which conversation it is", "--strict-mcp-config" in av and "--allowedTools=mcp__mozok" in av
       and set(conf) == {"mozok_ask", "mozok"} and conf["mozok"]["env"]["MOZOK_CHAT"] == ce.meta["id"] and conf["mozok"]["env"]["MOZOK_CHAT_KEY"] == ce.key
       and conf["mozok"]["env"]["MOZOK_AGENT"] == "Доручення")
+gsE, gsP = pathlib.Path(av[av.index("--settings") + 1]), pathlib.Path(plain.argv()[plain.argv().index("--settings") + 1])
+check("an errand starts with its own guard file that knows its folder; an ordinary conversation with the common one",
+      av.count("--settings") == 1 and "--errand" in gsE.read_text(encoding="utf-8") and str(edir / "work").replace("\\", "\\\\") in gsE.read_text(encoding="utf-8")
+      and gsE != gsP and "--errand" not in gsP.read_text(encoding="utf-8"))
+ce.meta["started"] = True; avR = ce.argv(); ce.meta.pop("started")
+check("a resumed errand keeps every limit", "--resume" in avR and "--strict-mcp-config" in avR and "--errand" in pathlib.Path(avR[avR.index("--settings") + 1]).read_text(encoding="utf-8"))
+stopped = []
+ce.stop = lambda why="": stopped.append(1)
+ce.errand_run = True
+ce.handle({"type": "system", "subtype": "init", "mcp_servers": [{"name": "mozok", "status": "connected"}, {"name": "mozok_ask", "status": "connected"}]})
+check("an errand that sees only Mozok's servers goes on", not stopped)
+ce.handle({"type": "system", "subtype": "init", "mcp_servers": [{"name": "mozok", "status": "connected"}, {"name": "plugin_x", "status": "connected"}]})
+check("an errand that got a foreign MCP server is stopped, with the reason in the feed", settle(lambda: bool(stopped))
+      and any(e.get("kind") == "error" and "plugin_x" in e.get("text", "") for e in ce.events))
+plain.handle({"type": "system", "subtype": "init", "mcp_servers": [{"name": "plugin_x", "status": "connected"}]})
+check("an ordinary conversation may have any servers", len(stopped) == 1)
+del ce.stop; ce.errand_run = False
 pv = plain.argv(); pconf = json.loads(pathlib.Path(pv[pv.index("--mcp-config") + 1]).read_text(encoding="utf-8"))["mcpServers"]
 check("an ordinary conversation is launched as before", "--strict-mcp-config" not in pv and set(pconf) == {"mozok_ask"})
 out = ce.ask("Write", {"file_path": str(edir / "other" / "a.txt"), "content": "x"}, "t1")
@@ -794,16 +811,31 @@ try:
     class Gate:
         def call(self, tool, args, actor, errand=False): seen.append((tool, actor, errand)); return {"status": "ok", "result": {}}
     fe = types.SimpleNamespace(chats=regE, gateway=Gate(), journal=types.SimpleNamespace(add=lambda *a, **k: None), web=None, agents=None)
+    _gw.TOKEN_FILE = edir / "agent_token"          # не чіпати ключ справжнього встановлення
     tokf = _gw.load_agent_token()
     appE = _TC(_api.build_app(fe, "T" * 40), base_url="http://127.0.0.1:8787")
     call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "mozok_jobs_list", "arguments": {}}}
     H0 = {"Authorization": "Bearer " + tokf, "X-Mozok-Client": "Claude%20Code"}
     appE.post("/api/agent/mcp", json=call, headers={**H0, "X-Mozok-Chat": ce.meta["id"], "X-Mozok-Chat-Key": ce.key})
     appE.post("/api/agent/mcp", json=call, headers={**H0, "X-Mozok-Chat": plain.meta["id"], "X-Mozok-Chat-Key": plain.key})
-    appE.post("/api/agent/mcp", json=call, headers={**H0, "X-Mozok-Chat": ce.meta["id"], "X-Mozok-Chat-Key": "wrong"})
+    bad = [appE.post("/api/agent/mcp", json=call, headers={**H0, **h}).status_code for h in (
+        {"X-Mozok-Chat": ce.meta["id"], "X-Mozok-Chat-Key": "wrong"}, {"X-Mozok-Chat": ce.meta["id"]}, {"X-Mozok-Chat-Key": ce.key},
+        {"X-Mozok-Chat": "no-such-chat", "X-Mozok-Chat-Key": ce.key})]
     appE.post("/api/agent/mcp", json=call, headers=H0)
     check("the core tells an errand's call from the others by the conversation key", seen == [("jobs_list", "mcp:Доручення", True), ("jobs_list", "mcp:Claude Code", False),
-          ("jobs_list", "mcp:Claude Code", False), ("jobs_list", "mcp:Claude Code", False)])
+          ("jobs_list", "mcp:Claude Code", False)])
+    check("a call that names a conversation but cannot prove it is refused, not treated as an ordinary agent", bad == [401] * 4)
+    # власник написав у розмову посеред ходу: позначку знято, але запущений процес лишається дорученням
+    ce.errand_run, ce.alive = True, lambda: True
+    ce.meta.pop("errand", None)
+    del seen[:]
+    appE.post("/api/agent/mcp", json=call, headers={**H0, "X-Mozok-Chat": ce.meta["id"], "X-Mozok-Chat-Key": ce.key})
+    r7 = ce.ask("MultiEdit", {"file_path": str(edir / "other" / "a.txt"), "edits": []}, "t7")
+    check("a process started as an errand keeps the errand's limits after the conversation is detached", seen == [("jobs_list", "mcp:Доручення", True)] and r7["allow"] is False)
+    check("a refused edit leaves a note in the feed", any(e.get("kind") == "note" and "поза своєю текою" in e.get("text", "") for e in ce.events))
+    ce.alive = lambda: False
+    check("once that process is gone the conversation is an ordinary one", not ce.is_errand())
+    ce.meta["errand"] = "e1"
 except ImportError:
     print("starlette is not installed: route checks skipped")
 
