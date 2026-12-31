@@ -135,7 +135,7 @@ def wording(item: dict, lang: str) -> tuple[str, str, str]:
     tr = lambda s: i18n.tr(s, lang, plugins=False)   # noqa: E731 — тут те, що людина схвалює
     kind, name = item["kind"], str(item.get("title") or "")
     if kind == "approval":
-        who = re.sub(r"^mcp:", "", str(item.get("actor") or ""))
+        who = i18n.tr_actor(re.sub(r"^mcp:", "", str(item.get("actor") or "")), lang)
         return f"{who} — {tr('просить дозволу')}", f"{tr(name)}: {tr(item.get('target') or '')}", "inbox"
     if kind == "board":
         head = tr("Агент питає") if item.get("ask") else tr("Агент пропонує задачу")
