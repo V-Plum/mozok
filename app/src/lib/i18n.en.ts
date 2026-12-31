@@ -2007,7 +2007,7 @@ export const EN: Record<string, string> = {
   "Знімок для агента": "Picture for the agent",
   "Агент ще зайнятий, звернення в черзі…": "The agent is still busy, your request is in the queue…",
   "Надіслати підсумок у мій Telegram": "Send the summary to my Telegram",
-  "Початок відповіді агента прийде в ваш особистий чат і пройде через сервери Telegram.": "The beginning of the agent's reply comes to your private chat and passes through Telegram servers.",
+  "Початок відповіді агента прийде в приватний чат схвалень ({to}) і пройде через сервери Telegram.": "The beginning of the agent's reply comes to the private approvals chat ({to}) and passes through Telegram servers.",
   "Підсумок не дійшов у Telegram: {why}": "The summary did not reach Telegram: {why}",
   "Підсумок — ще й у Telegram": "The summary also goes to Telegram",
   "Підсумок доручення в Telegram": "Errand summary in Telegram",

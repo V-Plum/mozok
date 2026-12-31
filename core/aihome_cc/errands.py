@@ -199,6 +199,9 @@ class Errands:
                     row.pop("next", None)
                 row["paused"] = row.get("paused") is True
                 row["allow"] = _allow_of(row.get("allow"))
+                if "telegram" not in new:
+                    row.pop("telegram", None)
+                row["tell"] = [x for x in row["tell"] if isinstance(x, dict) and isinstance(x.get("run"), str) and isinstance(x.get("at"), (int, float))] if isinstance(row.get("tell"), list) else []
                 self._items.append(row)
             except (AgentError, TypeError, AttributeError, ValueError) as e:
                 dropped += 1
@@ -432,14 +435,14 @@ class Errands:
             for r in self._items:
                 live = self._chats(r)
                 rows.append({**{k: r.get(k) for k in ("id", "title", "prompt", "daily", "weekly", "cwd", "model", "effort", "budget", "next", "last", "by")},
-                             "telegram": r.get("telegram") is True, "telegram_error": self.digest.errors.get(r["id"], "") if r.get("telegram") else "",
+                             "telegram": r.get("telegram") is True, "telegram_last": {"error": self.digest.errors.get(r["id"], "") if r.get("telegram") is True else ""},
                              "paused": bool(r.get("paused")), "role": agent_roles.role_of(r), "allow": list(r.get("allow") or []),
                              "running": r["id"] in self._starting or any(c.busy for c in live),
                              "chat": live[-1].meta["id"] if live else None})
         return {"items": rows, "max": MAX_ERRANDS, "models": list(MODELS), "efforts": list(EFFORTS), "default_cwd": DEFAULT_CWD,
                 "budget_max": dict(ERRAND_BUDGET), "default_budget": dict(DEFAULT_BUDGET), "max_prompt": MAX_PROMPT, "keep": KEEP_CHATS,
                 "allow_policy": self.policy(), "roles": agent_roles.describe(),
-                "telegram": "" if self.digest.target() else errand_telegram.NO_CHAT}      # порожньо — особистий чат є
+                "telegram": self.digest.describe()}
 
     def problems(self) -> list[dict]:
         """Доручення, чий останній запуск не відбувся: рядки для стану системи (звідти — у «Вхідні»). Не довше доби."""
@@ -592,7 +595,7 @@ class Errands:
                 if held:
                     r["next"], dirty = _next_run(r, now), True
                     r.pop("queued", None)
-                    r["last"] = {"at": round(now), "ok": None, "note": "пропущено: Mozok на паузі"}
+                    r["last"] = {"at": round(now), "ok": None, "note": errand_telegram.HELD}
                 elif now - nxt > LATE_OK:
                     r["next"], dirty = _next_run(r, now), True
                     note = "пропущено: не дочекалось своєї черги" if r.pop("queued", None) else "пропущено: у час запуску Mozok не працював"

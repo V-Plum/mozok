@@ -119,9 +119,9 @@
           <label><span class="muted">{t("Ліміт підписки до, %")}</span><input type="number" min="0" max="100" step="1" bind:value={form.limit} placeholder="—" /></label>
         </div>
         <p class={["muted", "hint", { warn: !(num(form.minutes) || num(form.steps)) }]}>{t("Потрібна межа часу або кроків. Перевищив — хід м'яко зупиняється, а у «Вхідних» з'являється запис.")}</p>
-        {#if info.telegram !== undefined}
-          <label class="check"><input type="checkbox" bind:checked={form.telegram} disabled={!!info.telegram && !form.telegram} /><span>{t("Надіслати підсумок у мій Telegram")}</span></label>
-          <p class="muted hint">{info.telegram || t("Початок відповіді агента прийде в ваш особистий чат і пройде через сервери Telegram.")}</p>
+        {#if info.telegram}
+          <label class="check"><input type="checkbox" bind:checked={form.telegram} disabled={!!info.telegram.error && !form.telegram} /><span>{t("Надіслати підсумок у мій Telegram")}</span></label>
+          <p class="muted hint">{info.telegram.error || t("Початок відповіді агента прийде в приватний чат схвалень ({to}) і пройде через сервери Telegram.", { to: info.telegram.to })}</p>
         {/if}
         <div class="row">
           <Button kind="accent" busy={busy === "save"} disabled={bad || busy !== null} onclick={save}>{t("Зберегти")}</Button>
@@ -147,7 +147,7 @@
         <p class="muted meta num">
           {#if !e.paused && e.next}{t("наступний запуск: {t}", { t: stamp(e.next) })} · {/if}{t("останній: {t}", { t: last(e) })} · {t("бюджет: {b}", { b: budgetText(e.budget) })}{e.model ? " · " + (MODEL[e.model] ?? e.model) : ""}{e.role ? " · " + (info.roles?.find((r) => r.id === e.role)?.title ?? t("невідома")) : ""}{e.by ? " · " + t("створив: {who}", { who: e.by }) : ""}
         </p>
-        {#if e.telegram}<p class={["muted", "meta", { warn: !!e.telegram_error }]}>{e.telegram_error ? t("Підсумок не дійшов у Telegram: {why}", { why: e.telegram_error }) : t("Підсумок — ще й у Telegram")}</p>{/if}
+        {#if e.telegram}<p class={["muted", "meta", { warn: !!e.telegram_last?.error }]}>{e.telegram_last?.error ? t("Підсумок не дійшов у Telegram: {why}", { why: e.telegram_last.error }) : t("Підсумок — ще й у Telegram")}</p>{/if}
         {#if e.allow?.length}
           <p class="muted meta allow">{t("Без запиту в кожному запуску:")}
             {#each e.allow as tool (tool)}
