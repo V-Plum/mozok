@@ -1,0 +1,26 @@
+id: silent_sensors
+name: Важливе не на зв'язку
+version: "1.0"
+summary: Попереджає, коли вибрані датчики чи пристрої надовго стали недоступні.
+settings:
+  - {key: entity, title: Які сутності, type: text, required: true, hint: "Зірочка означає будь-які знаки: binary_sensor.*leak*"}
+  - {key: minutes, title: Недоступні довше ніж, type: number, default: 60, min: 1, max: 10080, whole: true, unit: хв}
+checks:
+  - id: gone
+    title: Важливі датчики на зв'язку
+    group: ha
+    entity: "{settings.entity}"
+    state: unavailable
+    minutes: "{settings.minutes}"
+    must_exist: true
+    message: "{name}: немає зв'язку"
+    ok: Важливі датчики на зв'язку
+en:
+  Важливе не на зв'язку: Important devices offline
+  Попереджає, коли вибрані датчики чи пристрої надовго стали недоступні.: Warns when chosen sensors or devices stay unavailable for long.
+  Які сутності: Which entities
+  "Зірочка означає будь-які знаки: binary_sensor.*leak*": "An asterisk stands for any characters: binary_sensor.*leak*"
+  Недоступні довше ніж: Unavailable for longer than
+  хв: min
+  Важливі датчики на зв'язку: Important sensors are connected
+  "{name}: немає зв'язку": "{name}: no connection"

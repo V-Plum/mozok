@@ -2084,4 +2084,13 @@ export const EN: Record<string, string> = {
   "Перш ніж ви вирішите, другий агент Claude (іншої моделі, якщо відомо, яка просить) читає дію, її наслідки й останні слова з розмови та пише, що йому не подобається. Інструментів він не має й нічого не вирішує: дозволяєте лише ви, і чекати на нього не треба. Кожна думка — короткий запуск Claude Code у межах вашої підписки, автоматично не більше 30 на годину. Слова агента, що просить, показуються завжди.": "Before you decide, a second Claude agent (of another model, when the asker's is known) reads the action, its effects and the last words of the chat and writes what it does not like. It has no tools and decides nothing: only you allow, and there is no need to wait for it. Each opinion is a short run of Claude Code within your subscription, automatically no more than 30 an hour. The asking agent's own words are shown always.",
   "може замінити файл": "may replace a file",
   "Mozok не бачить файлів агента: якщо такий файл уже є, його вміст буде замінено повністю.": "Mozok does not see the agent's files: if such a file exists, its content will be replaced completely.",
+  "Налаштування плагіна": "Plugin settings",
+  "Плагін додано з каталогу": "Plugin added from the catalog",
+  "Каталог": "Catalog",
+  "Готові плагіни Mozok. Вони лише стежать і попереджають: нічого в домі не вмикають і коду не мають.": "Ready-made Mozok plugins. They only watch and warn: they switch nothing at home and contain no code.",
+  "Додати плагін «{name}»": "Add the plugin “{name}”",
+  "Налаштування плагіна «{name}»": "Settings of the plugin “{name}”",
+  "Щоб увімкнути, заповніть: {list}": "To turn it on, fill in: {list}",
+  "Збережено": "Saved",
+  "Збережене значення не підходить, тож діє типове: {list}": "The stored value does not fit, so the default is used: {list}",
 };

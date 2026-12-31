@@ -80,7 +80,9 @@ class Config:
             node = self._data
             parts = dotted.split(".")
             for part in parts[:-1]:
-                node = node.setdefault(part, {})
+                if node.get(part) is None:       # і «settings:» без значення в config.yaml
+                    node[part] = {}
+                node = node[part]
             node[parts[-1]] = value
             try:
                 self._save_locked()

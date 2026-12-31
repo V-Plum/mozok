@@ -4,6 +4,9 @@
 
 ## Як поставити
 
+Готові плагіни — у «Налаштування» → «Плагіни» → «Каталог»: «Додати», заповнити форму, «Увімкнути». Вони їдуть разом із
+Mozok (`core/aihome_cc/plugin_catalog`), лише стежать і не мають коду. Свій плагін:
+
 1. Покладіть теку плагіна в `plugins` поруч із даними Mozok (типово `%LOCALAPPDATA%\MozokData\plugins`; точний шлях —
    «Налаштування» → «Плагіни»).
 2. Увімкніть його там само й натисніть «Перезапустити ядро».
@@ -31,6 +34,7 @@ plugins\low_batteries\
 | `version`, `summary`, `author` | показуються в налаштуваннях |
 | `api` | версія договору, зараз `1` |
 | `groups` | нові картки огляду: `[{id, title}]` |
+| `settings` | поля форми, див. «Налаштування» |
 | `checks`, `actions`, `jobs` | див. нижче |
 | `en` | переклад: український рядок → англійський |
 
@@ -47,7 +51,7 @@ checks:
     device_class: battery          # або entity: "sensor.*_battery", або entities: [..]
     except: [sensor.phone_battery]
     below: 15                      # above, below, state, not_state — досить однієї
-    minutes: 60                    # проблема, лише якщо стан тримається стільки
+    minutes: 60                    # проблема, лише якщо триває стільки
     message: "{name}: {state}{unit}"
     ok: Батарейки в нормі
   - id: nas
@@ -61,8 +65,35 @@ checks:
     expect: 200
 ```
 
-У перевірці рівно одне джерело: сутності, `tcp` або `http`. `must_exist: true` — проблема, якщо жодної сутності не
-знайдено. У `message` доступні `{name}`, `{state}`, `{unit}`, `{entity}`.
+У перевірці рівно одне джерело: сутності, `tcp` або `http`. `must_exist: true` — проблема, якщо двічі поспіль жодної сутності не
+знайдено. `device_class` — один клас, перелік або рядок через кому. Для `above` і `below` відлік `minutes` іде від
+першого показу за межею, хоч як число міняється далі; якщо датчик тим часом замовк, проблема триває. Мовчання датчика
+саме собою — не проблема: для нього додайте перевірку `state: [unavailable, unknown]`. Переклад `message` — той самий
+шаблон у `en`. У `message` доступні `{name}`, `{state}`, `{unit}`, `{entity}`.
+Переклад готового попередження ядро пам'ятає, поки проблема триває; старі рядки журналу після перезапуску лишаються
+мовою `message`.
+
+## Налаштування
+
+Опишіть поля — Mozok покаже форму, перевірить введене й збереже в `config.yaml` → `plugins.settings.<id>`.
+
+```yaml
+settings:
+  - {key: limit, title: Поріг, type: number, default: 15, min: 1, max: 90, whole: true, unit: "%"}
+  - {key: host, title: Адреса, type: text, required: true, hint: Наприклад 192.0.2.20}
+  - {key: loud, title: Докладно, type: flag, default: false}
+  - {key: kind, title: Що стежити, type: choice, options: [{value: door, title: Двері}, {value: window, title: Вікна}]}
+checks:
+  - {id: low, title: Батарейки, device_class: battery, below: "{settings.limit}"}
+```
+
+- `{settings.key}` діє лише в `checks`, крім `id`. Рядок із самої підстановки стає значенням свого типу: число, так чи ні.
+- `whole: true` — лише ціле число.
+- Поле `required` без значення не дає ввімкнути плагін. Число без `default` має бути `required`.
+- Код бере ті самі значення з `api.settings`: типові вже підставлено, а рядки `config.yaml`, яких немає у формі, лишаються.
+- Зміни діють після перезапуску ядра.
+- Паролів і токенів тут не тримайте: `config.yaml` — відкритий текст. Поле з ключем на кшталт `password` чи `token` —
+  помилка плагіна.
 
 ## Дії
 
@@ -103,7 +134,7 @@ jobs:
 | `api.ha.states()` | стани Home Assistant (кеш 20 с) |
 | `api.ha.request(метод, шлях, тіло)` | запит REST; адресу й токен підставляє ядро |
 | `api.ha.ws({...})` | команди WebSocket |
-| `api.settings` | налаштування з `config.yaml` → `plugins.settings.<id>` |
+| `api.settings` | налаштування з форми та `config.yaml` → `plugins.settings.<id>` |
 | `api.data_dir` | шлях для даних плагіна (теку створіть самі) |
 | `api.log` | журнал ядра |
 | `api.check(id, title, group, prefixes, ok_text, run, summary="")` | перевірка; `run(wd, memory, authoritative)` повертає `[(ключ, текст)]` або `None` |
@@ -159,4 +190,4 @@ jobs:
 Обмеження на небезпечні пристрої діють лише для описових дій. У коді за них відповідає автор: для замків, воріт,
 клапанів, газу й сигналізації дій не робіть.
 
-Приклади — [examples](examples).
+Приклади — [examples](examples) і [плагіни каталогу](../core/aihome_cc/plugin_catalog).

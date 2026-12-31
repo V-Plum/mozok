@@ -98,9 +98,12 @@ def routes(facade: ServiceFacade, g) -> list:
     async def plugins_reset(r):
         """{"reset": true} — почати перелік увімкнених плагінів заново, коли його файл змінено не через Mozok чи він не читається."""
         from ..plugins import PluginError
-        if (await _body(r)).get("reset") is not True:
-            return _Json({"error": "reset: true"}, status_code=400)
+        body = await _body(r)
         try:
+            if isinstance(body.get("add"), str):         # плагін із каталогу Mozok (AH-189)
+                return _Json(await run_in_threadpool(facade.plugins.add, body["add"], r.state.actor))
+            if body.get("reset") is not True:
+                return _Json({"error": "reset: true або add: id"}, status_code=400)
             return _Json(await run_in_threadpool(facade.plugins.reset, r.state.actor))
         except PluginError as e:
             return _Json({"error": str(e)}, status_code=400)
@@ -111,9 +114,12 @@ def routes(facade: ServiceFacade, g) -> list:
             body = await r.json()
         except ValueError:
             body = {}
-        if not isinstance(body, dict) or sum(isinstance(body.get(k), bool) for k in ("enabled", "trusted")) != 1:
-            return _Json({"error": "enabled: true або false (або trusted: true чи false)"}, status_code=400)
+        form = isinstance(body, dict) and isinstance(body.get("settings"), dict)
+        if not isinstance(body, dict) or form + sum(isinstance(body.get(k), bool) for k in ("enabled", "trusted")) != 1:
+            return _Json({"error": "enabled: true або false (або trusted: true чи false, або settings: {…})"}, status_code=400)
         try:
+            if form:
+                return _Json(await run_in_threadpool(facade.plugins.set_settings, r.path_params["plugin_id"], body["settings"], r.state.actor))
             if isinstance(body.get("trusted"), bool):
                 return _Json(await run_in_threadpool(facade.plugins.set_trusted, r.path_params["plugin_id"], body["trusted"], r.state.actor))
             return _Json(await run_in_threadpool(facade.plugins.set_enabled, r.path_params["plugin_id"], body["enabled"], r.state.actor))

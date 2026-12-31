@@ -1,0 +1,40 @@
+id: open_too_long
+name: Відчинено задовго
+version: "1.0"
+summary: Попереджає, коли вікно, двері чи холодильник лишили відчиненими.
+settings:
+  - key: kind
+    title: За чим стежити
+    type: choice
+    default: window,door,opening,garage_door
+    options:
+      - {value: "window,door,opening,garage_door", title: "Усе, що відчиняється"}
+      - {value: window, title: Вікна}
+      - {value: door, title: Двері}
+  - {key: entity, title: Лише ці датчики, type: text, default: "binary_sensor.*", required: true, hint: "Зірочка означає будь-які знаки: binary_sensor.*fridge*"}
+  - {key: minutes, title: Скільки може бути відчинено, type: number, default: 30, min: 1, max: 1440, whole: true, unit: хв}
+checks:
+  - id: open
+    title: Відчинені вікна й двері
+    group: ha
+    entity: "{settings.entity}"
+    device_class: "{settings.kind}"
+    state: "on"
+    minutes: "{settings.minutes}"
+    must_exist: true
+    message: "{name}: відчинено довше, ніж {settings.minutes} хв"
+    ok: Нічого не забули зачинити
+en:
+  Відчинено задовго: Left open
+  Попереджає, коли вікно, двері чи холодильник лишили відчиненими.: Warns when a window, a door or the fridge was left open.
+  За чим стежити: What to watch
+  Вікна: Windows
+  Двері: Doors
+  "Усе, що відчиняється": Everything that opens
+  "{name}: відчинено довше, ніж {settings.minutes} хв": "{name}: open for more than {settings.minutes} min"
+  Лише ці датчики: Only these sensors
+  "Зірочка означає будь-які знаки: binary_sensor.*fridge*": "An asterisk stands for any characters: binary_sensor.*fridge*"
+  Скільки може бути відчинено: How long it may stay open
+  хв: min
+  Відчинені вікна й двері: Open windows and doors
+  Нічого не забули зачинити: Nothing was left open

@@ -267,7 +267,7 @@ class TgApprove(Engine):
         self.facade.journal.add(actor, "approvals.telegram", True, text)
 
     def _tr(self, s: str) -> str:
-        return i18n.tr(s, self._conf.get("lang") or "uk")
+        return i18n.tr(s, self._conf.get("lang") or "uk", plugins=False)
 
     # ---- повідомлення ----
     def wake(self) -> None:

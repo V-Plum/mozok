@@ -10,6 +10,8 @@
 from __future__ import annotations
 import re
 
+from . import i18n_plan
+
 LANGS = ("uk", "en")
 
 EN = {
@@ -302,6 +304,10 @@ EN = {
     "За цією адресою відповів не Home Assistant.": "Something other than Home Assistant answered at this address.",
     "У цій установці Home Assistant немає Supervisor: додатки й хост звідси не керуються.": "This Home Assistant installation has no Supervisor: add-ons and the host cannot be managed from here.",
     "Плановий перезапуск комп'ютера на цій машині не налаштовано.": "A planned restart is not set up on this computer.",
+    "У цього плагіна немає налаштувань.": "This plugin has no settings.",
+    "Форма застаріла: відкрийте налаштування ще раз.": "The form is out of date: open the settings again.",
+    "Такого плагіна в каталозі немає.": "There is no such plugin in the catalog.",
+    "Плагін із такою назвою теки вже є.": "A plugin with this folder name already exists.",
     "Такого плагіна немає.": "There is no such plugin.", "Цей плагін увімкнено в config.yaml (plugins.trusted).": "This plugin is turned on in config.yaml (plugins.trusted).",
     "файли змінились після ввімкнення — перегляньте й підтвердьте ще раз": "the files changed after it was turned on: review and confirm again",
     "у plugin.py немає функції setup(api)": "plugin.py has no setup(api) function", "немає plugin.yaml": "plugin.yaml is missing",
@@ -1129,6 +1135,8 @@ EN = {
     "Ця сесія саме працює: текст потрапить у її хід.": "This session is working right now: the text will land in its turn.",
 }
 
+EN.update(i18n_plan.TEXTS)
+
 # Шаблони з числами й часом; групи, позначені T, перекладаються рекурсивно.
 _THING = {"автоматизація": "automation", "скрипт": "script", "сцена": "scene"}
 _ON = {"увімкнено": "on", "вимкнено": "off"}
@@ -1305,6 +1313,17 @@ _PATTERNS = [
     (re.compile(r"^Записам списку захищеного від агентів уже нічого не відповідає: (\d+)\. Можливо, сутності перейменовано$"), "Entries of the protected list that match nothing any more: {0}. The entities may have been renamed", ()),
     (re.compile(r"^Довіру до плагінів перенесено з config\.yaml у теку стану: (.+)$"), "Plugin trust moved from config.yaml into the state folder: {0}", ()),
     (re.compile(r"^Плагін «(.+)»: змінам файлів довіряємо без перепитування$"), "Plugin “{0}”: file changes are trusted without asking", ()),
+    (re.compile(r"^Плагін «(.+)»: змінено налаштування — (.+)$"), "Plugin “{0}”: settings changed — {1}", ()),
+    (re.compile(r"^Плагін «(.+)» додано з каталогу$"), "Plugin “{0}” added from the catalog", ()),
+    (re.compile(r"^Спершу заповніть налаштування: (.+)$"), "Fill in the settings first: {0}", ()),
+    (re.compile(r"^Сутностей для перевірки «(.+)» немає в Home Assistant$"), "Home Assistant has no entities for the check “{0}”", (0,)),
+    (re.compile(r"^«(.+)»: так або ні\.$"), "“{0}”: yes or no.", ()),
+    (re.compile(r"^«(.+)»: потрібне ціле число\.$"), "“{0}”: a whole number is needed.", ()),
+    (re.compile(r"^«(.+)»: потрібне число\.$"), "“{0}”: a number is needed.", ()),
+    (re.compile(r"^«(.+)»: число поза межами \((.+)\)\.$"), "“{0}”: the number is out of range ({1}).", ()),
+    (re.compile(r"^«(.+)»: рядок до (\d+) знаків\.$"), "“{0}”: text up to {1} characters.", ()),
+    (re.compile(r"^«(.+)»: не може бути порожнім\.$"), "“{0}”: cannot be empty.", ()),
+    (re.compile(r"^«(.+)»: такого варіанта немає\.$"), "“{0}”: there is no such option.", ()),
     (re.compile(r"^Плагін «(.+)»: зміни файлів знову треба підтверджувати$"), "Plugin “{0}”: file changes need a confirmation again", ()),
     (re.compile(r"^Не завантажено за цим рядком: (.+)\. Довіру до плагіна вмикають у налаштуваннях Mozok\.$"), "Not loaded by that line: {0}. Trust in a plugin is switched on in Mozok's Settings.", ()),
     (re.compile(r"^Дозвіл агентам тепер діє й у дорученнях: (.+)$"), "The agents' permission now applies in errands too: {0}", ()),
@@ -1755,17 +1774,27 @@ def _span(s: str) -> str:
     return s.replace("хв", "min").replace("год", "h")
 
 
-def tr(s, lang: str = "uk"):
+SAID: dict[str, str] = {}           # готові тексти перевірок плагінів та їхній переклад (plugin_words.py): лише точний збіг
+
+
+def tr(s, lang: str = "uk", plugins: bool = True):
+    """plugins=False — без слів плагінів: так перекладають те, що людина схвалює."""
     if lang == "uk" or not isinstance(s, str) or not s:
         return s
     if s in EN:
         return EN[s]
-    if " · " in s:
-        return " · ".join(tr(p, lang) for p in s.split(" · "))
+    said = SAID.get(s) if plugins else None
+    if said is not None:
+        return said
+    plan = i18n_plan.translate(s)
+    if plan is not None:
+        return plan
+    if " · " in s and "\n" not in s:            # кілька рядків — це вміст, який схвалюють: по словах його не перекладати
+        return " · ".join(tr(p, lang, plugins) for p in s.split(" · "))
     for rx, fmt, recursive in _PATTERNS:
         m = rx.match(s)
         if m:
-            g = [tr(x, lang) if i in recursive else x for i, x in enumerate(m.groups())]
+            g = [tr(x, lang, plugins) if i in recursive else x for i, x in enumerate(m.groups())]
             return fmt(*g) if callable(fmt) else fmt.format(*g)
     return s
 
@@ -1782,10 +1811,11 @@ def localize(obj, lang: str = "uk"):
     if lang == "uk":
         return obj
     if isinstance(obj, dict):
+        ours = not {"tool", "risk"} <= obj.keys()       # запит агента на дозвіл
         return {k: (v if k in _RAW else [tr_log(x, lang) if isinstance(x, str) else localize(x, lang) for x in v] if k == "lines" and isinstance(v, list)
                     else [_ROLE_IN.sub(lambda m: f"{m[1]} (role: {tr(m[2], lang)}){m[3]}", x) if isinstance(x, str) else localize(x, lang) for x in v] if k == "errands" and isinstance(v, list)
                     else (_log_text(v) or tr(v, lang)) if k == "detail" and "last_ok" in obj and isinstance(v, str)      # стан копії: підсумок із її журналу
-                    else tr(v, lang) if k in _FIELDS and isinstance(v, str)
+                    else tr(v, lang, ours) if k in _FIELDS and isinstance(v, str)
                     # стрічка розмови: зауваження пише Mozok, а в підсумках ходу й дій — слова агента, тож лише точний збіг
                     else tr(v, lang) if k == "text" and isinstance(v, str) and obj.get("kind") in ("note", "error")
                     else EN.get(v, v) if k in ("text", "message") and isinstance(v, str) and obj.get("kind") in ("result", "tool_result", "answer")

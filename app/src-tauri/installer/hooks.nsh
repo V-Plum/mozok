@@ -71,10 +71,27 @@ Function MozokTick
   Pop $0
 FunctionEnd
 
+; "Uninstall" chosen in the installer and then the installer closed: the program is gone, its task must go too.
+!define MUI_CUSTOMFUNCTION_ABORT MozokAbort
+Function MozokAbort
+  ; The uninstaller removes this key; $INSTDIR may already be another folder the person was only looking at.
+  ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Mozok" "UninstallString"
+  ${If} $0 == ""
+    nsExec::Exec '"$SYSDIR\schtasks.exe" /delete /tn "Mozok" /f'
+    Pop $0
+  ${EndIf}
+FunctionEnd
+
 ; What the app itself writes next to its files (mode.rs home_dir): the uninstaller knows only what it installed.
 ; shell.json holds the person's choice of this computer's role, so it goes only together with the app data.
 !macro NSIS_HOOK_POSTUNINSTALL
   ${If} $UpdateMode <> 1
+    ; The task made by the setup wizard would start a missing file every 5 minutes. When the installer runs this
+    ; uninstaller itself (reinstalling by hand), it starts it right from the program folder: then the task stays.
+    ${If} $EXEDIR != $INSTDIR
+      nsExec::Exec '"$SYSDIR\schtasks.exe" /delete /tn "Mozok" /f'
+      Pop $0
+    ${EndIf}
     Delete "$LOCALAPPDATA\Mozok\exit.marker"
     Delete "$LOCALAPPDATA\Mozok\shell.json.tmp"
     ${If} $DeleteAppDataCheckboxState = 1
