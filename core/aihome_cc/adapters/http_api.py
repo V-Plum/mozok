@@ -1339,6 +1339,8 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
                 return _Json({"error": i18n.tr(DISK_FAILED, lang_of(r))}, status_code=503)
             return _Json(await run_in_threadpool(facade.gateway.describe))
         if isinstance(body, dict) and body.get("accept") is True:      # «змінено не через Mozok» прочитано: перелік лишається порожнім (AH-287)
+            if lan:                                # позначка — свідчення для власника: знімає її лише він, у вікні
+                return deny(i18n.tr(LOCAL_ONLY, lang_of(r)), "local_only")
             try:
                 await run_in_threadpool(facade.gateway.accept_rules, r.state.actor)
             except OSError:

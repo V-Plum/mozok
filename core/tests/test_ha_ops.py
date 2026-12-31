@@ -20,9 +20,9 @@ B["addons"]["z2m"].update(state="error", version="2")
 d = o.diff(A, B)
 check("diff: versions", d["version"] == ["1", "2"] and d["states"] == [10, 11])
 check("diff: newly unavailable and came back", d["newly_unavailable"] == ["c"] and d["came_back"] == 1)
-check("diff: only regressions of entries", d["entries"] == [{"name": "mqtt: M", "was": "loaded", "now": "setup_error"}, {"name": "zha: Z", "was": "loaded", "now": "немає"}])
+check("diff: only regressions of entries", d["entries"] == [{"id": "e1", "name": "mqtt: M", "was": "loaded", "now": "setup_error"}, {"id": "e3", "name": "zha: Z", "was": "loaded", "now": "немає"}])
 check("diff: automations that were on", d["automations"] == [{"name": "automation.x", "was": "on", "now": "unavailable"}, {"name": "automation.z", "was": "on", "now": "немає"}])
-check("diff: add-ons", d["addons"] == [{"name": "Zigbee2MQTT", "was": "started", "now": "error"}] and d["addon_versions"] == [{"name": "Zigbee2MQTT", "was": "1", "now": "2"}])
+check("diff: add-ons", d["addons"] == [{"id": "z2m", "name": "Zigbee2MQTT", "was": "started", "now": "error"}] and d["addon_versions"] == [{"name": "Zigbee2MQTT", "was": "1", "now": "2"}])
 check("diff: worse count; no change → 0", d["worse"] == 6 and o.diff(A, A)["worse"] == 0)
 
 # ---- заступник Home Assistant ----
@@ -38,16 +38,17 @@ class FakeHa:
         self.entry_state = "loaded"; self.addon_state = "started"
         self.check = {"result": "valid"}
         self.install_fails = None; self.install_noop = False; self.never_down = False; self.after_unavail = None
+        self.core_state = "RUNNING"; self.gone = set()      # gone: сутності, яких у HA зараз просто немає
         self.late = {}                    # номер сутності → через скільки секунд після повернення HA вона оживає
         self.down_for = 35
     def _up(self):
         if self.t < self.down_until: raise ConnectionError("down")
     def get(self, path, timeout=30):
         self._up()
-        if path == "/api/config": return {"version": self.version, "state": "RUNNING"}
+        if path == "/api/config": return {"version": self.version, "state": self.core_state}
         if path == "/api/states":
             lu = datetime.datetime.fromtimestamp(self.boot, datetime.timezone.utc).isoformat()
-            return [{"entity_id": f"sensor.s{i}", "state": "unavailable" if i < self.unavail or (self.down_until >= 0 and self.t < self.down_until + self.late.get(i, -1e9)) else "1", "last_updated": lu} for i in range(20)] + [{"entity_id": "automation.a", "state": "on", "last_updated": lu}]
+            return [{"entity_id": f"sensor.s{i}", "state": "unavailable" if i < self.unavail or (self.down_until >= 0 and self.t < self.down_until + self.late.get(i, -1e9)) else "1", "last_updated": lu} for i in range(20) if i not in self.gone] + [{"entity_id": "automation.a", "state": "on", "last_updated": lu}]
         if path == "/api/config/config_entries/entry":
             return [{"entry_id": "e1", "domain": "mqtt", "title": "Broker", "state": self.entry_state, "supports_unload": True, "disabled_by": None},
                     {"entry_id": "e2", "domain": "upnp", "title": "Router", "state": "loaded", "supports_unload": False, "disabled_by": None},
@@ -379,6 +380,7 @@ check("…the public run carries the follow-up deadline", "follow_until" in ops.
 ops._follow(r)
 check("the entities came back afterwards: the run turns to done by itself", r["state"] == "done" and r["report"]["worse"] == 0 and r["report"]["recovered"] == 2
       and r["result"].startswith("Готово: усе, що після прогону було недоступне, повернулось (останнє — через") and "follow_until" not in r)
+check("…the step notes no longer promise or warn", settle_note(r).endswith("— повернулись пізніше") and r["steps"][-1]["note"] == "Без погіршень: усе повернулось пізніше")
 check("…it is journalled, saved, and the overview is refreshed", any("повернулось" in str(a) for a in x.journal) and read_runs(x.tmp)[-1]["state"] == "done" and ops.facade_.rechecks == ["watchdog", "watchdog"])
 t7 = learned(x.tmp)["core"]["sensor.s7"][0]
 check("…and the time is learned from the follow-up too", 400 <= t7 <= 500)
@@ -397,8 +399,40 @@ ops3, ha3, x3 = make(tmp=x.tmp, follow_sec=600); ha3.late = {7: 10 ** 6}
 r = run(ops3, ops3.plan_restart("core")); t_end = ha3.t
 check("really broken: warn after the learned allowance, capped by the longest wait", r["state"] == "warn" and r["report"]["newly_unavailable"] == ["sensor.s7"] and "не повернулись за 10 хв" in settle_note(r))
 ops3._follow(r)
-check("…the follow-up gives up after its time and the report stays", r["state"] == "warn" and r["report"]["worse"] == 1 and "follow_until" not in r and 600 <= ha3.t - t_end <= 700
-      and len(learned(x.tmp)["core"]["sensor.s7"]) == 2)
+check("…the follow-up gives up after its time, the report stays and the note stops promising", r["state"] == "warn" and r["report"]["worse"] == 1 and "follow_until" not in r and 600 <= ha3.t - t_end <= 700
+      and settle_note(r).endswith("— і пізніше теж"))
+check("…the miss is remembered next to the good times", learned(x.tmp)["core"]["sensor.s7"][-1] == 601 and len(learned(x.tmp)["core"]["sensor.s7"]) == 3)
+ALL.append(r)
+# 4а. двічі поспіль не повернулась: прогін на неї більше не чекає, а одразу каже про неї у звіті
+ops3b, ha3b, x3b = make(tmp=x.tmp); ha3b.late = {7: 10 ** 6}; r = run(ops3b, ops3b.plan_restart("core")); t_b = ha3b.t
+ops3c, ha3c, x3c = make(tmp=x.tmp); ha3c.late = {7: 10 ** 6}; t_c0 = ha3c.t; r = run(ops3c, ops3c.plan_restart("core"))
+check("an entity that keeps missing its time is no longer waited for", r["state"] == "warn" and r["report"]["newly_unavailable"] == ["sensor.s7"] and ha3c.t - t_c0 < 200)
+# …а якщо повернулась під час стеження, справжній час замінює пропуск
+ops3d, ha3d, x3d = make(); ha3d.late = {7: 420}; r = run(ops3d, ops3d.plan_restart("core"))
+miss = learned(x3d.tmp)["core"]["sensor.s7"]; ops3d._follow(r)
+check("a miss is replaced by the real time once the follow-up sees the entity back", miss == [601] and len(learned(x3d.tmp)["core"]["sensor.s7"]) == 1 and 400 <= learned(x3d.tmp)["core"]["sensor.s7"][0] <= 500)
+# 4б. HA перезапустили не з Mozok, і він ще запускається: сутностей просто немає — це не «повернулись»
+ops8, ha8, x8 = make(follow_sec=600); ha8.late = {7: 10 ** 6, 8: 10 ** 6}; r = run(ops8, ops8.plan_restart("core"))
+ha8.gone = {7, 8}; ha8.core_state = "NOT_RUNNING"; ops8._follow(r)
+check("a starting Home Assistant where the entities do not exist yet does not clear the report", r["state"] == "warn" and r["report"]["worse"] == 2 and "sensor.s7" not in learned(x8.tmp).get("core", {}) or learned(x8.tmp)["core"]["sensor.s7"] == [601])
+r["follow_until"] = ha8.t + 600; ha8.core_state = "RUNNING"; ops8._follow(r)
+check("…nor does a removed or disabled entity in a running one", r["state"] == "warn" and r["report"]["newly_unavailable"] == ["sensor.s7", "sensor.s8"])
+# 4в. поки інший прогін щось перезапускає, звіт не чіпають
+ops9, ha9, x9 = make(follow_sec=300); ha9.late = {7: 250}; r = run(ops9, ops9.plan_restart("core"))
+other = {"id": "op_other", "state": "running", "steps": [], "kind": "addon"}; ops9.runs.append(other); ops9._follow(r)
+check("while another run is running the report is left alone", r["state"] == "warn" and r["report"]["worse"] == 1)
+ops9.runs.remove(other)
+with ops9._lock: ops9._save()
+# 4г. ядро не працювало довше, ніж тривало стеження: позначка не висить вічно
+saved = json.loads((x9.tmp / "runs.json").read_text(encoding="utf-8")); saved[-1]["follow_until"] = ha9.t - 5
+(x9.tmp / "runs.json").write_text(json.dumps(saved), encoding="utf-8")
+ops9b, ha9b, x9b = make(ha=ha9, tmp=x9.tmp)
+check("a follow-up that ran out while the core was down leaves no stale mark", "follow_until" not in ops9b.runs[-1] and "follow_until" not in read_runs(x9.tmp)[-1] and ops9b.runs[-1]["state"] == "warn")
+# 4ґ. перезапуск ядра посеред стабілізації не обнуляє відлік
+ops10, ha10, x10 = make(); rr = {"back_at": 0.0, "steps": [{"id": "settle", "state": "running", "note": "", "at": 0}], "state": "running"}
+ha10.t = 100.0; ha10.down_until = 0.0; ha10.late = {7: 150}
+ops10._settle(rr, "core", {"unavailable": [f"sensor.s{i}" for i in range(5)]})
+check("resuming mid-settle keeps the clock: the time is counted from when Home Assistant came back", 150 <= learned(x10.tmp)["core"]["sensor.s7"][0] <= 190)
 # 5. стеження не чіпає звіт, поки інший прогін щось перезапускає, і не дописує нового лиха
 ops4, ha4, x4 = make(follow_sec=300); ha4.late = {7: 250}
 r = run(ops4, ops4.plan_restart("core"))
@@ -409,6 +443,11 @@ check("a later failure of something else is not added to this run", r["state"] =
 rep0 = {"worse": 4, "newly_unavailable": ["a", "b"], "entries": [{"name": "mqtt: M", "was": "loaded", "now": "setup_retry"}], "automations": [{"name": "automation.x", "was": "on", "now": "unavailable"}], "addons": []}
 sh = o.shrink(rep0, {"unavailable": ["b", "zzz"], "entries": {"e": {"name": "mqtt: M", "state": "loaded"}}, "automations": {"automation.x": "unavailable"}, "addons": {}})
 check("shrink: what came back leaves the report, nothing new enters it", sh["newly_unavailable"] == ["b"] and sh["entries"] == [] and len(sh["automations"]) == 1 and sh["worse"] == 2 and sh["recovered"] == 2)
+twins = {"entries": {"a": {"name": "esphome: Node", "state": "loaded"}, "b": {"name": "esphome: Node", "state": "setup_retry"}}}
+check("shrink: a twin with the same name does not clear the failed one", len(o.shrink({"worse": 1, "entries": [{"id": "b", "name": "esphome: Node", "was": "loaded", "now": "setup_retry"}]}, twins)["entries"]) == 1
+      and len(o.shrink({"worse": 1, "entries": [{"name": "esphome: Node", "was": "loaded", "now": "setup_retry"}]}, twins)["entries"]) == 1
+      and o.shrink({"worse": 1, "entries": [{"id": "a", "name": "esphome: Node", "was": "loaded", "now": "setup_retry"}]}, twins)["entries"] == [])
+check("shrink: with the live view an entity must exist and answer to count as back", o.shrink({"worse": 2, "newly_unavailable": ["a", "b"]}, {"unavailable": [], "good": ["a"]})["newly_unavailable"] == ["b"])
 check("shrink: counts add up over several passes", o.shrink(sh, {"unavailable": [], "automations": {"automation.x": "on"}})["recovered"] == 4)
 # 6. «тихе вікно» для огляду
 seen = []
@@ -429,6 +468,10 @@ def post_addon(path, body=None, timeout=30):
     return out
 ha7.post = post_addon
 r = run(ops7, ops7.plan_restart("addon", "z2m"))
+seen_addon = [h for _, h in seen if h]; seen.clear()
+ops7b, ha7b, x7b = make(on_sleep=lambda op: seen.append((op.ha.t, op.settling()))); r = run(ops7b, ops7b.plan_restart("entry", "e1"))
+check("reloading one integration does not hush the overview", r["state"] in ("done", "warn") and not any(h for _, h in seen))
+seen[:] = [(0, h) for h in seen_addon]
 check("an add-on restart holds too, under its own name", r["state"] == "done" and any(h and h["title"] == "Триває обслуговування Home Assistant" for _, h in seen))
 for h in held[:1] + [h for _, h in seen if h][:1]:
     check("english: hold " + h["title"][:20], not any("\u0400" <= ch <= "\u04ff" for ch in i18n.tr(h["title"], "en") + i18n.tr(h["detail"], "en")))

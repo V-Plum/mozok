@@ -293,7 +293,7 @@
     <div class="it">
       <span class="selectable">{opTitle(r)} · {r.target}{r.from && r.to ? ` · ${r.from} → ${r.to}` : ""}</span>
       <span class="muted num selectable">{[stamp(r.started), took(r), r.by, r.state === "running" ? t("виконується") : r.result].filter(Boolean).join(" · ")}</span>
-      {#if r.follow_until && r.state === "warn"}<span class="muted resumed">{t("Mozok стежить далі до {time}: що повернеться, зникне зі звіту, а коли повернеться все — позначка зникне.", { time: new Date(r.follow_until * 1000).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }) })}</span>{/if}
+      {#if r.follow_until && r.follow_until * 1000 > Date.now() && r.state === "warn"}<span class="muted resumed">{t("Mozok стежить далі до {time}: що повернеться, зникне зі звіту, а коли повернеться все — позначка зникне.", { time: new Date(r.follow_until * 1000).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }) })}</span>{/if}
       {#if r.resumed}<span class="muted resumed">{t("ядро Mozok перезапускалось під час прогону — його продовжено й доведено до звіту")}</span>{/if}
     </div>
   </div>

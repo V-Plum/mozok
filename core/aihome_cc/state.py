@@ -222,7 +222,9 @@ HELD = "чекаю, доки Home Assistant запуститься"
 
 def _held(group: dict) -> dict:
     """Картка огляду на час перезапуску Home Assistant: її проблеми стають «чекаю» — без тривоги, бейджа й рядка у «Вхідних»."""
-    items = [dict(i, state="unknown", detail=HELD, held=True) if i["state"] in ("warn", "crit") and not i.get("paused") else i
+    # Список захищеного до перезапуску HA стосунку не має: його зміну не через Mozok видно завжди.
+    items = [dict(i, state="unknown", detail=HELD, held=True)
+             if i["state"] in ("warn", "crit") and not i.get("paused") and not str(i["id"]).startswith("protect") else i
              for i in group["items"]]
     return _group(group["id"], group["title"], items, group.get("metrics") or ()) if any(i.get("held") for i in items) else group
 

@@ -468,6 +468,14 @@ try: after.add({"key": "job:p", "title": "p", "target": "p"}, "ui"); promoted = 
 except OSError: promoted = False
 r3.down = False
 check("seal: a promotion that was not saved leaves the permission timed in memory too", not promoted and after.temporary("job:p") and "until" in after.list()[0])
+# рецензія (другий прохід): файл із версії без печатки з непридатним рядком, і перший запис не вдався — дозволи лишаються
+r4 = Ring(); od = pathlib.Path(tempfile.mkdtemp()); of = od / "r.json"
+of.write_text(json.dumps([dict(RULE, by="ui", created=1), {"key": "job:bad", "title": "b", "target": "b", "until": "завтра"}]), encoding="utf-8")
+def orr(): return g.Rules(of, now=lambda: clock[0], seal=sl.Seal(None, lambda: r4, "T", home="h4"))
+pathlib.Path.replace = lambda self, target: (_ for _ in ()).throw(PermissionError("busy")) if pathlib.Path(target) == of else real_replace(self, target)
+o1 = orr(); had = o1.has(RULE["key"])
+pathlib.Path.replace = real_replace
+check("seal: adopting an older file whose tidy-up write failed still leaves it accepted next time", had and not orr().changed and orr().has(RULE["key"]) and not orr().has("job:bad"))
 gw8 = g.AgentGateway(types.SimpleNamespace(journal=Journal()), logging.getLogger("t"), g.Approvals(nd / "ap.json"), nr())
 nf.write_text(json.dumps(PLANT), encoding="utf-8"); gw8.rules = nr(); gw8.accept_rules("ui")
 check("seal: accepting through the gateway is journalled", gw8.describe()["rules_changed"] is False and any("переглянуто" in str(r) for r in gw8.facade.journal.rows))

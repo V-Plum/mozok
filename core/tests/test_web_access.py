@@ -897,12 +897,30 @@ check("seal: changed settings give neither the port nor the proposed level", tam
 tam.accept("settings")
 check("seal: dismissing the settings mark leaves access off and the paired device known", nw().changed == [] and not nw().enabled and nw().port == 8788 and len(nw().describe()["sessions"]) == 1)
 # рецензія: давно не бачений пристрій прибрано лише з пам'яті, далі запис не вдався — живий пристрій не має втратити доступ
-live2 = nw(); live2.configure(enabled=True); t_old = pair_one(live2, "view", "Давній"); now[0] += 91 * 86400; t_new = pair_one(live2, "view", "Живий")
-live2 = nw(); live2.describe()
+live2 = nw(); live2.configure(enabled=True); t_old = pair_one(live2, "view", "Давній"); t_new = pair_one(live2, "view", "Живий")
+now[0] += 89 * 86400; live2.auth(t_new, "192.168.1.9"); now[0] += 2 * 86400
+on_disk = {x["name"] for x in json.loads(f2.read_text(encoding="utf-8"))}
+live2 = nw(); live2.describe()                              # давнього прибрано з пам'яті, на диску він іще лежить
 wa._save = lambda path, data: (_ for _ in ()).throw(OSError("disk")) if path == f2 else real_save(path, data)
 now[0] += 400; got = live2.auth(t_new, "192.168.1.9")
 wa._save = real_save
-check("seal: an idle prune followed by a failed write does not lock the live device out", got is not None and nw().changed == [] and nw().auth(t_new) is not None)
+check("seal: an idle prune followed by a failed write does not lock the live device out", "Давній" in on_disk and got is not None and nw().changed == [] and nw().auth(t_new) is not None and nw().auth(t_old) is None)
+# рецензія (другий прохід): «востаннє бачили», підправлене у файлі, не повертає давно не бачений сеанс
+rows = json.loads(f2.read_text(encoding="utf-8"))
+for x_ in rows:
+    if x_["name"] == "Давній": x_["seen"] = now[0]
+keep_ss = f2.read_text(encoding="utf-8"); f2.write_text(json.dumps(rows), encoding="utf-8")
+check("seal: a «last seen» edited in the file is a change: the stale session does not come back", nw().changed == ["sessions"] and nw().auth(t_old) is None)
+f2.write_text(keep_ss, encoding="utf-8"); check("…and the untouched file is still fine", nw().changed == [] and nw().auth(t_new) is not None)
+# рецензія (другий прохід): файл із версії без печатки з рядком проміжної версії, і перший запис не вдався — пристрої лишаються
+r9 = Ring(); d9 = pathlib.Path(tempfile.mkdtemp()); h1, h2 = d9 / "s.json", d9 / "ss.json"
+h1.write_text(json.dumps({"enabled": True, "port": 8788}), encoding="utf-8")
+h2.write_text(json.dumps([{"id": "old001", "hash": wa._hash(mine), "name": "Планшет", "created": 1, "seen": now[0], "ip": "192.168.1.7", "level": "act", "can_act": True}]), encoding="utf-8")
+def w9(): return WebAccess(log, h1, h2, clock=lambda: now[0], seal=sl.Seal(None, lambda: r9, "T", home="h9"))
+wa._save = lambda path, data: (_ for _ in ()).throw(OSError("disk")) if path == h2 else real_save(path, data)
+first = w9(); first_ok = first.auth(mine) is not None
+wa._save = real_save
+check("seal: adopting an older file whose tidy-up write failed still leaves it accepted next time", first_ok and w9().changed == [] and w9().auth(mine)["level"] == "act")
 # рецензія: перший у житті запис не вдався — це не «змінено не через Mozok»
 r5 = Ring(); d5 = pathlib.Path(tempfile.mkdtemp()); g1, g2 = d5 / "s.json", d5 / "ss.json"
 def w5(): return WebAccess(log, g1, g2, clock=lambda: now[0], seal=sl.Seal(None, lambda: r5, "T", home="h5"))
@@ -921,7 +939,7 @@ wa._save = real_save
 check("a failed write while pairing is a plain 503, and the same code pairs afterwards", resp.status_code == 503 and "error" in resp.json() and c5.post("/api/v1/web/pair", json={"code": code6, "name": "Т"}).status_code == 200)
 # вікно: «переглянуто» для файлів, змінених не через Mozok, і зрозуміла відповідь, коли запис не вдався
 f2.write_text(json.dumps([{"id": "evil04", "hash": wa._hash(mine), "name": "x", "created": 1, "seen": now[0], "ip": "127.0.0.1", "level": "full", "can_act": True}]), encoding="utf-8")
-f.web = nw(); la7 = TestClient(http_api.build_app(f, "SHELLTOKEN" * 4), base_url="http://127.0.0.1:8787")
+f.web = la7_web = nw(); la7 = TestClient(http_api.build_app(f, "SHELLTOKEN" * 4), base_url="http://127.0.0.1:8787")
 check("window: the mark is visible in the answer", la7.get("/api/v1/web", headers=H).json()["changed"] == ["sessions"])
 wa._save = lambda path, data: (_ for _ in ()).throw(OSError("disk")) if path == f2 else real_save(path, data)
 r503 = la7.post("/api/v1/web", json={"accept": "sessions"}, headers=H)
@@ -941,6 +959,12 @@ f.gateway = GW2()
 check("window: a permissions change that could not be written is a 503, not a crash",
       [la7.post("/api/v1/approvals/rules", json=b, headers=H).status_code for b in ({"accept": True}, {"revoke": "k"}, {"key": "k", "errands": True})] == [503, 503, 503])
 GW2.fail = False
+x5.configure(enabled=True); f.web = x5; lan8 = TestClient(http_api.build_app(f, "SHELLTOKEN" * 4, lan=True), base_url="http://192.168.1.2:8790", client=("192.168.1.51", 5555))
+paired8 = lan8.post("/api/v1/web/pair", json={"code": x5.new_code("full")["code"], "name": "Повний"})
+far = lan8.post("/api/v1/approvals/rules", json={"accept": True})
+check("only the window clears the permissions mark: a paired device with the full level is refused", paired8.status_code == 200 and far.status_code == 403 and far.json().get("code") == "local_only" and GW2.seen == []
+      and lan8.post("/api/v1/web", json={"accept": "sessions"}).status_code == 403)
+f.web = la7_web
 check("window: accepting the permissions file reaches the gateway", la7.post("/api/v1/approvals/rules", json={"accept": True}, headers=H).status_code == 200 and len(GW2.seen) == 1)
 f.gateway = GW(); f.web = w
 

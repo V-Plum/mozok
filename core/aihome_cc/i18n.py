@@ -320,6 +320,7 @@ EN = {
     "Додаток запущено": "The add-on is running", "Інтеграцію завантажено": "The integration is loaded",
     "Home Assistant знову працює": "Home Assistant is running again",
     "Home Assistant перезапустився, поки ядро не працювало": "Home Assistant restarted while the core was down",
+    "Без погіршень: усе повернулось пізніше": "Nothing got worse: everything came back later",
     "Без погіршень": "Nothing got worse", "Готово, погіршень немає.": "Done, nothing got worse.",
     "Готово, але дещо змінилось на гірше — дивіться звіт.": "Done, but something got worse — see the report.",
     "Запущено плановий перезапуск: оновлення Windows, вікно тиші, перезавантаження.":
@@ -975,6 +976,10 @@ _PATTERNS = [
     (re.compile(r"^Варто глянути: (\d+)$"), "Worth a look: {0}", ()),
     (re.compile(r"^Недоступних сутностей: (\S+) \(було (\d+)\): (\d+) не повернулись за (\d+) хв — стежу далі$"),
      "Unavailable entities: {0} (was {1}): {2} did not come back in {3} min — still watching", ()),
+    (re.compile(r"^Недоступних сутностей: (\S+) \(було (\d+)\): (\d+) не повернулись за (\d+) хв — повернулись пізніше$"),
+     "Unavailable entities: {0} (was {1}): {2} did not come back in {3} min — they came back later", ()),
+    (re.compile(r"^Недоступних сутностей: (\S+) \(було (\d+)\): (\d+) не повернулись за (\d+) хв — і пізніше теж$"),
+     "Unavailable entities: {0} (was {1}): {2} did not come back in {3} min — nor later", ()),
     (re.compile(r"^Чекаю на сутності, що ще не повернулись: (\d+) \(зазвичай їм треба до (\d+) хв\)$"),
      "Waiting for entities that are not back yet: {0} (they usually need up to {1} min)", ()),
     (re.compile(r"^Чекаю на сутності, що ще не повернулись: (\d+)$"), "Waiting for entities that are not back yet: {0}", ()),

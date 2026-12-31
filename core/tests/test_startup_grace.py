@@ -189,6 +189,8 @@ g_ha = st._group("power", "Живлення", [st._item("p:1", "Інвертор
 hg = st._held(g_ha)
 check("held: problems of a group that depends on Home Assistant become «waiting», paused and healthy rows stay", [i["state"] for i in hg["items"]] == ["unknown", "warn", "ok"] and hg["items"][0]["held"]
       and "jobs" in st.HOLD_FREE and "power" not in st.HOLD_FREE and st._held(st._group("x", "X", [st._item("a", "A", "ok", "")]))["items"][0].get("held") is None)
+g_p = st._group("ha", "Home Assistant", [st._item("protect:list", "Список захищеного змінено не через Mozok", "crit", ""), st._item("zigbee", "Zigbee мовчить", "warn", "")])
+check("held: a changed protected list is never hushed", [i["state"] for i in st._held(g_p)["items"]] == ["crit", "unknown"])
 def boom_hold(): raise RuntimeError("x")
 h.ops = types.SimpleNamespace(settling=boom_hold)
 check("a failing quiet-window check never breaks the overview", st.build(h)["hold"] is None)

@@ -129,9 +129,13 @@ def _read(path: pathlib.Path):
 
 
 def _sessions_payload(items) -> bytes:
-    """Те, що покриває печатка сеансів: хто під'єднаний і з яким рівнем. «Востаннє бачили» й адреса змінюються
-    щохвилини й прав не дають."""
-    rows = [{k: s.get(k) for k in ("id", "hash", "level", "can_act", "name", "created")} for s in items if isinstance(s, dict)]
+    """Те, що покриває печатка сеансів: хто під'єднаний і з яким рівнем, і доба, коли пристрій востаннє бачили
+    (від неї залежить, чи сеанс іще чинний: давно не бачений зникає сам). Точний час і адреса змінюються щохвилини
+    й прав не дають."""
+    def day(v):
+        return int(v // 86400) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    rows = [{**{k: s.get(k) for k in ("id", "hash", "level", "can_act", "name", "created")}, "seen_day": day(s.get("seen"))}
+            for s in items if isinstance(s, dict)]
     return json.dumps(sorted(rows, key=lambda r: str(r.get("id"))), ensure_ascii=False, sort_keys=True).encode("utf-8")
 
 
@@ -207,8 +211,12 @@ class WebAccess:
                     if seal.stamp(name, was):
                         self._disk[name] = was
                     continue
-                # запис, а не лише відбиток: у пам'яті файл уже впорядковано, на диску має бути те саме
-                self._save_settings() if part == "settings" else self._commit(self._sessions, "")
+                if st == "new":                   # файл із версії без печатки: спершу печатка на те, що лежить, —
+                    if not seal.stamp(name, was):     # тоді невдалий запис нижче не лишить сховище з відбитком, якого на диску немає
+                        continue
+                    self._disk[name] = was
+                if now_payload != was:            # у пам'яті файл уже впорядковано, на диску має бути те саме
+                    self._save_settings() if part == "settings" else self._commit(self._sessions, "")
                 if st == "new" and self._disk.get(name) is not None:
                     self.notes.append(("web.seal", True, "Сеанси під'єднаних пристроїв запечатано: зміни не через Mozok тепер буде видно"
                                        if part == "sessions" else "Налаштування доступу з мережі запечатано: зміни не через Mozok тепер буде видно"))

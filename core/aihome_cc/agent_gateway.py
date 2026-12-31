@@ -236,7 +236,12 @@ class Rules:
                 if seal.stamp(SEAL_RULES, was):
                     self._disk = was
             elif there and (st == "new" or (st == "ok" and listed != self._items)):      # файл із версії без печатки або з непридатними рядками: запечатуємо те, що діє
-                self._save()
+                if st == "new":             # спершу печатка на те, що лежить: невдалий запис нижче поверне сховищу саме її
+                    if not seal.stamp(SEAL_RULES, was):
+                        return
+                    self._disk = was
+                if listed != self._items:
+                    self._save()
                 if st == "new" and self._disk is not None:
                     self.notes.append(("mcp.rules.seal", True, "Сталі дозволи агентів запечатано: зміни не через Mozok тепер буде видно"))
         except OSError:
@@ -786,6 +791,7 @@ class AgentGateway:
                 granted = self.rules.add(rule, by, minutes)
             except Exception as e:       # noqa: BLE001 — правил забагато чи файл зайнятий: дія вже виконана, запит має завершитись
                 self.log.warning("дозвіл для %s не збережено: %s", rule["key"], e)
+                self.facade.journal.add(by, "mcp.rule", False, f"Дозвіл наперед не збережено (дію виконано): {rule['title']} — {rule['target']}. Дайте його ще раз наступного разу.")
             if granted and ("until" in granted) == (minutes is not None):
                 self.facade.journal.add(by, "mcp.rule", True, (f"Дозвіл агентам на {minutes} хв" if minutes else "Сталий дозвіл агентам")
                                         + f": {rule['title']} — {rule['target']}")
