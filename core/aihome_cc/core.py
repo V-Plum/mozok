@@ -128,7 +128,21 @@ class AppCore:
         self.facade.mqtt_connected = lambda: False
         self.facade.setup = Onboarding(self.facade, self.log)
         load_agent_token()                    # файл має існувати до першого виклику MCP-проксі
-        self.bus.subscribe(self.notifier.on_alert)
+        # Інциденти (AH-202): сплеск пов'язаних збоїв — одна подія й одне сповіщення; одинокі проблеми йдуть, як ішли.
+        if self.config.get("incidents.enabled", True):
+            from .incidents import Incidents
+
+            def group_of(key):
+                cid = self.facade.checks.owner(key)
+                if cid is None:
+                    return ("ha", checks_mod.GROUPS["ha"]) if key.startswith("ha:") else None
+                group = self.facade.checks.get(cid).group
+                return group, checks_mod.GROUPS.get(group, group)
+            self.facade.incidents = Incidents(self.log, self.notifier.on_alert, self.notifier.announce, group_of, self.facade.journal)
+            self.facade.incidents.start()
+            self.bus.subscribe(self.facade.incidents.on_alert)
+        else:
+            self.bus.subscribe(self.notifier.on_alert)
 
         self.engines = [JobsEngine(self.facade, self.log)]
         if self.config.get("agents.enabled", True):

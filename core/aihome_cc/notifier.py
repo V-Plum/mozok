@@ -68,6 +68,13 @@ class Notifier:
             self._timer.daemon = True
             self._timer.start()
 
+    def announce(self, text: str, critical: bool = False):
+        """Готове сповіщення (інцидент, AH-202): тим самим каналом і з тим самим Mute, що й звичайні проблеми."""
+        if self._mute_until() is not None:
+            self.log.info("[notify MUTED] %s", text)
+            return
+        self._send("ha_notify", (text, critical))
+
     def _flush(self):
         with self._lock:
             batch, self._buf, self._timer = self._buf, [], None

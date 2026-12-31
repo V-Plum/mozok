@@ -42,6 +42,7 @@
   import Inbox from "$lib/pages/Inbox.svelte";
   import Setup from "$lib/pages/Setup.svelte";
   import Pulse from "$lib/pages/Pulse.svelte";
+  import Incidents from "$lib/pages/Incidents.svelte";
 
   const PAGES = [
     // Назви — функції: переклад береться під час показу, а не під час завантаження модуля.
@@ -171,7 +172,7 @@
   // «Спитати агента про це» (AH-212): ядро відкриває розмову з довідкою про проблему, картку чи запис журналу.
   let asking = $state("");
   const canAsk = $derived(!isWeb || core.web.level === "full"); // «Спитати агента» починає розмову: лише повний рівень (AH-257)
-  async function askAgent(kind: "alert" | "journal", id: string) {
+  async function askAgent(kind: "alert" | "journal" | "incident", id: string) {
     if (asking) return;
     asking = kind + ":" + id;
     try {
@@ -533,6 +534,7 @@
           </div>
 
           <Pulse uptime={st ? uptime(st.core.uptime_sec) : ""} />
+          <Incidents current={st?.incident?.id ?? null} {canAsk} {asking} onask={(id) => askAgent("incident", id)} />
 
           <div class="filters rise" style:--i={1}>
             <button class={["chip", { on: !onlyProblems }]} onclick={() => (onlyProblems = false)}>{t("Усе")}</button>

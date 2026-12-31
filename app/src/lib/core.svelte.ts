@@ -418,7 +418,7 @@ export async function chatNew(body: { title?: string; cwd?: string; model?: stri
   return call<ChatsInfo>("/api/v1/chats", body);
 }
 /** «Спитати агента про це» (AH-212): ядро відкриває розмову з довідкою й першим питанням. */
-export async function chatAbout(kind: "alert" | "journal", id: string): Promise<ChatsInfo & { opened: string }> {
+export async function chatAbout(kind: "alert" | "journal" | "incident", id: string): Promise<ChatsInfo & { opened: string }> {
   return call("/api/v1/chats/about", { kind, id });
 }
 /** Підказки згадок через @ (AH-226): сутності дому й файли робочої теки розмови. */
@@ -545,6 +545,10 @@ export async function ruleErrands(key: string, on: boolean): Promise<ApprovalRul
 }
 export async function revokeRule(key: string): Promise<ApprovalRule[]> {
   return (await call<{ rules: ApprovalRule[] }>("/api/v1/approvals/rules", { revoke: key })).rules;
+}
+
+export async function incidents(limit = 10): Promise<import("./types").Incident[]> {
+  return (await call<{ items: import("./types").Incident[] }>(`/api/v1/incidents?limit=${limit}`)).items;
 }
 
 export async function journal(limit = 200): Promise<JournalEntry[]> {

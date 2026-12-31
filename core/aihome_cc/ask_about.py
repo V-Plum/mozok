@@ -14,7 +14,7 @@ from .snapshot import _line
 OPEN, CLOSE = "<mozok-context>", "</mozok-context>"
 MAX_CHARS = 3000           # сама довідка, без заголовка й прохання
 NEAR = 6                   # записів журналу довкола події
-KINDS = ("alert", "journal")
+KINDS = ("alert", "journal", "incident")
 _UK = {
     "ask": ("Власник натиснув у Mozok «Спитати агента про це». Розберись: що це означає, яка ймовірна причина і що варто "
             "зробити. Спершу подивись сам (стан, журнали — лише читання), потім коротко поясни й запропонуй кроки. "
@@ -25,6 +25,12 @@ _UK = {
     "tail": "Останні дії в журналі Mozok:", "row": "Запис журналу дій Mozok, про який питає власник:", "before": "Перед ним (новіші зверху):",
     "after": "Після нього:", "ok": "гаразд", "warn": "увага", "crit": "КРИТИЧНО", "unknown": "невідомо", "paused": " — на паузі",
     "done": "вдало", "failed": "НЕВДАЛО",
+    "inc": "Інцидент у Mozok: кілька збоїв, зведених в одну подію. Почався {start}, {end}.", "inc_open": "ще триває", "inc_end": "закрито {t}",
+    "inc_cause": "Здогад Mozok про причину (підказка, не діагноз):", "inc_events": "Хронологія (старіші зверху):", "inc_left": "Досі не відновилось:",
+    "new": "збій", "resolved": "минуло", "inc_title": "інцидент {t}",
+    "inc_ask": ("Власник натиснув у Mozok «Розбір агента» для інциденту. Напиши короткий розбір: що сталось і в якій послідовності, "
+                "яка найімовірніша першопричина й чому, що відновилось само, що лишилось і що варто зробити, щоб це не повторилось. "
+                "Спершу подивись сам (стан, журнали — лише читання). Нічого не змінюй, поки власник не скаже."),
 }
 _EN = {
     "ask": ("The owner pressed “Ask the agent about this” in Mozok. Work it out: what this means, the likely cause and what is "
@@ -36,6 +42,12 @@ _EN = {
     "tail": "Latest actions in the Mozok journal:", "row": "The Mozok journal entry the owner asks about:", "before": "Before it (newest first):",
     "after": "After it:", "ok": "fine", "warn": "attention", "crit": "CRITICAL", "unknown": "unknown", "paused": " — paused",
     "done": "ok", "failed": "FAILED",
+    "inc": "An incident in Mozok: several failures folded into one event. Started {start}, {end}.", "inc_open": "still going", "inc_end": "closed {t}",
+    "inc_cause": "Mozok's guess at the cause (a hint, not a diagnosis):", "inc_events": "Timeline (oldest first):", "inc_left": "Still not recovered:",
+    "new": "failure", "resolved": "gone", "inc_title": "incident {t}",
+    "inc_ask": ("The owner pressed “Agent's review” for an incident in Mozok. Write a short review: what happened and in what order, "
+                "the most likely root cause and why, what recovered by itself, what is left and what is worth doing so it does not happen again. "
+                "Look for yourself first (state, logs — read only). Change nothing until the owner says so."),
 }
 _TITLE_DROP = {ord(c): None for c in "\"'`&|^%!$;\\"}       # назва розмови йде аргументом командного рядка CLI
 
@@ -94,6 +106,21 @@ def build(facade, kind: str, ref, lang: str = "uk", now=time.time) -> tuple[str,
         tail = journal(NEAR)
         if tail:
             lines += [T["tail"]] + [row(e) for e in tail]
+    elif kind == "incident":
+        store = getattr(facade, "incidents", None)
+        inc = store.get(str(ref or "")) if store is not None else None
+        if inc is None:
+            raise AboutError("Такого інциденту вже немає.")
+        title = T["inc_title"].format(t=_when(inc["started"]))
+        lines += [T["inc"].format(start=_when(inc["started"]), end=T["inc_end"].format(t=_when(inc["ended"])) if inc.get("ended") else T["inc_open"]),
+                  T["inc_cause"], _line("- " + tr(inc.get("cause") or ""), 300), T["inc_events"]]
+        lines += [_line(f"- {_when(e.get('ts'))} · {T['resolved'] if e.get('kind') == 'resolved' else T['new']} · {tr(e.get('group') or '')} · {tr(e.get('message') or e.get('key') or '')}", 220)
+                  for e in inc["events"][:40]]
+        if inc.get("left"):
+            lines += [T["inc_left"]] + [_line("- " + tr(x.get("message") or x.get("key") or ""), 220) for x in inc["left"][:10]]
+        tail = journal(NEAR)
+        if tail:
+            lines += [T["tail"]] + [row(e) for e in tail]
     else:
         try:
             ts = float(ref)
@@ -116,4 +143,4 @@ def build(facade, kind: str, ref, lang: str = "uk", now=time.time) -> tuple[str,
         body = body[:MAX_CHARS - 1].rsplit("\n", 1)[0] + "\n…"
     context = "\n".join([OPEN, T["head"].format(when=_when(now())), body, CLOSE])
     name = _line(title, 200).translate(_TITLE_DROP).strip()
-    return (T["about"] + name)[:60].strip() if name else T["fallback"], context, T["ask"]
+    return (T["about"] + name)[:60].strip() if name else T["fallback"], context, T["inc_ask"] if kind == "incident" else T["ask"]

@@ -88,6 +88,14 @@ def job_items(reg) -> list:
     return [_item("jobs:ok", "Завдання відпрацьовують без збоїв", "ok", f"активних: {active}")]
 
 
+def _incident(facade) -> dict | None:
+    inc = getattr(facade, "incidents", None)
+    try:
+        return inc.current() if inc is not None else None
+    except Exception:                 # noqa: BLE001 — облік інцидентів не має зірвати огляд
+        return None
+
+
 def build(facade) -> dict:
     status = facade.status()
     tel = facade.telemetry()
@@ -192,6 +200,7 @@ def build(facade) -> dict:
         # запити агентів, що чекають рішення власника (AH-164)
         "approvals": approvals,
         "inbox": box,
+        "incident": _incident(facade),                                  # AH-202: відкритий інцидент, якщо є
         "badges": badges(facade, groups, box, wants, bool(reach)),      # AH-273: що варто побачити в кожному розділі
         "at": time.time(),
     }
