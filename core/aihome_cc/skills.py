@@ -119,11 +119,17 @@ def build() -> pathlib.Path:
     return root
 
 
-def bridge(core_url: str, agent: str) -> dict:
+def bridge(core_url: str, agent: str, token_file: str = "") -> dict:
     """Опис сервера MCP Mozok для агента, якого запускає Mozok. Токена тут немає — лише шлях до нього."""
     exe = pathlib.Path(sys.executable).with_name("python.exe")
     return {"command": str(exe if exe.exists() else sys.executable), "args": [str(pathlib.Path(__file__).with_name("mcp_bridge.py"))],
-            "env": {"MOZOK_CORE": core_url, "MOZOK_AGENT": agent, "MOZOK_AGENT_TOKEN_FILE": str(paths.STATE / "agent_token")}}
+            "env": {"MOZOK_CORE": core_url, "MOZOK_AGENT": agent, "MOZOK_AGENT_TOKEN_FILE": token_file or str(paths.STATE / "agent_token")}}
+
+
+def built_files() -> dict[str, bytes]:
+    """Зібрана тека плагіна як {шлях: вміст} — для агентів, які живуть під іншим користувачем (AH-321)."""
+    root = build()
+    return {f.relative_to(root).as_posix(): f.read_bytes() for f in root.rglob("*") if f.is_file()}
 
 
 def registered() -> bool:
@@ -142,6 +148,12 @@ class AgentKit:
 
     def __init__(self, config, log, core_url: str, is_registered=registered):
         self.config, self.log, self.core_url, self._registered = config, log, core_url, is_registered
+        self.place = None                        # AH-321: agent_place.Place, коли агенти живуть окремо від ядра
+
+    def make_ready(self) -> None:
+        """Перед запуском агента, що живе окремо: його токен і скіли — на його боці. OSError — служба не відповіла."""
+        from . import agent_gateway
+        self.place.ready(agent_gateway.load_agent_token(), built_files() if self.enabled() else None)
 
     def enabled(self) -> bool:
         return bool(self.config.get("agents.skills", True))
@@ -151,12 +163,15 @@ class AgentKit:
         return self.describe()
 
     def servers(self, agent: str) -> dict:
-        return {} if self._registered() else {"mozok": bridge(self.core_url, agent)}
+        return {} if self._registered() else {"mozok": self.bridge(agent)}
+
+    def bridge(self, agent: str) -> dict:
+        return bridge(self.core_url, agent, self.place.token_file if self.place is not None else "")
 
     def claude_args(self, agent: str = "Claude Code", mcp_file: pathlib.Path | None = None) -> list[str]:
         """Прапорці для claude. mcp_file=None — сервер MCP додає той, хто запускає (розмови мають власний файл)."""
         try:
-            out = ["--plugin-dir", str(build())] if self.enabled() else []
+            out = ["--plugin-dir", str(build()) if self.place is None else self.place.kit_folder] if self.enabled() else []
             servers = self.servers(agent)
             if servers:
                 if mcp_file is not None:
@@ -171,7 +186,7 @@ class AgentKit:
 
     def codex_args(self) -> list[str]:
         """Codex не має прапорця для теки скілів: отримує сервер MCP, а тексти читає через mozok_guide."""
-        b = bridge(self.core_url, "Codex")
+        b = self.bridge("Codex")
         q = lambda v: json.dumps(v, ensure_ascii=True)       # рядок і список JSON — чинний TOML
         env = "{" + ", ".join(f"{k} = {q(v)}" for k, v in b["env"].items()) + "}"
         return ["-c", f"mcp_servers.mozok.command={q(b['command'])}", "-c", f"mcp_servers.mozok.args={q(b['args'])}", "-c", f"mcp_servers.mozok.env={env}"]

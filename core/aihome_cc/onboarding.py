@@ -20,7 +20,7 @@ import time
 from xml.sax.saxutils import escape
 
 from . import beat as beat_mod
-from . import ha_tools, paths, setup_agent
+from . import ha_tools, paths, safe_json, setup_agent
 from .agent_cli import codex_exe
 from .agents import AgentError, _claude_exe
 from .assistant import AssistantError, FOLDER
@@ -140,16 +140,25 @@ class Onboarding:
     def _login(self) -> dict:
         """Чи встановлено Claude Code і чи ввійшли. Пошту й назву облікового запису далі не передаємо."""
         def ask():
-            exe = _claude_exe()
+            place = self._place()
+            exe = _claude_exe() if place is None else place.claude()
             if not exe:
                 return {"installed": False, "signed_in": False, "plan": ""}
             try:
-                r = self._run([exe, "auth", "status"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, creationflags=NO_WINDOW)
-                d = json.loads(r.stdout)
+                if place is None:
+                    out = self._run([exe, "auth", "status"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, creationflags=NO_WINDOW).stdout
+                else:
+                    out = place.run([exe, "auth", "status"], "", 15)[1]
+                d = safe_json.loads(out)
             except (OSError, ValueError, subprocess.TimeoutExpired):
                 d = {}
+            d = d if isinstance(d, dict) else {}
             return {"installed": True, "silent": not d, "signed_in": bool(d.get("loggedIn")), "plan": str(d.get("subscriptionType") or "")}
         return self._cached("login", lambda v: 600 if v["signed_in"] else 60 if self._codex_ok and not v.get("silent") and not self._busy_with("claude") else 6, ask)
+
+    def _place(self):
+        """Служба агентів, коли вони живуть окремо від ядра (AH-321); інакше None."""
+        return getattr(getattr(self.facade, "chats", None), "place", None)
 
     def _no_agents(self) -> bool:
         """Агентів вимкнено в config.yaml (і це не демо з вигаданим агентом): кроки про них робити нема чого."""
@@ -157,7 +166,7 @@ class Onboarding:
 
     def _agent(self) -> dict:
         if self._no_agents():
-            return {"state": "na", "detail": "Агентів вимкнено", "installed": False, "signed_in": False, "plan": "", "ready": []}
+            return {"state": "na", "detail": getattr(self.facade, "agents_why", "") or "Агентів вимкнено", "installed": False, "signed_in": False, "plan": "", "ready": []}
         return setup_agent.step(self._login(), self._codex())
 
     def _codex(self) -> dict:
@@ -494,10 +503,16 @@ class Onboarding:
         what = p.get("what")
         if what not in setup_agent.TERMINALS:
             raise SetupError("Такої команди немає.")
+        place = self._place()
         title, windows, linux = setup_agent.TERMINALS[what]
         command = windows if WINDOWS else linux
         if command is None:
-            command = setup_agent.login_command(what, _claude_exe(), codex_exe(wrapper=True), WINDOWS)
+            if place is not None:
+                try:
+                    place.look()                 # його могли щойно встановити
+                except OSError as e:
+                    raise SetupError(str(e)) from e
+            command = setup_agent.login_command(what, *((_claude_exe(), codex_exe(wrapper=True)) if place is None else (place.claude(), place.codex())), WINDOWS)
             if not command:
                 raise SetupError("Спершу встановіть Codex." if what == "codex_login" else "Спершу встановіть Claude Code.")
         agents = self.facade.agents
@@ -507,7 +522,7 @@ class Onboarding:
             except AgentError:
                 pass
             self.terminal = None
-        self.terminal = agents.open("custom", title=title, cwd=str(pathlib.Path.home()), command=command, once=True)["id"]
+        self.terminal = agents.open("custom", title=title, cwd=str(pathlib.Path.home()) if place is None else place.home, command=command, once=True)["id"]
         self.terminal_for = what.split("_")[0]
         self._cli_at[self.terminal_for] = time.time()
         return f"Відкрито термінал: {title}"
@@ -550,8 +565,10 @@ class Onboarding:
         self._save(started=True, hidden=False)
         if self._chat():
             return "Розмову продовжено"
-        FOLDER.mkdir(parents=True, exist_ok=True)
-        c = chats.create(title="Mozok setup" if p.get("lang") == "en" else "Налаштування Mozok", cwd=str(FOLDER), **({"provider": who} if who != "claude" else {}))
+        place = self._place()
+        if place is None:
+            FOLDER.mkdir(parents=True, exist_ok=True)
+        c = chats.create(title="Mozok setup" if p.get("lang") == "en" else "Налаштування Mozok", cwd=str(FOLDER) if place is None else place.work, **({"provider": who} if who != "claude" else {}))
         self._save(chat=c.meta["id"])
         return "Розмову з агентом почато"
 

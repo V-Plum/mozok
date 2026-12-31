@@ -185,6 +185,9 @@ class JobRegistry:
         self._lock = threading.Lock()
         self._defs: dict[str, dict] = {}
         self._defs_mtime = None
+        self._refused: dict[str, str] = {}         # AH-321: завдання, які не взято, і чому
+        self._recheck = 0.0
+        self.vet = None                            # чому цього завдання не можна запускати (Linux, os_trust.py)
         self._extra: dict[str, dict] = {}          # завдання плагінів (AH-159)
         self._running: dict[str, float] = {}       # id → час старту
         self._win: dict[str, dict] = {}            # назва задачі → останній стан
@@ -290,16 +293,32 @@ class JobRegistry:
             raise JobError("Стан завдань зіпсовано, а jobs.yaml не читається. Спершу виправте jobs.yaml.")
 
     # ---- визначення ----
+    def _doubt(self, d: dict) -> str:
+        return self.vet(d) if self.vet is not None else ""
+
+    def definitions(self) -> list[dict]:
+        return list(self._defs.values())
+
     def reload(self) -> None:
         try:
             mtime = self._defs_path.stat().st_mtime
         except OSError:
             return
-        if mtime == self._defs_mtime:
-            return
+        if mtime == self._defs_mtime and not (self._refused and self._now() >= self._recheck):
+            return                                # права могли виправити, не чіпаючи jobs.yaml: таке перевіряємо раз на хвилину
+        self._recheck = self._now() + 60
         try:
             raw = yaml.safe_load(self._defs_path.read_text(encoding="utf-8")) or {}
             defs = read_defs(raw.get("jobs") or [])
+            refused = {j: why for j, d in defs.items() if (why := self._doubt(d))}
+            for jid, why in refused.items():      # AH-321: чужий код не запускаємо; решта завдань діє
+                title = defs.pop(jid).get("title") or jid
+                if self._refused.get(jid) != why:
+                    self.log.error("завдання «%s» не взято: %s", jid, why)
+                    self._told.append((False, f"Завдання «{title}» не запускається. {why}"))
+            again, self._refused = self._defs_mtime == mtime and refused == self._refused, refused
+            if again:
+                return
             for jid, d in defs.items():
                 if d["kind"] == "native" and d.get("start_paused") and jid not in self._st:      # нове завдання, яке вмикає людина
                     self._st[jid] = {"paused": True}
@@ -312,8 +331,9 @@ class JobRegistry:
                 self._hold_unknown(defs)
             self.log.info("завдання: прочитано %d із %s", len(defs), self._defs_path.name)
         except Exception as e:      # зіпсований файл не має зупиняти вже відомі завдання
+            if self._defs_mtime != mtime:
+                self.log.warning("завдання: jobs.yaml не прочитано (%r) — лишаю попередній перелік", e)
             self._defs_mtime = mtime
-            self.log.warning("завдання: jobs.yaml не прочитано (%r) — лишаю попередній перелік", e)
 
     def add_defs(self, plugin: str, rows: list[dict]) -> None:
         """Завдання плагіна: id отримує префікс «<плагін>.», помилка в описі — ValueError."""
@@ -325,6 +345,8 @@ class JobRegistry:
             d.setdefault("risk", "confirm")
             if not d.get("title") or d["category"] not in CATEGORIES or d["risk"] not in RISKS:
                 raise ValueError(f"{jid}: немає title або невідома category чи risk")
+            if self._doubt(d):
+                raise ValueError(self._doubt(d))
             if d.get("start_paused") and jid not in self._st:
                 self._st[jid] = {"paused": True}
             self._extra[jid] = d

@@ -1,0 +1,45 @@
+# AI agents of Mozok (Claude Code, Codex, terminals) under their own user (AH-321).
+# The core never runs anything itself from folders this user can write to.
+[Unit]
+Description=Mozok agents
+Requires=mozok-agent.socket
+After=mozok-agent.socket network-online.target
+Wants=network-online.target
+# Without a limit on restarts: at the limit systemd would close the sockets as well, and the ports would be anyone's.
+StartLimitIntervalSec=0
+
+[Service]
+User=mozok-agent
+Group=mozok-agent
+WorkingDirectory=/opt/mozok/core
+ExecStart=/opt/mozok/venv/bin/python -X utf8 -m aihome_cc.agent_place.service
+Environment=MOZOK_CORE_USER=mozok
+Environment=MOZOK_DATA=/var/lib/mozok-agent/mozok
+Restart=on-failure
+RestartSec=2
+# A runaway agent must not take the computer and the core with it.
+MemoryMax=75%
+TasksMax=4096
+OOMScoreAdjust=500
+
+StateDirectory=mozok-agent
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+# The core's ports are held by mozok.socket. SocketBindDeny= would say it here, but Ubuntu's systemd is built without it.
+# No RestrictNamespaces: the CLIs build their own sandbox out of namespaces.
+
+# No [Install]: the core's first call starts it through the socket. Until the core has run, the discovery port (UDP) can
+# still be shared, so agents must not be here earlier than the core.

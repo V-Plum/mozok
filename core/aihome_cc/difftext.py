@@ -77,12 +77,13 @@ def _hunks(old: str, new: str, at: int = 0) -> list[str]:
     return out
 
 
-def for_tool(name: str, data, cwd: str = "") -> dict | None:
+def for_tool(name: str, data, cwd: str = "", disk: bool = True) -> dict | None:
     """Диф для виклику інструмента або None, якщо це не правка файла чи дані не розібрано.
 
     Повертає {"path", "lines", "added", "removed", "more", "cut", "new", "replaces", "everywhere"}: рядки починаються
     з «+», «-», пробілу або «@@». `replaces` — Write поверх наявного файла; `everywhere` — replace_all: скільки
-    входжень зміниться (0 — невідомо), показано перше."""
+    входжень зміниться (0 — невідомо), показано перше. disk=False — файлів агента ядро не читає (AH-321): номерів
+    рядків немає, а Write завжди з позначкою «може замінити файл» (`unsure`)."""
     if name not in TOOLS or not isinstance(data, dict):
         return None
     path = data.get("file_path") or data.get("notebook_path") or ""
@@ -95,8 +96,8 @@ def for_tool(name: str, data, cwd: str = "") -> dict | None:
         new = data.get("content")
         if not isinstance(new, str):
             return None
-        replaces = _exists(path, cwd)
-        fresh = not replaces
+        replaces = disk and _exists(path, cwd)
+        fresh = disk and not replaces
         lines = _added(new)
     elif name == "NotebookEdit":
         new = data.get("new_source")
@@ -107,7 +108,7 @@ def for_tool(name: str, data, cwd: str = "") -> dict | None:
         edits = data.get("edits") if name == "MultiEdit" else [data]
         if not isinstance(edits, list):
             return None
-        body = _read(path, cwd)
+        body = _read(path, cwd) if disk else None
         for e in edits:
             old, new = (e.get("old_string"), e.get("new_string")) if isinstance(e, dict) else (None, None)
             if not isinstance(old, str) or not isinstance(new, str):
@@ -124,7 +125,10 @@ def for_tool(name: str, data, cwd: str = "") -> dict | None:
                 body = body.replace(old, new) if e.get("replace_all") is True else body[:pos] + new + body[pos + len(old):]
             else:                         # файла немає або в ньому такого тексту не знайдено: без номерів рядків
                 lines += ["@@"] + [x for x in _hunks(old, new) if not x.startswith("@@")]
-    return _shape(path, lines, fresh, replaces, everywhere)
+    out = _shape(path, lines, fresh, replaces, everywhere)
+    if out and name == "Write" and not disk:
+        out["unsure"] = True
+    return out
 
 
 def from_patch(path: str, kind: str, diff) -> dict | None:

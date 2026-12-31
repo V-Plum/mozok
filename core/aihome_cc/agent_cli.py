@@ -21,7 +21,14 @@ def _extensions(name: str) -> list[str]:
     return [p for r in roots for p in glob.glob(os.path.join(glob.escape(r), name + "-*"))]
 
 
+def _not_ours() -> bool:
+    """Агенти живуть під власним користувачем (AH-321): їхні програми запускає лише їхня служба, ядро — ніколи."""
+    return bool(os.environ.get("MOZOK_AGENT_SOCKET"))
+
+
 def claude_exe() -> str | None:
+    if _not_ours():
+        return None
     exe = "claude.exe" if WINDOWS else "claude"
     p = os.path.join(_home(), ".local", "bin", exe)
     if os.path.exists(p):
@@ -48,6 +55,8 @@ def codex_exe(wrapper: bool = False) -> str | None:
     """Офіційний CLI Codex: із PATH або з розширення VS Code. Розмові потрібен сам exe — обгортка npm (.cmd у Windows,
     сценарій node у Linux) запускає його окремим процесом, і зупинка обгортки лишила б справжній процес жити;
     wrapper=True — терміналові згодиться й вона."""
+    if _not_ours():
+        return None
     found = shutil.which("codex")
     script = bool(found) and (found if WINDOWS else os.path.realpath(found)).lower().endswith((".cmd", ".bat", ".ps1", ".js"))
     if found and not script:

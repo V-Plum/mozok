@@ -2,11 +2,12 @@
 from __future__ import annotations
 import asyncio
 import pathlib
+import sys
 import threading
 import time
 
-from . import jobs_state, paths, startup
-from . import APP_NAME, __version__
+from . import jobs_state, paths, startup, systemd_sockets
+from . import APP_NAME, OWNER_KEY, __version__
 from .config import Config
 from .logging_setup import setup as setup_log
 from .events import AlertBus, NEW, RESOLVED
@@ -72,7 +73,7 @@ class AppCore:
         load_token()                          # файл потрібен хосту терміналів ще до старту HTTP
         self.log = setup_log(paths.LOGS, self.config.get("core.log_level", "INFO"))
         # AH-261: порт зайнятий — виходимо, ще нічого не запустивши (другий екземпляр не має вдруге ганяти вартового й завдання).
-        if self.config.get("http.enabled"):
+        if not systemd_sockets.held(self.config.get("http.port", 8787)) and self.config.get("http.enabled"):      # порт, який systemd тримає для нас, вільний лише для нас
             holder = startup.who_holds(self.config.get("http.host", "127.0.0.1"), self.config.get("http.port", 8787))
             if holder != "free":
                 self.log.error("порт %s уже тримає %s — це ядро не запускається", self.config.get("http.port", 8787),
@@ -102,8 +103,23 @@ class AppCore:
         self.facade.web = web = WebAccess(self.log, seal=self.seal)            # AH-287: і сеансів пристроїв
         web.tls = Tls(self.log, web.used(), seal=self.seal, addresses=lan_addresses)      # AH-187
         # agents.enabled: false — агентів немає зовсім: хост терміналів не запускається, запити до агентів відхиляє API.
-        self.facade.agents_on = bool(self.config.get("agents.enabled", True))
-        self.facade.agents = AgentRegistry(self.log, self.config.get("agents.host_port", 8791), spawn_host=self.facade.agents_on)
+        from .agent_place import place as agent_place
+        self.facade.agents_why = agent_place.refusal(bool(OWNER_KEY))          # AH-321: на Linux — лише окремим користувачем
+        if not self.facade.agents_why and agent_place.separate():              # ...і лише коли він не може підмінити код, який запускає ядро
+            from . import os_trust
+            self.facade.agents_why = os_trust.refusal((paths.CODE, sys.prefix, sys.base_prefix if sys.base_prefix not in ("/usr", "/usr/local") else None, paths.HOUSE, paths.DATA), self.facade.jobs.definitions())
+        self.facade.agents_on = bool(self.config.get("agents.enabled", True)) and not self.facade.agents_why
+        if self.facade.agents_why:
+            self.log.warning("агентів вимкнено: %s", self.facade.agents_why)
+        place = agent_place.current(self.log) if self.facade.agents_on else None
+        if place is not None:
+            from .os_trust import refusal
+            self.facade.jobs.vet = lambda d: refusal((), [d])                  # завдання, додані на ходу, — з тією самою перевіркою
+        if place is None:
+            self.facade.agents = AgentRegistry(self.log, self.config.get("agents.host_port", 8791), spawn_host=self.facade.agents_on)
+        else:
+            from .agent_place.terminals import PlaceRegistry
+            self.facade.agents = PlaceRegistry(self.log, place, make_ready=lambda: self.facade.kit.make_ready())
         self.facade.mcp = McpRegistry(self.log)
         self.notifier = Notifier(self.log, self.config, self.facade.mute_until, self.facade.telegram)
         self.facade.journal = Journal()
@@ -143,13 +159,14 @@ class AppCore:
         self.facade.adapt = adapt_mod.Adapt(self.facade, self.log, seal=self.seal)
         adapt_mod.register(self.facade.checks, self.facade.adapt)
         self.facade.vitals = Vitals(self.facade, self.log)
-        self.facade.chats = ChatRegistry(self.log, f"http://127.0.0.1:{self.config.get('http.port', 8787)}", codex=CodexCli(self.log))   # AH-237
+        self.facade.chats = ChatRegistry(self.log, f"http://127.0.0.1:{self.config.get('http.port', 8787)}", place=place,
+                                         codex=CodexCli(self.log) if place is None else CodexCli(self.log, exe=place.codex, spawn=place.spawn))   # AH-237
         self.facade.errands = Errands(self.facade, self.log, seal=self.seal)         # AH-203
         for action, ok, text in self.facade.errands.notes:                           # що печатка сказала про сталі дозволи доручень
             self.facade.journal.add("ядро", action, ok, text)
         self.facade.errands.notes = []
         from .second_opinion import SecondOpinion
-        self.facade.opinions = SecondOpinion(self.facade, self.log)                  # AH-236
+        self.facade.opinions = SecondOpinion(self.facade, self.log, place=place)                  # AH-236
         from .board import Board
         self.facade.board = Board(self.facade, self.log)                             # AH-234
         self.facade.chats.on_rule = self.facade.errands.rule_changed                 # AH-295: дозвіл із розмови доручення — в усі його запуски
@@ -157,6 +174,7 @@ class AppCore:
         self.facade.chats.limits_fn = lambda: self.facade.agents.limits() if self.facade.agents else None   # AH-176
         self.facade.kit = AgentKit(self.config, self.log, f"http://127.0.0.1:{self.config.get('http.port', 8787)}")      # AH-184
         self.facade.agents.kit = self.facade.chats.kit = self.facade.kit
+        self.facade.kit.place = place
         self.facade.beat = Beat(self.config, self.log)                        # AH-183: серцебиття в HA без MQTT
         self.facade.assistant = Assistant(self.facade, self.log)
         self.facade.mqtt_connected = lambda: False
@@ -183,7 +201,7 @@ class AppCore:
         self.notifier.also, web.push_ids, web.on_rekey = self.facade.push.alert, self.facade.push.on_ids, self.facade.push.forget
         self.advert = ha_link.Advert(web, self.log, lan_addresses)             # AH-186: Home Assistant сам знаходить Mozok
         self.engines = [JobsEngine(self.facade, self.log)]
-        if self.config.get("agents.enabled", True):
+        if self.facade.agents_on:
             self.engines.append(AgentsEngine(self.facade, self.log))
         if self.config.get("engines.watchdog.enabled"):
             self.engines.append(WatchdogEngine(
@@ -226,8 +244,8 @@ class AppCore:
         self.engines += self.facade.plugins.engines
         if ext.helper is None:                                                   # власного наглядача помічника дім не має
             helper = self.facade.assistant.conf
-            self.facade.agents.helper_name = lambda: helper().get("name") if helper().get("enabled") else None
-            if self.facade.agents_on:                                            # без агентів помічника нема кому запускати
+            self.facade.agents.helper_name = lambda: helper().get("name") if helper().get("enabled") and place is None else None
+            if self.facade.agents_on and place is None:                                            # без агентів помічника нема кому запускати
                 self.engines.append(AssistantEngine(self.facade, self.log))
 
         for e in self.engines:

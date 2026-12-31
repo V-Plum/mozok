@@ -18,6 +18,21 @@ class ChatAsk:
 
     def ask(self, tool: str, data, tool_id: str | None) -> dict:
         """Запит дозволу від CLI: показати картку й чекати відповіді власника (викликається з потоку запиту містка)."""
+        if self.reg.place is None:
+            return self._ask(tool, data, tool_id)
+        with self.reg._lock:                                 # кожен запит тримає потік до години: чужому користувачеві — не більше, ніж є місць
+            if self.asking >= 12 or self.reg.asking >= 40:
+                return {"allow": False, "message": "Забагато запитів дозволу водночас. Дочекайтесь відповіді на попередні."}
+            self.asking += 1
+            self.reg.asking += 1
+        try:
+            return self._ask(tool, data, tool_id)
+        finally:
+            with self.reg._lock:
+                self.asking -= 1
+                self.reg.asking -= 1
+
+    def _ask(self, tool: str, data, tool_id: str | None) -> dict:
         role = agent_roles.role_of(self.meta)
         why = None if tool.startswith(agent_guard.OWN_TOOLS) else agent_roles.cli_refusal(role, tool)      # другий рубіж ролі (AH-235); перший — хук
         if why:
@@ -27,12 +42,12 @@ class ChatAsk:
         if self.is_errand() and tool in FILE_TOOLS:      # доручення править файли лише у своїй теці (AH-244); перший рубіж — хук
             root = self.meta.get("cwd") or DEFAULT_CWD
             path = (data.get("file_path") or data.get("notebook_path")) if isinstance(data, dict) else None
-            if not isinstance(path, str) or not inside(path, root):
+            if not isinstance(path, str) or not (inside if self.reg.place is None else self.reg.place.inside)(path, root):
                 self.emit("note", text=f"Доручення хотіло правити файл поза своєю текою ({str(path)[:300]}): відмовлено.")
                 return {"allow": False, "message": f"Доручення править файли лише у своїй теці ({root}). Цю правку не виконано й власника про неї не питали: "
                                                    "якщо вона потрібна, напишіть про це у відповіді."}
             from . import agent_guard as _guard
-            why = _guard.errand_refusal(tool, data, root)       # те саме, що в хуку: налаштування агента, редактора й git (AH-276)
+            why = (_guard.errand_refusal if self.reg.place is None else self.reg.place.refusal)(tool, data, root)       # те саме, що в хуку: налаштування агента, редактора й git (AH-276)
             if why:
                 self.emit("note", text=f"Доручення хотіло правити файл налаштувань у своїй теці ({str(path)[:300]}): відмовлено.")
                 return {"allow": False, "message": why}
@@ -81,7 +96,7 @@ class ChatAsk:
             self._settle(p, False, "Власник не відповів за годину.", "mozok", forced=True)
         with self.lock:
             self.pending.pop(req, None)
-        if p["allow"]:                              # поки картка чекала, файл могла змінити людина: скасування поверне її версію
+        if p["allow"] and self.reg.place is None:   # поки картка чекала, файл могла змінити людина: скасування поверне її версію
             for one in self._touches(tool, data):
                 agent_guard.keep_before(str(self.undo_dir), "Edit", {"file_path": one}, self.meta.get("cwd") or DEFAULT_CWD)
         out = {"allow": p["allow"], "message": p["message"]}

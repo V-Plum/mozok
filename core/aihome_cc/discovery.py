@@ -9,6 +9,7 @@ import asyncio
 import json
 import socket
 
+from .systemd_sockets import held
 from .web_access import is_private
 
 PORT = 8788                       # сталий: клієнт не знає, який порт інтерфейсу вибрано в налаштуваннях
@@ -40,6 +41,7 @@ class Responder(asyncio.DatagramProtocol):
 
 async def start(port: int, listen: int = PORT, tls=lambda: False):
     """Відкриває сокет; повертає транспорт (закрити — .close()) або кидає OSError."""
+    ours = held(listen, socket.SOCK_DGRAM)
     transport, _ = await asyncio.get_running_loop().create_datagram_endpoint(
-        lambda: Responder(port, tls), local_addr=("0.0.0.0", listen))
+        lambda: Responder(port, tls), **({"sock": ours[0]} if ours else {"local_addr": ("0.0.0.0", listen)}))
     return transport

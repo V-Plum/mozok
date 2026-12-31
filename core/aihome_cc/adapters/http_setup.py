@@ -6,7 +6,7 @@ from starlette.routing import Route
 
 from .. import i18n
 from ..facade import ServiceFacade
-from .http_base import AGENTS_OFF, AGENT_SETUP, _Json, _num
+from .http_base import AGENT_SETUP, _Json, _num, agents_off
 
 
 def routes(facade: ServiceFacade, g) -> list:
@@ -86,7 +86,7 @@ def routes(facade: ServiceFacade, g) -> list:
                 return _Json(await run_in_threadpool(facade.setup.telegram, body["telegram"], r.state.actor))
             p = body.get("params")
             if not getattr(facade, "agents_on", True) and str(body.get("action") or "") in AGENT_SETUP:
-                return deny(i18n.tr(AGENTS_OFF, lang_of(r)), "agents_off")
+                return deny(i18n.tr(agents_off(facade), lang_of(r)), "agents_off")
             text = await run_in_threadpool(facade.setup.do, str(body.get("action") or ""), p if isinstance(p, dict) else {}, r.state.actor)
         except ERRORS as e:
             return _Json({"error": str(e)}, status_code=400)

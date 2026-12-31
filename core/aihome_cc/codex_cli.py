@@ -13,7 +13,7 @@ import subprocess
 import threading
 import time
 
-from . import __version__
+from . import __version__, safe_json
 from .agents import codex_exe
 from .os_process import NO_WINDOW
 
@@ -83,6 +83,10 @@ class CodexCli:
         return subprocess.Popen(argv, env=clean_env(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                 encoding="utf-8", errors="replace", bufsize=1, creationflags=NO_WINDOW)
 
+    def forget(self) -> None:
+        """Де Codex, спитати знову: щось могло змінитись."""
+        self._exe = (-1e9, None)
+
     def exe(self) -> str | None:
         at, found = self._exe
         if time.monotonic() - at > 15:
@@ -139,7 +143,7 @@ class CodexCli:
                     if ln is None:
                         raise RuntimeError(f"процес завершився на {method}")
                     try:
-                        o = json.loads(ln)
+                        o = safe_json.loads(ln)
                     except ValueError:
                         continue
                     if isinstance(o, dict) and o.get("id") == n and "method" not in o:

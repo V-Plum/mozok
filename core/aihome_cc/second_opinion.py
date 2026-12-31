@@ -18,6 +18,7 @@ import tempfile
 import threading
 import time
 
+from . import safe_json
 from .agent_cli import claude_exe
 from .os_process import run_bounded
 
@@ -63,9 +64,10 @@ def argv(exe: str, model: str) -> list[str]:
             "--model", model, "--system-prompt", PROMPT, "--output-format", "json", "--json-schema", json.dumps(SCHEMA)]
 
 
-def run_cli(args: list[str], data: str) -> str:
+def run_cli(args: list[str], data: str, place=None) -> str:
     # тека — нейтральна: проєктних файлів і CLAUDE.md другому агентові не треба
-    code, out, err = run_bounded(args, data, TIMEOUT, tempfile.gettempdir(), dict(os.environ, PYTHONIOENCODING="utf-8"))
+    # Агенти живуть окремо (AH-321): і другого запускає їхня служба. Його відповідь тоді — слово їхнього користувача, не більше.
+    code, out, err = place.run(args, data, TIMEOUT) if place is not None else run_bounded(args, data, TIMEOUT, tempfile.gettempdir(), dict(os.environ, PYTHONIOENCODING="utf-8"))
     if not out.strip():
         raise ValueError(f"CLI нічого не відповів, код {code}: {_cut(err, 200)}")
     return out
@@ -74,19 +76,21 @@ def run_cli(args: list[str], data: str) -> str:
 def parse(out: str) -> dict:
     """Думка з відповіді CLI. Усе, що не схоже на думку, — помилка, а не «заперечень немає»."""
     from .tg_approve import visible
-    res = json.loads(out)
+    res = safe_json.loads(out)
     if not isinstance(res, dict) or res.get("is_error"):
         raise ValueError(f"CLI повернув помилку: {_cut(res.get('result') if isinstance(res, dict) else '', 200)}")
     got = res.get("structured_output")
     if not isinstance(got, dict):
-        got = json.loads(res.get("result") or "")
+        got = safe_json.loads(res.get("result") or "")
     if not isinstance(got, dict) or got.get("verdict") not in VERDICTS or not all(isinstance(got.get(k), str) and got[k].strip() for k in ("uk", "en")):
         raise ValueError("неочікувана відповідь")
     return {"verdict": got["verdict"], **{k: _cut(visible(got[k]), MAX_TEXT) for k in ("uk", "en")}}
 
 
 class SecondOpinion:
-    def __init__(self, facade, log, exe=claude_exe, run=run_cli, now=time.time):
+    def __init__(self, facade, log, exe=claude_exe, run=run_cli, now=time.time, place=None):
+        if place is not None:
+            exe, run = place.claude, lambda args, data: run_cli(args, data, place)
         self.facade, self.log, self._exe, self._run, self._now = facade, log, exe, run, now
         self._slots, self._lock, self._auto = threading.BoundedSemaphore(AT_ONCE), threading.Lock(), []
         self._busy: set[str] = set()

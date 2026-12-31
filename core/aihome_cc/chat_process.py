@@ -6,7 +6,7 @@ import os
 import secrets
 import threading
 
-from . import agent_roles, difftext
+from . import agent_roles, difftext, safe_json
 from .agents import DEFAULT_CWD
 from .chat_base import ChatError, LIMIT_FRESH, ROLE_MODES, _ARG_DROP
 
@@ -57,12 +57,13 @@ class ChatProcess:
         # Процес, запущений як доручення, лишається ним до свого кінця: власник, що написав у розмову посеред ходу,
         # знімає позначку з розмови, але вже запущений хід не має від цього отримати ширші права.
         self.errand_run = bool(self.meta.get("errand"))
+        self.reg.look()
         try:
             argv = self.argv()
         except OSError as e:
             raise ChatError(f"Файл налаштувань розмови не записався, тож вона не запускається. Спробуйте за мить. ({e})") from e
         cwd = self.meta.get("cwd") or DEFAULT_CWD
-        if not os.path.isdir(cwd):
+        if not self.reg.is_folder(cwd):
             raise ChatError(f"Теки {cwd} немає.")
         try:
             self.proc = self.reg.spawn(argv, cwd)
@@ -231,7 +232,7 @@ class ChatProcess:
         for line in proc.stdout:
             self.last_io = self.reg.now()
             try:
-                msg = json.loads(line)
+                msg = safe_json.loads(line)
             except ValueError:
                 continue
             try:
@@ -262,7 +263,7 @@ class ChatProcess:
     def _diff(self, tool: str, data) -> dict:
         """Правка файла — ще й дифом «було / стало» (AH-224); помилка показу не має зупиняти розмову."""
         try:
-            d = difftext.for_tool(tool or "", data, self.meta.get("cwd") or DEFAULT_CWD)
+            d = difftext.for_tool(tool or "", data, self.meta.get("cwd") or DEFAULT_CWD, disk=self.reg.place is None)
         except Exception as e:      # noqa: BLE001
             self.reg.log.debug("розмова %s: диф не побудовано: %r", self.meta["id"], e)
             return {}

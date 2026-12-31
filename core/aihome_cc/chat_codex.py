@@ -122,9 +122,9 @@ class CodexChat(Chat):
         if not exe:
             raise ChatError("Codex не знайдено на цьому комп'ютері.")
         script = pathlib.Path(codex_guard.__file__).resolve()
-        undo = base64.urlsafe_b64encode(str(self.undo_dir).encode("utf-8")).decode("ascii")
+        undo = base64.urlsafe_b64encode((str(self.undo_dir) if self.reg.place is None else self.reg.place.undo_folder(self.meta["id"])).encode("utf-8")).decode("ascii")
         # Codex виконує команду хука через PowerShell: без «&» шлях у лапках був би рядком, а не програмою.
-        call = ("& " if os.name == "nt" else "") + " ".join(f'"{x}"' for x in (_py(), script, paths.STATE))
+        call = ("& " if os.name == "nt" else "") + " ".join(f'"{x}"' for x in (_py(), script, self.reg.agent_state))
         out = [exe, "app-server"]
         for event, flag in (("PreToolUse", "--undo"), ("PostToolUse", "--undo-after")):
             out += ["-c", f'hooks.{event}=[{{matcher="*",hooks=[{{type="command",command={json.dumps(f"{call} {flag} {undo}")},timeout=15}}]}}]']
@@ -196,7 +196,7 @@ class CodexChat(Chat):
         # тіснішу пісочницю, ніж просили (вимога організації), приймаємо; ширшу — ні
         limits = got.get("sandbox") or {}
         box = limits.get("type")
-        if limits.get("networkAccess") not in (None, False) or not all(isinstance(r, str) and self._own_root(r, cwd) for r in limits.get("writableRoots") or []) \
+        if limits.get("networkAccess") not in (None, False) or not all(isinstance(r, str) and self._own_root(r, cwd, self.reg.place) for r in limits.get("writableRoots") or []) \
                 or box not in ("readOnly", {"workspace-write": "workspaceWrite"}.get(sandbox)) or got.get("approvalPolicy") != when or got.get("approvalsReviewer") != who \
                 or got.get("modelProvider") != "openai":
             raise ChatError("Codex не прийняв режим дозволів Mozok (його змінюють власні налаштування Codex); розмову не почато.")
@@ -205,8 +205,10 @@ class CodexChat(Chat):
             self.info.update(model=got.get("model"), mode=self.meta.get("mode"), commands=[], mcp=self.info.get("mcp") or [])
 
     @staticmethod
-    def _own_root(root: str, cwd: str) -> bool:
+    def _own_root(root: str, cwd: str, place=None) -> bool:
         """Тека, у яку пісочниця пускає писати: у межах теки розмови або власна тека пам'яті Codex."""
+        if place is not None:
+            return place.inside(root, cwd) or place.inside(root, place.home + "/.codex/memories")
         return agent_guard.inside(root, cwd) or agent_guard.inside(root, str(pathlib.Path(os.environ.get("CODEX_HOME") or pathlib.Path.home() / ".codex") / "memories"))
 
     def _trust(self, listed) -> dict:
@@ -487,11 +489,10 @@ class CodexChat(Chat):
 
     def _locked(self, rows: list[dict]) -> bool:
         cwd = self.meta.get("cwd") or DEFAULT_CWD
-        return any(agent_guard.blocked({"file_path": f}, str(paths.STATE), cwd, "Edit") for e in rows for f in (e["path"], e["to"]) if f)
+        return any(agent_guard.blocked({"file_path": f}, self.reg.agent_state, cwd, "Edit") for e in rows for f in (e["path"], e["to"]) if f)
 
-    @staticmethod
-    def _closed(command, cwd) -> bool:
-        return agent_guard.blocked({"command": shell_of(command)[1]}, str(paths.STATE), cwd if isinstance(cwd, str) else "", "Bash")
+    def _closed(self, command, cwd) -> bool:
+        return agent_guard.blocked({"command": shell_of(command)[1]}, self.reg.agent_state, cwd if isinstance(cwd, str) else "", "Bash")
 
     def _tool(self, tid, name: str, data, parent: str, diff: dict | None = None, count: bool = True):
         self.emit("tool", tool_id=tid, name=name, input=brief(data), **({"diff": diff} if diff else {}), **({"parent": parent} if parent else {}))

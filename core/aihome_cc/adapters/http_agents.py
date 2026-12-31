@@ -7,7 +7,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route, WebSocketRoute
 
-from .. import agent_log, agent_memory, agent_roles
+from .. import agent_log, agent_memory, agent_roles, safe_json
 from ..actions import ORIGIN
 from ..agent_gateway import ASKED_IN
 from ..facade import ServiceFacade
@@ -112,7 +112,6 @@ def routes(facade: ServiceFacade, g) -> list:
         лише 127.0.0.1) — його канал іде через ядро, під сеансом пристрою з правом на дії.
         Рішення власника 25.12.2026: під'єднаний кодом пристрій має повний контроль.
         """
-        import websockets
         if lan:
             sess = session_of(ws)
             if sess is None or not sess["agents"]:      # термінал — командний рядок комп'ютера: лише повний рівень (AH-257)
@@ -126,17 +125,10 @@ def routes(facade: ServiceFacade, g) -> list:
         if not sid.replace("_", "").isalnum():
             await ws.close(code=4404)
             return
-        up, sign = None, ""
-        for fresh in (False, True):      # друга спроба — зі свіжою міткою запуску хоста (він міг перезапуститись)
-            try:
-                sign = await run_in_threadpool(ag.sign_host, "GET", f"/sessions/{sid}/io", b"", fresh)
-                up = await websockets.connect(
-                    f"ws://127.0.0.1:{ag.port}/sessions/{sid}/io?token={ag._token()}" + (f"&sign={sign}" if sign else ""),
-                    max_size=None, open_timeout=5)
-                break
-            except Exception:      # noqa: BLE001 — хоста немає, сесії немає або підпис застарів
-                if not sign:
-                    break
+        try:
+            up = await ag.io(sid)
+        except Exception:      # noqa: BLE001 — хоста або сесії немає
+            up = None
         if up is None:
             await ws.close(code=4404)
             return
@@ -173,7 +165,10 @@ def routes(facade: ServiceFacade, g) -> list:
 
     # ---- пам'ять агента (AH-231) ----
     def _memory_cwds() -> list[str]:
+        from ..agent_place.place import separate
         from ..agents import DEFAULT_CWD
+        if separate():                                           # пам'ять агентів — у теці їхнього користувача (AH-321, AH-329)
+            return []
         out = [DEFAULT_CWD] + [c.meta.get("cwd") or "" for c in list(facade.chats.chats.values())] if facade.chats else [DEFAULT_CWD]
         try:
             out += [e.get("cwd") or "" for e in facade.errands.describe()["items"]] if getattr(facade, "errands", None) is not None else []
@@ -351,7 +346,7 @@ def tool_routes(facade: ServiceFacade, g) -> list:
         if not agent_authed(r):
             return _Json({"error": "unauthorized"}, status_code=401)
         try:
-            body = await r.json()
+            body = safe_json.loads(await r.body())
         except ValueError:
             body = {}
         if not isinstance(body, dict):
@@ -370,7 +365,7 @@ def tool_routes(facade: ServiceFacade, g) -> list:
         if not agent_authed(r):
             return _Json({"error": "unauthorized"}, status_code=401)
         try:
-            msg = await r.json()
+            msg = safe_json.loads(await r.body())
         except ValueError:
             return _Json({"error": "bad json"}, status_code=400)
         name = urllib.parse.unquote(r.headers.get("x-mozok-client", ""))
@@ -406,7 +401,7 @@ def mcp_routes(facade: ServiceFacade, g) -> list:
         if r.method != "POST":                   # потоків і сеансів немає: лише запит → відповідь
             return PlainTextResponse("", status_code=405, headers={"Allow": "POST"})
         try:
-            body = json.loads(await r.body())
+            body = safe_json.loads(await r.body())
         except ValueError:
             return _Json({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}, status_code=400)
         actor = "mcp:" + link["name"]
