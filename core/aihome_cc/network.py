@@ -26,6 +26,7 @@ TICK, EVENTS_EVERY = 120, 900
 DOWN_SEC = 600                    # оновлення прошивки й перезапуск точки вкладаються; довше — проблема
 WEAK = {"2.4": -78, "5": -75, "6": -75}
 BUSY = 60
+BUSY_LONG = 12 * 3600               # скільки чужий сеанс у роутері ще не новина, с
 _STATE = paths.STATE / "network.json"
 MAX_IGNORED, MAX_COMMENT = 100, 300          # «не проблема»: скільки пристроїв і яке завдовжки пояснення
 _BACKUPS = paths.STATE / "network_backups"
@@ -176,6 +177,8 @@ class Network(Engine):
             probe.snapshot()                      # прав має вистачити й на читання, інакше під'єднання марне
         except OSError:
             raise NetError("За цією адресою ніхто не відповідає.") from None
+        except RouterBusy:
+            raise NetError("У роутер зараз увійшов хтось інший. Вийдіть з його сторінки й натисніть «Перевірити й під'єднати» ще раз.") from None
         except RouterError as e:
             raise NetError(str(e)) from None
         if rid is None:
@@ -221,14 +224,15 @@ class Network(Engine):
         prev = s or {"data": None, "fails": 0, "ok_at": None}
         try:
             data = self._router(rec).snapshot()
-            s = {"at": now, "ok_at": now, "data": data, "error": "", "auth": False, "busy": False, "fails": 0}
+            s = {"at": now, "ok_at": now, "data": data, "error": "", "auth": False, "busy": False, "busy_at": None, "fails": 0}
             self._note(rec, prev["data"], data, now)
         except RouterError as e:
             busy = isinstance(e, RouterBusy)       # на сторінці роутера людина: скільки б це не тривало, це не збій
-            s = {**prev, "at": now, "error": str(e), "auth": isinstance(e, (RouterAuth, RouterCert)), "busy": busy, "fails": prev["fails"] + (not busy)}
+            s = {**prev, "at": now, "error": str(e), "auth": isinstance(e, (RouterAuth, RouterCert)), "busy": busy, "fails": prev["fails"] + (not busy),
+                 "busy_at": (prev.get("busy_at") or now) if busy else None}
         except Exception as e:                    # noqa: BLE001 — чужий провайдер або нова версія прошивки
             self.log.warning("мережа: знімок «%s» не вдався: %r", rec["id"], e)
-            s = {**prev, "at": now, "error": "Роутер відповів незрозуміло.", "auth": False, "busy": False, "fails": prev["fails"] + 1}
+            s = {**prev, "at": now, "error": "Роутер відповів незрозуміло.", "auth": False, "busy": False, "busy_at": None, "fails": prev["fails"] + 1}
         with self._lock:
             self._snap[rec["id"]] = s
         return s
@@ -401,6 +405,11 @@ class Network(Engine):
             s = self._refresh(rec, 0)
             rid, name = "lan:router:" + rec["id"], rec.get("name") or rec["id"]
             if s["error"]:
+                blind = s["busy"] and now - s["busy_at"] >= BUSY_LONG       # забута вкладка: пів дня без нагляду — уже новина
+                if blind:
+                    add(rid, "warn", f"Роутер «{name}»: у ньому пів дня хтось не виходить, тому Mozok не бачить мережі")
+                    found += [t for t in self._trouble if t["router"] == rec["id"]]
+                    continue
                 loud = s["auth"] or s["fails"] >= 3 and not s["busy"]
                 add(rid, "warn" if loud else "unknown", f"Роутер «{name}»: {s['error']}" if s["auth"] or s["busy"] else f"Роутер «{name}» не відповідає",
                     "" if s["auth"] else "стан мережі зараз невідомий")
