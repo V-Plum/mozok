@@ -5,7 +5,7 @@ import pathlib
 import threading
 import time
 
-from . import paths
+from . import paths, startup
 from . import APP_NAME, __version__
 from .config import Config
 from .logging_setup import setup as setup_log
@@ -67,6 +67,13 @@ class AppCore:
         open_read = open_read_until()         # до створення токенів: за ними видно, чи це перша установка (AH-255)
         load_token()                          # файл потрібен хосту терміналів ще до старту HTTP
         self.log = setup_log(paths.LOGS, self.config.get("core.log_level", "INFO"))
+        # AH-261: порт зайнятий — виходимо, ще нічого не запустивши (другий екземпляр не має вдруге ганяти вартового й завдання).
+        if self.config.get("http.enabled"):
+            holder = startup.who_holds(self.config.get("http.host", "127.0.0.1"), self.config.get("http.port", 8787))
+            if holder != "free":
+                self.log.error("порт %s уже тримає %s — це ядро не запускається", self.config.get("http.port", 8787),
+                               "інше ядро Mozok" if holder == "mozok" else "інша програма")
+                raise SystemExit(startup.EXIT_SECOND if holder == "mozok" else startup.EXIT_PORT)
         self.bus = AlertBus(self.log)
         self.facade = ServiceFacade(self.config, self.bus, self.log)
 
@@ -240,7 +247,9 @@ class AppCore:
 
         stop = self._stop = asyncio.Event()
         self._loop = asyncio.get_running_loop()
-        tasks = [asyncio.create_task(e.run(stop)) for e in self.engines]
+        self._loop.call_later(90, startup.clear_crash, paths.STATE / "core_crash.json")   # протрималось півтори хвилини — старий запис про падіння вже не про це ядро
+        # кожен рушій під наглядом: упав поза своїм ходом — перезапускається сам і решту не тягне (AH-261)
+        tasks = [asyncio.create_task(startup.guarded(e, stop, self.log, self.facade.update_engine)) for e in self.engines]
         tasks.append(asyncio.create_task(self._heartbeat_loop(stop)))
         if self.http:
             tasks.append(asyncio.create_task(self.http.serve(stop)))
@@ -265,3 +274,7 @@ class AppCore:
             asyncio.run(self.run())
         except KeyboardInterrupt:
             self.log.info("отримано KeyboardInterrupt — вихід")
+        except Exception as e:                # ядро впало в роботі: запис «чому» для оболонки й вікна (AH-261)
+            self.log.exception("ядро впало: %r", e)
+            startup.note_crash(paths.STATE / "core_crash.json", e, __version__, "run")
+            raise

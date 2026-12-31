@@ -1587,4 +1587,12 @@ export const EN: Record<string, string> = {
   "Версії до скасування": "Versions from before the undo",
   "Гілка розмови «{title}»": "A branch of “{title}”",
   "З першим повідомленням агент отримає переказ тієї розмови до місця відгалуження, а не повну її пам'ять.": "With the first message the agent gets a digest of that conversation up to the branching point, not its full memory.",
+  "Порт ядра зайнятий іншою програмою": "The core's port is taken by another program",
+  "Ядро не запускається": "The core does not start",
+  "Ядро зависло, перезапускаю": "The core hung, restarting it",
+  "За адресою {url} відповідає не Mozok. Закрийте ту програму або змініть порт ядра в його налаштуваннях (http.port) — доти вартовий, завдання й сповіщення не працюють.": "Something other than Mozok answers at {url}. Close that program or change the core's port in its settings (http.port) — until then the watchdog, jobs and notifications do not work.",
+  "Ядро кілька разів поспіль завершилось одразу після запуску; пробую далі, з паузами.": "The core exited right after starting several times in a row; still trying, with pauses.",
+  "Останнє повідомлення ядра: {text}": "The core's last message: {text}",
+  "Якщо це почалось після оновлення, встановіть попередню версію зі сторінки випусків.": "If this began after an update, install the previous version from the releases page.",
+  "Процес ядра працював, але три хвилини не відповідав. Mozok завершив його й запускає знову.": "The core's process was running but did not answer for three minutes. Mozok ended it and is starting it again.",
 };

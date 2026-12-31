@@ -120,10 +120,13 @@
       { key: "sys", label: t("система"), value: entries.length - ui - web - mcp, color: "var(--unknown)" },
     ];
   });
-  const overall = $derived<Health>(!core.seen ? "unknown" : !core.online ? "crit" : (st?.state ?? "unknown"));
+  const overall = $derived<Health>(!core.online && core.problem ? "crit" : !core.seen ? "unknown" : !core.online ? "crit" : (st?.state ?? "unknown"));
   const noHome = $derived(core.features?.home === false); // Home Assistant ще не під'єднано
   const headline = $derived(
-    !core.seen ? t("Під'єднуюсь до ядра…")
+    !core.online && core.problem === "port" ? t("Порт ядра зайнятий іншою програмою")
+      : !core.online && core.problem === "crash" ? t("Ядро не запускається")
+      : !core.online && core.problem === "hung" ? t("Ядро зависло, перезапускаю")
+      : !core.seen ? t("Під'єднуюсь до ядра…")
       : !core.online ? (isWeb && core.web.host ? t("Сервер {name} не відповідає", { name: core.web.host }) : t("Ядро не відповідає"))
       : !st?.problems && noHome ? t("Під'єднайте Home Assistant")
       : !st || (st.state === "unknown" && st.core.uptime_sec < 180) ? t("Перевіряю дім…")
@@ -131,7 +134,10 @@
       : st.problems === 1 ? t("Одна проблема") : t("Проблем: {n}", { n: st.problems }),
   );
   const subline = $derived(
-    !core.seen ? ""
+    !core.online && core.problem === "port" ? t("За адресою {url} відповідає не Mozok. Закрийте ту програму або змініть порт ядра в його налаштуваннях (http.port) — доти вартовий, завдання й сповіщення не працюють.", { url: core.info.url })
+      : !core.online && core.problem === "crash" ? t("Ядро кілька разів поспіль завершилось одразу після запуску; пробую далі, з паузами.") + (core.crash ? " " + t("Останнє повідомлення ядра: {text}", { text: core.crash }) : "") + " " + t("Якщо це почалось після оновлення, встановіть попередню версію зі сторінки випусків.")
+      : !core.online && core.problem === "hung" ? t("Процес ядра працював, але три хвилини не відповідав. Mozok завершив його й запускає знову.")
+      : !core.seen ? ""
       : !core.online && isWeb ? t("Можливо, комп'ютер вимкнено, він перезавантажується або з Mozok на ньому вийшли. Пробую знову кожні кілька секунд.")
       : !core.online ? t("Вартовий, завдання й сповіщення зараз не працюють. Пробую під'єднатись знову.")
       : st && st.problems > 0 ? t("Картки з проблемами розкрито нижче.")

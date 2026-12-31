@@ -660,7 +660,7 @@ check("read routes: a wrong or empty token is refused too", all(shut.get("/statu
       and shut.get("/status?token=nope").status_code == 401)
 check("read routes: the agents' token opens them", all(shut.get(p, headers=AG).status_code == 200 for p in V0) and shut.get("/status", headers=AG).json() == {"s": 1})
 check("read routes: the shell token opens them as well", shut.get("/telemetry", headers=H).json() == {"t": 1})
-check("health stays open: it only says alive", shut.get("/health").status_code == 200 and shut.get("/health").json() == {"status": "ok"})
+check("health stays open: it only says alive and that it is Mozok", shut.get("/health").status_code == 200 and shut.get("/health").json() == {"status": "ok", "app": "mozok"})
 check("the agents' token still opens nothing of the window's API", shut.get("/api/v1/state", headers=AG).status_code == 401)
 class _Log:
     def __init__(self): self.rows = []

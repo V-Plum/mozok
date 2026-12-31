@@ -434,7 +434,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         return wrapped
 
     async def health(_r):
-        return _Json({"status": "ok"})
+        return _Json({"status": "ok", "app": "mozok"})      # за «app» оболонка й друге ядро відрізняють Mozok від чужої програми на порту (AH-261)
 
     async def status(_r):
         return _Json(facade.status())

@@ -407,5 +407,113 @@ check("from the network: switching who leads a job is refused", lan.post("/api/v
 check("from the network: activity and hold are allowed for a paired device", lan.get("/api/v1/activity").status_code == 200 and lan.post("/api/v1/hold", json={"minutes": 10}).status_code == 200)
 sup3.stop_all()
 
+# ---- AH-261: порт, другий екземпляр, падіння на старті, рушій, що падає ----
+import asyncio, http.server, socket, threading
+from aihome_cc import startup as st
+
+def free_port():
+    s_ = socket.socket(); s_.bind(("127.0.0.1", 0)); p_ = s_.getsockname()[1]; s_.close(); return p_
+
+port = free_port()
+check("a free port is free", st.who_holds("127.0.0.1", port) == "free")
+def serve(body, ctype="application/json"):
+    class H(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def do_GET(self):
+            self.send_response(200); self.send_header("Content-Type", ctype); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+mine = serve(b'{"status": "ok", "app": "mozok"}')
+check("a port held by a Mozok core is recognised as a second instance", st.who_holds("127.0.0.1", mine.server_address[1]) == "mozok")
+for name, body in (("another program's JSON", b'{"status": "ok"}'), ("a web page", b"<html>hello</html>"), ("something claiming a different app", b'{"app": "other"}'), ("a list", b'["mozok"]')):
+    other = serve(body)
+    check(f"a port held by {name} is a foreign program", st.who_holds("127.0.0.1", other.server_address[1]) == "other")
+    other.shutdown(); other.server_close()
+mute = socket.socket(); mute.bind(("127.0.0.1", 0)); mute.listen(1)
+t0 = time.time()
+check("a port held by something that never answers is foreign too, within the timeout", st.who_holds("127.0.0.1", mute.getsockname()[1], timeout=0.5) == "other" and time.time() - t0 < 5)
+mute.close()
+
+# справжнє ядро: порт зайнятий — вихід з окремим кодом, жодного рушія не запущено
+core_dir = pathlib.Path(lc.__file__).resolve().parent.parent
+def start_core(port_, data):
+    data.mkdir(parents=True, exist_ok=True)
+    (data / "config.yaml").write_text(f"http:\n  enabled: true\n  port: {port_}\nengines:\n  watchdog:\n    enabled: false\n", encoding="utf-8")
+    env = {**os.environ, "MOZOK_DATA": str(data), "PYTHONIOENCODING": "utf-8"}
+    env.pop("MOZOK_OWNER_KEY", None)
+    return subprocess.run([PY, "-X", "utf8", "-m", "aihome_cc", "--config", str(data / "config.yaml")], cwd=str(core_dir), env=env, capture_output=True, timeout=60)
+p2 = start_core(mine.server_address[1], tmp / "second")
+logs2 = "".join(f.read_text(encoding="utf-8", errors="replace") for f in (tmp / "second").rglob("*.log"))
+check("a second core exits with its own code before starting anything", p2.returncode == st.EXIT_SECOND and "стартує" not in logs2 and not (tmp / "second" / "state" / "core_crash.json").exists())
+foreign = serve(b"<html>router</html>", "text/html")
+p3 = start_core(foreign.server_address[1], tmp / "foreign")
+check("a core whose port is held by another program exits with a different code", p3.returncode == st.EXIT_PORT and not (tmp / "foreign" / "state" / "core_crash.json").exists())
+foreign.shutdown(); foreign.server_close(); mine.shutdown(); mine.server_close()
+bad = tmp / "broken"; bad.mkdir()
+(bad / "config.yaml").write_text("http: [this is: not a mapping\n", encoding="utf-8")
+p4 = subprocess.run([PY, "-X", "utf8", "-m", "aihome_cc", "--config", str(bad / "config.yaml")], cwd=str(core_dir), env={**os.environ, "MOZOK_DATA": str(bad)}, capture_output=True, timeout=60)
+note = st.last_crash(bad / "state" / "core_crash.json")
+check("a core that cannot start leaves a note saying why", p4.returncode not in (0, st.EXIT_SECOND, st.EXIT_PORT) and note is not None and note["stage"] == "start" and note["error"] and note["version"])
+
+# запис про падіння
+cr = tmp / "cr" / "core_crash.json"
+try: raise RuntimeError("немає модуля " + "x" * 900)
+except RuntimeError as e: st.note_crash(cr, e, "9.9.9", now=lambda: 1234.6)
+n = st.last_crash(cr)
+check("the crash note keeps time, version and a bounded error, and no trace for the window", n == {"ts": 1235, "version": "9.9.9", "stage": "start", "error": n["error"]} and len(n["error"]) == 500 and n["error"].startswith("RuntimeError: немає модуля"))
+check("the trace stays in the file for the owner", "Traceback" in json.loads(cr.read_text(encoding="utf-8"))["trace"])
+st.clear_crash(cr); st.clear_crash(cr)
+check("a cleared or damaged note is no note", st.last_crash(cr) is None and (cr.write_text("{x", encoding="utf-8") or True) and st.last_crash(cr) is None
+      and (cr.write_text('{"ts": true}', encoding="utf-8") or True) and st.last_crash(cr) is None and (cr.write_text("[1]", encoding="utf-8") or True) and st.last_crash(cr) is None)
+st.note_crash(tmp / "cr" / "core_crash.json" / "impossible" / "x.json", RuntimeError("x"))
+check("writing the note never raises", True)
+
+# рушій, що падає поза своїм ходом, перезапускається сам і решту не чіпає
+class Flaky:
+    name = "flaky"
+    def __init__(self): self.runs = 0
+    async def run(self, stop):
+        self.runs += 1
+        if self.runs < 3: raise RuntimeError("boom")
+        await stop.wait()
+class Steady:
+    name = "steady"
+    def __init__(self): self.ticks = 0
+    async def run(self, stop):
+        while not stop.is_set():
+            self.ticks += 1; await asyncio.sleep(0.01)
+class Done:
+    name = "done"
+    async def run(self, stop): return
+marks, naps = [], []
+async def scenario():
+    stop = asyncio.Event()
+    async def nap(sec): naps.append(sec); await asyncio.sleep(0.02)
+    flaky, steady = Flaky(), Steady()
+    tasks = [asyncio.create_task(st.guarded(e, stop, log, lambda n_, d: marks.append((n_, d["health"])), nap)) for e in (flaky, steady, Done())]
+    await asyncio.sleep(0.3)
+    alive = [t.done() for t in tasks]
+    stop.set()
+    await asyncio.wait_for(asyncio.gather(*tasks), 5)
+    return flaky, steady, alive
+log.addHandler(logging.NullHandler()); log.propagate = False
+flaky, steady, alive = asyncio.run(scenario())
+check("an engine that crashes outside its tick is restarted with a growing pause", flaky.runs == 3 and naps == [st.RESTART_FIRST, st.RESTART_FIRST * 2] and marks == [("flaky", "error")] * 2)
+check("...while the others keep running, and one that simply ends is not restarted", steady.ticks > 10 and alive == [False, False, True])
+async def cancelled():
+    stop = asyncio.Event()
+    t = asyncio.create_task(st.guarded(Steady(), stop, log))
+    await asyncio.sleep(0.05); t.cancel()
+    try: await t; return False
+    except asyncio.CancelledError: return True
+check("cancelling the core's task still cancels the engine", asyncio.run(cancelled()))
+async def bad_mark():
+    stop = asyncio.Event(); f_ = Flaky()
+    async def nap(sec): await asyncio.sleep(0.01)
+    t = asyncio.create_task(st.guarded(f_, stop, log, lambda *a: 1 / 0, nap))
+    await asyncio.sleep(0.2); stop.set(); await asyncio.wait_for(t, 5); return f_.runs
+check("a failing status update does not stop the restarts", asyncio.run(bad_mark()) == 3)
+
 print(f"{ok} ok, {fail} fail")
 sys.exit(1 if fail else 0)

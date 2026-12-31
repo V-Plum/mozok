@@ -4,11 +4,16 @@
 //! усе, що ядро запускає далі (вартовий, служби, хост терміналів, агенти), успадковує зв'язку й
 //! зникає разом з оболонкою — сиріт не лишається. Вікно (WebView) у зв'язку не входить: його
 //! падіння ядро не зачіпає, наглядач просто перезавантажує сторінку.
+//!
+//! Чого наглядач не лишає без назви (AH-261): ядро живе, але не відповідає (зависло) — перезапускає його;
+//! порт ядра тримає чужа програма — не запускає нічого й не віддає їй токен; ядро раз у раз падає на старті
+//! (наприклад, після оновлення) — каже про це вікну разом із записом ядра «чому».
 
+use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -17,6 +22,65 @@ use tauri::{AppHandle, Manager};
 const TICK: Duration = Duration::from_secs(2);
 /// Сторінка мовчить довше — вважаємо, що вікно впало чи зависло (схована сторінка стукає рідше).
 const UI_SILENCE: u64 = 180;
+/// Скільки ядру дається на запуск, перш ніж його мовчання щось означає.
+const STARTUP: Duration = Duration::from_secs(120);
+/// Як часто питаємо ядро, чи воно живе (у кроках нагляду), і скільки мовчазних відповідей поспіль — це «зависло».
+const PROBE_EVERY: u32 = 5;
+const HUNG_PROBES: u32 = 18; // 18 × 10 с = три хвилини повної тиші
+/// Стільки швидких падінь поспіль — ядро не запускається, а не «саме перезапускається».
+const CRASHES: u32 = 3;
+/// Коди виходу ядра (startup.py): порт уже тримає інше ядро Mozok; порт тримає чужа програма.
+const EXIT_SECOND: i32 = 3;
+const EXIT_PORT: i32 = 4;
+
+/// Що відповіло за адресою ядра.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Probe {
+    /// Ядро Mozok (каже про себе у /health).
+    Mozok,
+    /// Старіше ядро: відповідає «ok», але себе ще не називає.
+    Legacy,
+    /// Щось слухає порт, але це не ядро (або ядро, що зависло).
+    Other,
+    /// Порт ніхто не слухає.
+    Silent,
+}
+
+impl Probe {
+    pub fn alive(self) -> bool {
+        matches!(self, Probe::Mozok | Probe::Legacy)
+    }
+}
+
+/// Розбір відповіді на `GET /health`: рядок стану 200 і тіло, де ядро називає себе.
+pub fn classify(reply: &str) -> Probe {
+    let Some((head, body)) = reply.split_once("\r\n\r\n") else { return Probe::Other };
+    let status = head.lines().next().unwrap_or("");
+    if !status.starts_with("HTTP/") || status.split_whitespace().nth(1) != Some("200") {
+        return Probe::Other;
+    }
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(body.trim()) else { return Probe::Other };
+    if v.get("app").and_then(|a| a.as_str()) == Some("mozok") {
+        Probe::Mozok
+    } else if v.get("app").is_none() && v.get("status").and_then(|a| a.as_str()) == Some("ok") {
+        Probe::Legacy
+    } else {
+        Probe::Other
+    }
+}
+
+/// Що робити з ядром, яке завершилось: (проблема для вікна, лічильник швидких падінь).
+pub fn after_exit(code: Option<i32>, lived: Duration, crashes: u32) -> (&'static str, u32) {
+    match code {
+        Some(EXIT_PORT) => ("port", crashes),
+        Some(EXIT_SECOND) => ("", crashes), // порт тримає інше ядро Mozok: воно й працює
+        _ if lived < Duration::from_secs(60) => {
+            let n = crashes + 1;
+            (if n >= CRASHES { "crash" } else { "" }, n)
+        }
+        _ => ("", 0),
+    }
+}
 
 #[cfg(windows)]
 mod job {
@@ -126,6 +190,9 @@ pub struct Supervisor {
     epoch: AtomicU64,
     ui_alive: AtomicU64,
     core: CorePlace,
+    /// Що не так із ядром, якщо це відомо: "" | "port" | "hung" | "crash" (AH-261).
+    problem: Mutex<&'static str>,
+    crashes: AtomicU32,
     /// Ключ власника (AH-253): живе лише в пам'яті оболонки та ядра, на диск не пишеться. Ядро отримує його
     /// через оточення свого процесу й одразу звідти прибирає; сторінці ключа не видають — лише підписи запитів.
     owner_key: String,
@@ -176,7 +243,39 @@ impl Supervisor {
             epoch: AtomicU64::new(0),
             ui_alive: AtomicU64::new(0),
             core,
+            problem: Mutex::new(""),
+            crashes: AtomicU32::new(0),
             owner_key: crate::owner::new_key(),
+        }
+    }
+
+    /// Що не так із ядром — для вікна: "" (нічого або невідомо), "port", "hung", "crash".
+    pub fn problem(&self) -> &'static str {
+        *self.problem.lock().unwrap()
+    }
+
+    fn set_problem(&self, p: &'static str) {
+        *self.problem.lock().unwrap() = p;
+    }
+
+    /// Чи є ядро, запущене саме оболонкою (а не стороннє на тому ж порту).
+    pub fn has_child(&self) -> bool {
+        self.child.lock().unwrap().is_some()
+    }
+
+    /// Запис ядра про останнє падіння (startup.py): «помилка (версія)». Порожньо — запису немає.
+    pub fn crash_note(&self) -> String {
+        let path = self.core.data.join("state").join("core_crash.json");
+        let Ok(text) = std::fs::read_to_string(path) else { return String::new() };
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { return String::new() };
+        let error: String = v.get("error").and_then(|e| e.as_str()).unwrap_or("").chars().take(300).collect();
+        let version: String = v.get("version").and_then(|e| e.as_str()).unwrap_or("").chars().take(40).collect();
+        if error.is_empty() {
+            String::new()
+        } else if version.is_empty() {
+            error
+        } else {
+            format!("{error} (Mozok {version})")
         }
     }
 
@@ -194,11 +293,19 @@ impl Supervisor {
         self.core.data.join("state").join("api_token")
     }
 
-    fn port_busy() -> bool {
-        // Та сама адреса, що й у сторінки (core_info); інша буває лише в тестового екземпляра.
+    /// Хто відповідає за адресою ядра (тією самою, що й у сторінки; інша буває лише в тестового екземпляра).
+    pub fn probe() -> Probe {
         let url = std::env::var("CC_CORE_URL").unwrap_or_else(|_| crate::DEFAULT_CORE_URL.into());
-        let Ok(addr) = url.trim_start_matches("http://").trim_end_matches('/').parse::<SocketAddr>() else { return false };
-        TcpStream::connect_timeout(&addr, Duration::from_millis(400)).is_ok()
+        let Ok(addr) = url.trim_start_matches("http://").trim_end_matches('/').parse::<SocketAddr>() else { return Probe::Silent };
+        let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_millis(400)) else { return Probe::Silent };
+        let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
+        let _ = s.set_write_timeout(Some(Duration::from_secs(2)));
+        if s.write_all(format!("GET /health HTTP/1.0\r\nHost: {addr}\r\nConnection: close\r\n\r\n").as_bytes()).is_err() {
+            return Probe::Other;
+        }
+        let mut buf = Vec::new();
+        let _ = s.take(8192).read_to_end(&mut buf);
+        classify(&String::from_utf8_lossy(&buf))
     }
 
     fn spawn(&self) -> Option<Child> {
@@ -224,27 +331,42 @@ impl Supervisor {
         Some(child)
     }
 
-    /// Чи ядро, запущене оболонкою, ще працює; завершене прибирає.
-    fn running(&self) -> bool {
+    /// Ядро, запущене оболонкою: ще працює; щойно завершилось (з кодом); його немає. Завершене прибирає.
+    fn child_state(&self) -> ChildState {
         let mut slot = self.child.lock().unwrap();
-        if let Some(child) = slot.as_mut() {
-            if matches!(child.try_wait(), Ok(None)) {
-                return true;
+        let Some(child) = slot.as_mut() else { return ChildState::Absent };
+        match child.try_wait() {
+            Ok(None) => ChildState::Running,
+            Ok(Some(status)) => {
+                *slot = None; // ядро завершилось (саме, з помилкою або на прохання сторінки)
+                ChildState::Exited(status.code())
             }
-            *slot = None; // ядро завершилось (саме, з помилкою або на прохання сторінки)
+            Err(_) => {
+                *slot = None;
+                ChildState::Exited(None)
+            }
         }
-        false
     }
 
-    /// Запускає ядро, якщо його немає. Повертає true, якщо щойно запущено.
-    fn ensure(&self) -> bool {
-        // Порт зайнятий — ядро вже працює поза оболонкою (старий запуск); другого не піднімаємо.
-        if Self::port_busy() {
-            return false;
+    /// Ядро не відповідає, хоча процес живий: завершуємо його — наступний крок нагляду запустить нове.
+    fn kill_hung(&self) {
+        if let Some(child) = self.child.lock().unwrap().as_mut() {
+            let _ = child.kill();
+        }
+    }
+
+    /// Запускає ядро, якщо його немає й порт вільний.
+    fn ensure(&self) -> Ensured {
+        match Self::probe() {
+            // Ядро вже працює поза оболонкою (старий запуск); другого не піднімаємо.
+            Probe::Mozok | Probe::Legacy => return Ensured::External,
+            // Порт тримає чужа програма: ядро там не стане, а токен їй віддавати не можна.
+            Probe::Other => return Ensured::Foreign,
+            Probe::Silent => {}
         }
         let mut slot = self.child.lock().unwrap();
         *slot = self.spawn();
-        slot.is_some()
+        if slot.is_some() { Ensured::Started } else { Ensured::Failed }
     }
 
     pub fn ui_beat(&self) {
@@ -271,6 +393,19 @@ impl Supervisor {
     }
 }
 
+enum ChildState {
+    Running,
+    Exited(Option<i32>),
+    Absent,
+}
+
+enum Ensured {
+    Started,
+    External,
+    Foreign,
+    Failed,
+}
+
 impl Supervisor {
     /// Комп'ютер більше не сервер: оболонка живе далі, а все запущене ядром (служби, агенти) — ні.
     pub fn release(&self) {
@@ -294,6 +429,8 @@ pub fn start(app: AppHandle) {
         let mut wait = 0u32;
         let mut started_at = Instant::now();
         let mut last_tick = Instant::now();
+        let mut ticks = 0u32;
+        let mut silent = 0u32; // мовчазних відповідей живого ядра поспіль
         loop {
             std::thread::sleep(TICK);
             if sup.stopping.load(Ordering::Relaxed) || sup.epoch.load(Ordering::Relaxed) != epoch {
@@ -302,17 +439,53 @@ pub fn start(app: AppHandle) {
             // Комп'ютер спав — тиша сторінки нічого не означає, рахуємо заново.
             if last_tick.elapsed() > Duration::from_secs(15) {
                 sup.ui_beat();
+                silent = 0;
             }
             last_tick = Instant::now();
 
-            if !sup.running() {
-                if wait > 0 {
-                    wait -= 1;
-                } else if sup.ensure() {
-                    // Ядро, що прожило менше хвилини, наступного разу чекає довше (до ~2 хв).
-                    delay = if started_at.elapsed() < Duration::from_secs(60) { (delay * 2).clamp(2, 60) } else { 0 };
-                    started_at = Instant::now();
-                    wait = delay;
+            ticks = ticks.wrapping_add(1);
+            match sup.child_state() {
+                ChildState::Running => {
+                    // Процес живий — це ще не «працює»: питаємо саме ядро. Комп'ютер, що спав, тишею не вважається.
+                    if started_at.elapsed() > STARTUP && ticks % PROBE_EVERY == 0 {
+                        if Supervisor::probe().alive() {
+                            silent = 0;
+                            sup.crashes.store(0, Ordering::Relaxed);
+                            sup.set_problem("");
+                        } else {
+                            silent += 1;
+                            if silent >= HUNG_PROBES {
+                                silent = 0;
+                                sup.set_problem("hung");
+                                sup.kill_hung();
+                            }
+                        }
+                    }
+                }
+                ChildState::Exited(code) => {
+                    silent = 0;
+                    let (problem, crashes) = after_exit(code, started_at.elapsed(), sup.crashes.load(Ordering::Relaxed));
+                    sup.crashes.store(crashes, Ordering::Relaxed);
+                    if !problem.is_empty() || sup.problem() != "hung" {
+                        sup.set_problem(problem); // «зависло» тримається, доки нове ядро не відповість
+                    }
+                }
+                ChildState::Absent => {
+                    if wait > 0 {
+                        wait -= 1;
+                    } else {
+                        match sup.ensure() {
+                            Ensured::Started => {
+                                // Ядро, що прожило менше хвилини, наступного разу чекає довше (до ~2 хв).
+                                delay = if started_at.elapsed() < Duration::from_secs(60) { (delay * 2).clamp(2, 60) } else { 0 };
+                                started_at = Instant::now();
+                                wait = delay;
+                            }
+                            Ensured::External => sup.set_problem(""),
+                            Ensured::Foreign => sup.set_problem("port"),
+                            Ensured::Failed => {}
+                        }
+                    }
                 }
             }
 
@@ -331,8 +504,36 @@ pub fn start(app: AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::CorePlace;
+    use super::{after_exit, classify, CorePlace, Probe, CRASHES, EXIT_PORT, EXIT_SECOND};
     use std::path::PathBuf;
+    use std::time::Duration;
+
+    #[test]
+    fn health_reply() {
+        let ok = |body: &str| format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\r\n{body}");
+        assert_eq!(classify(&ok(r#"{"status":"ok","app":"mozok"}"#)), Probe::Mozok);
+        assert_eq!(classify(&ok(r#"{"status": "ok"}"#)), Probe::Legacy); // ядро до AH-261
+        assert_eq!(classify(&ok(r#"{"status":"ok","app":"other"}"#)), Probe::Other);
+        assert_eq!(classify(&ok("<html>router</html>")), Probe::Other);
+        assert_eq!(classify(&ok(r#"["mozok"]"#)), Probe::Other);
+        assert_eq!(classify("HTTP/1.1 404 Not Found\r\n\r\n{\"status\":\"ok\",\"app\":\"mozok\"}"), Probe::Other);
+        assert_eq!(classify("HTTP/1.1 200 OK\r\n"), Probe::Other); // відповідь обірвалась
+        assert_eq!(classify(""), Probe::Other); // з'єднання є, відповіді немає — так виглядає й зависле ядро
+        assert_eq!(classify("SSH-2.0-OpenSSH\r\n\r\n"), Probe::Other);
+        assert!(Probe::Mozok.alive() && Probe::Legacy.alive() && !Probe::Other.alive() && !Probe::Silent.alive());
+    }
+
+    #[test]
+    fn core_exit() {
+        let (short, long) = (Duration::from_secs(5), Duration::from_secs(600));
+        assert_eq!(after_exit(Some(EXIT_PORT), short, 0), ("port", 0));
+        assert_eq!(after_exit(Some(EXIT_SECOND), short, 2), ("", 2));
+        assert_eq!(after_exit(Some(1), short, 0), ("", 1)); // одне швидке падіння — ще не вирок
+        assert_eq!(after_exit(Some(1), short, CRASHES - 1), ("crash", CRASHES));
+        assert_eq!(after_exit(None, short, CRASHES), ("crash", CRASHES + 1));
+        assert_eq!(after_exit(Some(0), long, CRASHES), ("", 0)); // довго працювало: перезапуск на прохання, лік з нуля
+        assert_eq!(after_exit(Some(1), long, 1), ("", 0));
+    }
 
     #[test]
     fn core_place() {
