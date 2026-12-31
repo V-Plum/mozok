@@ -18,5 +18,5 @@ import os as _os
 # успадковує оточення вже без ключа. На диск він не потрапляє ніколи.
 OWNER_KEY = _os.environ.pop("MOZOK_OWNER_KEY", "")
 
-__version__ = "0.2.1"
+__version__ = "0.3.0"
 APP_NAME = "Mozok"
