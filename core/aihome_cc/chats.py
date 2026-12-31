@@ -503,7 +503,7 @@ class Chat:
                     if not m.get("parent_tool_use_id") and self.busy:
                         self._phase("waiting")
                     text = result_text(c.get("content"))
-                    if c.get("is_error") and self.errand_run and agent_guard.ERRAND_MARK in text[:400]:
+                    if c.get("is_error") and self.errand_run and agent_guard.ERRAND_MARK in text:
                         # відмовив хук доручення (до запиту дозволу справа не дійшла): власник має це побачити
                         self.emit("note", text="Дорученню відмовлено: воно хотіло правити файл поза своєю текою або звернутись до Mozok повз свої інструменти.")
                     self.emit("tool_result", tool_id=c.get("tool_use_id"), ok=not c.get("is_error"),
