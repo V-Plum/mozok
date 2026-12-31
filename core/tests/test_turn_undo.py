@@ -205,6 +205,8 @@ check("a lost copy is said", [(i["do"], i["why"]) for i in plan if "lost" in i["
 tu.apply(store3, 0.0, SD, keep_root=keep2)
 check("...and applying such a plan changes nothing", victim.read_text(encoding="utf-8") == "mine" and (keyfile.read_bytes() if keyfile.exists() else None) == key_before
       and (inside.read_bytes() if inside.exists() else None) == in_before and (work / "lost.txt").read_text(encoding="utf-8") == "now")
+check("a file on another drive or a network share is not mistaken for Mozok's state folder", not tu._inside("Q:\\proj\\a.py", SD) and not tu._inside("\\\\nas\\share\\a.py", SD)
+      and tu._inside(SD + "\\x.json", SD) and not tu._inside(str(work / "a.txt"), SD))
 check("no index at all is an empty plan", tu.plan(tmp / "nothing", 0.0) == [] and tu.apply(tmp / "nothing", 0.0)["kept"] is None)
 
 # ---- розмова: скасування й гілка ----

@@ -131,10 +131,15 @@ def _inside(path: str, root: str) -> bool:
     if not root:
         return False
     try:
-        r = os.path.normcase(os.path.realpath(root))
-        return os.path.commonpath([_key(path), r]) == r
+        r, k = os.path.normcase(os.path.realpath(root)), _key(path)
     except (OSError, ValueError):
         return True                                        # не розібрати — вважаємо, що всередині: не чіпаємо
+    if os.path.splitdrive(k)[0] != os.path.splitdrive(r)[0]:
+        return False                                       # інший диск чи мережева тека: точно не тека стану
+    try:
+        return os.path.commonpath([k, r]) == r
+    except ValueError:
+        return True
 
 
 def _linked(path: str) -> bool:
