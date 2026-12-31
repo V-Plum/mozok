@@ -5,7 +5,7 @@ summary: Попереджає, коли температура в морозил
 settings:
   - {key: entity, title: Датчик температури, type: text, required: true, hint: "Назва сутності з Home Assistant, наприклад sensor.freezer_temperature"}
   - {key: limit, title: "Попереджати, коли тепліше за", type: number, default: -12, min: -40, max: 30, unit: "°"}
-  - {key: minutes, title: І так триває, type: number, default: 30, min: 1, max: 1440, unit: хв}
+  - {key: minutes, title: І так триває, type: number, default: 30, min: 1, max: 1440, whole: true, unit: хв}
 checks:
   - id: warm
     title: Температура морозильника
@@ -16,6 +16,14 @@ checks:
     must_exist: true
     message: "{name}: {state}{unit}"
     ok: Морозильник тримає холод
+  - id: silent
+    title: Датчик морозильника
+    group: ha
+    entity: "{settings.entity}"
+    state: [unavailable, unknown]
+    minutes: 60
+    message: "{name}: датчик мовчить, температура невідома"
+    ok: Датчик морозильника на зв'язку
 en:
   Морозильник гріється: Freezer is warming up
   Попереджає, коли температура в морозильнику чи холодильнику зависока.: Warns when the freezer or the fridge is too warm.
@@ -26,3 +34,6 @@ en:
   хв: min
   Температура морозильника: Freezer temperature
   Морозильник тримає холод: The freezer keeps cold
+  Датчик морозильника: Freezer sensor
+  "{name}: датчик мовчить, температура невідома": "{name}: the sensor is silent, the temperature is unknown"
+  Датчик морозильника на зв'язку: The freezer sensor is connected

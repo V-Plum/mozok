@@ -5,7 +5,7 @@ summary: Попереджає, коли сховище, принтер чи ін
 settings:
   - {key: name, title: Як його називати, type: text, required: true}
   - {key: host, title: Адреса, type: text, required: true, hint: "IP або ім'я в мережі, наприклад 192.0.2.20"}
-  - {key: port, title: Порт, type: number, default: 80, min: 1, max: 65535, hint: "80 — вебсторінка, 445 — спільні теки Windows, 9100 — принтер"}
+  - {key: port, title: Порт, type: number, default: 80, min: 1, max: 65535, whole: true, hint: "80 — вебсторінка, 445 — спільні теки Windows, 9100 — принтер"}
 checks:
   - id: up
     title: Пристрій у мережі
@@ -22,3 +22,4 @@ en:
   Порт: Port
   80 — вебсторінка, 445 — спільні теки Windows, 9100 — принтер: 80 is a web page, 445 is Windows shared folders, 9100 is a printer
   Пристрій відповідає: The device answers
+  "{settings.name}: не відповідає": "{settings.name}: does not answer"

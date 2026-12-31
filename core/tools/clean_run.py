@@ -195,8 +195,9 @@ def run(out: pathlib.Path) -> None:
         step("запуск разом із Windows")
         if task():
             raise Failed("задача «Mozok» є ще до того, як людина її попросила")
-        if not w.js("[...document.querySelectorAll('button')].some(b => b.innerText.trim() === 'Увімкнути')"):
-            w.click("Запуск разом із Windows")
+        w.click("Налаштування")
+        w.click("Відкрити майстер")
+        w.click("Запуск разом із Windows")
         w.click("Увімкнути")
         until("Windows прийняла задачу", lambda: str(APP / "mozok.exe").lower() in task().lower(), 30)
         until("крок «Запуск разом із Windows» готовий", lambda: next(s for s in api("/api/v1/setup")["steps"] if s["id"] == "autostart")["state"] == "done", 60, 2)

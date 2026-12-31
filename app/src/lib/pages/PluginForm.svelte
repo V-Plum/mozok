@@ -21,6 +21,8 @@
 </script>
 
 <div class="set">
+  {#if plugin.unfit?.length}<p class="error">{t("Збережене значення не підходить, тож діє типове: {list}", { list: plugin.unfit.map(w).join(", ") })}</p>{/if}
+  <!-- Числове поле не отримує назад те, що щойно ввели: недописане «-» чи «4.» браузер віддає як порожнє, і запис стер би його. -->
   {#each fields as f (f.key)}
     <div class="field">
       <label for={f.type === "flag" ? undefined : idOf(f)}>{w(f.title)}</label>
@@ -31,7 +33,7 @@
           {#each f.options as o (o.value)}<option value={o.value}>{w(o.title)}</option>{/each}
         </select>
       {:else if f.type === "number"}
-        <span class="num unit"><input id={idOf(f)} type="number" step="any" min={f.min} max={f.max} value={now(f)} {disabled} aria-describedby={f.hint ? idOf(f) + "-hint" : undefined}
+        <span class="num unit"><input id={idOf(f)} type="number" step={f.whole ? 1 : "any"} min={f.min} max={f.max} value={f.value} {disabled} aria-describedby={f.hint ? idOf(f) + "-hint" : undefined}
           oninput={(e) => (edits[f.key] = Number.isNaN(e.currentTarget.valueAsNumber) ? null : e.currentTarget.valueAsNumber)} />{w(f.unit)}</span>
       {:else}
         <input id={idOf(f)} class="text" type="text" maxlength="500" autocomplete="off" spellcheck="false" value={now(f)} {disabled} required={f.required} aria-describedby={f.hint ? idOf(f) + "-hint" : undefined}
@@ -47,6 +49,7 @@
   .set { display: grid; gap: var(--s2); padding: var(--s3); border-radius: var(--r-s); background: var(--hover); }
   .field, .row { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); min-height: 32px; flex-wrap: wrap; }
   .row { justify-content: flex-end; }
+  .error { color: var(--warn); }
   .hint { font-size: var(--f-s); }
   .unit { display: inline-flex; align-items: center; gap: var(--s2); }
   input, select { min-height: 34px; padding: 0 var(--s3); border: 1px solid var(--line); border-radius: var(--r-s); background: rgb(var(--surface) / 0.6); color: var(--text); font: inherit; }

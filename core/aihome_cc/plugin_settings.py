@@ -10,7 +10,6 @@
 config.yaml лежить відкритим текстом, тож поле з назвою на кшталт password плагін не завантажить."""
 from __future__ import annotations
 
-import math
 import re
 
 TYPES = ("text", "number", "flag", "choice")
@@ -40,15 +39,17 @@ def fields(manifest: dict) -> list[dict]:
         if kind not in TYPES or not f.get("title"):
             raise SettingsError(f"налаштування «{key}»: потрібні title і type ({', '.join(TYPES)})")
         row = {"key": key, "title": str(f["title"]), "type": kind, "hint": str(f.get("hint") or ""), "unit": str(f.get("unit") or ""),
-               "required": f.get("required") is True, "min": None, "max": None, "options": []}
+               "required": f.get("required") is True, "whole": f.get("whole") is True, "min": None, "max": None, "options": []}
         if kind == "number":
             for k in ("min", "max"):
                 if f.get(k) is not None:
                     row[k] = _number(row, f[k])
+            if None not in (row["min"], row["max"]) and row["min"] > row["max"]:
+                raise SettingsError(f"налаштування «{key}»: min більший за max")
         if kind == "choice":
-            for o in f.get("options") or []:
+            for o in f["options"] if isinstance(f.get("options"), list) else []:
                 o = o if isinstance(o, dict) else {"value": o}
-                if not isinstance(o.get("value"), str) or not o["value"]:      # on і off без лапок YAML читає як логічні
+                if not isinstance(o.get("value"), str) or not o["value"] or o["value"] != o["value"].strip():      # on і off без лапок YAML читає як логічні
                     raise SettingsError(f"налаштування «{key}»: значення в options — рядки в лапках")
                 row["options"].append({"value": o["value"], "title": str(o.get("title") or o["value"])})
             if not row["options"]:
@@ -62,8 +63,10 @@ def fields(manifest: dict) -> list[dict]:
 
 
 def _number(f: dict, v) -> int | float:
-    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not abs(v) < 1e15:      # і nan, і нескінченність
         raise SettingsError(f"«{f['title']}»: потрібне число.")
+    if f["whole"] and v != int(v):
+        raise SettingsError(f"«{f['title']}»: потрібне ціле число.")
     return v
 
 
@@ -72,7 +75,7 @@ def _value(f: dict, v):
         n = _number(f, v)
         if (f["min"] is not None and n < f["min"]) or (f["max"] is not None and n > f["max"]):
             raise SettingsError(f"«{f['title']}»: число поза межами ({_limits(f)}).")
-        return n
+        return int(n) if f["whole"] else n
     if f["type"] == "flag":
         if not isinstance(v, bool):
             raise SettingsError(f"«{f['title']}»: так або ні.")
@@ -92,34 +95,58 @@ def _empty(v) -> bool:
     return v is None or v == ""
 
 
+def _stored(f: dict, v):
+    """Записане в config.yaml руками: число в лапках чи без них — те саме число."""
+    if f["type"] == "number" and isinstance(v, str):
+        try:
+            v = float(v) if re.search(r"[.eE]", v) else int(v)
+        except ValueError:
+            pass
+    elif f["type"] == "text" and isinstance(v, (int, float)) and not isinstance(v, bool):
+        v = str(v)
+    return _value(f, v)
+
+
 def values(fs: list[dict], stored) -> dict:
     """Чинні значення: збережене, а де його немає чи воно вже не підходить (плагін оновився) — типове."""
     stored, out = stored if isinstance(stored, dict) else {}, {}
     for f in fs:
-        v = f["default"]
-        if f["key"] in stored:
+        out[f["key"]] = f["default"]
+        if stored.get(f["key"]) is not None:
             try:
-                v = _value(f, stored[f["key"]])
+                out[f["key"]] = _stored(f, stored[f["key"]])
             except SettingsError:
                 pass
-        out[f["key"]] = v
+    return out
+
+
+def unfit(fs: list[dict], stored) -> list[str]:
+    """Назви полів, збережене значення яких не підходить: людина має побачити, що діє типове."""
+    stored, out = stored if isinstance(stored, dict) else {}, []
+    for f in fs:
+        if stored.get(f["key"]) is not None:
+            try:
+                _stored(f, stored[f["key"]])
+            except SettingsError:
+                out.append(f["title"])
     return out
 
 
 def current(config, pid: str, fs: list[dict]) -> dict:
     """Що бачить код плагіна: описані поля — перевірені й з типовими, решта рядків config.yaml — як записано."""
-    stored = config.get(f"plugins.settings.{pid}") or {}
+    stored = config.get(f"plugins.settings.{pid}")
     stored = stored if isinstance(stored, dict) else {}
     return {**stored, **values(fs, stored)}
 
 
 def save(config, pid: str, fs: list[dict], given: dict) -> list[str]:
-    """Записати форму; повертає назви полів, що змінились."""
+    """Записати змінені поля, решту config.yaml лишити як є; повертає назви полів, що змінились."""
     new, was = clean(fs, given), current(config, pid, fs)
-    changed = [f["title"] for f in fs if f["key"] in new and new[f["key"]] != was.get(f["key"])]
+    stored = config.get(f"plugins.settings.{pid}")
+    changed = [f for f in fs if f["key"] in new and new[f["key"]] != was[f["key"]]]
     if changed:
-        config.set(f"plugins.settings.{pid}", {**was, **new})
-    return changed
+        config.set(f"plugins.settings.{pid}", {**(stored if isinstance(stored, dict) else {}), **{f["key"]: new[f["key"]] for f in changed}})
+    return [f["title"] for f in changed]
 
 
 def missing(fs: list[dict], vals: dict) -> list[str]:
