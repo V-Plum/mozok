@@ -1,6 +1,8 @@
 """AH-321: термінали в службі агентів і хост, що бреше. Один користувач; два — tests/linux/agent_boundary.py."""
 import json, logging, math, os, pathlib, shutil, socket, subprocess, sys, tempfile, threading, time
 import _env  # noqa: F401 — ізольована тека даних
+tmp = pathlib.Path(tempfile.mkdtemp()); home = tmp / "home"
+if os.name != "nt": os.environ.update(MOZOK_AGENT_SOCKET=str(tmp / "launch.sock"), MOZOK_AGENT_HOME=str(home), CORE_SECRET="canary-1")      # теку агентів agents.py читає під час імпорту
 from aihome_cc.agent_place import terminals as T
 
 ok = fail = 0
@@ -20,7 +22,7 @@ if os.name == "nt":
     print(f"{ok} ok, {fail} fail"); raise SystemExit(1 if fail else 0)
 
 from aihome_cc.agent_place import place as P
-tmp = pathlib.Path(tempfile.mkdtemp()); home = tmp / "home"; exe = home / ".local/bin/claude"; exe.parent.mkdir(parents=True)
+exe = home / ".local/bin/claude"; exe.parent.mkdir(parents=True)
 shutil.copy(pathlib.Path(__file__).parent / "linux/fake_claude.py", exe); exe.chmod(0o755)
 serve = """import os, socket, sys, threading
 from aihome_cc.agent_place import service
@@ -32,7 +34,6 @@ threading.Thread(target=service.terminals, args=(b,), daemon=True).start()
 Launcher(os.getuid()).serve(a)"""
 env = {k: v for k, v in os.environ.items() if not k.startswith("MOZOK_")} | {"HOME": str(home), "MOZOK_DATA": str(home / "mozok"), "PYTHONPATH": str(_env.CORE)}
 service = subprocess.Popen([sys.executable, "-X", "utf8", "-c", serve, str(tmp)], env=env)
-os.environ.update({P.SOCKET_ENV: str(tmp / "launch.sock"), P.HOME_ENV: str(home), "CORE_SECRET": "canary-1"})
 log = logging.getLogger("t"); log.disabled = True
 state = tmp / "core"; state.mkdir()
 sys.path.insert(0, str(pathlib.Path(__file__).parent / "linux"))

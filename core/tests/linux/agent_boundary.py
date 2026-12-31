@@ -136,7 +136,7 @@ def boundary():
     check("the agents' processes run under their own user", r.get("who") == pwd.getpwnam("mozok-agent").pw_uid and r.get("home") == str(AGENT), r)
     for name, could in got.items():
         check(("the agent " if name in ALLOWED else "the agent never ") + name, could == (name in ALLOWED), r)
-    check("every probe ran", len(got) == 18, r)
+    check("every probe ran", len(got) == 19, r)
 
 
 def core_ports():
