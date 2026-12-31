@@ -2,8 +2,7 @@
 from __future__ import annotations
 
 from .actions import ORIGIN
-from .board import MAX_WHO, BoardError, _name
-from .tg_approve import visible
+from .board import MAX_WHO, Board, BoardError, _name
 
 _WHO = " who — як звуть вашу сесію (розмові Mozok не треба; решта сесій називається завжди однаково)."
 MCP_TOOLS: dict[str, dict] = {
@@ -46,24 +45,25 @@ def _who(facade, args: dict, actor: str) -> dict:
     return {"name": _name(args["who"], MAX_WHO, "Параметр «who»"), "chat": "", "via": actor.split(" (", 1)[0]}
 
 
-def mcp_read(facade, _tool: str, args: dict) -> dict:
+def mcp_read(facade, _tool: str, args: dict, actor: str = "") -> dict:
     """Ім'я сесії ззовні тут необов'язкове: без нього вона не побачить лише відповідей на власні питання."""
-    me = _who(facade, args, "") if _chat_id() or args.get("who") else None
-    return facade.board.for_agent({**me, "via": None} if me else None)
+    return facade.board.for_agent(_who(facade, args, actor) if _chat_id() or args.get("who") else None)
 
 
 def mcp_plan(facade, tool: str, args: dict) -> tuple[dict, str, str, str, str]:
     """Усі три дії безпечні: змінюють лише запис на дошці, який видно власникові. Розмова з роллю «Майстер» однаково
     питає про кожну, тож запит несе весь текст і саму розмову: схвалений після перезапуску чи з двох розмов, він не сплутається."""
-    said = args.get("text")
-    summary = " ".join(x for x in ("Змінюється лише запис на дошці доручень.", f"[{args['state']}]" if isinstance(args.get("state"), str) else "",
-                                   visible(said) if isinstance(said, str) else "", visible(args["link"]) if isinstance(args.get("link"), str) else "") if x)
+    said: tuple = ()
     if tool == "board_add":
         if not isinstance(args.get("mine", False), bool):
             raise BoardError("Параметр «mine»: true або false.")
-        target = _name(args.get("name"))
+        new = Board.fields(args.get("name"), args.get("text"), args.get("link"))
+        target, said = new["name"], ("[уже робить]" if args.get("mine") else "[пропозиція]", new["body"], new["link"])
+    elif tool == "board_report":
+        target, said = f"№{_id(args)}", (f"[{args.get('state')}]", *Board.checked(args.get("state"), args.get("text"), args.get("link")))
     else:
         target = f"№{_id(args)}"
+    summary = " ".join(x for x in ("Змінюється лише запис на дошці доручень.", *said) if x)
     return {**args, **({"chat": _chat_id()} if _chat_id() else {})}, "safe", _TITLES[tool], target, summary
 
 

@@ -9,10 +9,11 @@ from . import adapt, board, board_mcp, data, eyes, ha_ops, ha_tools, network, on
 
 
 class Part:
-    """tools — каталог розділу; errors — його відмови, чий текст має дійти до агента; names — як у модулі звуться дії."""
+    """tools — каталог розділу; errors — його відмови, чий текст має дійти до агента; names — як у модулі звуться дії;
+    named — читання теж залежить від того, хто питає."""
 
-    def __init__(self, module, tools: dict, errors, names: dict | None = None, of=None):
-        self.module, self.tools, self.errors, self._of = module, tools, errors, of
+    def __init__(self, module, tools: dict, errors, names: dict | None = None, of=None, named: bool = False):
+        self.module, self.tools, self.errors, self._of, self.named = module, tools, errors, of, named
         self._names = names or {"read": "mcp_read", "plan": "mcp_plan", "execute": "mcp_execute"}
 
     def call(self, what: str, facade, *a):
@@ -32,7 +33,7 @@ PARTS = (
     Part(onboarding, onboarding.MCP_TOOLS, onboarding.ERRORS),        # AH-183: майстер першого запуску
     Part(adapt, adapt.MCP_TOOLS, (adapt.AdaptError, ha_tools.HaToolError)),    # AH-197: шар адаптації
     Part(ha_ops, ha_ops.MCP_TOOLS, ha_ops.OpsError),                  # AH-171: оновлення й перезапуски під наглядом
-    Part(board_mcp, board_mcp.MCP_TOOLS, board.BoardError),           # AH-234: дошка доручень
+    Part(board_mcp, board_mcp.MCP_TOOLS, board.BoardError, named=True),      # AH-234: дошка доручень
 )
 
 

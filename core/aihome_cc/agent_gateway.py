@@ -669,10 +669,10 @@ class AgentGateway:
             return text
         raise GatewayError(f"Інструмента «{tool}» немає.")
 
-    def _read(self, tool: str, args: dict):
+    def _read(self, tool: str, args: dict, actor: str = ""):
         f = self.facade
-        if parts.find(tool):
-            return self._part("read", tool, args)
+        if part := parts.find(tool):
+            return self._part("read", tool, args, *([actor] if part.named else []))
         if tool == "state":
             # Вхідна скринька — для власника: у ній назви розмов, дані інструментів і слова інших агентів (AH-209).
             return {k: v for k, v in state_mod.build(f).items() if k != "inbox"}
@@ -740,7 +740,7 @@ class AgentGateway:
         if tool == "dry_run":
             return {"status": "ok", "result": self._dry(args, errand, role)}
         if TOOLS[tool].get("read"):
-            return {"status": "ok", "result": self._read(tool, args)}
+            return {"status": "ok", "result": self._read(tool, args, actor)}
         clean, risk, title, target, summary = self._plan(tool, args)
         if risk == "dangerous":
             self.facade.journal.add(actor, "mcp." + tool, False, f"Відмовлено: «{title}» ({target}) — лише з вікна застосунку")

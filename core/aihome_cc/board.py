@@ -37,6 +37,7 @@ KEEP_AGENT_CLOSED = 20         # а тих, що агенти записали �
 HOUR = 3600
 ADDS_PER_HOUR = 30             # записів від усіх агентів за годину
 ASKS_PER_HOUR = 30             # нових питань власникові за годину: кожне — сповіщення на телефон
+ONE_PER_HOUR = 15              # з них від однієї розмови чи під'єднання: решту місць один агент не забирає
 TASK_ASKS_PER_HOUR = 6         # з однієї задачі
 DECLINED_FOR = 7 * 86400       # зняту власником задачу з тим самим посиланням агент не пропонує знову
 MAX_NAME, MAX_BODY, MAX_SAID, MAX_LINK, MAX_WHO = 120, 4000, 2000, 300, 60
@@ -79,7 +80,12 @@ def _same(a: dict | None, b: dict | None) -> bool:
         return False
     if a.get("chat") or b.get("chat"):
         return a.get("chat") == b.get("chat")
-    return a.get("name") == b.get("name") and (b.get("via") is None or a.get("via") == b["via"])      # None — під'єднання невідоме (лише читання)
+    return a.get("name") == b.get("name") and a.get("via") == b.get("via")
+
+
+def _source(who: dict) -> str:
+    """Звідки агент — для меж за годину: ім'я сесії ззовні тут не рахується, його можна міняти щоразу."""
+    return who.get("chat") or "via:" + str(who.get("via"))
 
 
 class Board:
@@ -88,8 +94,8 @@ class Board:
         self._lock = threading.RLock()
         self._items: list[dict] = []
         self._next = 1
-        self._adds: list[float] = []           # коли агенти записували й питали: лише в пам'яті
-        self._asks: list[tuple[float, int]] = []
+        self._adds: list[tuple[float, str]] = []           # коли й хто записував і питав: лише в пам'яті
+        self._asks: list[tuple[float, str, int]] = []
         self._frozen = False                   # файл є, але не читається: нічого не записуємо поверх
         self._load()
 
@@ -160,7 +166,8 @@ class Board:
                 for own, keep in ((True, KEEP_AGENT_CLOSED), (False, KEEP_CLOSED)):
                     closed = sorted((r for r in self._items if r["state"] in CLOSED and self._unread_by_owner(r) == own), key=lambda r: r.get("closed", 0))
                     for r in closed[:max(0, len(closed) - keep)]:
-                        self._items.remove(r)
+                        if not self._declined(r):          # пам'ятаємо, що цього власник не хоче: знімає лише він, тож їх небагато
+                            self._items.remove(r)
                 self.path.parent.mkdir(parents=True, exist_ok=True)
                 tmp = self.path.with_suffix(".tmp")
                 tmp.write_text(json.dumps({"next": self._next, "items": self._items}, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -180,6 +187,9 @@ class Board:
         """Текст задачі написав агент, і власник на нього не погоджувався."""
         return bool(r.get("agent")) and not r.get("accepted")
 
+    def _declined(self, r: dict) -> bool:
+        return r["state"] == "cancelled" and bool(r.get("link")) and 0 <= self._now() - r.get("closed", 0) < DECLINED_FOR
+
     def _get(self, tid) -> dict:
         for r in self._items:
             if r["id"] == tid and not isinstance(tid, bool):
@@ -196,7 +206,7 @@ class Board:
     # ---- власник ----
     def save(self, raw: dict, by: str) -> dict:
         """Нова задача власника або правка тієї, якої ще ніхто не взяв."""
-        new = {"name": _name(raw.get("name")), "body": _text(raw.get("body"), MAX_BODY, "Опис задачі", need=False), "link": _link(raw.get("link"))}
+        new = self.fields(raw.get("name"), raw.get("body"), raw.get("link"))
         with self._change():
             if raw.get("id") is not None:
                 r = self._get(raw["id"])
@@ -276,7 +286,7 @@ class Board:
             except Exception as e:             # noqa: BLE001 — не дійшло: питання знову чекає
                 with contextlib.suppress(BoardError), self._change():
                     if r in self._items and r["state"] == "taken" and r.get("ask") == ask and r.get("answer") == said:
-                        r["state"] = "waiting"
+                        r.update(state="waiting", asked=chat.seq)      # невдала спроба в стрічці — не відповідь
                         r.pop("answer")
                 if isinstance(e, AgentError):
                     raise
@@ -328,15 +338,15 @@ class Board:
     # ---- агент ----
     def add(self, who: dict, name, body, link, mine: bool) -> dict:
         """Агент записує на дошку: mine — «я це вже роблю» (доручив власник у розмові), інакше — пропозиція, що чекає на згоду."""
-        new = {"name": _name(name), "body": _text(body, MAX_BODY, "Опис задачі", need=False), "link": _link(link)}
+        new = self.fields(name, body, link)
         now = round(self._now())
         with self._change():
             self._room(True)
-            self._adds = [t for t in self._adds if 0 <= self._now() - t < HOUR]
-            if len(self._adds) >= ADDS_PER_HOUR:
+            self._adds = [x for x in self._adds if 0 <= self._now() - x[0] < HOUR]
+            if len(self._adds) >= ADDS_PER_HOUR or sum(1 for x in self._adds if x[1] == _source(who)) >= ONE_PER_HOUR:
                 raise BoardError("Агенти записали на дошку забагато задач за годину. Спробуйте пізніше.")
             if new["link"]:
-                if not mine and any(r["state"] == "cancelled" and r.get("link") == new["link"] and 0 <= now - r.get("closed", 0) < DECLINED_FOR for r in self._items):
+                if not mine and any(r.get("link") == new["link"] and self._declined(r) for r in self._items):
                     raise BoardError("Власник нещодавно зняв задачу з таким посиланням. Не пропонуйте її знову.")
                 twin = next((r for r in self._items if r["state"] in ACTIVE and r.get("link") == new["link"]), None)
                 if twin:
@@ -344,7 +354,7 @@ class Board:
             r = self._new(new, by=who["name"], agent=True, **({"state": "taken", "taken": now, "seen": now} if mine else {"state": "proposed"}))
             if mine:
                 r["who"] = dict(who)
-            self._adds.append(self._now())
+            self._adds.append((self._now(), _source(who)))
         return dict(r)
 
     def take(self, tid, who: dict) -> dict:
@@ -370,18 +380,29 @@ class Board:
             return
         now = self._now()
         self._asks = [x for x in self._asks if 0 <= now - x[0] < HOUR]
-        if len(self._asks) >= ASKS_PER_HOUR or sum(1 for x in self._asks if x[1] == r["id"]) >= TASK_ASKS_PER_HOUR:
+        me = _source(r["who"])
+        if (len(self._asks) >= ASKS_PER_HOUR or sum(1 for x in self._asks if x[1] == me) >= ONE_PER_HOUR
+                or sum(1 for x in self._asks if x[2] == r["id"]) >= TASK_ASKS_PER_HOUR):
             raise BoardError("Забагато питань власникові за годину. Зберіть їх в одне й спитайте пізніше.")
-        self._asks.append((now, r["id"]))
+        self._asks.append((now, me, r["id"]))
         chat = self._chat(r["who"])
         r.update(ask=r.get("ask", 0) + 1, asked=chat.seq if chat is not None else 0)      # asked — місце питання в стрічці розмови
+
+    @staticmethod
+    def checked(state, text, link) -> tuple[str, str]:
+        """Перевірені текст і посилання звіту."""
+        if state not in ("working", "waiting", "done", "failed", "back"):
+            raise BoardError("Стан: working, waiting, done, failed або back.")
+        return _text(text, MAX_SAID, "Текст звіту"), _link(link)
+
+    @staticmethod
+    def fields(name, body, link) -> dict:
+        return {"name": _name(name), "body": _text(body, MAX_BODY, "Опис задачі", need=False), "link": _link(link)}
 
     def report(self, tid, who: dict, state: str, text, link) -> dict:
         """Звіт виконавця. back — повернути в чергу; working — рядок про те, що робиться зараз. У відповіді поле `unread` —
         відповідь власника, якої сесія ззовні могла ще не прочитати."""
-        if state not in ("working", "waiting", "done", "failed", "back"):
-            raise BoardError("Стан: working, waiting, done, failed або back.")
-        said, out = _text(text, MAX_SAID, "Текст звіту"), _link(link)
+        said, out = self.checked(state, text, link)
         with self._change():
             r = self._get(tid)
             if r["state"] not in HELD:
@@ -411,13 +432,17 @@ class Board:
         return reg.chats.get(who.get("chat")) if reg is not None and who and who.get("chat") else None
 
     def _state(self, r: dict) -> str:
-        """Стан задачі: питання, на яке власник відповів просто в розмові, уже не чекає."""
+        """Стан задачі (кликати під замком): питання, на яке власник відповів просто в розмові, уже не чекає."""
         if r["state"] == "waiting" and (chat := self._chat(r["who"])) is not None:
+            after = None
             for e in reversed(list(chat.events)):
                 if e.get("seq", 0) <= r.get("asked", 0):
                     break
-                if e.get("kind") == "user":
+                if e.get("kind") == "user" and (after is None or after.get("kind") != "error"):      # помилка одразу після — повідомлення не дійшло
+                    if after is not None:      # далі пішла робота: запам'ятати, бо стрічка довгої розмови коротшає
+                        r["state"] = "taken"
                     return "taken"
+                after = e
         return r["state"]
 
     def asks(self, chat: str) -> bool:

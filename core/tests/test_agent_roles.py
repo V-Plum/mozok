@@ -31,7 +31,7 @@ fac = types.SimpleNamespace(journal=types.SimpleNamespace(add=lambda *a, **k: No
 G = gw.AgentGateway(fac, logging.getLogger("t"), approvals=gw.Approvals(pathlib.Path(tempfile.mkdtemp()) / "a.json"), rules=Rules())
 G._plan = lambda tool, args: (args, "confirm", "Т", "Ц", "с")
 G._perform = lambda tool, clean, *a, **k: ran.append(tool) or "зроблено"
-G._read = lambda tool, args: {"read": tool}
+G._read = lambda tool, args, actor="": {"read": tool}
 G._rule = lambda tool, clean, title, target: {"key": tool, "title": title, "target": target}
 G._effects = lambda *a: []
 def no(fn, *a, part="Роль", **k):

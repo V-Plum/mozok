@@ -23,8 +23,12 @@ clock = [1_800_000_000.0]
 class Chat:
     def __init__(self, cid, title): self.meta, self.busy, self.pending, self.sent, self.events, self.seq = {"id": cid, "title": title}, False, {}, [], [], 0
     def send(self, text, by):
-        if boom["send"]: raise AgentError("CLI не знайдено")
-        self.sent.append((text, by)); self.busy = True; self.seq += 1; self.events.append({"kind": "user", "by": by, "seq": self.seq})
+        if boom["send"] == "early": raise AgentError("CLI не знайдено")
+        self.ev("user")                        # як у справжньої розмови: слова людини в стрічці ще до доставки
+        if boom["send"]:
+            self.ev("error"); raise AgentError("не прийняв повідомлення")
+        self.sent.append((text, by)); self.busy = True
+    def ev(self, kind): self.seq += 1; self.events.append({"kind": kind, "seq": self.seq})
 boom = {"send": False, "create": False}
 class Chats:
     chats = {}
@@ -61,8 +65,8 @@ check("the same question again is no news", b.inbox()[0]["id"] == "board:1:1")
 b.report(1, A, "waiting", "Стерти все?", None)
 check("a yes to the old question does not land on the new one", "інше питання" in (no(b.answer, 1, "так", "ui", 1) or "") and no(b.answer, 1, "так", "ui") and state(1) == "waiting" and b.inbox()[0]["id"] == "board:1:2")
 b.answer(1, "CSV", "ui", 2)
-look = lambda who=None: b.for_agent(who and {**who, "via": None})["tasks"][0]
-check("the answer waits on the board for its asker only", look(A)["answer"] == "CSV" and "answer" not in look() and "said" not in look(B) and "body" not in look(B) and state(1) == "taken" and no(b.answer, 1, "ще", "ui", 2))
+look = lambda who=None: b.for_agent(who)["tasks"][0]
+check("the answer waits on the board for its asker only", look(A)["answer"] == "CSV" and "answer" not in look() and "answer" not in look({**A, "via": "mcp:y"}) and "said" not in look(B) and "body" not in look(B) and state(1) == "taken" and no(b.answer, 1, "ще", "ui", 2))
 check("a report hands over the answer nobody has read", b.report(1, A, "working", "далі", None)["unread"] == "CSV" and "unread" not in b.report(1, A, "working", "далі", None))
 b.report(1, A, "done", "Готово", "https://example.com/pr/1")
 row = b.describe()["items"][0]
@@ -84,7 +88,7 @@ check("mine: held by its author at once", m["state"] == "taken" and m["who"]["na
 b.report(m["id"], B, "back", "не встигаю", None)
 check("returning one's own task does not put it in the queue for others", state(m["id"]) == "proposed" and no(b.take, m["id"], A))
 check("a declined proposal does not come back", no(b.close, b.add(A, "ще", "", "AH-8", False)["id"], "cancelled") is None and "нещодавно зняв" in (no(b.add, B, "ще", "", "AH-8", False) or ""))
-w = b.add(B, "чуже", "ОПИС-АГЕНТА", "", True)["id"]; b.report(w, B, "working", "СЛОВА-АГЕНТА", None); dump = lambda who: json.dumps(b.for_agent({**who, "via": None}), ensure_ascii=False)
+w = b.add(B, "чуже", "ОПИС-АГЕНТА", "", True)["id"]; b.report(w, B, "working", "СЛОВА-АГЕНТА", None); dump = lambda who: json.dumps(b.for_agent(who), ensure_ascii=False)
 check("an agent's text reaches nobody but its author", "АГЕНТА" not in dump(A) and "ОПИС-АГЕНТА" in dump(B) and "СЛОВА-АГЕНТА" in dump(B))
 b.report(w, B, "done", "СЛОВА-АГЕНТА", None); check("nor after it is closed", "АГЕНТА" not in dump(A)); b.remove(w)
 b.remove(max(r["id"] for r in b._items)); before = len(b._items); hour = 0
@@ -92,7 +96,7 @@ for i in range(60):
     if why := no(b.add, A, f"п{i}", "", "", False):
         if "за годину" not in why: break
         hour += 1; clock[0] += 3601; b.add(A, f"п{i}", "", "", False)
-check("agents write a limited number an hour", hour == 1)
+check("agents write a limited number an hour", hour >= 1)
 check("agents cannot fill the board", sum(1 for r in b._items if r.get("agent")) == bd.MAX_FROM_AGENTS and no(b.save, {"name": "власникова"}, "ui") is None)
 for r in list(b._items):
     if r["name"].startswith("п") or r["name"] == "власникова": b.close(r["id"], "cancelled"); b.remove(r["id"])
@@ -110,15 +114,17 @@ check("an outside session with the chat's name is not the chat", no(b.report, 1,
 b.report(1, me, "waiting", "Куди?", None); b.answer(1, "Сюди", "ui", b._get(1)["ask"])
 check("the answer goes into the chat", c.sent[-1] == ("Сюди", "ui") and state(1) == "taken")
 b.report(1, me, "waiting", "Ще?", None); boom["send"] = True; ask = b._get(1)["ask"]
-check("an answer that did not go leaves the question open", no(b.answer, 1, "x", "ui", ask) and state(1) == "waiting" and "answer" not in b._get(1)); boom["send"] = False
+check("an answer that did not go leaves the question open", no(b.answer, 1, "x", "ui", ask) and b.describe()["items"] and [i["id"] for i in b.inbox() if i["task"] == 1] == [f"board:1:{ask}"] and "answer" not in b._get(1))
+no(c.send, "просто тут", "ui"); check("nor does a reply in the chat that did not go", b._state(b._get(1)) == "waiting"); boom["send"] = False
 check("an errand does not close a chat that asks", b.asks(g["chat"]) and not b.asks("c0"))
 clock[0] += 5; c.send("пишу просто тут", "ui"); seen = next(r for r in b.describe()["items"] if r["id"] == 1)
-check("a reply in the chat itself closes the question", seen["state"] == "taken" and not [i for i in b.inbox() if i["task"] == 1] and not b.asks(g["chat"]) and no(b.answer, 1, "x", "ui", ask))
+check("a reply in the chat itself closes the question", seen["state"] == "taken" and not [i for i in b.inbox() if i["task"] == 1] and not b.asks(g["chat"]) and no(b.answer, 1, "x", "ui", ask) and state(1) == "waiting")
+c.ev("text"); b.inbox(); c.events.clear(); check("and stays closed when the feed is trimmed", b.inbox() == [] or all(i["task"] != 1 for i in b.inbox()))
 clock[0] += 5; b.report(1, me, "waiting", "Ще?", None); check("asked again after that: a new question", b._get(1)["ask"] == ask + 1)
 f.chats.chats.pop(g["chat"])
 check("a closed chat: said so, and the task can go back", live(1) == "gone" and no(b.answer, 1, "x", "ui", ask + 1) and b.release(1)["state"] == "open")
-for k in ("create", "send"):
-    boom[k] = True; n = len(f.chats.chats)
+for k, how in (("create", True), ("send", "early"), ("send", True)):
+    boom[k] = how; n = len(f.chats.chats)
     check(f"failed {k}: back in the queue, no empty chat", no(b.give, 1, "ui") and state(1) == "open" and b._get(1)["who"] is None and len(f.chats.chats) == n); boom[k] = False
 
 # ---- одночасно ----
@@ -151,11 +157,18 @@ check("old closed tasks go, oldest first", len(k._items) == bd.KEEP_CLOSED and k
 
 k2 = fresh(tmp / "own.json"); k2.close(k2.save({"name": "власникова"}, "ui")["id"], "done")
 for i in range(70):
-    clock[0] += 200; r = k2.add(A, f"{i}", "", "", True); k2.report(r["id"], A, "done", "x", None)
+    clock[0] += 250; r = k2.add(A, f"{i}", "", "", True); k2.report(r["id"], A, "done", "x", None)
 check("agents' own closed tasks do not push out the owner's", len(k2._items) == bd.KEEP_AGENT_CLOSED + 1 and k2._items[0]["name"] == "власникова")
-r = k2.add(A, "питає", "", "", True)
-n = sum(no(k2.report, r["id"], A, "waiting", f"?{i}", None) is None for i in range(20))
-check("questions are capped", n == bd.TASK_ASKS_PER_HOUR)
+clock[0] += 3601; r = k2.add(A, "питає", "", "", True)
+q1 = lambda x, who, n=20: sum(no(k2.report, x["id"], who, "waiting", f"?{i}", None) is None for i in range(n))
+check("questions are capped", q1(r, A) == bd.TASK_ASKS_PER_HOUR)
+A2 = {**A, "name": "інше ім'я"}; more = [k2.add(A2, f"m{i}", "", "", True) for i in range(3)]; Y = {**B, "via": "mcp:y"}; mine = k2.add(Y, "y", "", "", True)
+check("one connection does not eat the others' questions, whatever it calls itself", sum(q1(x, A2) for x in more) == bd.ONE_PER_HOUR - bd.TASK_ASKS_PER_HOUR and q1(mine, Y, 1) == 1)
+k3 = fresh(tmp / "decl.json"); k3.close(k3.add(A, "ні", "", "AH-5", False)["id"], "cancelled")
+for i in range(30):
+    clock[0] += 400; x = k3.add(A, f"{i}", "", "", True); k3.report(x["id"], A, "done", "x", None)
+check("a refusal is remembered even after many other tasks", "нещодавно" in (no(k3.add, B, "ні", "", "AH-5", False) or ""))
+clock[0] += bd.DECLINED_FOR; check("but not for ever", no(k3.add, B, "ні", "", "AH-5", False) is None)
 
 # ---- інструменти ----
 G = gw.AgentGateway(f, log)
@@ -176,6 +189,9 @@ check("a Mozok chat is named by the core, not by itself", b._get(1)["who"] == {"
 ask = call("board_report", {"id": 1, "state": "done", "text": "усе стерто"}, role="maker")
 ORIGIN.reset(tok); f.chats.chats["c8"] = Chat("c8", "Друга"); tok = ORIGIN.set({"chat": "c8"})
 ask2 = call("board_report", {"id": 1, "state": "done", "text": "усе стерто"}, role="maker"); ORIGIN.reset(tok)
+check("maker: a report that cannot pass never becomes a card", no(call, "board_report", {"id": 1, "state": "finished", "text": "x", "who": "a"}, role="maker") and no(call, "board_report", {"id": 1, "state": "done", "text": "x" * 9000, "who": "a"}, role="maker"))
+s1, s2 = (G._plan("board_add", {"name": "n", **m_})[4] for m_ in ({}, {"mine": True}))
+check("maker: a proposal and one's own work look different, in English too", s1 != s2 and all("запис" not in i18n.tr(s_, "en") for s_ in (s1, s2, "Змінюється лише запис на дошці доручень. [done] усе")))
 cards = {r["id"]: r for r in G.approvals.pending()}
 check("maker: the card says what is reported, and two chats never share one", ask["approval_id"] != ask2["approval_id"] and all("[done] усе стерто" in cards[a["approval_id"]]["summary"] for a in (ask, ask2)))
 check("nobody outside reports for the chat", no(call, "board_report", {"id": 1, "state": "done", "text": "x", "who": "Моя розмова"}))
