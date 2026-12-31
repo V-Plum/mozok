@@ -217,7 +217,7 @@ loc = i18n.localize(gc, "en")
 check("англійський інтерфейс не перекладає пояснення людини", loc["ignored"]["comment"] == "не працює" and "Marked in Mozok" in loc["findings"][-1]["title"])
 net.ignore(CAM, False, "", "власник")
 before = (dict(net.confirmed), [l for l in net.links if l["id"] != "lan:clients"])
-W.devices[1]["state"] = 0; net._down["dev:" + AP2] = time.time() - 9e4; net.tick()
+W.devices[1]["state"] = 0; net._down["unifi", "dev:" + AP2] = time.time() - 9e4; net.tick()
 check("ігнорування клієнта не ховає справжніх несправностей мережі", any("Гараж" in v for v in net.confirmed.values()))
 W.devices[1]["state"] = 1; net.tick()
 import concurrent.futures as cf
@@ -304,6 +304,31 @@ Simple.wan_up = False; a = tick(); b = tick(); check("інтернет: з др�
 Simple.wan_up = True; check("повернувся", not tick().get("lan:router:simple:wan:1") and not net.confirmed)
 Simple.dead = True; a = tick(2); b = tick(); check("мовчить: проблема з третього разу", a["lan:router:simple"]["state"] == "unknown" and b["lan:router:simple"]["state"] == "warn")
 Simple.dead = False; tick(); check("забули роутер", net.forget("simple") == "Archer" and not keys.d and not net.configured() and net.tick()["links"] == [])
+
+# ---- два роутери: у кожного свій лік, хоч канали й пристрої звуться однаково ----
+class Other(Simple):
+    id = "other"; people = {}; blind = []; wan_up = True; form = None
+    def snapshot(self):
+        mine, keep = (Other.people, Other.wan_up), (Simple.people, Simple.wan_up)
+        Simple.people, Simple.wan_up = mine
+        try: d = super().snapshot()
+        finally: Simple.people, Simple.wan_up = keep
+        clk[0] += 5                       # другий знімок того ж такту трохи пізніший
+        return {**d, "blind": list(Other.blind)}
+routers.register(Other); hs2 = serve(); clk = [NOW]; net, f, keys = make("s2", clock=lambda: clk[0]); Simple.people, Other.people = {CAM: -60}, {FP2: -60}
+net.connect("simple", f"http://127.0.0.1:{hs.server_port}", "", "p"); net.connect("other", f"http://127.0.0.1:{hs2.server_port}", "", "p"); tick(2)
+Other.wan_up = False; tick(3); check("інтернету немає на одному з двох — тривога", any("other:wan" in k for k in net.confirmed) and not any("simple:wan" in k for k in net.confirmed))
+net.forget("other"); net.tick(); net.connect("other", f"http://127.0.0.1:{hs2.server_port}", "", "p"); a = tick(); check("під'єднали заново — лік спочатку", not any("wan" in k for k in net.confirmed)); Other.wan_up = True; tick()
+Simple.people = {}; tick(); Simple.people = {CAM: -60}; tick(); check("погляд на другий роутер — не другий погляд на перший", net._own == [])
+Other.blind = ["r"]; Other.people = {}; tick(3); part = dict((r["id"], s) for r, s in net.cached())
+check("точка мовчить і два погляди поспіль — не обрив", net._own == []); check("неповний перелік не видаємо за свіжий", part["other"]["error"] and not part["simple"]["error"] and not net._snap["other"]["error"])
+Other.blind = []; tick(2); check("клієнт зник, поки точка мовчала, — коли саме, не знаємо, обриву не вигадуємо", net._own == [])
+import threading as _th
+Other.people = {FP2: -60}; tick(); net._own.clear(); inner = Other.snapshot
+def slow_(self): time.sleep(0.1); return inner(self)
+Other.snapshot = slow_; Other.people = {}; tick(); ts = [_th.Thread(target=net._refresh, args=(r_, 0)) for r_ in net._records() for _ in range(2)]; [t.start() for t in ts]; [t.join() for t in ts]; Other.snapshot = inner
+check("сторінка й такт водночас — подія одна", len(net._own) == 1)
+hs2.shutdown()
 
 # ---- пристрій не на зв'язку ----
 W.__init__(); clk = [NOW]; net, f, keys = make("d", clock=lambda: clk[0]); net.connect("unifi", url, "m", "right"); tick(); W.devices[1]["state"] = 5; W.devices[3]["last_wan_status"]["WAN2"] = "offline"
