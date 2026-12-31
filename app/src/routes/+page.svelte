@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { fade, fly, slide } from "svelte/transition";
-  import { chatAbout, connect, core, home, isWeb, journal, relang, runAction, saveTelegram, setCheck, setMute, setupDo, telegram, ui, why } from "$lib/core.svelte";
+  import { chatAbout, chatNew, chatPost, connect, core, home, isWeb, journal, relang, runAction, saveTelegram, setCheck, setMute, setupDo, telegram, ui, why } from "$lib/core.svelte";
   import { lang, locale, t } from "$lib/i18n.svelte";
   import { inShell, isClient, openSetup } from "$lib/shell.svelte";
   import { actionName } from "$lib/journalNames";
@@ -18,6 +18,7 @@
   import Icon from "$lib/ui/Icon.svelte";
   import Seg from "$lib/ui/Seg.svelte";
   import Sheet from "$lib/ui/Sheet.svelte";
+  import Palette from "$lib/ui/Palette.svelte";
   import { phone } from "$lib/phone.svelte";
   import Agents from "$lib/pages/Agents.svelte";
   import AgentLinks from "$lib/pages/AgentLinks.svelte";
@@ -212,6 +213,42 @@
     } finally {
       asking = "";
     }
+  }
+  // Палітра команд (AH-211): Ctrl+K або пошук у меню.
+  let palette = $state(false);
+  let unsent = $state("");            // питання, яке не вдалося поставити: повертається в поле, а не губиться
+  const agentPage = $derived(pages.some((p) => p.id === "agents"));
+  const places = $derived([
+    ...pages.map((p) => ({ id: p.id as string, page: p.id as string, title: p.title() })),
+    ...(agentPage ? [{ id: "agents.chats", title: t("Розмови") }, { id: "agents.errands", title: t("Доручення") }, ...(core.features?.demo ? [] : [{ id: "agents.terminals", title: t("Термінали") }])].map((x) => ({ ...x, page: "agents", under: t("Агенти") })) : []),
+    ...(pages.some((p) => p.id === "data") ? [{ id: "data.model", title: t("Модель будинку") }, { id: "data.collector", title: t("Колектор") }, { id: "data.store", title: t("База") }].map((x) => ({ ...x, page: "data", under: t("Дані") })) : []),
+  ]);
+  function openPlace(id: string) {
+    const [p, tab] = id.split(".");
+    if (p === "agents" && tab) agentView = tab as typeof agentView;
+    if (p === "data" && tab) dataTab = tab as typeof dataTab;
+    page = p as PageId;
+  }
+  // Питання з палітри — звичайна нова розмова: та сама довідка про дім і ті самі запити дозволів.
+  async function askNew(text: string) {
+    let id = "";
+    try {
+      const title = text.replace(/\s+/g, " ").slice(0, 60);
+      id = (await chatNew({ title, mode: "manual", snapshot: prefs.chatSnapshot })).opened ?? "";
+      if (id) await chatPost(id, { send: text, after: 0 });
+    } catch (e) {
+      toast(false, why(e, t("Ядро не відповіло.")));
+      if (!id) { unsent = text; palette = true; }
+    }
+    openChat(id);                                  // і після збою: розмова вже є, а текст помилки — на екрані
+  }
+  function hotkey(e: KeyboardEvent) {
+    // За кодом клавіші, а не літерою: на українській розкладці там «л». У терміналі Ctrl+K — команда самої оболонки.
+    if (e.code !== "KeyK" || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.repeat) return;
+    if ((e.target as HTMLElement | null)?.closest?.(".xterm")) return;
+    e.preventDefault();
+    if (palette) palette = false;
+    else if (!pending && !quitting && !(isWeb && core.web.paired === false) && !document.querySelector('[aria-modal="true"]')) palette = true;
   }
   const toolName = (n: string | undefined) => (n ?? "").replace(/^mcp__([^_]+(?:_[^_]+)*?)__/, "$1 · ");
   async function osNotify(title: string, body: string) {
@@ -492,6 +529,8 @@
   });
 </script>
 
+<svelte:window onkeydown={hotkey} />
+
 {#if isWeb && core.web.paired === false}
   <Pair />
 {:else}
@@ -504,6 +543,11 @@
         <span class={["chev", { back: !slim }]}><Icon name="chevron" size={16} /></span>
       </button>
     </div>
+    {#if !phone.current}
+      <button class="nav find" onclick={() => (palette = true)} title={t("Знайти розділ, дію чи розмову (Ctrl+K)")} aria-haspopup="dialog" aria-keyshortcuts="Control+K">
+        <Icon name="search" /><span>{t("Знайти")}</span><kbd>Ctrl K</kbd>
+      </button>
+    {/if}
     {#each mainPages as p (p.id)}
       <button class={["nav", { active: page === p.id }]} aria-current={page === p.id ? "page" : undefined} onclick={() => (page = p.id)} title={p.title()} aria-label={marks[p.id] ? `${p.title()}: ${marks[p.id]!.title}` : undefined}>
         <Icon name={p.id} />
@@ -936,6 +980,7 @@
 
 {#if more}
   <Sheet title={t("Розділи")} onclose={() => (more = false)}>
+    <button class="findall" onclick={() => { more = false; palette = true; }}><Icon name="search" /><span>{t("Знайти розділ, дію чи розмову")}</span></button>
     <div class="tilesheet">
       {#each restPages as p (p.id)}
         <button class={{ on: page === p.id }} aria-current={page === p.id ? "page" : undefined} aria-label={marks[p.id] ? `${p.title()}: ${marks[p.id]!.title}` : undefined} onclick={() => { page = p.id; more = false; }}>
@@ -947,7 +992,11 @@
   </Sheet>
 {/if}
 
-<Approvals {toast} hidden={page === "inbox" || phone.current} onchat={openChat} />
+<Approvals {toast} hidden={page === "inbox" || phone.current || palette} onchat={openChat} />
+
+{#if palette}
+  <Palette {places} text={unsent} agents={agentPage && canAsk} canAct={!isWeb || core.web.can_act} onclose={() => { palette = false; unsent = ""; }} onplace={openPlace} onaction={request} onchat={openChat} onask={askNew} />
+{/if}
 
 <div class="toasts" aria-live="polite">
   {#if voiceShown}
@@ -1142,6 +1191,9 @@
   .waits { display: flex; align-items: center; gap: var(--s2); margin: var(--s2) var(--s3) 0; padding: var(--s2) var(--s4); min-height: 44px; border: 0; border-radius: var(--r-m); text-align: left;
            background: color-mix(in oklch, var(--warn) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--warn) 55%, transparent); }
   .waits span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nav kbd { margin-left: auto; font: inherit; font-size: var(--f-xs); color: var(--faint); }
+  .slim .nav kbd { display: none; }
+  .findall { display: flex; align-items: center; gap: var(--s3); width: 100%; margin-bottom: var(--s2); min-height: 48px; padding: 0 var(--s4); border: 0; border-radius: var(--r-m); background: var(--hover); font-size: var(--f-m); text-align: left; }
   .tilesheet { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); }
   .tilesheet button { display: flex; align-items: center; gap: var(--s3); min-height: 56px; padding: 0 var(--s4); border: 0; border-radius: var(--r-m); background: var(--hover); font-size: var(--f-m); text-align: left; }
   .tilesheet button.on { background: var(--accent); color: var(--on-accent); }
