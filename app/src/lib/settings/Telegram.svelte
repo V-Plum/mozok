@@ -42,7 +42,7 @@
     {#if tg.source === "app"}
       {t("Бот {bot}, чат {chat}, токен {hint}.", { bot: tg.bot ?? "", chat: tg.chat_id, hint: tg.token_hint })}
     {:else if tg.source === "legacy"}
-      {t("Працює зі старими налаштуваннями вартового: чат {chat}, токен {hint}.", { chat: tg.chat_id, hint: tg.token_hint })}
+      {t("Працює з налаштуваннями з плагіна дому: чат {chat}, токен {hint}.", { chat: tg.chat_id, hint: tg.token_hint })}
     {:else}
       {t("Не налаштовано: сповіщення в Telegram не надходять.")}
     {/if}

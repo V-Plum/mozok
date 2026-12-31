@@ -117,7 +117,7 @@ from aihome_cc.checks import CheckRegistry
 from aihome_cc.engines.watchdog_engine import WatchdogEngine
 W.code, W.err = 400, "invalid_grant"; gw.link = b = fresh(); b.bind(cfg); reg = CheckRegistry(paths.STATE / "checks.json"); gw.register(reg); [reg.set_enabled(c.id, False) for c in reg.all() if c.id in ("internet", "pc_disk")]; out = []
 eng = WatchdogEngine(types.SimpleNamespace(config=cfg, checks=reg, bus=types.SimpleNamespace(publish=out.append)), logging.getLogger("t")); eng.log.disabled = True
-eng._load(); eng._prev_problems = {"integration:e1": "стара"}; t = eng.tick(); eng.tick()
+eng._prev_problems = {"integration:e1": "стара"}; t = eng.tick(); eng.tick()
 check("одна тривога про вхід, а не «HA не відповідає»", [(a.key, a.severity) for a in out] == [("ha_login:refused", "critical")] and t["login_refused"] and t["problems"] == {"integration:e1": "стара"})
 W.code = None; b._refused = None; reg.set_enabled("integrations", False); reg.set_enabled("ha_backup", False); out.clear(); t = eng.tick(); check("вхід повернувся — тривогу знято", t["ha_reachable"] and [(a.key, a.kind) for a in out] == [("ha_login:refused", "resolved")])
 b.request = lambda *a, **k: (_ for _ in ()).throw(urllib.error.HTTPError(U, 401, "", {}, None)); check("ручний токен відкинуто — те саме, без трьох хвилин повторів", gw.check_ha_reachable() is False and gw.login_refused() == h.REFUSED)

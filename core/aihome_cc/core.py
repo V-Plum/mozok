@@ -10,6 +10,7 @@ from . import APP_NAME, __version__
 from .config import Config
 from .logging_setup import setup as setup_log
 from .events import AlertBus, NEW, RESOLVED
+from .extensions import ext
 from .facade import ServiceFacade
 from .notifier import Notifier
 from . import checks as checks_mod
@@ -25,7 +26,6 @@ from .actions import Action, ActionRegistry, Journal
 from . import builtin_actions
 from .engines.watchdog_engine import WatchdogEngine
 from .engines.collector_client import CollectorClient
-from .engines.jarvis_engine import JarvisSupervisorEngine
 from .engines.jobs_engine import JobsEngine
 from .jobs import JobRegistry
 from .services import ServiceSupervisor
@@ -84,6 +84,8 @@ class AppCore:
         brought = profile.apply(self.config, self.seal, self.log)
         self.bus = AlertBus(self.log)
         self.facade = ServiceFacade(self.config, self.bus, self.log)
+        self.facade.plugins = Plugins(self.facade, self.log, seal=self.seal)          # AH-159
+        self.facade.plugins.load_early()                                       # AH-248: власний вартовий, вікно тиші й запасні входи — до модулів
 
         # підписники шини: лог + нотифікатор (гейт notify читається ЖИВЦЕМ з конфіга).
         self.bus.subscribe(self._log_alert)
@@ -91,7 +93,7 @@ class AppCore:
         self.facade.checks = checks_mod.CheckRegistry()
         link.bind(self.config)
         generic_watch.telegram = self.facade.telegram
-        if not paths.house("watchdog", "watchdog.py").is_file():
+        if ext.watch is None:
             generic_watch.register(self.facade.checks)
         self.facade.jobs = JobRegistry(self.log)
         self.facade.services = self.facade.jobs.services = ServiceSupervisor(self.log)      # AH-177
@@ -190,16 +192,6 @@ class AppCore:
             self.facade.actions.register(Action("collector.restart", "Перезапустити колектор", "confirm",
                                                 "Процес колектора запише буфер, завершиться й стартує знову. Пропущене за цей час він "
                                                 "дочитає з історії Home Assistant.", lambda _p: collector.restart(), target="Колектор подій"))
-        if self.config.get("engines.jarvis_supervisor.enabled") and paths.house("watchdog", "jarvis_mark2_supervisor.py").is_file():
-            self.engines.append(JarvisSupervisorEngine(
-                self.facade, self.log,
-                interval_sec=self.config.get("engines.jarvis_supervisor.interval_sec", 300),
-                interval_key="engines.jarvis_supervisor.interval_sec"))
-        else:
-            if self.facade.agents_on:                 # без агентів помічника нема кому запускати
-                self.engines.append(AssistantEngine(self.facade, self.log))
-            self.facade.agents.helper_name = lambda: self.facade.assistant.conf().get("name") if self.facade.assistant.conf().get("enabled") else None
-
         self.radio = radio.RadioWatch(self.facade, self.log)          # AH-180: ланцюг MQTT → Zigbee → Thread
         radio.register(self.facade.checks, self.radio)
         self.engines.append(self.radio)
@@ -224,9 +216,15 @@ class AppCore:
             from .tg_approve import TgApprove
             self.facade.tg_approve = TgApprove(self.facade, self.log, seal=self.seal)
             self.engines.append(self.facade.tg_approve)
-        self.facade.plugins = Plugins(self.facade, self.log, seal=self.seal)          # AH-159: останніми — їм потрібен увесь фасад
-        self.facade.plugins.load_all()
+        self.facade.plugins.load_all()                                           # останніми — їм потрібен увесь фасад
+        if ext.watch_by in self.facade.plugins.failed():
+            generic_watch.register(self.facade.checks, free=True)                    # перевірок плагіна немає — хоча б загальні
         self.engines += self.facade.plugins.engines
+        if ext.helper is None:                                                   # власного наглядача помічника дім не має
+            helper = self.facade.assistant.conf
+            self.facade.agents.helper_name = lambda: helper().get("name") if helper().get("enabled") else None
+            if self.facade.agents_on:                                            # без агентів помічника нема кому запускати
+                self.engines.append(AssistantEngine(self.facade, self.log))
 
         for e in self.engines:
             self.facade.register_engine(e.name, e)

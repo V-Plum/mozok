@@ -53,10 +53,12 @@ f = Fac()
 def item(iid):
     return next((i for g in st.build(f)["groups"] for i in g["items"] if i["id"] == iid), None)
 
-f.tel = {"watchdog": {"ha_reachable": True}, "jarvis_supervisor": {}, "collector": {"live": False}}
+from aihome_cc.extensions import Helper, ext
+ext.helper = Helper("Jarvis", "own_supervisor", list, tmp / "pause")      # дім зі своїм наглядачем помічника (AH-248)
+f.tel = {"watchdog": {"ha_reachable": True}, "own_supervisor": {}, "collector": {"live": False}}
 a, c = item("agents:jarvis"), item("collector:stream")
 check("Jarvis before the first check: starting", a["state"] == "unknown" and a["title"] == "Jarvis запускається")
-f.tel["jarvis_supervisor"] = {"jarvis_alive": False, "launching": True, "heartbeat_age_min": 400}
+f.tel["own_supervisor"] = {"alive": False, "launching": True, "heartbeat_age_min": 400}
 a = item("agents:jarvis")
 check("Jarvis the supervisor has just launched: starting, no stale age", a["state"] == "unknown" and a["title"] == "Jarvis запускається" and not a["detail"])
 check("collector right after start: starting", c["state"] == "unknown" and c["title"] == "Колектор запускається")
@@ -82,40 +84,24 @@ del f.updates
 b = st.build(f); check("nothing counted as a problem, nothing in the inbox", b["problems"] == 0 and not [i for i in b["inbox"] if i["kind"] == "alert"])
 f.uptime = j.STARTUP_GRACE + 5
 check("launching is the supervisor's word, not the clock's: still starting after the grace", item("agents:jarvis")["state"] == "unknown")
-f.tel["jarvis_supervisor"]["launching"] = False
+f.tel["own_supervisor"]["launching"] = False
 a, c = item("agents:jarvis"), item("collector:stream")
 check("after that both are problems, with the age of the last action", a["state"] == "warn" and a["title"] == "Jarvis не запущений" and "400" in a["detail"] and c["state"] == "warn")
 f.uptime = 10; check("Jarvis checked and found down is a problem even during the grace", item("agents:jarvis")["state"] == "warn")
-f.tel["jarvis_supervisor"]["paused"] = True
+f.tel["own_supervisor"]["paused"] = True
 a = item("agents:jarvis"); check("Jarvis stopped on purpose: paused, not starting and not a problem", a["state"] == "unknown" and a["title"] == "Jarvis на паузі")
-f.tel["jarvis_supervisor"]["paused"] = False
+f.tel["own_supervisor"]["paused"] = False
 f.uptime = None; check("unknown uptime gives no grace", item("collector:stream")["state"] == "warn")
-f.uptime = 10; f.tel["jarvis_supervisor"]["jarvis_alive"] = True; f.tel["collector"]["live"] = True
+f.uptime = 10; f.tel["own_supervisor"]["alive"] = True; f.tel["collector"]["live"] = True
 check("what is up is green during the grace", item("agents:jarvis")["state"] == "ok" and item("collector:stream")["state"] == "ok")
 f.tel["collector"] = {"live": False, "paused": True}; check("paused collector stays paused", item("collector:stream")["title"] == "Колектор на паузі")
+ext.helper = None
 f.tel = {"watchdog": {"ha_reachable": True}, "assistant": {"configured": True, "name": "Помічник", "alive": False}}
 check("named assistant right after start: starting", item("agents:jarvis")["title"] == "Помічник запускається" and item("agents:jarvis")["state"] == "unknown")
 f.tel["assistant"]["error"] = "немає CLI"; check("assistant with an error is a problem at once", item("agents:jarvis")["state"] == "warn")
 f.tel["assistant"] = {"configured": True, "name": "Помічник", "alive": False, "paused": True}
 check("paused assistant is neither starting nor a problem", item("agents:jarvis")["state"] == "ok" and "запускається" not in item("agents:jarvis")["title"])
 
-# двигун нагляду: «запускається» лише на першій перевірці без сесії, далі — правда
-from aihome_cc.engines import jarvis_engine as je
-class JS:
-    pids = []; KILL = types.SimpleNamespace(exists=lambda: False)
-    def main(self): pass
-    def session_pids(self): return list(self.pids)
-    def hb_age(self): return None
-je.RECHECK_SEC = 0.05
-eng = je.JarvisSupervisorEngine.__new__(je.JarvisSupervisorEngine)
-js = JS(); eng._launching = False; asked = []; eng.request_run = lambda: asked.append(1); eng._load = lambda: js
-import time as _t
-t1 = eng.tick(); _t.sleep(0.3); t2 = eng.tick()
-check("engine: no session → launching once, with an early re-check; then the truth", t1["launching"] and not t1["jarvis_alive"] and asked == [1] and not t2["launching"])
-JS.pids = [1]; t3 = eng.tick(); JS.pids = []; t4 = eng.tick()
-check("engine: alive is alive; a later drop gets its own moment", t3["jarvis_alive"] and not t3["launching"] and t4["launching"])
-JS.KILL = types.SimpleNamespace(exists=lambda: True); eng._launching = False; t5 = eng.tick()
-check("engine: the pause file means paused, not launching", t5["paused"] and not t5["launching"])
 check("English wording of the pause", i18n.localize({"title": "Jarvis на паузі", "detail": "файл аварійної паузи на місці"}, "en") == {"title": "Jarvis is paused", "detail": "the emergency pause file is in place"})
 loc = lambda s: i18n.localize({"title": s}, "en")["title"]
 check("English wording", loc("Jarvis запускається") == "Jarvis is starting" and loc("Помічник запускається") == "Помічник is starting" and i18n.localize({"result": "запускається"}, "en")["result"] == "starting")
@@ -175,7 +161,8 @@ check("updates: the last known count, without waiting for Home Assistant", u.wai
 
 # ---- «тихе вікно»: Home Assistant саме перезапускають із Mozok (AH-290) ----
 HOLD = {"kind": "core", "since": 1.0, "run": "Перезапустити — Home Assistant", "title": "Home Assistant перезапускається", "detail": "Чекаю на сутності, що ще не повернулись: 45"}
-h = Fac(); h.tel = {"watchdog": {"ha_reachable": False, "problems": {"inverter_silent": "Інвертор не надсилає дані"}}, "jarvis_supervisor": {"jarvis_alive": True}, "collector": {"live": False, "last_event_age_sec": 900}}
+ext.helper = Helper("Jarvis", "own_supervisor", list, tmp / "pause")
+h = Fac(); h.tel = {"watchdog": {"ha_reachable": False, "problems": {"inverter_silent": "Інвертор не надсилає дані"}}, "own_supervisor": {"alive": True}, "collector": {"live": False, "last_event_age_sec": 900}}
 plain = st.build(h)
 check("without a run, an unreachable Home Assistant and a silent inverter are problems", plain["hold"] is None and plain["problems"] >= 2 and plain["state"] in ("warn", "crit"))
 h.ops = types.SimpleNamespace(settling=lambda: HOLD)

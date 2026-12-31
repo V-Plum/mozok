@@ -1,8 +1,7 @@
 """Контрольовані оновлення й перезапуски Home Assistant (AH-158).
 
 Один прогін = послідовність кроків із записом кожного: знімок стану → (перевірка конфігурації) → вікно
-тиші → дія → очікування → стабілізація → порівняння «до/після» → звіт. Так само, як це робилось руками
-(`ha_update\\ha_snapshot.py`, `watchdog\\maintenance.py ha N`), але кнопкою й з однаковим звітом щоразу.
+тиші → дія → очікування → стабілізація → порівняння «до/після» → звіт: кнопкою й з однаковим звітом щоразу.
 
 Усе через API Home Assistant токеном користувача-агента: REST (`update.install`, `homeassistant.restart`,
 `hassio.*`, перезавантаження запису конфігурації) і WebSocket `supervisor/api` (додатки, версія ОС). SSH не потрібен.
@@ -12,14 +11,12 @@ from __future__ import annotations
 import json
 import pathlib
 import secrets
-import subprocess
-import sys
 import threading
 import time
 import urllib.error
 
 from . import paths
-from . import generic_watch
+from . import quiet as quiet_mod
 from . import updates as updates_mod
 from .home import HomeError, link
 from .ha_compare import diff, shrink, snapshot
@@ -30,9 +27,6 @@ from .ha_ops_settle import Settle
 from .ha_ops_watch import Watch
 
 DIR = paths.STATE / "ha_ops"
-MAINTENANCE = paths.house("watchdog", "maintenance.py")
-PC_REBOOT_TASK = "AIHome Planned Reboot"
-NO_WINDOW = 0x08000000
 SYSTEM = updates_mod.SYSTEM
 CORE, OS, SUPERVISOR = (e for e, _ in sorted(SYSTEM.items(), key=lambda kv: kv[1]))
 
@@ -71,22 +65,16 @@ class Ha:
 
 
 def _quiet(minutes: int) -> None:
-    if not MAINTENANCE.is_file():
-        generic_watch.set_quiet("ha", time.time() + minutes * 60)
-        return
-    r = subprocess.run([sys.executable, str(MAINTENANCE), "ha", str(minutes)], capture_output=True, text=True,
-                       encoding="utf-8", errors="replace", creationflags=NO_WINDOW, timeout=60)
-    if r.returncode != 0:
-        raise OpsError("Вікно тиші не ввімкнулось: " + ((r.stderr or r.stdout).strip().splitlines() or ["?"])[-1][:200])
+    try:
+        quiet_mod.start("ha", minutes)
+    except Exception as e:                # noqa: BLE001 — без тиші перезапуск підняв би тривогу: не починаємо
+        raise OpsError("Вікно тиші не ввімкнулось: " + (str(e) or type(e).__name__)[:200]) from None
 
 
 def quiet_left() -> float:
     """Скільки секунд іще триває вікно тиші вартового щодо HA (0 — його немає)."""
-    path = MAINTENANCE.with_name("maintenance.json") if MAINTENANCE.is_file() else generic_watch.QUIET_FILE
-    try:
-        return max(0.0, float(json.loads(path.read_text(encoding="utf-8")).get("ha_until") or 0) - time.time())
-    except (OSError, ValueError, TypeError, AttributeError):
-        return 0.0
+    return quiet_mod.left("ha")
+
 
 PC_REBOOT_JOB = "planned_reboot"
 jobs_registry = None            # AH-177: реєстр завдань ядра — ставить HaOps; None у тестах і поза ядром
@@ -102,19 +90,10 @@ def pc_reboot_ready() -> bool:
 
 
 def _pc_reboot() -> None:
-    reg = jobs_registry
-    if reg is not None:
-        try:
-            if reg.mode(PC_REBOOT_JOB) == "native":      # завдання веде ядро, задача Windows вимкнена
-                reg.run_now(PC_REBOOT_JOB, force=True)
-                return
-        except KeyError:
-            pass
-        except Exception as e:      # noqa: BLE001
-            raise OpsError(f"Завдання планового перезапуску не стартувало: {e}") from None
-    r = subprocess.run(["schtasks", "/run", "/tn", PC_REBOOT_TASK], capture_output=True, text=True, creationflags=NO_WINDOW, timeout=30)
-    if r.returncode != 0:
-        raise OpsError("Задача планового перезапуску не стартувала.")
+    try:                              # ядром чи через Планувальник Windows — вирішує реєстр завдань
+        jobs_registry.run_now(PC_REBOOT_JOB, force=True)
+    except Exception as e:            # noqa: BLE001
+        raise OpsError(f"Завдання планового перезапуску не стартувало: {e}") from None
 
 
 class HaOps(Watch, Settle):

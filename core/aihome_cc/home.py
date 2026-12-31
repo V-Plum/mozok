@@ -1,7 +1,7 @@
 """Профіль дому (AH-159): де Home Assistant, яким токеном туди ходити й що ця установка вміє.
 
-  адреса  — HA_URL (змінна) → config.yaml: ha.url → http://homeassistant:8123, якщо є тека дому зі своїм токеном;
-  токен   — HA_TOKEN → файл AIHOME_HA_CREDENTIALS → сховище облікових даних Windows → файл у теці дому.
+  адреса  — HA_URL (змінна) → config.yaml: ha.url → запасна адреса з плагіна дому (extensions.py);
+  токен   — HA_TOKEN → файл AIHOME_HA_CREDENTIALS → сховище облікових даних Windows → запасний із плагіна дому.
             Далі заголовка запиту він не йде: ні в лог, ні у відповідь API, ні агентові. У сховищі — або довгостроковий
             токен, вставлений рукою, або (окремим записом) вхід через браузер, ha_login.py: токен оновлення разом з
             адресою, якій він належить. Короткий токен доступу з нього живе лише в пам'яті;
@@ -24,6 +24,7 @@ import urllib.request
 import yaml
 
 from . import paths
+from .extensions import ext
 
 _SERVICE, _ACCOUNT = "Mozok", "home-assistant-token"
 _LOGIN = "home-assistant-login"      # окремо: версія без входу через браузер не має прийняти його за токен
@@ -31,7 +32,6 @@ KINDS = {"Home Assistant OS": "os", "Home Assistant Supervised": "supervised",
          "Home Assistant Container": "container", "Home Assistant Core": "core"}
 KIND_TITLES = {"os": "Home Assistant OS", "supervised": "Home Assistant Supervised",
                "container": "Home Assistant Container", "core": "Home Assistant Core"}
-_HOUSE_CRED = paths.house("ha_agent", "credentials.txt")
 MIN_VERSION = (2024, 1)
 
 
@@ -117,7 +117,7 @@ class Link:
 
     # ---- адреса й токен ----
     def url(self) -> str:
-        u = os.environ.get("HA_URL") or self._conf().get("url") or ("http://homeassistant:8123" if _HOUSE_CRED.is_file() else "")
+        u = os.environ.get("HA_URL") or self._conf().get("url") or ext.ha_url
         return str(u).rstrip("/")
 
     def _vault(self) -> tuple[str | None, dict | None]:
@@ -149,7 +149,7 @@ class Link:
         stored, o = self._vault()
         if o:
             return self._fresh(o, timeout) if o["url"] == self.url() else None      # вхід належить одній адресі: на іншу не йде
-        return stored or _file_token(_HOUSE_CRED)
+        return stored or ext.token()
 
     def _browser(self) -> dict | None:
         """Вхід через браузер, якщо саме він зараз діє."""

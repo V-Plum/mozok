@@ -15,6 +15,7 @@ import threading
 import time
 
 from . import paths
+from .extensions import ext
 from .config import Config
 from .events import AlertBus
 
@@ -120,6 +121,7 @@ class ServiceFacade:
                 for n, e in self._engines.items()
             }
             return {
+                **({"helper": {"name": ext.helper.name, "engine": ext.helper.engine}} if ext.helper else {}),
                 "app": "aihome_cc",
                 "uptime_sec": round(time.time() - self._started, 1),
                 "alive_age_sec": round(time.time() - self._last_alive, 1),
@@ -136,14 +138,15 @@ class ServiceFacade:
     _WRITABLE = {
         "engines.watchdog.notify":              {"kind": "bool"},
         "engines.watchdog.interval_sec":        {"kind": "int", "range": (60, 3600)},
-        "engines.blackout_recovery.interval_sec": {"kind": "int", "range": (60, 3600)},
-        "engines.jarvis_supervisor.interval_sec": {"kind": "int", "range": (60, 3600)},
         "mqtt.heartbeat_sec":                   {"kind": "int", "range": (10, 300)},
         "mqtt.expire_after":                    {"kind": "int", "range": (30, 900)},
     }
 
     def set_config(self, dotted: str, value) -> tuple[bool, str]:
         spec = self._WRITABLE.get(dotted)
+        head, _, tail = dotted.removeprefix("engines.").partition(".")
+        if spec is None and dotted.startswith("engines.") and tail == "interval_sec" and getattr(self._engine_objs.get(head), "from_plugin", False):
+            spec = self._WRITABLE["engines.watchdog.interval_sec"]            # період двигуна з плагіна — у тих самих межах
         if spec is None:
             return False, f"ключ '{dotted}' не дозволений для віддаленої зміни"
         if spec["kind"] == "bool":
@@ -192,32 +195,17 @@ class ServiceFacade:
             min_lift=min_lift, top=top)
 
     def trigger_maintenance(self, which: str = "self", minutes: int = 30) -> tuple[bool, str]:
-        """Виставити «вікно тиші» (реюз watchdog\\maintenance.py). which: 'self'|'ha'."""
+        """Виставити «вікно тиші». which: 'self'|'ha'."""
         if which not in ("self", "ha"):
             return False, "which має бути 'self' або 'ha'"
         minutes = max(1, min(int(minutes or 30), 720))
-        if not paths.house("watchdog", "maintenance.py").is_file():
-            from . import generic_watch
-            until = time.time() + minutes * 60
-            generic_watch.set_quiet(which, until)
-            return True, f"maintenance '{which}' до {time.strftime('%H:%M:%S', time.localtime(until))}"
         try:
-            import sys as _sys, importlib, datetime as _dt
-            wd_dir = str(paths.house("watchdog"))
-            if wd_dir not in _sys.path:
-                _sys.path.insert(0, wd_dir)
-            m = importlib.import_module("maintenance")
-            until = _dt.datetime.now() + _dt.timedelta(minutes=minutes)
-            if which == "self":
-                m.set_local("self_until", until.timestamp())
-                m.set_ha_datetime("input_datetime.watchdog_maintenance_until", until)
-            else:
-                m.set_local("ha_until", until.timestamp())
-                m.set_ha_datetime("input_datetime.ha_maintenance_until", until)
+            from . import quiet
+            quiet.start(which, minutes)
+            until = time.strftime("%H:%M:%S", time.localtime(time.time() + minutes * 60))
             if self._log:
-                self._log.info("maintenance '%s' на %d хв (до %s)", which, minutes,
-                               until.strftime("%H:%M:%S"))
-            return True, f"maintenance '{which}' до {until:%H:%M:%S}"
+                self._log.info("maintenance '%s' на %d хв (до %s)", which, minutes, until)
+            return True, f"maintenance '{which}' до {until}"
         except Exception as e:
             if self._log:
                 self._log.warning("trigger_maintenance помилка: %r", e)

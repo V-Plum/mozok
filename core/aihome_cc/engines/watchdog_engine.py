@@ -1,34 +1,31 @@
-"""Двигун «вартовий» — повний порт watchdog.watchdog у ядро.
+"""Двигун «вартовий»: проганяє ввімкнені перевірки з реєстру (checks.py) і публікує зміни в шину алертів,
+а далі їх розсилає Notifier.
 
-Імпортує наявний `watchdog.py` (файл не чіпаємо — fallback), викликає ті самі
-check_*, але НОТИФІКАЦІЇ йдуть через шину алертів → Notifier (гейтовано), а не
-напряму. Логіка = main() старого вартового:
+Функції, що говорять із домом (чи відповідає HA, вікно тиші, канали), дає загальний вартовий (generic_watch) або
+власний вартовий дому з плагіна (extensions.watchdog) — двигун різниці не бачить:
+  • HA не відповідає: check_ha_reachable() терпить близько 3 хв, щоб короткий перезапуск не спричинив хибної
+    тривоги; вікно тиші поважає; канал прямий (source='ha', бо HA лежить);
+  • HA живий → write_heartbeat() і перевірки; сповіщення — лише про зміну (нова проблема, відновлення);
+  • mute_notify_prefixes: такі ключі — лише в лог і телеметрію;
+  • стан зберігається: перезапуск ядра не перевисилає активних проблем.
 
-  • HA-down: wd.check_ha_reachable() — терпимо ~3хв (6×30с) перед вироком, як стара
-    задача (щоб короткий ребут HA не спричинив хибну паніку); поважає maintenance-
-    вікна; edge-trigger; канал telegram_direct (source='ha', бо HA лежить).
-  • HA живий → (якщо authoritative) write_heartbeat + структурні перевірки
-    (Frigate/диск/система/Solarman/Thread/інтеграції/HA-internet), edge-trigger.
-  • mute_notify_prefixes: муті-ключі лише в лог/телеметрію, без нотифікації.
-  • стан персиститься (свій state-файл; перший запуск сідиться зі старого
-    watchdog/state.json) → рестарт ядра не перевисилає активні проблеми.
+Збій плагіна, на якому тримається дім, теж проблема, і критична: її видно й без зв'язку з Home Assistant.
 
-`authoritative` (=engines.watchdog.notify): False → лише спостереження (heartbeat
-НЕ пишемо, нотифікації DRY). True (CUTOVER) → пишемо heartbeat, Notifier шле.
+`authoritative` (=engines.watchdog.notify): False → лише спостереження (heartbeat не пишемо, Notifier мовчить).
 """
 from __future__ import annotations
-import importlib
 import json
-import pathlib
-import sys
+import os
 import time
 
-from .. import generic_watch, paths
+from .. import generic_watch, paths, quiet
+from ..extensions import ext
 from .base import Engine
 from ..events import Alert, NEW, RESOLVED
 
-_WATCHDOG_DIR = str(paths.house("watchdog"))
+REVIVE_GAP = 6 * 3600        # не частіше: плагін, що падає лише на старті, не має перезапускати ядро по колу
 _CC_STATE = paths.STATE / "watchdog_state.json"
+_OWN_KEYS = ("ha_down", "ha_refused", "problems", "pending", "plugins", "revived")      # решта ключів файла — пам'ять перевірок
 
 
 class WatchdogEngine(Engine):
@@ -36,44 +33,18 @@ class WatchdogEngine(Engine):
 
     def __init__(self, facade, log, interval_sec=900, interval_key=None):
         super().__init__(facade, log, interval_sec, interval_key=interval_key)
-        self._wd = None
         self._prev_problems: dict[str, str] = {}
-        self._prev_frigate_high: list = []
-        self._prev_solar_unavail = False
+        self._broken: dict[str, str] = {}      # збої плагінів, про які вже сказано
+        self._unheard = False                  # сказано, але надіслати не було куди
+        self._revived = 0.0
         self._ha_down = False
         self._refused = False
         # Нові проблеми інтеграцій, що чекають другого запуску поспіль (дебаунс, 11.10.2026).
         self._pending: set[str] = set()
-        # Стан самолікування камер (cam_streak/cam_stage/frigate_restart_at) — для wd.check_cameras.
-        self._cam_state: dict = {}
-        self._wd_mtime = None
+        # Пам'ять перевірок між проходами: кожна бере свій ключ (run(wd, memory, authoritative)), ядро їх не тлумачить.
+        self._mem: dict = {}
         self._checks: dict[str, dict] = {}   # останній результат кожної перевірки
         self._load_state()
-
-    def _load(self):
-        """watchdog.py — з перечитуванням при зміні файла (як jarvis_engine): правки списків
-        (SLEEPY_DOMAINS, KNOWN_OFFLINE) діють без рестарту ядра."""
-        path = pathlib.Path(_WATCHDOG_DIR) / "watchdog.py"
-        if not path.is_file():           # дім без власних скриптів — загальний вартовий
-            self._wd = generic_watch
-            return self._wd
-        try:
-            mtime = path.stat().st_mtime
-        except OSError:
-            mtime = None
-        if self._wd is None:
-            if _WATCHDOG_DIR not in sys.path:
-                sys.path.insert(0, _WATCHDOG_DIR)
-            self._wd = importlib.import_module("watchdog")
-            self._wd_mtime = mtime
-        elif mtime is not None and mtime != self._wd_mtime:
-            try:
-                self._wd = importlib.reload(self._wd)
-                self.log.info("вартовий: watchdog.py змінився — перечитано")
-            except Exception as e:
-                self.log.warning("вартовий: перечитати watchdog.py не вдалось: %r", e)
-            self._wd_mtime = mtime
-        return self._wd
 
     def _load_state(self):
         st = None
@@ -82,35 +53,33 @@ class WatchdogEngine(Engine):
                 st = json.loads(_CC_STATE.read_text(encoding="utf-8"))
         except Exception:
             st = None
-        if st is None:  # одноразовий сід зі старого state.json (чистий cutover)
-            try:
-                old = pathlib.Path(_WATCHDOG_DIR) / "state.json"
-                if old.exists():
-                    st = json.loads(old.read_text(encoding="utf-8"))
-                    self.log.info("вартовий: стан засіяно зі старого state.json")
-            except Exception:
-                st = None
-        if st:
+        if isinstance(st, dict):
             self._prev_problems = st.get("problems", {}) or {}
             self._ha_down = bool(st.get("ha_down", False))
-            self._prev_frigate_high = st.get("frigate_high", []) or []
-            self._prev_solar_unavail = bool(st.get("solarman_unavail", False))
             self._refused = bool(st.get("ha_refused", False))
             self._pending = set(st.get("pending", []) or [])
-            self._cam_state = st.get("cam", {}) or {}
+            self._broken = st.get("plugins", {}) or {}
+            self._revived = float(st.get("revived") or 0)
+            self._mem = {k: v for k, v in st.items() if k not in _OWN_KEYS}
 
-    def _save_state(self):
+    def _save_state(self) -> bool:
+        for k in list(self._mem):              # плагін поклав у пам'ять те, чого не записати: решта стану від цього не гине
+            try:
+                json.dumps(self._mem[k])
+            except (TypeError, ValueError):
+                self.log.warning("вартовий: пам'ять перевірок «%s» не записується на диск", k)
+                self._mem.pop(k)
         try:
             _CC_STATE.parent.mkdir(parents=True, exist_ok=True)
             _CC_STATE.write_text(json.dumps({
+                **self._mem,
                 "ha_down": self._ha_down, "ha_refused": self._refused, "problems": self._prev_problems,
-                "frigate_high": self._prev_frigate_high,
-                "solarman_unavail": self._prev_solar_unavail,
-                "pending": sorted(self._pending),
-                "cam": self._cam_state,
+                "pending": sorted(self._pending), "plugins": {} if self._unheard else self._broken, "revived": self._revived,
             }, ensure_ascii=False), encoding="utf-8")
+            return True
         except Exception as e:
             self.log.warning("вартовий: state save помилка: %r", e)
+            return False
 
     def _emit(self, key, message, severity, kind, source="watchdog"):
         self.facade.bus.publish(Alert(key=key, message=message, severity=severity,
@@ -127,10 +96,56 @@ class WatchdogEngine(Engine):
             except Exception as e:                # noqa: BLE001
                 self.log.warning("вартовий: інцидент не оновлено: %r", e)
 
+    def _watch_plugins(self, wd) -> bool:
+        """Сказати про збій плагіна, на якому тримається дім. True — він є: перевірок цього плагіна зараз немає."""
+        plugins = getattr(self.facade, "plugins", None)
+        now = plugins.broken() if plugins is not None else {}
+        # Власний вартовий сам вирішує, що йде в канал мешканців: «critical» туди потрапило б, а це справа власника.
+        sev = "critical" if wd is generic_watch else "warning"
+        fresh = self._unheard or any(k not in self._broken for k in now)
+        deaf = bool(now) and fresh and wd is generic_watch and not generic_watch.has_channel()      # входи давав сам плагін: тоді чують лише під'єднані телефони
+        again = self._unheard and not deaf
+        for k, msg in now.items():
+            if k not in self._broken or again:
+                self._emit(k, msg, sev, NEW)
+        for k, msg in self._broken.items():
+            if k not in now and plugins is not None and plugins.healed(k):      # змінилась лише причина — мовчки
+                self._emit(k, msg, "info", RESOLVED)
+        if now != self._broken or self._unheard != deaf:
+            self._broken, self._unheard = now, deaf
+            self._save_state()
+        if now:
+            self._revive(plugins)
+        return bool(now)
+
+    def _revive(self, plugins) -> None:
+        """Рання фаза тепер вдається (файл виправлено чи звільнився) — перезапустити ядро, коли це нікого не обірве."""
+        life = getattr(self.facade, "lifecycle", None)
+        if life is None or not os.environ.get("MOZOK_SHELL_PID"):      # без оболонки ядро нікому підняти знову
+            return
+        if time.time() - self._revived < REVIVE_GAP or life.activity()["busy"] or not plugins.recovered():
+            return
+        was, self._revived = self._revived, time.time()
+        if life.activity()["busy"] or not self._save_state():      # поки пробували, хтось почав працювати; або мітка не записалась — вийшло б коло
+            self._revived = was
+            return
+        self.log.warning("вартовий: плагін дому знову завантажується — перезапускаю ядро")
+        journal = getattr(self.facade, "journal", None)
+        if journal is not None:
+            journal.add("ядро", "plugin.revive", True, "Плагін дому знову завантажується: ядро перезапускається")
+        life.shutdown(deliberate=False)
+
+    @staticmethod
+    def _hushed(wd) -> bool:
+        """Вікно тиші HA — власне (extensions.quiet) або те, про яке знає вартовий: дім міг дати лише щось одне."""
+        return quiet.left("ha") > 0 or wd.in_maintenance("ha_until")
+
     def tick(self) -> dict:
-        wd = self._load()
+        wd = ext.watchdog(fresh=True)
+        broken = self._watch_plugins(wd)
         if wd is generic_watch and not generic_watch.link.configured():
-            if generic_watch.link.unsure():      # сховище паролів ще не відповіло: дім не від'єднали, стан і тривоги лишаються
+            # Сховище паролів ще не відповіло або вхід давав плагін, що не завантажився: дім не від'єднали, стан і тривоги лишаються.
+            if generic_watch.link.unsure() or broken:
                 return {"ha_reachable": None, "not_configured": True, "problem_count": len(self._prev_problems), "problems": self._prev_problems,
                         "ha_down": self._ha_down, "checks": self._checks, "checked_at": time.strftime("%Y-%m-%d %H:%M:%S")}
             if self._ha_down or self._refused or self._prev_problems or self._pending:      # від'єднали: за цим більше не стежимо,
@@ -163,12 +178,12 @@ class WatchdogEngine(Engine):
             self._refused = False
         if not reachable:
             if not self._ha_down:
-                if wd.in_maintenance("ha_until"):
+                if self._hushed(wd):
                     self.log.info("вартовий: HA не відповідає, але вікно тиші — мовчу")
                 else:
                     self._emit("ha:down",
-                               "🚨 Home Assistant НЕ ВІДПОВІДАЄ (~3 хв). Вартовий (ядро "
-                               "Control Center) не достукався. Перевір HA-машину/мережу.",
+                               "🚨 Home Assistant НЕ ВІДПОВІДАЄ (~3 хв). Mozok "
+                               "не достукався. Перевір HA-машину/мережу.",
                                "critical", NEW, source="ha")
             self._ha_down = True
             self._save_state()
@@ -186,8 +201,7 @@ class WatchdogEngine(Engine):
 
         # Перевірки — з реєстру (checks.py): кожна окремо, збій однієї не валить решту.
         reg = self.facade.checks
-        mem = {"frigate_high": self._prev_frigate_high, "solarman_unavail": self._prev_solar_unavail,
-               "cam": self._cam_state, "known": self._prev_problems}
+        mem = {**self._mem, "known": self._prev_problems}
         problems: dict[str, str] = {}
         results: dict[str, dict] = {}
         for c in reg.all():
@@ -215,25 +229,26 @@ class WatchdogEngine(Engine):
                         self._drop([k for k in self._prev_problems if k.startswith(c.prefixes) and c.retired(k)])
             results[c.id].update(ran_at=time.strftime("%Y-%m-%d %H:%M:%S"),
                                  ms=int((time.time() - t0) * 1000))
-        self._prev_frigate_high = mem["frigate_high"]
-        self._prev_solar_unavail = mem["solarman_unavail"]
-        self._cam_state = mem["cam"]
+        self._mem = {k: v for k, v in mem.items() if k != "known" and k not in _OWN_KEYS}
+        plugins = getattr(self.facade, "plugins", None)
+        if broken or (plugins is not None and plugins.failed()):      # перевірок цих плагінів зараз немає: про їхні проблеми не знаємо, отже й не «відновлено»
+            problems.update({k: v for k, v in self._prev_problems.items() if k not in problems and reg.owner(k) is None})
 
-        # Блекаут (Off-Grid) або вікно тиші HA: знеструмлені прилади/камери на негарантованих
-        # лініях падають ОЧІКУВАНО (17.10.2026: три «setup_retry» в Telegram під час блекауту).
+        # Дім сам каже, що збої зараз очікувані (extensions.expected: наприклад, немає світла), або триває вікно тиші HA.
         # Такі НОВІ проблеми не сповіщаємо й не запам'ятовуємо — повернеться мережа, а вони
         # лишаться → пройдуть звичайний дебаунс і стануть проблемою. Уже відомі не чіпаємо.
-        off_grid = wd._ha_state("sensor.solarman_grid_connected_status") == "Off-Grid"
-        if off_grid or wd.in_maintenance("ha_until"):
-            hold = getattr(wd, "HOLD_PREFIXES", ("integration:", "camera:", "frigate:"))
-            if wd.in_maintenance("ha_until"):     # перезапуск HA чи її машини гасить і брокера, і Zigbee2MQTT
+        excuse = ext.excuse(wd)
+        hushed = self._hushed(wd)
+        if excuse or hushed:
+            hold = getattr(wd, "HOLD_PREFIXES", ("integration:",))
+            if hushed:     # перезапуск HA чи її машини гасить і брокера, і Zigbee2MQTT
                 hold = (*hold, "mqtt:", "zigbee:", "radio:", "thread:", "protect:stale")      # сутності ще не всі повернулись
             for k in list(problems):
                 # власна перевірка мовчить лише про те, що спричиняє сам перезапуск; протікання чи спека — ні
-                away = k.startswith("own:") and wd.in_maintenance("ha_until") and problems[k].endswith((": немає відповіді", " більше немає"))
+                away = k.startswith("own:") and hushed and problems[k].endswith((": немає відповіді", " більше немає"))
                 if k not in self._prev_problems and (k.startswith(hold) or away):
                     self.log.info("вартовий: %s — очікувано, без нотиф.: %s",
-                                  "блекаут" if off_grid else "вікно тиші", problems.pop(k))
+                                  excuse or "вікно тиші", problems.pop(k))
 
         # Дебаунс інтеграцій: setup_retry одразу після рестарту HA (оновлення) минає сам —
         # нова проблема інтеграції стає проблемою лише на ДРУГОМУ запуску поспіль.

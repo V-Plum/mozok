@@ -1,7 +1,7 @@
-"""Нотифікатор — підписник шини алертів: шле сповіщення вартового в ті самі канали,
-що й наявний watchdog.py (єдине джерело: реюз telegram_direct / ha_notify).
+"""Нотифікатор — підписник шини алертів: шле сповіщення каналами вартового (telegram_direct / ha_notify) —
+загального або власного вартового дому (extensions.watchdog).
 
-Маршрутизація (як старий вартовий):
+Маршрутизація:
   • source='ha' (HA-down/up) → telegram_direct (НЕЗАЛЕЖНИЙ канал, бо HA лежить);
     повідомлення вже відформатоване (🚨/✅).
   • інші, kind=new      → ha_notify('⚠️ '+msg, critical = severity=='critical');
@@ -9,20 +9,16 @@
   ha_notify сам падає в telegram_direct, якщо HA недосяжний.
 
 Налаштування із застосунку (telegram.py): маршрут «direct» шле все одразу в Telegram без HA;
-токен і чат, задані в застосунку, заміняють старі з watchdog/config.json і для прямого каналу.
+токен і чат, задані в застосунку, заміняють запасні з плагіна дому і для прямого каналу.
 
-Гейт `enabled`: false → DRY (лог 'would send'), щоб не дублювати стару задачу під час
-розробки. Cutover: enabled=true (config engines.watchdog.notify) + вимкнути «HA Watchdog».
+Гейт `enabled` (config engines.watchdog.notify): false → DRY, лише рядок у лозі.
 """
 from __future__ import annotations
-import importlib
-import sys
 import threading
 
-from . import paths
 from .events import Alert, RESOLVED
+from .extensions import ext
 
-_WATCHDOG_DIR = str(paths.house("watchdog"))
 # Алерти одного тику збираються й ідуть ОДНИМ повідомленням (нові) + одним (відновлені) —
 # не по повідомленню на проблему (17.10.2026: три окремі «setup_retry» підряд).
 _BATCH_SEC = 3.0
@@ -35,7 +31,6 @@ class Notifier:
         self._mute_until = mute_until or (lambda: None)   # Mute із застосунку
         self._tg = telegram           # TelegramSettings | None
         self.also = None              # AH-210: also(текст, критичне) — те саме на під'єднані телефони, навіть коли Telegram вимкнено
-        self._wd = None
         self._buf: list[Alert] = []
         self._timer: threading.Timer | None = None
         self._lock = threading.Lock()
@@ -43,16 +38,6 @@ class Notifier:
     @property
     def enabled(self) -> bool:
         return bool(self.config.get("engines.watchdog.notify", False))
-
-    def _wd_mod(self):
-        if self._wd is None and not paths.house("watchdog", "watchdog.py").is_file():
-            from . import generic_watch
-            self._wd = generic_watch
-        if self._wd is None:
-            if _WATCHDOG_DIR not in sys.path:
-                sys.path.insert(0, _WATCHDOG_DIR)
-            self._wd = importlib.import_module("watchdog")
-        return self._wd
 
     def on_alert(self, alert: Alert):
         if alert.source == "ha":       # HA лежить — одразу й напряму
@@ -103,8 +88,7 @@ class Notifier:
                 tg.send(args[0])
                 self.log.info("[notify] telegram(app)%r", args[:1])
                 return
-            wd = self._wd_mod()
-            getattr(wd, channel)(*args)
+            getattr(ext.watchdog(), channel)(*args)
             self.log.info("[notify] %s%r", channel, args)
         except Exception as e:
             self.log.warning("notify помилка (%s): %r", channel, e)

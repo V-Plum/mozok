@@ -88,10 +88,11 @@ check("an id with a line break", refused(a.put, "checks", [dict(RACK, id="rack\n
 
 # ---- справжній вартовий: чого він не має казати ----
 from aihome_cc.engines import watchdog_engine as we
+from aihome_cc.extensions import ext
 sent, wdrawn, maint = [], [], [False]
 WD = types.SimpleNamespace(CFG={}, check_ha_reachable=lambda: True, in_maintenance=lambda k: maint[0], _ha_state=lambda e: None, write_heartbeat=lambda: None)
 R = checks.CheckRegistry(d / "checks.json"); ad.register(R, a); fac.checks, fac.incidents = R, types.SimpleNamespace(withdraw=lambda k, *x: wdrawn.extend(k))
-W = we.WatchdogEngine(fac, log); W._load = lambda: WD; W._save_state = lambda: None; W._emit = lambda k, msg, sev, kind, **x: sent.append((k, kind))
+W = we.WatchdogEngine(fac, log); ext.watch = lambda: WD; W._save_state = lambda: None; W._emit = lambda k, msg, sev, kind, **x: sent.append((k, kind))
 def tick(): sent.clear(); W.tick(); return list(sent)
 def swap():                                      # перезапуск ядра: пам'ять шару нова, проблеми вартового лишились
     n = new(); n.steady(); R._checks.clear(); ad.register(R, n); return n
