@@ -1,14 +1,16 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   let {
-    kind = "plain", busy = false, disabled = false, onclick, children,
+    kind = "plain", busy = false, disabled = false, expanded = undefined, onclick, children,
   }: {
     kind?: "plain" | "accent" | "danger" | "ghost";
     busy?: boolean; disabled?: boolean; onclick?: () => void; children: Snippet;
+    /** Кнопка розгортає й згортає блок: стан для читачів екрана. */
+    expanded?: boolean;
   } = $props();
 </script>
 
-<button class={["btn", kind, { busy }]} type={onclick ? "button" : "submit"} disabled={disabled || busy} {onclick} aria-busy={busy}>
+<button class={["btn", kind, { busy }]} type={onclick ? "button" : "submit"} disabled={disabled || busy} {onclick} aria-busy={busy} aria-expanded={expanded}>
   <span class="label">{@render children()}</span>
   {#if busy}<span class="spin" aria-hidden="true"></span>{/if}
 </button>

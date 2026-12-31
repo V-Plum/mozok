@@ -35,6 +35,7 @@ STEPS = {
     "agent": ("Агент", "Далі він допомагатиме з кожним кроком. Працює під вашою підпискою, ключі API не потрібні.", False),
     "home": ("Home Assistant", "Адреса й токен, з якими Mozok бачить дім.", False),
     "vm": ("Віртуальна машина", "Якщо Home Assistant не відповідатиме, Mozok побачить, що з його машиною у VMware.", True),
+    "protect": ("Що небезпечно вмикати", "Реле воріт, насоси, кнопки машини: відмітьте, чого агенти не мають чіпати ніколи.", True),
     "heartbeat": ("Серцебиття", "Home Assistant попередить, якщо Mozok перестане працювати.", False),
     "autostart": ("Запуск разом із Windows", "Windows запускає Mozok після входу й піднімає його після збою.", False),
     "alerts": ("Сповіщення в Telegram", "Окремий чат або канал для проблем удома. Без нього вони приходять у Home Assistant.", True),
@@ -203,6 +204,19 @@ class Onboarding:
                 return False
             return r.returncode == 0 and "mozok.exe" in r.stdout.lower() and "<enabled>false" not in r.stdout.lower().split("<triggers")[0]
         return self._cached("task", 30, ask)
+
+    def _protect(self) -> dict:
+        if not link.configured():
+            return {"state": "wait", "detail": "Спершу під'єднайте Home Assistant"}
+        store = getattr(self.facade, "protect", None)
+        if store is None:
+            return {"state": "na", "detail": ""}
+        s = store.summary()
+        if s["broken"]:
+            return {"state": "error", "detail": "Список не читається: почніть його заново"}
+        if s["reviewed"]:
+            return {"state": "done", "detail": f"Захищено записів: {s['protected']}"}
+        return {"state": "todo", "detail": "Ще не переглянуто"}
 
     def _autostart(self) -> dict:
         ok = self._task()

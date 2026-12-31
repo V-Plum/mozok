@@ -14,6 +14,7 @@
   import Term from "$lib/ui/Term.svelte";
   import Chats from "./Chats.svelte";
   import HomeLink from "./HomeLink.svelte";
+  import Protect from "./Protect.svelte";
 
   let { toast, onclose }: { toast: (ok: boolean, text: string) => void; onclose: () => void } = $props();
 
@@ -185,6 +186,8 @@
       <p class="muted">{t("Агент питає вашої згоди перед кожною зміною.")}</p>
     {/if}
     {@render stepTerm()}
+  {:else if s.id === "protect"}
+    {#if s.state !== "wait"}<Protect {toast} bare onsaved={refresh} />{/if}
   {:else if s.id === "home"}
     <HomeLink {toast} bare />
     {#if s.state !== "done"}

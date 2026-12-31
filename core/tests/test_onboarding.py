@@ -206,7 +206,7 @@ f.agents.alive, f.agents.paused = False, True; check("на паузі не пі�
 
 # ---- інструменти агента ----
 gw = g.AgentGateway(f, log, g.Approvals(T / "ap.json"), g.Rules(T / "ru.json"))
-out = gw._read("setup_status", {}); check("стан для агента без коду бота", "pair" not in out and len(out["steps"]) == 7)
+out = gw._read("setup_status", {}); check("стан для агента без коду бота", "pair" not in out and len(out["steps"]) == 8 and "protect" in [x["id"] for x in out["steps"]])
 check("показати крок", "відкрито" in gw._read("setup_open", {"step": "home"})["result"] and s.describe()["focus"] == "home")
 check("журнал машини", len(gw._read("setup_vm", {"vm": "Home Assistant"})["log"]) == 80)
 P = lambda a, **p: o.mcp_plan(f, "setup_do", {"action": a, "params": p})

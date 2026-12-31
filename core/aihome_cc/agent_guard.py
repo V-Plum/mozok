@@ -20,7 +20,7 @@ import re
 import sys
 
 # Файли теки стану: ключі, сеанси, а також схвалення й сталі дозволи (запис у них дорівнює схваленню).
-STATE_FILES = ("api_token", "agent_token", "agent_links", "web_sessions", "ptyhost", "approvals", "approval_rules", "open_read_until")
+STATE_FILES = ("api_token", "agent_token", "agent_links", "web_sessions", "ptyhost", "approvals", "approval_rules", "open_read_until", "ha_protected")
 # Імена, які означають ключ Mozok, де б вони не лежали.
 ANY_FILES = ("secrets.local.yaml", "mozok_updater.key")
 REASON = ("Mozok: цей файл містить ключі самого застосунку, агентам він недоступний. "

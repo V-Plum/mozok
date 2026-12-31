@@ -459,8 +459,17 @@ export interface NetDiagnosis {
 }
 // Майстер першого запуску (AH-183)
 export interface SetupVm { path: string; name: string; running: boolean; ha: boolean; memory_mb: string; network: string }
+/** Що небезпечно вмикати (AH-256): кандидати за назвами й записи списку, закритого від агентів. */
+export interface ProtectInfo {
+  groups: { id: string; title: string }[];
+  candidates: { id: string; name: string; group: string; protected: boolean; by_pattern: boolean; new: boolean }[];
+  extra: { pattern: string; name: string; exact: boolean; matches: number | null }[];
+  reviewed: number | null; new: number; protected: number; error: string | null; broken: boolean;
+  /** lost — записів у файлі не прочитано; hidden — кандидатів не вмістилось; stale — записів, яким зараз нічого не відповідає. */
+  lost: number; hidden: number; stale: number;
+}
 export interface SetupStep {
-  id: "agent" | "home" | "vm" | "heartbeat" | "autostart" | "alerts" | "assistant";
+  id: "agent" | "home" | "vm" | "protect" | "heartbeat" | "autostart" | "alerts" | "assistant";
   title: string; summary: string; detail: string; optional: boolean;
   state: "done" | "todo" | "error" | "skipped" | "wait" | "na";
   installed?: boolean; signed_in?: boolean;                                   // агент

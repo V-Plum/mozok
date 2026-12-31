@@ -178,6 +178,7 @@ r = c.post("/api/v1/actions/a.safe/run", json={})
 check("view only blocks action", r.status_code == 403 and r.json()["code"] == "view_only")
 check("view only blocks mute", c.post("/api/v1/notifications/mute", json={"minutes": 5}).status_code == 403)
 check("view only blocks job", c.post("/api/v1/jobs/j1", json={"run": True}).status_code == 403)
+check("view only does not change the list protected from agents", c.post("/api/v1/protect", json={"protect": ["switch.gate_relay"]}).status_code == 403)
 check("telegram local only", c.get("/api/v1/notifications/telegram").json().get("code") == "local_only")
 check("web mgmt local only", c.get("/api/v1/web").status_code == 403 and c.post("/api/v1/web/code").status_code == 403
       and c.post("/api/v1/web", json={"enabled": True}).status_code == 403)

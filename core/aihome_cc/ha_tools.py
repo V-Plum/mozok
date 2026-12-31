@@ -6,7 +6,8 @@
 Mozok повертає попередню.
 
 Межі тримає ядро, а не текст скіла: замки, ворота, клапани, сигналізацію й сирени звідси не рухають узагалі —
-ні викликом служби, ні через автоматизацію; те саме для сутностей із `ha.protected` у config.yaml.
+ні викликом служби, ні через автоматизацію; те саме для сутностей, які власник відмітив у вікні Mozok
+(«Що небезпечно вмикати», protect.py): їх не чіпають, а відмічені автоматизації, скрипти й сцени не переписують.
 """
 from __future__ import annotations
 import datetime
@@ -368,6 +369,10 @@ def mcp_read(facade, tool: str, args: dict):
 
 # ---- межі ----
 def _protected(facade) -> list[str]:
+    """Що власник закрив від агентів: список із вікна Mozok (protect.py); записи `ha.protected` з config.yaml туди перенесено."""
+    store = getattr(facade, "protect", None)
+    if store is not None:
+        return store.patterns()
     try:
         return [str(x).lower() for x in facade.config.get("ha.protected", []) or []]
     except Exception:                       # noqa: BLE001
@@ -679,6 +684,7 @@ def mcp_plan(facade, tool: str, args: dict) -> tuple[dict, str, str, str, str]:
     if tool == "ha_call":
         return _plan_call(facade, args)
     kind, cid = _kind(args), _cid(args, optional=tool == "ha_config_save")
+    _object_guard(facade, kind, cid)
     old = _config(kind, cid) if cid else None
     if tool == "ha_config_delete":
         if old is None:
@@ -694,6 +700,7 @@ def mcp_plan(facade, tool: str, args: dict) -> tuple[dict, str, str, str, str]:
     notes = _check_config(facade, kind, cfg, old)
     if not cid:
         cid = _slug(_title(cfg)) if kind == "script" else str(int(_hash(cfg), 16))[:13]      # той самий текст — той самий запит
+        _object_guard(facade, kind, cid)                 # новий скрипт не може зайняти назву, закриту шаблоном
         if kind != "script" and _config(kind, cid) is not None:
             cid = str(int(time.time() * 1000))
         if kind == "script" and _config(kind, cid) is not None:
@@ -709,6 +716,33 @@ def mcp_plan(facade, tool: str, args: dict) -> tuple[dict, str, str, str, str]:
         body = "\n".join(x for x in diff if not x.startswith("@@"))
     return ({"kind": kind, "id": cid, "config": cfg, "base": _hash(old)}, "confirm",
             f"{'Змінити' if was is not None else 'Створити'}: {KINDS[kind]}", _title(cfg), (warn + "\n" if warn else "") + body)
+
+
+def _object_guard(facade, kind: str, cid: str | None) -> None:
+    """Автоматизацію, скрипт чи сцену, яку власник закрив від агентів, не можна ні переписати, ні видалити (AH-256):
+    інакше «не чіпати» обходилось би зміною її тригерів чи тіла."""
+    if not cid:
+        return
+    prot = _protected(facade)
+    if not prot:
+        return
+    ids = {f"{kind}.{cid}"} if kind == "script" else set()
+    for s in _states():
+        eid = s.get("entity_id") or ""
+        if eid.startswith(kind + ".") and str((s.get("attributes") or {}).get("id") or "") == cid:
+            ids.add(eid)
+    try:                                         # перейменований скрипт, вимкнена в реєстрі автоматизація: станом їх не знайти
+        reg = _registry()
+    except HaToolError:
+        raise
+    except Exception:                            # noqa: BLE001 — не знаємо, чия це сутність: відмовити безпечніше
+        _no("Home Assistant не відповів: не вдалося перевірити, чи власник не закрив це від агентів. Спробуйте пізніше.")
+    for eid, r in reg.items():
+        if eid.startswith(kind + ".") and str(r.get("unique_id") or "") == cid:
+            ids.add(eid)
+    for eid in sorted(ids):
+        if any(fnmatch.fnmatch(eid, p) for p in prot):
+            _no(f"{eid}: власник захистив це від агентів, тож і змінити чи видалити його агент не може. Це робить людина в Home Assistant.")
 
 
 def _deleted(kind: str) -> set[str]:
@@ -804,6 +838,7 @@ def mcp_execute(facade, tool: str, args: dict, actor: str, wait: float = 12) -> 
         facade.journal.add(actor, "ha.call", True, text)
         return text
     kind, cid = args["kind"], args["id"]
+    _object_guard(facade, kind, cid)             # ще раз: власник міг закрити це, поки запит чекав
     path = f"/api/config/{kind}/config/{urllib.parse.quote(cid, safe='')}"
     old = _config(kind, cid)
     if _hash(old) != args["base"]:

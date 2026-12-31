@@ -1537,6 +1537,35 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         return Response(raw, media_type=kind, headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
     # ---- майстер першого запуску (AH-183) ----
+    # ---- що небезпечно вмикати (AH-256): список змінює лише людина; інструмента для агентів немає ----
+    async def protect_get(_r):
+        return _Json(await run_in_threadpool(facade.protect.describe))
+
+    async def protect_set(r):
+        """{"protect": [id або шаблон…], "release": [запис списку…], "repair": true?} — відмітити й зняти; щоразу позначає
+        перегляд. repair — явна згода почати список заново, коли його файл не читається."""
+        from ..protect import ProtectError
+        b = await _body(r)
+
+        def go():
+            res = facade.protect.save(b.get("protect", []), b.get("release", []), r.state.actor, repair=b.get("repair") is True)
+            if res["repaired"]:
+                facade.journal.add(r.state.actor, "protect.repair", True, "Список захищеного від агентів почато заново: старий файл не читався"
+                                   + (f", його копія — {res['kept']}" if res["kept"] else ", а потім зник"))
+            if res["added"]:
+                facade.journal.add(r.state.actor, "protect.add", True, "Закрито від агентів: " + ", ".join(res["added"][:20])
+                                   + (f" і ще {len(res['added']) - 20}" if len(res["added"]) > 20 else ""))
+            if res["removed"]:
+                facade.journal.add(r.state.actor, "protect.release", True, "Знято захист від агентів: " + ", ".join(res["removed"][:20])
+                                   + (f" і ще {len(res['removed']) - 20}" if len(res["removed"]) > 20 else ""))
+            if not res["added"] and not res["removed"] and not res["repaired"]:
+                facade.journal.add(r.state.actor, "protect.review", True, "Список захищеного від агентів переглянуто без змін")
+            return facade.protect.describe()
+        try:
+            return _Json(await run_in_threadpool(go))
+        except ProtectError as e:
+            return _Json({"error": str(e)}, status_code=400)
+
     async def setup_get(_r):
         return _Json(await run_in_threadpool(facade.setup.describe))
 
@@ -1838,6 +1867,8 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         Route("/api/v1/home", v1(home_connect, "local"), methods=["POST"]),
         Route("/api/v1/skills", v1(skills_get), methods=["GET"]),
         Route("/api/v1/skills", v1(skills_set, "local"), methods=["POST"]),
+        Route("/api/v1/protect", v1(protect_get), methods=["GET"]),
+        Route("/api/v1/protect", v1(protect_set, "act"), methods=["POST"]),
         Route("/api/v1/setup", v1(setup_get), methods=["GET"]),
         Route("/api/v1/setup", v1(setup_post, "local"), methods=["POST"]),
         Route("/api/v1/network", v1(network_get), methods=["GET"]),

@@ -318,6 +318,13 @@ export async function dataCollectorPause(paused: boolean): Promise<CollectorInfo
 export async function dataStore(): Promise<StoreInfo> {
   return call<StoreInfo>("/api/v1/data/store");
 }
+export async function protect(): Promise<import("./types").ProtectInfo> {
+  return call("/api/v1/protect");
+}
+/** Відмітити й зняти (AH-256); будь-яке збереження позначає список переглянутим. */
+export async function protectSave(add: string[], release: string[], repair = false): Promise<import("./types").ProtectInfo> {
+  return call("/api/v1/protect", { protect: add, release, ...(repair ? { repair: true } : {}) });
+}
 export async function home(): Promise<import("./types").HomeInfo> {
   const h = await call<import("./types").HomeInfo>("/api/v1/home");
   core.features = h.features;

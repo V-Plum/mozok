@@ -97,6 +97,8 @@ class AppCore:
         self.facade.updates = Updates(self.log)
         from .update_review import Reviews
         self.facade.reviews = Reviews(self.facade, self.log)
+        from .protect import Protect
+        self.facade.protect = Protect(self.facade, self.log)
         self.facade.ops = HaOps(self.facade, self.log)
         ha_ops_mod.jobs_registry = self.facade.jobs      # AH-177: плановий перезапуск ПК — завдання ядра після міграції
         self.facade.model = HouseModel(self.facade, self.log)

@@ -25,6 +25,7 @@
   import Backups from "$lib/pages/Backups.svelte";
   import Jobs from "$lib/pages/Jobs.svelte";
   import HomeLink from "$lib/pages/HomeLink.svelte";
+  import Protect from "$lib/pages/Protect.svelte";
   import RouterLink from "$lib/pages/RouterLink.svelte";
   import VoiceCard from "$lib/pages/VoiceCard.svelte";
   import { initVoice, stopAudio, voice } from "$lib/voice.svelte";
@@ -659,6 +660,7 @@
           </article>
 
           <HomeLink {toast} />
+          <Protect {toast} />
           <RouterLink {toast} />
           <VoiceCard {toast} />
           {#if !isWeb}
