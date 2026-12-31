@@ -554,8 +554,10 @@ first = http_api.open_read_until(gf2, now=lambda: NOW)
 check("an existing install gets a week from the first start of the new core", first == NOW + WEEK)
 check("the agents' token alone also marks an existing install (the shell token may have been rotated)", http_api.open_read_until(gdir("agent_token"), now=lambda: NOW) == NOW + WEEK)
 check("restarts do not extend it, and it ends", http_api.open_read_until(gf2, now=lambda: NOW + 86400) == first and http_api.open_read_until(gf2, now=lambda: NOW + WEEK + 5) == first < NOW + WEEK + 5)
-gf2.write_text(str(NOW + WEEK + 2))
-check("a date a little past the week is refused too", http_api.open_read_until(gf2, now=lambda: NOW) == 0.0)
+gf2.write_text(str(NOW + WEEK + 900))
+check("a date past the week is refused too", http_api.open_read_until(gf2, now=lambda: NOW) == 0.0)
+gf2.write_text(str(NOW + WEEK + 120))
+check("a couple of minutes of clock correction do not cancel the period", http_api.open_read_until(gf2, now=lambda: NOW) == NOW + WEEK + 120)
 for bad in ("99999999999", "inf", "1e999", "nan", "soon", ""):
     gf2.write_text(bad)
     check("a damaged or hand-edited file (%r) means closed, on every start" % bad, http_api.open_read_until(gf2, now=lambda: NOW) == 0.0
