@@ -34,7 +34,10 @@
   const canAgents = $derived((!isWeb || core.web.level === "full") && core.features?.agents !== false && !core.features?.demo); // розбір приміток — це хід агента (AH-257)
   const current = $derived(ops?.current ?? null);
   const shown = $derived(ops?.current ?? ops?.runs[0] ?? null);
-  const older = $derived((ops?.runs ?? []).slice(1));
+  // Звіт із незавантаженими інтеграціями лишається на видноті, доки вони не піднімуться, хоч би скільки прогонів було після нього (AH-293).
+  const failing = $derived(new Set((targets?.entries ?? []).filter((e) => e.state === "setup_retry" || e.state === "setup_error").map((e) => e.id)));
+  const unsolved = $derived((ops?.runs ?? []).find((r) => r.id !== shown?.id && r.report?.stuck?.some((id) => failing.has(id))) ?? null);
+  const older = $derived((ops?.runs ?? []).slice(1).filter((r) => r.id !== unsolved?.id));
   const entries = $derived.by(() => {
     const q = filter.trim().toLowerCase();
     const all = targets?.entries ?? [];
@@ -107,6 +110,7 @@
       if (wasRunning && !now) {
         const r = ops.runs.find((x) => x.id === wasRunning);
         if (r) toast(r.state === "done" || r.state === "warn", r.result);
+        if (stuck) loadTargets();
         await refresh(true, true);
         // Оновили сторонню інтеграцію — одразу сказати, що справа не закінчена.
         if (r?.op === "update" && (r.state === "done" || r.state === "warn") && info?.restart?.needed) toast(true, t("Home Assistant чекає на перезапуск: оновлене запрацює після нього."));
@@ -147,7 +151,7 @@
     }
   }
   // Стеження здалося й лишило незавантажені інтеграції (AH-293): кнопка — лише тим, хто не піднявся й досі.
-  const stuck = $derived((shown?.report?.stuck ?? []).join());
+  const stuck = $derived((ops?.runs ?? []).flatMap((r) => r.report?.stuck ?? []).join());
   $effect(() => {
     if (stuck) loadTargets();
   });
@@ -215,6 +219,7 @@
       n += 1;
       if (current || n % 20 === 0) refreshOps(); // прогін іде — стежимо щільно
       if (n % 20 === 0) refresh();
+      if (n % 20 === 0 && stuck) loadTargets();
     }, 3000);
     return () => clearInterval(timer);
   });
@@ -281,7 +286,7 @@
       {/each}
     </ol>
     {#if r.report}<RunReport r={r.report} busy={planning} disabled={!!current} onreload={(id) => request(id, { restart: "entry", target: id })}
-      reloadable={(id) => !!canAct && !!r.report?.stuck?.includes(id) && targets?.entries.find((e) => e.id === id)?.state !== "loaded"} />{/if}
+      reloadable={(id) => !!canAct && !!r.report?.stuck?.includes(id) && failing.has(id)} />{/if}
   {/if}
 {/snippet}
 
@@ -340,6 +345,10 @@
     <article class={["card glass-2 rise run", { banner: shown.state === "running" }]} style:--i={1}>
       <h3>{shown.state === "running" ? t("Іде контрольований прогін") : t("Останній прогін")}</h3>
       {@render runCard(shown, true)}
+      {#if unsolved}
+        <h3>{t("Ще не піднялось після прогону")}</h3>
+        {@render runCard(unsolved, true)}
+      {/if}
       {#if older.length}
         <div class="row more">
           <span class="it muted">{t("Раніше: {n}", { n: older.length })}</span>

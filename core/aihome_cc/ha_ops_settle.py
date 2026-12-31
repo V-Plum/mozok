@@ -1,8 +1,9 @@
 """Повернення сутностей після перезапуску (AH-290): скільки кого чекати, чого навчились із минулих прогонів, очікування й стабілізація."""
 from __future__ import annotations
+from collections import Counter
 import json
 
-from .ha_groups import group, owners, usual
+from .ha_groups import group, key_of, owners, usual
 from .ha_ops_base import KEEP_TIMES, MAX_LEARNED, OpsError, QUIET, UNSURE, WAIT, _Stop, _mins
 
 
@@ -19,38 +20,40 @@ class Settle:
         good = sorted(t for t in got if t <= self.settle_max)
         return good[len(good) // 2] if good else None
 
-    def _whose(self, fresh: bool = False) -> dict:
-        """Чия кожна сутність. Не вдалось дізнатись — попередній перелік: без нього прогін такий самий, лише без груп."""
-        if fresh or not self._owner:
-            try:
-                self._owner = owners(self.ha)
-            except Exception as e:       # noqa: BLE001
-                self.log.info("прогони: чиї сутності, не дізнались: %r", e)
-        return self._owner
+    def _ask_owners(self) -> bool:
+        """Чия кожна сутність. Не вдалось дізнатись — лишається попередній перелік: без нього прогін такий самий, лише без груп."""
+        try:
+            self._owner = owners(self.ha)
+            return True
+        except Exception as e:           # noqa: BLE001
+            self.log.info("прогони: чиї сутності, не дізнались: %r", e)
+            return False
 
     def _family(self, kind: str) -> dict[str, float]:
         """Звичний час кожної інтеграції — з вивчених часів її сутностей."""
         times: dict[str, list] = {}
         for e in list(self._times.get(kind) or {}):
-            key = next(filter(None, self._owner.get(e, ())), "")
+            key = key_of(self._owner.get(e))
             t = self._typical(kind, e) if key else None
             if t is not None:
                 times.setdefault(key, []).append(t)
-        return {k: usual(v, self.settle_max) for k, v in times.items()}
+        size = Counter(map(key_of, self._owner.values()))
+        return {k: usual(v, self.settle_max, size[k]) for k, v in times.items()}
 
     def _groups(self, missing: list, kind: str, entries: dict) -> list[dict]:
-        owner = self._whose()
-        return group(missing, owner, entries, self._family(kind).get, self.settle_max)
+        if not self._owner:
+            self._ask_owners()
+        return group(missing, self._owner, entries, self._family(kind).get, self.settle_max)
 
     def _allow(self, kind: str, missing, floor: float) -> tuple[float, bool]:
         """(скільки чекати на ці сутності від моменту, коли HA відповів; чи хоч про одну щось відомо).
         Відомій даємо її звичний час із запасом у півтора раза; невідомій — час її інтеграції, але не менше за floor; коли
-        й про ту нічого не відомо — floor. Більше за settle_max не чекаємо."""
+        й про ту нічого не відомо чи вона зазвичай не встигає — floor. Більше за settle_max не чекаємо."""
         typ = [self._typical(kind, e) for e in missing]
         if None in typ:
             fam = self._family(kind)
-            kin = [fam.get(next(filter(None, self._owner.get(e, ())), "")) for e in missing]
-            typ = [t if t is not None else k if k is None or k > self.settle_max else max(k, (floor - 30) / 1.5) for t, k in zip(typ, kin)]
+            kin = [fam.get(key_of(self._owner.get(e))) for e in missing]
+            typ = [t if t is not None else None if k is None or k > self.settle_max else max(k, (floor - 30) / 1.5) for t, k in zip(typ, kin)]
         # Та, що минулими разами не поверталась у відведений час, прогін більше не тримає: піде у звіт, і за нею стежитимуть.
         waits = [floor if t is None else t * 1.5 + 30 for t in typ if t is None or t <= self.settle_max]
         return min(max(waits, default=0), max(self.settle_max, floor)), any(t is not None for t in typ)
@@ -183,7 +186,7 @@ class Settle:
         late: set = set()                # чого бракувало хоч на одному опитуванні
         back: dict = {}
         want, n, missing = floor, None, None
-        asked = False
+        ask_left = 3                     # щойно піднятий HA може й не відповісти: чиї сутності, питаємо до трьох разів, доки не скаже
         while True:
             try:
                 down = {s["entity_id"] for s in self.ha.get("/api/states", 60) if s["state"] in ("unavailable", "unknown")}
@@ -198,9 +201,8 @@ class Settle:
                 if not missing:
                     self._learn(kind, back)
                     return f"Недоступних сутностей: {n} (було {len(was)})"
-                if not asked:            # раз на прогін і лише коли є кого чекати
-                    self._whose(fresh=True)
-                    asked = True
+                if ask_left:             # вдалось — більше не питаємо; і лише коли є кого чекати
+                    ask_left = 0 if self._ask_owners() else ask_left - 1
                 want, known = self._allow(kind, missing, floor)
             if gone >= want:
                 # що блимнуло й знову зникло — не «повернулось»; а що не встигло, пам'ятаємо як пропуск

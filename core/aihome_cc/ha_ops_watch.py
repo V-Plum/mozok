@@ -8,6 +8,8 @@ from . import ha_groups
 from .ha_compare import shrink, snapshot
 from .ha_ops_base import EXTERNAL_BROKE, EXTERNAL_LOST, EXTERNAL_TITLE, OUTAGE_SEC, OUTAGE_TITLE, OpsError, QUIET, STEP_TITLES, _mins
 
+LOOK_TRIES = 20                  # скільки разів (раз на follow_gap) питати, які інтеграції не піднялись
+
 
 class Watch:
     """Частина HaOps: спостереження за чужими перезапусками."""
@@ -154,13 +156,25 @@ class Watch:
                     self._save()
 
     def _look_stuck(self, run: dict) -> None:
-        """Стеження здалося: які інтеграції зі звіту так і не завантажились — для них картка пропонує перезавантаження."""
-        with self._lock:
-            rep = run.get("report") if run["state"] == "warn" else None
-        if rep:
-            ids = ha_groups.stuck(rep, self.ha.get("/api/config/config_entries/entry", 60))
+        """Стеження здалося: які інтеграції зі звіту так і не завантажились — для них картка пропонує перезавантаження.
+        Поки HA не відповідає, запускається чи його саме перезапускає інший прогін, його слово нічого не варте: чекаємо."""
+        for n in range(LOOK_TRIES):
+            if n:
+                self._sleep(self.follow_gap)
+            with self._lock:
+                rep = run.get("report") if run["state"] == "warn" else None
+                busy = any(r["state"] == "running" for r in self.runs)
+            if not rep:
+                return
+            try:
+                if busy or not self._alive():
+                    continue
+                ids = ha_groups.stuck(rep, self.ha.get("/api/config/config_entries/entry", 60))
+            except Exception:            # noqa: BLE001
+                continue
             with self._lock:
                 run["report"] = dict(rep, stuck=ids)
+            return
 
     @staticmethod
     def _gave_up(run: dict) -> None:

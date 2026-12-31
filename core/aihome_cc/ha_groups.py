@@ -1,7 +1,8 @@
 """Недоступні сутності прогону — за інтеграціями (AH-293): «solarman: Інвертор — 45, зазвичай повертаються за 7 хв».
 
 Чия сутність, каже реєстр Home Assistant. Окремої пам'яті про інтеграції немає: їхній час складається з вивчених часів їхніх
-сутностей (ha_ops_settle.py), тож нова сутність відомої інтеграції чекає стільки ж, скільки решта.
+сутностей (ha_ops_settle.py), тож нова сутність відомої інтеграції чекає стільки ж, скільки решта. Вивчено лише тих, кого
+колись бракувало, тому кілька примхливих датчиків за всю інтеграцію не говорять: потрібна помітна її частка.
 """
 from __future__ import annotations
 
@@ -9,16 +10,21 @@ STUCK = ("setup_retry", "setup_error")        # інтеграція не під
 
 
 def owners(ha) -> dict[str, tuple[str, str]]:
-    """{сутність: (id запису інтеграції або "", платформа)}."""
-    return {e["entity_id"]: (e.get("config_entry_id") or "", e.get("platform") or "") for e in ha.registry()}
+    """{сутність: (id запису інтеграції або "", платформа)}; вимкнених у Home Assistant немає — їх ніколи не бракує."""
+    return {e["entity_id"]: (e.get("config_entry_id") or "", e.get("platform") or "") for e in ha.registry() if not e.get("disabled_by")}
 
 
-def usual(times: list[float], limit: float) -> float | None:
-    """Час інтеграції з часів її сутностей: найдовший звичний. Більшість не вкладається в limit — не вкладається й вона."""
-    if not times:
+def key_of(owner: tuple[str, str] | None) -> str:
+    return next(filter(None, owner or ()), "")
+
+
+def usual(times: list[float], limit: float, size: int) -> float | None:
+    """Час інтеграції з часів її сутностей: серединний, один винятковий датчик його не міняє. size — скільки в неї сутностей
+    усього: вивчено менше чверті — про неї ще нічого не відомо; понад половина не вкладається в limit — не вкладається й вона."""
+    if not times or len(times) * 4 < size:
         return None
-    good = [t for t in times if t <= limit]
-    return max(good) if len(good) * 2 >= len(times) else max(times)
+    good = sorted(t for t in times if t <= limit)
+    return max(times) if (len(times) - len(good)) * 2 > size else good[len(good) // 2] if good else None
 
 
 def group(entities: list[str], owner: dict, entries: dict, time_of, limit: float) -> list[dict]:
@@ -26,7 +32,7 @@ def group(entities: list[str], owner: dict, entries: dict, time_of, limit: float
     book: dict[str, dict] = {}
     for e in entities:
         entry, platform = owner.get(e, ("", ""))
-        key = entry or platform
+        key = key_of((entry, platform))
         book.setdefault(key, {"id": entry or None, "name": (entries.get(entry) or {}).get("name") or platform, "entities": []})["entities"].append(e)
     for key, g in book.items():
         t = time_of(key) if key else None

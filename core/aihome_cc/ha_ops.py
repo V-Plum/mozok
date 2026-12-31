@@ -166,12 +166,11 @@ class HaOps(Watch, Settle):
                 threading.Thread(target=self._resume, args=(r, point), daemon=True, name="ha-op-resume").start()
         if resume and follow:            # звіт «із погіршеннями», за яким ще стежили, коли ядро зупинилось (AH-290)
             for r in self.runs:
-                if r["state"] == "warn" and isinstance(r.get("follow_until"), (int, float)) and r["follow_until"] > self._now():
+                if r["state"] == "warn" and isinstance(r.get("follow_until"), (int, float)):      # строк минув — лише подивитись, що не піднялось
                     threading.Thread(target=self._follow, args=(r,), daemon=True, name="ha-op-follow").start()
         if watch:
             threading.Thread(target=self._watch_loop, daemon=True, name="ha-op-watch").start()
-        stale = [r for r in self.runs if "follow_until" in r and not (resume and follow and r["state"] == "warn"
-                                                                      and isinstance(r["follow_until"], (int, float)) and r["follow_until"] > self._now())]
+        stale = [r for r in self.runs if "follow_until" in r and not (resume and follow and r["state"] == "warn" and isinstance(r["follow_until"], (int, float)))]
         for r in stale if resume else ():      # стеження скінчилось, поки ядро не працювало: позначка «стежу далі» не має висіти вічно
             self._gave_up(r)
         if stale and resume:

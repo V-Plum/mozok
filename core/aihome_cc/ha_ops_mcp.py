@@ -11,7 +11,7 @@ MCP_TOOLS: dict[str, dict] = {
                                                   "чи є оновлення. Прошивки пристроїв не показуються й не встановлюються.",
                      "params": {"refresh": "boolean?"}},
     "ops_status": {"read": True, "description": "Контрольовані прогони (оновлення й перезапуски): поточний із кроками та історія з підсумками "
-                                                "й порівнянням «до» й «після».", "params": {"limit": "integer?"}},
+                                                "й порівнянням «до» й «після»: groups — недоступне за інтеграціями, stuck — id інтеграцій, що не піднялись (ціль для restart).", "params": {"limit": "integer?"}},
     "restart_targets": {"read": True, "description": "Що можна перезапустити через restart: додатки Home Assistant (slug) та інтеграції (id).",
                         "params": {}},
     "update_install": {"description": "Встановити оновлення (entity з updates_list) під наглядом: знімок стану, вікно тиші, встановлення, "

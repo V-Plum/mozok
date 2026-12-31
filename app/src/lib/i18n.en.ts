@@ -428,6 +428,7 @@ export const EN: Record<string, string> = {
   "виконується": "running",
   "Іде контрольований прогін": "A controlled run is in progress",
   "Останній прогін": "Last run",
+  "Ще не піднялось після прогону": "Still not back after the run",
   "Раніше: {n}": "Earlier: {n}",
   "Перезапуски": "Restarts",
   "перезапуск ядра з перевіркою конфігурації перед ним": "core restart with a configuration check before it",
