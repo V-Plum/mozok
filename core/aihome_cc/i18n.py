@@ -325,6 +325,17 @@ EN = {
     "Запущено плановий перезапуск: оновлення Windows, вікно тиші, перезавантаження.":
         "Planned restart started: Windows updates, quiet window, reboot.",
     "Комп'ютер перезапуститься сам за кілька хвилин.": "The computer will restart by itself in a few minutes.",
+    "Ядро перезапустилось до виконання: дію не розпочато. Запит можна повторити.":
+        "The core restarted before execution: the action was not started. The request can be repeated.",
+    "Ядро перезапустилось під час виконання: невідомо, чи дія завершилась. Перевірте стан самі; повторно Mozok її не запускає.":
+        "The core restarted during execution: it is unknown whether the action finished. Check the state yourself; Mozok does not start it again.",
+    "Ядро перезапустилось під час цієї дії: невідомо, чи вона завершилась. Перевірте стан самі; повторно Mozok її не запускає.":
+        "The core restarted during this action: it is unknown whether it finished. Check the state yourself; Mozok does not start it again.",
+    "Позначку «почато» не вдалося записати, тому дію не розпочато. Спробуйте ще раз.":
+        "The \"started\" mark could not be written, so the action was not started. Try again.",
+    "ядро перезапустилось під час запуску: підсумок невідомий": "the core restarted during the run: the outcome is unknown",
+    "Ядро перезапустилось під час прогону. Плановий перезапуск комп'ютера міг запуститись — перевірте.":
+        "The core restarted during the run. The planned restart of the computer may have started — check.",
     "Ядро перезапустилось до дії: команду не надіслано. Запустіть прогін ще раз.":
         "The core restarted before the action: the command was not sent. Start the run again.",
     "Ядро перезапустилось під час прогону. Дію Home Assistant міг завершити сам — перевірте стан.":
@@ -441,6 +452,25 @@ EN = {
         "Home Assistant did not respond over SSH: the archive list is unavailable.",
     "Архівів на Home Assistant не налаштовано.": "No archives on Home Assistant are set up.",
     "Перевірка сховища restic": "Restic repository check",
+    "Перевірку відновлення запущено: підсумок з'явиться в картках копій.": "Restore check started: the result will appear in the cards of the copies.",
+    "Записано. Наступне нагадування — за рік.": "Saved. The next reminder comes in a year.",
+    "Перевірити відновлення копій": "Check that copies restore",
+    "Дістане з кожної копії кілька файлів у тимчасову теку й звірить з оригіналами. Нічого не змінює.":
+        "Takes a few files out of every copy into a temporary folder and compares them with the originals. Changes nothing.",
+    "Повне відновлення перевірено": "Full restore tested",
+    "Запише, що ви відновили все з копії на іншому комп'ютері. Нагадування повернеться за рік.":
+        "Records that you restored everything from a copy on another computer. The reminder returns in a year.",
+    "Перевірка відновлення копій": "Restore check of copies",
+    "Перевірка відновлення вже виконується.": "A restore check is already running.",
+    "Копій, які веде Mozok, ще немає: перевіряти нічого.": "There are no copies run by Mozok yet: nothing to check.",
+    "Копія не відповіла вчасно: перевірку зупинено.": "The copy did not answer in time: the check was stopped.",
+    "Копії ще немає: перевіряти нічого.": "There is no copy yet: nothing to check.",
+    "У теках немає файлів, які не мінялись від останньої копії: звіряти нічого.": "The folders have no files unchanged since the last copy: nothing to compare.",
+    "Усі файли вибірки змінились, поки йшла перевірка: звірити не вдалося. Запустіть ще раз.":
+        "All sampled files changed while the check ran: nothing could be compared. Run it again.",
+    "Повне відновлення з копії перевірено; наступне нагадування — за рік": "Full restore from a copy tested; the next reminder comes in a year",
+    "Раз на рік варто відновити все з копії на іншому комп'ютері: вибірка файлів цього не доводить. Зробивши, відмітьте це на сторінці «Бекапи».":
+        "Once a year it is worth restoring everything from a copy on another computer: a sample of files does not prove it. When done, mark it on the Backups page.",
     "пн": "Mon", "вт": "Tue", "ср": "Wed", "чт": "Thu", "пт": "Fri", "сб": "Sat", "нд": "Sun",
     "restic перечитує структуру сховища на NAS і перевіряє, що знімки цілі. Нічого не змінює; кілька хвилин.":
         "restic re-reads the repository structure on the NAS and verifies that the snapshots are intact. It changes nothing; a few minutes.",
@@ -589,6 +619,22 @@ EN = {
 
 # Шаблони з числами й часом; групи, позначені T, перекладаються рекурсивно.
 _PATTERNS = [
+    (re.compile(r"^(.+) \(запис дописано після перезапуску ядра\)$", re.S), "{0} (recorded after a core restart)", (0,)),
+    (re.compile(r"^Ядро перезапустилось під час цієї дії \(розпочато о (\d\d:\d\d \d\d\.\d\d)\): невідомо, чи вона завершилась\. Перевірте стан самі; повторно Mozok її не запускає\.$"),
+     "The core restarted during this action (started at {0}): it is unknown whether it finished. Check the state yourself; Mozok does not start it again.", ()),
+    (re.compile(r"^Ядро перезапустилось під час виконання \(розпочато о (\d\d:\d\d \d\d\.\d\d)\): невідомо, чи дія завершилась\. Перевірте стан самі; повторно Mozok її не запускає\.$"),
+     "The core restarted during execution (started at {0}): it is unknown whether the action finished. Check the state yourself; Mozok does not start it again.", ()),
+    (re.compile(r"^Запит (.+?): (.+)\. Ядро перезапустилось під час виконання \(розпочато о (\d\d:\d\d \d\d\.\d\d)\): невідомо, чи дія завершилась\. Перевірте стан самі; повторно Mozok її не запускає\.$"),
+     "Request from {0}: {1}. The core restarted during execution (started at {2}): it is unknown whether the action finished. Check the state yourself; Mozok does not start it again.", ()),
+    (re.compile(r"^Завдання «(.+)» \(розпочато о (\d\d:\d\d \d\d\.\d\d)\): ядро перезапустилось під час запуску — невідомо, чи воно завершилось\. Перевірте журнал завдання\.$"),
+     "Job \"{0}\" (started at {1}): the core restarted during the run — it is unknown whether it finished. Check the job log.", (0,)),
+    (re.compile(r"^Завдання «(.+)»: ядро перезапустилось під час запуску — невідомо, чи воно завершилось\. Перевірте журнал завдання\.$"),
+     "Job \"{0}\": the core restarted during the run — it is unknown whether it finished. Check the job log.", (0,)),
+    (re.compile(r"^(.+?) — (.+?): (Ядро перезапустилось (?:до дії|під час прогону).+)$"), "{0} — {1}: {2}", (0, 1, 2)),
+    (re.compile(r"^Запит (.+?): (.+)\. Ядро перезапустилось до виконання: дію не розпочато\. Запит можна повторити\.$"),
+     "Request from {0}: {1}. The core restarted before execution: the action was not started. The request can be repeated.", ()),
+    (re.compile(r"^Запит (.+?): (.+)\. Ядро перезапустилось під час виконання: невідомо, чи дія завершилась\. Перевірте стан самі; повторно Mozok її не запускає\.$"),
+     "Request from {0}: {1}. The core restarted during execution: it is unknown whether the action finished. Check the state yourself; Mozok does not start it again.", ()),
     (re.compile(r"^Закрито від агентів \(з config\.yaml\): (.+) і ще (\d+)$"), "Closed to agents (from config.yaml): {0} and {1} more", ()),
     (re.compile(r"^Закрито від агентів \(з config\.yaml\): (.+)$"), "Closed to agents (from config.yaml): {0}", ()),
     (re.compile(r"^Список захищеного від агентів почато заново: старий файл не читався, його копія — (.+)$"),
@@ -762,6 +808,20 @@ _PATTERNS = [
     (re.compile(r"^restic знайшов помилки: (.*)$", re.S), "restic found errors: {0}", ()),
     (re.compile(r"^Не вдалося перевірити: (.*)$", re.S), "Could not run the check: {0}", ()),
     (re.compile(r"^Перевірка сховища restic: (.+)$", re.S), "Restic repository check: {0}", (0,)),
+    (re.compile(r"^Перевірка відновлення копії «(.+?)»: (.+)$", re.S), "Restore check of the copy “{0}”: {1}", (1,)),
+    (re.compile(r"^Копія «(.+?)»: перевірка відновлення не вдалась\. (.*)$", re.S), "Copy “{0}”: the restore check failed. {1}", (1,)),
+    (re.compile(r"^Копія «(.+?)»: відновлення не перевірялось (\d+) дн\.$"), "Copy “{0}”: restore has not been checked for {1} days.", ()),
+    (re.compile(r"^Відновлено й звірено файлів: (\d+) із (\d+)\. Змінились під час перевірки: (\d+)\.$"),
+     "Files restored and compared: {0} of {1}. Changed during the check: {2}.", ()),
+    (re.compile(r"^Відновлено й звірено файлів: (\d+) із (\d+)\.$"), "Files restored and compared: {0} of {1}.", ()),
+    (re.compile(r"^Із (\d+) файлів у копії немає (\d+), відрізняються (\d+)\. Наприклад: (.+) Якщо ці файли щойно перенесли в теку, наступна копія це виправить\.$", re.S),
+     "Of {0} files, {1} are missing from the copy and {2} differ. For example: {3} If these files were just moved into the folder, the next copy will fix it.", ()),
+    (re.compile(r"^Із (\d+) файлів у копії немає (\d+), відрізняються (\d+)\. Наприклад: (.+)$", re.S),
+     "Of {0} files, {1} are missing from the copy and {2} differ. For example: {3}", ()),
+    (re.compile(r"^restic не відновив вибірку: (.+)$", re.S), "restic did not restore the sample: {0}", ()),
+    (re.compile(r"^Архів (\S+) пошкоджений або не читається: (.+)$", re.S), "Archive {0} is damaged or cannot be read: {1}", ()),
+    (re.compile(r"^Архів не прочитався через SSH: (.+)$", re.S), "The archive could not be read over SSH: {0}", ()),
+    (re.compile(r"^Перевірку не вдалося провести: (.+)$", re.S), "The check could not be carried out: {0}", ()),
     # AH-183
     (re.compile(r"^Крок «(.+)» пропущено$", re.S), "Step “{0}” skipped", (0,)),
     (re.compile(r"^Крок «(.+)» повернуто$", re.S), "Step “{0}” is back", (0,)),

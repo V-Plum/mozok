@@ -124,7 +124,7 @@ def tool_list() -> list[dict]:
                     "annotations": {"readOnlyHint": bool(t.get("read"))}})
     out.append({"name": "mozok_approval_wait",
                 "description": "Mozok: дочекатися рішення власника щодо запиту (до timeout_sec, не більше 110 с). "
-                               "Повертає стан; якщо досі pending — можна викликати ще раз.",
+                               "Повертає стан; якщо досі pending — можна викликати ще раз. unknown — ядро перезапустилось під час дії: невідомо, чи вона виконалась; прочитайте стан, не повторюйте наосліп.",
                 "inputSchema": _schema({"id": "string", "timeout_sec": "integer?"}),
                 "annotations": {"readOnlyHint": True}})
     return out

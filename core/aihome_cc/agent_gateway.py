@@ -15,6 +15,7 @@
 """
 from __future__ import annotations
 import json
+import os
 import pathlib
 import re
 import secrets
@@ -29,7 +30,7 @@ from . import network as net_mod
 from . import skills as skills_mod
 from . import onboarding as setup_mod
 from . import state as state_mod
-from .actions import ActionError
+from .actions import ActionError, when as _when
 
 _STORE = paths.STATE / "approvals.json"
 _RULES = paths.STATE / "approval_rules.json"
@@ -58,8 +59,15 @@ def load_agent_token() -> str:
     return tok
 
 
+BEGIN_FAILED = "Позначку «почато» не вдалося записати, тому дію не розпочато. Спробуйте ще раз."
+INTERRUPTED_BEFORE = "Ядро перезапустилось до виконання: дію не розпочато. Запит можна повторити."
+INTERRUPTED_RUNNING = ("Ядро перезапустилось під час виконання: невідомо, чи дія завершилась. Перевірте стан самі; "
+                       "повторно Mozok її не запускає.")
+
+
 class Approvals:
-    """Запити на схвалення. Стан: pending → approved → done | failed; pending → denied | expired."""
+    """Запити на схвалення. Стан: pending → approved → done | failed; pending → denied | expired.
+    unknown — ядро зупинилось, коли дію вже було розпочато (AH-260): виконалась вона чи ні, невідомо."""
 
     def __init__(self, path: pathlib.Path = _STORE, ttl: float = TTL_SEC, now=time.time):
         self.path, self.ttl, self._now = path, ttl, now
@@ -70,17 +78,30 @@ class Approvals:
         except (OSError, ValueError):
             self._items = []
         changed = False
-        for r in self._items:               # ядро впало між «дозволено» й виконанням — удруге не запускаємо
+        self.interrupted: list[dict] = []   # що застав перезапуск ядра — для журналу
+        for r in self._items:               # ядро впало між «дозволено» й кінцем виконання — удруге не запускаємо ніколи
             if r.get("state") == "approved":
-                r.update(state="failed", ok=False, result="Ядро перезапустилось до виконання. Запит треба повторити.")
+                if r.get("started"):        # дію вже було розпочато: казати «не вдалося» було б неправдою
+                    at = _when(r["started"])
+                    r.update(state="unknown", ok=None, result=INTERRUPTED_RUNNING.replace(
+                        "під час виконання:", f"під час виконання (розпочато о {at}):") if at else INTERRUPTED_RUNNING)
+                else:
+                    r.update(state="failed", ok=False, result=INTERRUPTED_BEFORE)
+                self.interrupted.append(dict(r))
                 changed = True
         if changed:
-            self._save()
+            try:
+                self._save()
+            except OSError:                 # не записалось — наступний старт побачить те саме й повторить
+                pass
 
     def _save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self._items, ensure_ascii=False, indent=1), encoding="utf-8")
+        with tmp.open("w", encoding="utf-8") as f:
+            f.write(json.dumps(self._items, ensure_ascii=False, indent=1))
+            f.flush()
+            os.fsync(f.fileno())            # «дозволено» й «почато» мають пережити вимкнення живлення (AH-260)
         tmp.replace(self.path)
 
     def _sweep(self) -> None:
@@ -145,6 +166,20 @@ class Approvals:
                     r.update(state="approved" if approve else "denied", decided_by=by, decided_at=self._now())
                     self._save()
                     return dict(r)
+        raise KeyError(rid)
+
+    def begin(self, rid: str) -> None:
+        """Позначити на диску, що дію розпочато, — до самої дії. Не записалось — дія не починається."""
+        with self._lock:
+            for r in self._items:
+                if r["id"] == rid:
+                    r["started"] = self._now()
+                    try:
+                        self._save()
+                    except OSError as e:
+                        r.pop("started", None)      # на диску цього немає — і в пам'яті не має бути
+                        raise GatewayError(BEGIN_FAILED) from e
+                    return
         raise KeyError(rid)
 
     def finish(self, rid: str, ok: bool, result: str) -> dict:
@@ -257,9 +292,9 @@ TOOLS: dict[str, dict] = {
     "jobs_list": {"read": True, "description": "Завдання за розкладом і пастки: стан, розклад, пауза, рівень ризику.", "params": {}},
     "job_log": {"read": True, "description": "Останні рядки журналу завдання.",
                 "params": {"id": "string", "lines": "integer?"}},
-    "journal": {"read": True, "description": "Журнал дій: хто, що, коли, з яким результатом.", "params": {"limit": "integer?"}},
+    "journal": {"read": True, "description": "Журнал дій: хто, що, коли, з яким результатом. ok: true — виконано, false — не вдалося, null — невідомо (ядро перезапустилось під час дії): перевірте стан, перш ніж повторювати.", "params": {"limit": "integer?"}},
     "agents_list": {"read": True, "description": "Сесії агентів у Mozok: назва, провайдер, чи жива, чи зайнята.", "params": {}},
-    "approval_status": {"read": True, "description": "Стан запиту на схвалення за його id: pending, done, failed, denied, expired.",
+    "approval_status": {"read": True, "description": "Стан запиту на схвалення за його id: pending, approved (дозволено, саме виконується), done, failed, denied, expired, unknown (ядро перезапустилось під час дії: невідомо, чи вона виконалась, — перевірте стан, не повторюйте наосліп).",
                         "params": {"id": "string"}},
     "action_run": {"description": "Виконати дію з реєстру (id з actions_list). safe — одразу; confirm — запит на схвалення власнику.",
                    "params": {"id": "string", "params": "object?"}},
@@ -330,6 +365,14 @@ class AgentGateway:
         self.log = log
         self.approvals = approvals or Approvals()
         self.rules = rules or Rules()
+        for r in getattr(self.approvals, "interrupted", ()):     # що застав перезапуск ядра — у журнал, і чесно: «не розпочато» чи «невідомо»
+            try:
+                self.facade.journal.add("ядро", "mcp.interrupted", None if r["state"] == "unknown" else False,
+                                        f"Запит {r['actor']}: {r['title']} — {r['target']}. {r['result']}")
+            except Exception as e:                # noqa: BLE001
+                self.log.warning("схвалення: запис про перерваний запит не потрапив у журнал: %r", e)
+        if hasattr(self.approvals, "interrupted"):
+            self.approvals.interrupted = []
 
     @staticmethod
     def _rule(tool: str, clean: dict, title: str, target: str) -> dict | None:
@@ -618,6 +661,7 @@ class AgentGateway:
             return rec
         self.facade.journal.add(by, "mcp.approve", True, f"Дозволено запит {rec['actor']}: {rec['title']} — {rec['target']}")
         try:
+            self.approvals.begin(rid)    # «почато» — на диск до дії: після збою буде видно, що вона могла виконатись
             # Виконується рівно те, що лежить у записі: параметри зафіксовано в момент запиту.
             # Клас ризику дій і завдань та захист пристроїв HA виконавець звіряє ще раз, уже на зараз (_execute).
             ok, result = True, self._execute(rec["tool"], rec["args"], f"{rec['actor']} (дозволив {by})")

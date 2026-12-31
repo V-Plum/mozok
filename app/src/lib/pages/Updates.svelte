@@ -104,10 +104,10 @@
       const now = ops.current?.id ?? "";
       if (wasRunning && !now) {
         const r = ops.runs.find((x) => x.id === wasRunning);
-        if (r) toast(r.state !== "failed", r.result);
+        if (r) toast(r.state === "done" || r.state === "warn", r.result);
         await refresh(true, true);
         // Оновили сторонню інтеграцію — одразу сказати, що справа не закінчена.
-        if (r?.op === "update" && r.state !== "failed" && info?.restart?.needed) toast(true, t("Home Assistant чекає на перезапуск: оновлене запрацює після нього."));
+        if (r?.op === "update" && (r.state === "done" || r.state === "warn") && info?.restart?.needed) toast(true, t("Home Assistant чекає на перезапуск: оновлене запрацює після нього."));
       }
       wasRunning = now;
     } catch {}
@@ -287,7 +287,7 @@
 
 {#snippet runCard(r: OpRun, open: boolean)}
   <div class="row">
-    {#if r.state === "running"}<span class="live"></span>{:else}<Dot state={r.state === "done" ? "ok" : r.state === "warn" ? "warn" : "crit"} size="s" />{/if}
+    {#if r.state === "running"}<span class="live"></span>{:else}<Dot state={r.state === "done" ? "ok" : r.state === "warn" ? "warn" : r.state === "unknown" ? "unknown" : "crit"} size="s" />{/if}
     <div class="it">
       <span class="selectable">{opTitle(r)} · {r.target}{r.from && r.to ? ` · ${r.from} → ${r.to}` : ""}</span>
       <span class="muted num selectable">{[stamp(r.started), took(r), r.by, r.state === "running" ? t("виконується") : r.result].filter(Boolean).join(" · ")}</span>
@@ -298,7 +298,7 @@
     <ol class="steps">
       {#each r.steps as s (s.id)}
         <li class={s.state}>
-          <span class="mark">{s.state === "done" ? "✓" : s.state === "failed" ? "✕" : s.state === "running" ? "●" : s.state === "skipped" ? "–" : "○"}</span>
+          <span class="mark">{s.state === "done" ? "✓" : s.state === "failed" ? "✕" : s.state === "unknown" ? "?" : s.state === "running" ? "●" : s.state === "skipped" ? "–" : "○"}</span>
           <span>{stepTitle(s.id)}</span>
           <span class="muted selectable">{s.note}</span>
         </li>
@@ -507,6 +507,7 @@
   .steps .running .mark { color: var(--accent); animation: breathe 1.6s var(--ease) infinite; }
   .steps .done .mark { color: var(--ok); }
   .steps .failed .mark { color: var(--crit); }
+  .steps .unknown .mark { color: var(--warn); font-weight: 700; }
   .report { display: grid; gap: var(--s2); margin: var(--s3) 0 0 20px; padding-top: var(--s2); box-shadow: inset 0 1px 0 var(--line); font-size: var(--f-s); }
   .report .muted { font-size: var(--f-xs); overflow-wrap: anywhere; }
   .grp { display: grid; gap: 1px; max-height: 220px; overflow-y: auto; }

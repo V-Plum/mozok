@@ -45,6 +45,7 @@ check("unknown kinds and things that are gone are refused with a reason", refuse
       and refused("journal", 10 ** 400) and refused("journal", "nan"))
 ROWS.insert(0, {"ts": "вчора", "actor": 5, "result": None}); ROWS.insert(0, "junk"); ROWS.append({"ts": 5000.0, "actor": "x", "action": "a", "ok": None, "result": "без оцінки"})
 check("broken journal rows are skipped, and a row without a verdict is not called a failure", one("journal", 1003.0)[0] == t3 and "НЕВДАЛО" not in one("journal", 5000.0)[2].split("\n")[3])
+check("a row with an unknown outcome is called unknown, not done (AH-260)", "· невідомо ·" in one("journal", 5000.0)[2] and "· вдало · без оцінки" not in one("journal", 5000.0)[2])
 del ROWS[:2]; ROWS.pop()
 real_build = st.build
 def boom(_f): raise RuntimeError("стан")

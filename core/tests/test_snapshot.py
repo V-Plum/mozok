@@ -48,6 +48,12 @@ check("mute and waiting approvals are mentioned", "Сповіщення влас
 check("pending updates with versions; skipped and current ones left out; a long name never eats the versions", "Оновлення, що чекають (2):" in t
       and "- Home Assistant Core 2026.12.4 → 2026.12.5" in t and "Пропущене" not in t and "Свіже" not in t and "… 1.0.0 → 1.0.1" in t)
 check("the day's journal: counts and failures within 24 h only", "2 записів, невдалих 1" in t and "plex.restart — не відповів" in t and "давно" not in t)
+keep = list(Journal.rows)
+Journal.rows = keep + [{"ts": NOW - 60, "ok": None, "action": "ops.update", "result": "Ядро перезапустилось під час прогону."}, {"ts": NOW - 61, "action": "old", "result": "рядок без оцінки"}]
+t260 = s.build(f, now=lambda: NOW)
+check("rows with an unknown outcome are counted and listed apart from failures (AH-260)", "невдалих 1, з невідомим підсумком 1." in t260
+      and "- підсумок невідомий, о " in t260 and "ops.update — Ядро перезапустилось" in t260 and "рядок без оцінки" not in t260)
+Journal.rows = keep
 Upd.error = "Home Assistant не відповідає."
 check("a stale update list is called stale", "перелік може бути застарим" in s.build(f, now=lambda: NOW))
 Upd.error = ""

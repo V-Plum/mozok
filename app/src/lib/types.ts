@@ -103,6 +103,16 @@ export interface BackupTarget {
   has_archives?: boolean;
   type?: BackupRecord["type"] | null;
   check?: BackupCheck | null;
+  /** AH-262: перевірка відновлення — останній підсумок, скільки днів тому, чи час хвилюватись. */
+  verify?: { last: BackupVerify | null; days: number; stale: boolean; bad: boolean } | null;
+}
+export interface BackupVerify {
+  at: number;
+  ok: boolean | null;
+  result: string;
+  checked: number;
+  matched: number;
+  copy: string | null;
 }
 /** Налаштування копії (AH-179). */
 export type BackupDest = { kind: "path"; path: string } | { kind: "ssh"; host: string; path: string };
@@ -156,6 +166,7 @@ export interface BackupsInfo {
   restore: BackupRestore | null;
   restore_root: string;
   check?: BackupCheck | null;
+  verify?: { running: boolean; warn_days: number; full: { at: number | null; due: boolean } } | null;
   records?: BackupRecord[];
   exclude?: string[];
   defaults?: { keep: Record<BackupRecord["type"], Record<string, number>>; max_gb: Record<BackupRecord["type"], number>; source: string };
@@ -200,7 +211,7 @@ export interface Approval {
   summary: string;
   risk: Risk;
   rule?: { key: string; title: string; target: string } | null;
-  state: "pending" | "approved" | "done" | "failed" | "denied" | "expired";
+  state: "pending" | "approved" | "done" | "failed" | "denied" | "expired" | "unknown";
   ok: boolean | null;
   result: string | null;
 }
@@ -256,7 +267,7 @@ export interface JournalEntry {
   ts: number;
   actor: string;
   action: string;
-  ok: boolean;
+  ok: boolean | null; // null — невідомо: ядро зупинилось посеред дії
   result: string;
 }
 export interface WebSession {
@@ -368,7 +379,7 @@ export interface AgentsInfo {
 export interface OpStep {
   id: "snapshot" | "check" | "quiet" | "act" | "wait" | "settle" | "compare";
   title: string;
-  state: "pending" | "running" | "done" | "failed" | "skipped";
+  state: "pending" | "running" | "done" | "failed" | "skipped" | "unknown";
   note: string;
   at: number | null;
 }
@@ -399,7 +410,7 @@ export interface OpRun {
   by: string;
   started: number;
   finished: number | null;
-  state: "running" | "done" | "warn" | "failed";
+  state: "running" | "done" | "warn" | "failed" | "unknown";
   result: string;
   from: string | null;
   to: string | null;

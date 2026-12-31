@@ -40,6 +40,10 @@ class OpsError(Exception):
     """Відмова чи збій кроку з текстом для людини."""
 
 
+class OpsUnknown(OpsError):
+    """Команду надіслано, а перевірити підсумок нема чим: це «невідомо», а не «не вдалося»."""
+
+
 class Ha:
     """Тонкий клієнт HA. Адресу й токен дає home.link; токен далі заголовка не йде."""
 
@@ -157,6 +161,7 @@ def _pc_reboot() -> None:
 AFTER = ["wait", "settle", "compare"]
 INTERRUPTED_NOT_SENT = "Ядро перезапустилось до дії: команду не надіслано. Запустіть прогін ще раз."
 INTERRUPTED_UNKNOWN = "Ядро перезапустилось під час прогону. Дію Home Assistant міг завершити сам — перевірте стан."
+INTERRUPTED_PC = "Ядро перезапустилось під час прогону. Плановий перезапуск комп'ютера міг запуститись — перевірте."
 UNSURE = " (чи дійшла команда до Home Assistant — невідомо)"
 
 STEP_TITLES = {"snapshot": "Знімок стану до", "check": "Перевірка конфігурації", "quiet": "Вікно тиші",
@@ -184,13 +189,20 @@ class HaOps:
             point = self._resume_point(r)
             if point is None:
                 sent = any(s["id"] == "act" and s["state"] in ("running", "done") for s in r["steps"])
-                text = (INTERRUPTED_UNKNOWN if sent else INTERRUPTED_NOT_SENT)
+                text = ((INTERRUPTED_PC if "pc" in (r.get("kind"), (r.get("plan") or {}).get("kind")) else INTERRUPTED_UNKNOWN) if sent else INTERRUPTED_NOT_SENT)
+                how = "unknown" if sent else "failed"       # команду надіслано — «не вдалося» було б неправдою (AH-260)
                 for s in r["steps"]:
                     if s["state"] == "running":
-                        s.update(state="failed", note=text)
+                        s.update(state=how, note=text)
                     elif s["state"] == "pending":
                         s["state"] = "skipped"
-                r.update(state="failed", finished=self._now(), result=text)
+                r.update(state=how, finished=self._now(), result=text)
+                journal = getattr(facade, "journal", None)
+                if journal is not None:
+                    try:
+                        journal.add("ядро", "ops." + str(r.get("op")), None if sent else False, f"{r.get('title')} — {r.get('target')}: {text}")
+                    except Exception as e:           # noqa: BLE001 — старт ядра від журналу не залежить
+                        log.warning("прогони: запис про перерваний прогін не потрапив у журнал: %r", e)
                 self._save()
             elif resume:
                 r["resumed"] = True
@@ -411,13 +423,16 @@ class HaOps:
             try:
                 before = json.loads((self.dir / f"{run['id']}-before.json").read_text(encoding="utf-8"))
             except (OSError, ValueError):
-                raise OpsError("Знімок стану «до» не зберігся: порівняти нема з чим. Перевірте стан Home Assistant.") from None
+                raise OpsUnknown("Знімок стану «до» не зберігся: порівняти нема з чим. Перевірте стан Home Assistant.") from None
             act = next(s for s in run["steps"] if s["id"] == "act")
             resumed = {"since": act.get("at") or run["started"], "uncertain": act["state"] == "running"}
             if act["state"] == "running":
                 self._step(run, "act", "done", "Команду надсилали саме тоді, коли ядро перезапустилось")
             self.log.info("прогін %s: продовжую після перезапуску ядра з кроку %s", run["id"], point)
             self._after(run, plan, before, point, cur, resumed)
+        except OpsUnknown as e:          # команда пішла ще до перезапуску ядра: «не вдалося» було б неправдою (AH-260)
+            self._step(run, cur[0], "unknown", str(e))
+            self._finish(run, "unknown", str(e))
         except Exception as e:           # noqa: BLE001
             self._fail(run, cur[0], e)
 
@@ -444,7 +459,7 @@ class HaOps:
             self.facade.updates.forget()
         except Exception:                # noqa: BLE001 — прогін має завершитись за будь-яких обставин
             pass
-        self.facade.journal.add("ядро", "ops." + run["op"], state != "failed", f"{run['title']} — {run['target']}: {text}")
+        self.facade.journal.add("ядро", "ops." + run["op"], None if state == "unknown" else state != "failed", f"{run['title']} — {run['target']}: {text}")
         self.log.info("прогін %s (%s — %s): %s", run["id"], run["title"], run["target"], text)
 
     def _act(self, plan: dict) -> str:

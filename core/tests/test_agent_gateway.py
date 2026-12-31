@@ -1,7 +1,7 @@
 """Тести шлюзу агентів і запитів на схвалення (AH-164). Фасад — заступник: нічого справжнього не запускається."""
 import sys, json, logging, pathlib, tempfile, types
 import _env  # noqa: F401 — ізольована тека даних
-from aihome_cc import agent_gateway as g
+from aihome_cc import agent_gateway as g, i18n
 from aihome_cc.actions import ActionError
 
 ok = fail = 0
@@ -207,7 +207,43 @@ stuck = dict(raw[-1], id="ap_stuck", state="approved")
 store.write_text(json.dumps(raw + [stuck], ensure_ascii=False), encoding="utf-8")
 ap2 = g.Approvals(store, ttl=900, now=lambda: clock[0])
 check("pending survives restart", any(p["id"] == p1 for p in ap2.pending()))
-check("approved-but-not-run → failed, not re-run", ap2.get("ap_stuck")["state"] == "failed")
+check("approved-but-not-run → failed, not re-run", ap2.get("ap_stuck")["state"] == "failed" and "не розпочато" in ap2.get("ap_stuck")["result"])
+# AH-260: дію вже було розпочато — «не вдалося» було б неправдою
+begun = dict(raw[-1], id="ap_begun", state="approved", started=5.0)
+store.write_text(json.dumps(raw + [stuck, begun], ensure_ascii=False), encoding="utf-8")
+ap3 = g.Approvals(store, ttl=900, now=lambda: clock[0])
+r3 = ap3.get("ap_begun")
+check("started-but-not-finished → unknown, says so, is not re-run", r3["state"] == "unknown" and r3["ok"] is None and "невідомо" in r3["result"] and ap3.get("ap_stuck")["state"] == "failed"
+      and [x["id"] for x in ap3.interrupted] == ["ap_stuck", "ap_begun"])
+n_j = len(f.journal.rows)
+gw3 = g.AgentGateway(f, logging.getLogger("t"), ap3, g.Rules(store.with_name("r3.json")))
+rows3 = f.journal.rows[n_j:]
+check("both are journalled at start, once, with the right mark", [(r[1], r[2]) for r in rows3] == [("mcp.interrupted", False), ("mcp.interrupted", None)] and ap3.interrupted == []
+      and i18n.tr(rows3[1][3], "en").startswith("Request from ") and "unknown" in i18n.tr(rows3[1][3], "en"))
+check("the agent is told the truth", gw3.call("approval_status", {"id": "ap_begun"}, "mcp:Jarvis")["result"]["status"] == "unknown")
+check("a third start changes nothing", g.Approvals(store, ttl=900, now=lambda: clock[0]).interrupted == [])
+check("the unknown one says when it had started, in both languages", "(розпочато о " in r3["result"] and "(started at " in i18n.tr(r3["result"], "en")
+      and "(started at " in i18n.tr(rows3[1][3], "en"))
+# позначка «почато» не записалась — дія не починається, і в пам'яті позначки теж немає
+ap4 = g.Approvals(tmp / "ap4.json", ttl=900, now=lambda: clock[0])
+gw4 = g.AgentGateway(f, logging.getLogger("t"), ap4, g.Rules(tmp / "r4.json"))
+rq4 = gw4.call("job_run", {"id": "j.conf"}, "mcp:Jarvis")
+real_save, n_ran = ap4._save, len(ran)
+def save4():
+    if any(x.get("started") for x in ap4._items): raise OSError("диск повний")
+    real_save()
+ap4._save = save4
+out4 = gw4.decide(rq4["approval_id"], True, "ui")
+ap4._save = real_save
+check("a «started» mark that cannot be written: the action does not start, the request fails with a plain reason, no mark stays in memory",
+      out4["state"] == "failed" and g.BEGIN_FAILED in out4["result"] and len(ran) == n_ran and "started" not in ap4.get(rq4["approval_id"])
+      and "Try again" in i18n.tr(g.BEGIN_FAILED, "en"))
+seen_on_disk = []
+ap3.begin_ = ap3.begin
+def begin(rid): ap3.begin_(rid); seen_on_disk.append(next(x for x in json.loads(store.read_text(encoding="utf-8")) if x["id"] == rid).get("started"))
+ap3.begin = begin
+rq = gw3.call("job_run", {"id": "j.conf"}, "mcp:Jarvis"); gw3.decide(rq["approval_id"], True, "ui")
+check("«started» is on disk before the action runs", len(seen_on_disk) == 1 and seen_on_disk[0] is not None and ap3.get(rq["approval_id"])["state"] in ("done", "failed"))
 store.write_text("{broken", encoding="utf-8")
 check("broken store → empty", g.Approvals(store).pending() == [])
 

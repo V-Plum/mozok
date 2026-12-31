@@ -614,12 +614,12 @@
               <ul class="log">
                 {#each entries as e (e.ts)}
                   <li>
-                    <Dot state={e.ok ? "ok" : "warn"} size="s" />
+                    <Dot state={e.ok ? "ok" : e.ok === false ? "warn" : "unknown"} size="s" />
                     <div class="it">
                       <span>{actionName(e.action, core.actions[e.action]?.title)}</span>
                       <span class="muted selectable">{e.result}</span>
                     </div>
-                    {#if canAsk && e.ok === false}<Button kind="ghost" busy={asking === "journal:" + e.ts} disabled={!!asking} onclick={() => askAgent("journal", String(e.ts))}>{t("Спитати агента")}</Button>{/if}
+                    {#if canAsk && e.ok !== true}<Button kind="ghost" busy={asking === "journal:" + e.ts} disabled={!!asking} onclick={() => askAgent("journal", String(e.ts))}>{t("Спитати агента")}</Button>{/if}
                     <span class="muted num">{e.actor === "ui" ? t("ви") : e.actor.startsWith("web:") ? e.actor.slice(4) : e.actor} · {stamp(e.ts)}</span>
                   </li>
                 {/each}

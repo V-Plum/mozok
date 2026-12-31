@@ -1,7 +1,7 @@
 """Тести оркестратора оновлень і перезапусків HA (AH-158). Home Assistant — заступник: нічого справжнього не змінюється."""
 import sys, json, logging, pathlib, tempfile, time, types, datetime
 import _env  # noqa: F401 — ізольована тека даних
-from aihome_cc import ha_ops as o
+from aihome_cc import ha_ops as o, i18n
 
 ok = fail = 0
 def check(name, cond):
@@ -274,15 +274,19 @@ check("interrupted before the action → closed as not sent", r["state"] == "fai
 def no_plan(rec, x, ha): rec.pop("plan")
 ha, x, rec, calls = crashed(upd, "wait", mutate=no_plan)
 ops2, r, j = reopen(ha, x)
-check("old record without a plan → failed with the old explanation", r["state"] == "failed" and "міг завершити сам" in r["result"])
+check("old record without a plan, command already sent → unknown, not failed (AH-260)", r["state"] == "unknown" and "міг завершити сам" in r["result"]
+      and ("wait", "unknown") in steps(r) and not any(st_ == "failed" for _, st_ in steps(r)))
 def no_before(rec, x, ha): (x.tmp / f"{rec['id']}-before.json").unlink()
 ha, x, rec, calls = crashed(upd, "settle", mutate=no_before)
 ops2, r, j = reopen(ha, x)
-check("no «before» snapshot → failed, says why", r["state"] == "failed" and "не зберігся" in r["result"])
+check("no «before» snapshot → unknown (the command had gone), says why, and the journal row is unknown too (AH-260)",
+      r["state"] == "unknown" and "не зберігся" in r["result"] and not any(st_ == "failed" for _, st_ in steps(r)) and j[-1][2] is None)
 def as_pc(rec, x, ha): rec["plan"]["kind"] = "pc"
 ha, x, rec, calls = crashed(upd, "act", "running", mutate=as_pc)
 ops2, r, j = reopen(ha, x)
-check("this PC is never resumed", r["state"] == "failed" and x.pc == [])
+check("this PC is never resumed: the outcome is unknown, nothing is sent again", r["state"] == "unknown" and x.pc == [])
+check("and the text speaks about the computer, not Home Assistant", "комп'ютера" in r["result"] and "Home Assistant" not in r["result"])
+check("the journal row of an interrupted run has an English form", j[-1][2] is None and not any("а" <= ch.lower() <= "я" for ch in i18n.tr(j[-1][3].replace(r["title"], "T").replace(r["target"], "X"), "en")))
 
 # ---- інструменти для агентів через шлюз (AH-171) ----
 from aihome_cc import agent_gateway as g
@@ -367,7 +371,7 @@ check("english: plans (dialog title and target)", not any(cyr(p_["title"]) or cy
 for fn, a_ in ((ops.plan_update, ("update.lock_firmware",)), (ops.plan_update, ("update.fresh",)), (ops.plan_update, ("update.nope",)), (ops.plan_restart, ("addon", "x")), (ops.plan_restart, ("entry", "x")), (ops.plan_restart, ("boom",))):
     try: fn(*a_)
     except o.OpsError as e: check("english: refusal " + str(e)[:30], not cyr(i18n.tr(str(e), "en")))
-for text in (o.INTERRUPTED_NOT_SENT, o.INTERRUPTED_UNKNOWN, "Вікно тиші не ввімкнулось: boom", "Задача планового перезапуску не стартувала.", "Не дочекався: додаток запущено (понад 5 хв).",
+for text in (o.INTERRUPTED_NOT_SENT, o.INTERRUPTED_UNKNOWN, o.INTERRUPTED_PC, "Вікно тиші не ввімкнулось: boom", "Задача планового перезапуску не стартувала.", "Не дочекався: додаток запущено (понад 5 хв).",
              "Недоступних сутностей: ? (було 5) — далі не чекаю", "Варто глянути: 3", "Розпочато: Перезапустити додаток — Zigbee2MQTT", "щотижня, нд о 05:30",
              "Home Assistant відповів 500: AppManager.update blocked", "Конфігурація з помилками, перезапуск скасовано: bad\nyaml"):
     check("english: " + text[:40], not cyr(i18n.tr(text, "en")))

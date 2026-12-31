@@ -64,7 +64,7 @@ def build(facade, kind: str, ref, lang: str = "uk", now=time.time) -> tuple[str,
     tr = lambda s: i18n.tr(s, lang) if isinstance(s, str) else s
 
     def row(e: dict) -> str:
-        return _line(f"- {_when(e.get('ts'))} · {e.get('actor', '')} · {e.get('action', '')} · {T['failed'] if e.get('ok') is False else T['done']} · {tr(e.get('result', ''))}", 220)
+        return _line(f"- {_when(e.get('ts'))} · {e.get('actor', '')} · {e.get('action', '')} · {T['failed'] if e.get('ok') is False else T['done'] if e.get('ok') is True else T['unknown']} · {tr(e.get('result', ''))}", 220)
 
     def item_line(i: dict) -> str:
         state = T.get(i.get("state") if i.get("state") in ("ok", "warn", "crit") else "unknown")

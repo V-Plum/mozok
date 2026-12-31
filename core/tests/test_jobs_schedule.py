@@ -1,7 +1,7 @@
 """Тести розкладу власних завдань (AH-171): щотижневий запуск і «нове завдання стартує на паузі»."""
 import sys, logging, pathlib, tempfile, time
 import _env  # noqa: F401 — ізольована тека даних
-from aihome_cc import jobs as j
+from aihome_cc import jobs as j, i18n as j_i18n
 
 ok = fail = 0
 def check(name, cond):
@@ -41,6 +41,33 @@ check("bad weekly spec does not crash the registry", j.JobRegistry(logging.getLo
 real = j.JobRegistry(logging.getLogger("t"), _env.CORE / "tests" / "jobs_example.yaml", state=tmp / "s3.json", logs=tmp / "logs")
 rc = {r["id"]: r for r in real.list()}.get("restic_check")
 check("jobs.yaml: restic_check is there, weekly, paused by default", rc is not None and rc["paused"] and rc["schedule"].startswith("щотижня") and rc["risk"] == "confirm")
+
+# ---- AH-260: завдання, яке застав збій ядра ----
+import json
+s5 = tmp / "s5.json"
+s5.write_text(json.dumps({"d": {"running_since": 1700000000.0, "runs": 3, "last_ok": 1600000000.0, "catching": True}}), encoding="utf-8")
+reg5 = j.JobRegistry(logging.getLogger("t"), defs, s5, tmp / "logs")
+row = {r["id"]: r for r in reg5.list()}["d"]
+check("a job caught by a core crash is shown as unknown, with its start time, not as failed or fine",
+      row["state"] == "unknown" and "невідомий" in row["result"] and row["last"] == 1700000000.0 and row["fails"] == 0 and not row["running"])
+check("it is handed to the journal once", reg5.interrupted() == [{"id": "d", "title": "D", "started": 1700000000.0}] and reg5.interrupted() == [])
+check("the result has an English form", "unknown" in j_i18n.tr(row["result"], "en"))
+on5 = json.loads(s5.read_text(encoding="utf-8"))["d"]
+check("recovery is saved at once, and a stale catch-up flag goes with it", "running_since" not in on5 and "catching" not in on5 and on5["last_unknown"] is True and not list(tmp.glob("*.tmp")))
+check("the journal row keeps the start time in English", "(started at 03:00 31.12)" in j_i18n.tr("Завдання «D» (розпочато о 03:00 31.12): ядро перезапустилось під час запуску — невідомо, чи воно завершилось. Перевірте журнал завдання.", "en")
+      and "Job " in j_i18n.tr("Завдання «D»: ядро перезапустилось під час запуску — невідомо, чи воно завершилось. Перевірте журнал завдання.", "en"))
+reg5.start("d", manual=True)
+on_disk = json.loads(s5.read_text(encoding="utf-8"))["d"]
+check("a started job is marked on disk before it runs", isinstance(on_disk.get("running_since"), float))
+for _ in range(300):
+    if not {r["id"]: r for r in reg5.list()}["d"]["running"]: break
+    time.sleep(0.1)
+after = json.loads(s5.read_text(encoding="utf-8"))["d"]
+row = {r["id"]: r for r in reg5.list()}["d"]
+check("a finished job clears the mark and the unknown state", "running_since" not in after and "last_unknown" not in after and row["state"] == "ok" and after["runs"] == 4)
+check("a later start reports nothing", j.JobRegistry(logging.getLogger("t"), defs, s5, tmp / "logs").interrupted() == [])
+s6 = tmp / "s6.json"; s6.write_text(json.dumps({"d": {"running_since": "давно"}, "w": {"running_since": True}}), encoding="utf-8")
+check("a spoiled mark is dropped quietly", j.JobRegistry(logging.getLogger("t"), defs, s6, tmp / "logs").interrupted() == [])
 
 print(f"{ok} ok, {fail} fail")
 sys.exit(1 if fail else 0)

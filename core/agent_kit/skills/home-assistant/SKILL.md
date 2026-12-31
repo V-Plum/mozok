@@ -31,6 +31,8 @@ Take entity ids from these answers only. Do not build an id from a room name: id
 - Say in one sentence what you are about to request and why, then make the request once.
 - After `approval_required`, use `mozok_approval_wait`. Denied or expired means no: do not retry, do not look for
   another path to the same effect. Ask what the person would prefer.
+- `unknown` means Mozok restarted while the action was running: it may or may not have happened. Read the state
+  first; never repeat the request blindly. The same goes for journal rows with `ok: null`.
 - Afterwards read the state and report what you saw, not what you expect.
 
 ## Honest reports

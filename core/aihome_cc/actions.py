@@ -11,6 +11,7 @@
 from __future__ import annotations
 import dataclasses
 import json
+import os
 import pathlib
 import threading
 import time
@@ -21,6 +22,23 @@ from typing import Callable
 RISKS = ("safe", "confirm", "dangerous")
 _JOURNAL = paths.STATE / "journal.jsonl"
 _JOURNAL_KEEP = 3000
+_INTENTS = paths.STATE / "actions_running.json"
+INTERRUPTED = "Ядро перезапустилось під час цієї дії: невідомо, чи вона завершилась. Перевірте стан самі; повторно Mozok її не запускає."
+
+
+def when(ts) -> str:
+    """«14:05 31.12» для тексту про перервану дію; порожньо, якщо часу немає чи він зіпсований."""
+    try:
+        if isinstance(ts, bool) or not isinstance(ts, (int, float)) or ts <= 0:
+            return ""
+        return time.strftime("%H:%M %d.%m", time.localtime(ts))
+    except (ValueError, OverflowError, OSError):
+        return ""
+
+
+def interrupted(started=None) -> str:
+    at = when(started)
+    return INTERRUPTED.replace("цієї дії:", f"цієї дії (розпочато о {at}):") if at else INTERRUPTED
 
 
 class ActionError(Exception):
@@ -46,7 +64,8 @@ class Journal:
         self.path = path
         self._lock = threading.Lock()
 
-    def add(self, actor: str, action: str, ok: bool, result: str, params: dict | None = None):
+    def add(self, actor: str, action: str, ok: bool | None, result: str, params: dict | None = None):
+        """ok: True — виконано, False — не вдалося, None — невідомо (ядро зупинилось посеред дії)."""
         rec = {"ts": time.time(), "actor": actor, "action": action, "ok": ok,
                "result": result, "params": params or {}}
         with self._lock:
@@ -74,12 +93,106 @@ class Journal:
 
 
 class ActionRegistry:
-    def __init__(self, journal: Journal, log):
+    def __init__(self, journal: Journal, log, intents: pathlib.Path | None = _INTENTS):
         self.journal = journal
         self.log = log
         self._actions: dict[str, Action] = {}
         self._running: set[str] = set()
         self._lock = threading.Lock()
+        self._intents_path, self._intents = intents, {}
+        self._unread = False                  # перелік розпочатого не прочитався: перезаписувати його не можна
+        try:
+            self._recover()
+        except Exception as e:                # noqa: BLE001 — звіт про минулий збій не має завадити ядру стартувати
+            self.log.warning("дії: перелік розпочатого не розібрано (%r)", e)
+
+    # ---- «почато» на диску (AH-260): після збою видно, яку дію він застав ----
+    def _recover(self) -> None:
+        """Дії, які застав минулий збій ядра: у журнал як «невідомо», а не «не вдалося». Нічого не перезапускає.
+        Файл не читається (зайнятий) — його не чіпаємо й пробуємо ще раз перед першою позначкою."""
+        if self._intents_path is None:
+            return
+        left = self._read_left()
+        self._unread = left is None
+        if left is None:
+            return
+        for key, r in left.items():
+            if not (isinstance(r, dict) and isinstance(r.get("id"), str)):
+                continue
+            params = r.get("params") if isinstance(r.get("params"), dict) else None
+            known = isinstance(r.get("result"), str)      # дія тоді завершилась, не записався лише рядок журналу
+            ok = r.get("ok") if known and isinstance(r.get("ok"), bool) else None
+            self.log.warning("дію %s (%s) застав перезапуск ядра: %s", r["id"], r.get("actor"),
+                             "підсумок дописано в журнал" if known else "чи виконалась — невідомо")
+            try:
+                self.journal.add(str(r.get("actor") or "ядро"), r["id"], ok, (r["result"] + " (запис дописано після перезапуску ядра)") if known else interrupted(r.get("started")), params)
+            except Exception as e:                        # noqa: BLE001 — журнал зайнятий: позначка лишається до наступного старту
+                self.log.warning("дії: запис про перервану дію %s не потрапив у журнал (%r)", r["id"], e)
+                self._intents.setdefault("~" + str(key).lstrip("~"), r)
+        try:
+            self._write_intents()
+        except Exception as e:                            # noqa: BLE001
+            self.log.warning("дії: перелік розпочатого не очищено (%r)", e)
+
+    def _read_left(self) -> dict | None:
+        """Позначки з минулого запуску. {} — їх немає або файл зіпсований (починаємо заново); None — прочитати не
+        вдалося, і файл треба лишити як є."""
+        err = None
+        for _ in range(6):
+            try:
+                raw = self._intents_path.read_text(encoding="utf-8")
+            except FileNotFoundError:
+                return {}
+            except OSError as e:                          # Windows: файл саме читає антивірус чи копія
+                err = e
+                time.sleep(0.05)
+                continue
+            try:
+                left = json.loads(raw)
+            except ValueError as e:
+                self.log.warning("дії: перелік розпочатого зіпсований, починаю заново (%r)", e)
+                return {}
+            return left if isinstance(left, dict) else {}
+        self.log.warning("дії: перелік розпочатого не прочитано (%r)", err)
+        return None
+
+    def _write_intents(self) -> None:
+        if self._intents_path is None:
+            return
+        data = json.dumps(self._intents, ensure_ascii=False)
+        for attempt in range(6):
+            try:
+                self._intents_path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = self._intents_path.with_suffix(".tmp")
+                with tmp.open("w", encoding="utf-8") as f:
+                    f.write(data)
+                    f.flush()
+                    os.fsync(f.fileno())                  # позначка має пережити й вимкнення живлення
+                tmp.replace(self._intents_path)
+                return
+            except OSError:
+                if attempt == 5:
+                    raise
+                time.sleep(0.03)
+
+    def _mark(self, key: str, rec: dict | None) -> None:
+        """Позначка — для чесного звіту після збою; через неї дія не скасовується й не зависає."""
+        with self._lock:
+            try:
+                if self._unread:
+                    self._recover()
+                if rec is None:
+                    self._intents.pop(key, None)
+                else:
+                    self._intents[key] = rec
+                if self._unread:                          # старі позначки ще не прочитано: не затираємо їх
+                    self.log.warning("дії: позначку «почато» для %s не записано — перелік розпочатого недоступний", key)
+                    return
+                self._write_intents()
+            except Exception as e:                        # noqa: BLE001
+                if rec is not None:
+                    self._intents.pop(key, None)          # запис, що не лягає на диск, не має ламати наступні
+                self.log.warning("дії: позначку «почато» не записано (%r)", e)
 
     def register(self, action: Action):
         if action.risk not in RISKS:
@@ -103,6 +216,8 @@ class ActionRegistry:
             if action_id in self._running:
                 raise ActionError("Ця дія вже виконується.")
             self._running.add(action_id)
+        mark = {"id": action_id, "actor": actor, "params": params, "started": time.time()}
+        self._mark(action_id, mark)
         try:
             result, ok = action.run(params), True
         except ActionError as e:
@@ -114,4 +229,11 @@ class ActionRegistry:
             with self._lock:
                 self._running.discard(action_id)
         self.log.info("дія %s (%s): %s — %s", action_id, actor, "ok" if ok else "відмова", result)
-        return self.journal.add(actor, action_id, ok, result, params)
+        try:
+            rec = self.journal.add(actor, action_id, ok, result, params)
+        except Exception as e:                 # noqa: BLE001 — журнал зайнятий чи диск повний: підсумок не має загубитись
+            self.log.error("дія %s: запис у журнал не вдався (%r); підсумок допишеться після перезапуску ядра", action_id, e)
+            self._mark(f"~{action_id}:{mark['started']}", dict(mark, ok=ok, result=result))
+            rec = {"ts": time.time(), "actor": actor, "action": action_id, "ok": ok, "result": result, "params": params}
+        self._mark(action_id, None)            # після запису в журнал: збій між ними дасть «невідомо», а не тишу
+        return rec

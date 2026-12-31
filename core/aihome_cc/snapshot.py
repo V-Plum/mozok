@@ -90,8 +90,11 @@ def build(facade, now=time.time) -> str:
         if rows:
             failed = [r for r in rows if r.get("ok") is False]
             more = "понад " if len(rows) >= TAIL else ""
-            out.append(f"За добу в журналі дій Mozok: {more}{len(rows)} записів, невдалих {len(failed)}.")
+            unknown = [r for r in rows if r.get("ok") is None and "ok" in r]     # ядро перезапустилось посеред дії (AH-260)
+            out.append(f"За добу в журналі дій Mozok: {more}{len(rows)} записів, невдалих {len(failed)}"
+                       + (f", з невідомим підсумком {len(unknown)}" if unknown else "") + ".")
             out += [_line(f"- невдало о {_hhmm(r['ts'])}: {r.get('action', '')} — {r.get('result', '')}") for r in failed[:MAX_FAILED]]
+            out += [_line(f"- підсумок невідомий, о {_hhmm(r['ts'])}: {r.get('action', '')} — {r.get('result', '')}") for r in unknown[:MAX_FAILED]]
     except Exception:          # noqa: BLE001
         pass
     if not out:

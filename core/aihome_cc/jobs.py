@@ -49,6 +49,9 @@ RISKS = ("safe", "confirm", "dangerous")
 _WIN_OK = {0, 0x41301, 0x41303, 0x41325, 0x800710E0}
 
 
+INTERRUPTED = "ядро перезапустилось під час запуску: підсумок невідомий"
+
+
 class JobError(Exception):
     """Текст показується користувачеві як є."""
 
@@ -165,6 +168,19 @@ class JobRegistry:
             self._st = json.loads(state.read_text(encoding="utf-8"))
         except Exception:
             self._st = {}
+        # Завдання, яке застав збій ядра (AH-260): підсумок невідомий — так і показуємо, а не мовчимо.
+        self._interrupted: list[tuple[str, float]] = []
+        for jid, st in (self._st.items() if isinstance(self._st, dict) else ()):
+            since = st.pop("running_since", None) if isinstance(st, dict) else None
+            if isinstance(since, (int, float)) and not isinstance(since, bool):
+                st.update(last_start=since, last_end=None, last_code=None, last_ms=None, last_note=INTERRUPTED, last_unknown=True)
+                st.pop("catching", None)                # надолуження теж обірвалось: наступний запуск — звичайний
+                self._interrupted.append((jid, since))
+        if self._interrupted:
+            try:
+                self._save()                            # щоб другий збій поспіль не повідомив про те саме ще раз
+            except OSError as e:
+                log.warning("завдання: стан після збою не записано: %r", e)
         self.reload()
 
     # ---- визначення ----
@@ -237,10 +253,25 @@ class JobRegistry:
 
     def _save(self) -> None:
         self._state_path.parent.mkdir(parents=True, exist_ok=True)
-        self._state_path.write_text(json.dumps(self._st, ensure_ascii=False), encoding="utf-8")
+        tmp = self._state_path.with_suffix(".tmp")       # цілком або ніяк: обірваний запис не має стерти паузи й позначки (AH-260)
+        with tmp.open("w", encoding="utf-8") as f:
+            f.write(json.dumps(self._st, ensure_ascii=False))
+            f.flush()
+            os.fsync(f.fileno())
+        tmp.replace(self._state_path)
 
     def _s(self, jid: str) -> dict:
         return self._st.setdefault(jid, {})
+
+    def interrupted(self) -> list[dict]:
+        """Завдання, які застав минулий збій ядра, — один раз, для журналу."""
+        with self._lock:
+            left, self._interrupted = self._interrupted, []
+            out = []
+            for jid, since in left:
+                d = self._defs.get(jid) or self._extra.get(jid) or {}
+                out.append({"id": jid, "title": d.get("title") or jid, "started": since})
+            return out
 
     def flush(self) -> None:
         """Записати стан зараз (ядро завершується)."""
@@ -381,10 +412,15 @@ class JobRegistry:
             now = self._now()
             self._running[jid] = now
             st = self._s(jid)
+            st["running_since"] = time.time()       # на диск до запуску: після збою ядра буде видно, що завдання йшло
             if d.get("manual"):
                 st.pop("next", None)
             elif (not manual or d.get("every_sec")) and not st.get("catching"):
                 st["next"] = now + d["every_sec"] if d.get("every_sec") else _next_run(d, now)
+            try:
+                self._save()
+            except OSError as e:                    # позначка — для звіту після збою; завдання через неї не скасовується
+                self.log.warning("завдання '%s': позначку «почато» не записано: %r", jid, e)
         threading.Thread(target=self._run, args=(jid, d), daemon=True, name=f"job-{jid}").start()
 
     def _run(self, jid: str, d: dict) -> None:
@@ -408,6 +444,8 @@ class JobRegistry:
         with self._lock:
             self._running.pop(jid, None)
             st = self._s(jid)
+            st.pop("running_since", None)
+            st.pop("last_unknown", None)
             st.update(last_start=t0, last_end=time.time(), last_code=code, last_note=note, last_ms=int(dur * 1000))
             if st.pop("catching", None):
                 self._catchup_after = max(self._catchup_after, self._now() + 60)   # перепочинок між надолуженнями
@@ -559,7 +597,7 @@ class JobRegistry:
                             running=running, last=st.get("last_start"), last_ms=st.get("last_ms"),
                             next=None if st.get("paused") or d.get("manual") else st.get("next"),
                             catch_up=bool(st.get("catchup") or st.get("catching")),
-                            state="unknown" if st.get("paused") or "last_start" not in st else "warn" if failed else "ok",
+                            state="unknown" if st.get("paused") or "last_start" not in st or st.get("last_unknown") else "warn" if failed else "ok",
                             result=("" if "last_start" not in st else st.get("last_note") or
                                     ("ok" if code == 0 else f"код {code}")),
                             runs=st.get("runs", 0), fails=st.get("fails", 0), has_log=True)
