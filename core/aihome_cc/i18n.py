@@ -886,6 +886,7 @@ _PATTERNS = [
     (re.compile('^Нових пристроїв більше, ніж Mozok показує \\((\\d+)\\): решту видно в роутері\\.$', re.S), 'There are more new devices than Mozok shows ({0}): the rest can be seen in the router.', ()),
     (re.compile('^Роутер «(.+)» не показав жодного клієнта: відліку знайомих пристроїв іще немає\\.$', re.S), 'The router “{0}” showed no clients: there is no baseline of known devices yet.', ()),
     (re.compile('^Роутер «(.+)» ще не відповів: нові пристрої й відкриті порти на ньому не перевірено\\.$', re.S), 'The router “{0}” has not answered yet: new devices and open ports on it were not checked.', ()),
+    (re.compile('^Роутер «(.+)» зараз показує не всі пристрої: частина його точок не відповідає\\.$', re.S), 'The router “{0}” does not show all devices now: some of its access points are not answering.', ()),
     (re.compile('^Роутер «(.+)» зараз не відповідає: дані про мережу можуть бути застарілими\\.$', re.S), 'The router “{0}” is not answering now: the data about the network may be out of date.', ()),
     (re.compile('^Файл (\\S+) не читається\\. Виправте його або приберіть, тоді зберігайте профіль\\.$', re.S), 'The file {0} cannot be read. Fix or remove it, then save the profile.', ()),
     (re.compile('^Нових пристроїв у мережі: (\\d+)$', re.S), 'New devices in the network: {0}', ()),

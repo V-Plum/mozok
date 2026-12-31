@@ -119,6 +119,9 @@ class WatchdogEngine(Engine):
     def tick(self) -> dict:
         wd = self._load()
         if wd is generic_watch and not generic_watch.link.configured():
+            if generic_watch.link.unsure():      # сховище паролів ще не відповіло: дім не від'єднали, стан і тривоги лишаються
+                return {"ha_reachable": None, "not_configured": True, "problem_count": len(self._prev_problems), "problems": self._prev_problems,
+                        "ha_down": self._ha_down, "checks": self._checks, "checked_at": time.strftime("%Y-%m-%d %H:%M:%S")}
             if self._ha_down or self._refused or self._prev_problems or self._pending:      # від'єднали: за цим більше не стежимо,
                 gone = ["ha:down", "ha_login:refused", *self._prev_problems]      # тож і тривоги тихо знімаємо — разом із проблемами того дому
                 self._ha_down = self._refused = False

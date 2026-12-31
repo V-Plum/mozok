@@ -149,8 +149,8 @@ class Security(Engine):
             self.log.warning("безпека: стан не записався: %r", e)
 
     # ---- мережа: нові пристрої й переадресація портів ----
-    def _routers(self, gaps: list[str], limits: list[str]) -> tuple[list[tuple[dict, dict, bool]], set[str] | None]:
-        """[(запис роутера, дані знімка, чи свіжі)] і id усіх під'єднаних роутерів (None — мережі немає).
+    def _routers(self, gaps: list[str], limits: list[str]) -> tuple[list[tuple[dict, dict, bool | str]], set[str] | None]:
+        """[(запис роутера, дані знімка, чи свіжі: True, False або "part" — свіжі, але без клієнтів частини точок)] і id усіх під'єднаних роутерів (None — мережі немає).
         Лише з пам'яті мережевого рушія: сам роутера не питає. Роутер без даних чи з давніми — прогалина вголос."""
         net = getattr(self.facade, "network", None)
         try:
@@ -169,15 +169,19 @@ class Security(Engine):
             if not isinstance(data, dict):
                 gaps.append(f"Роутер «{name}» ще не відповів: нові пристрої й відкриті порти на ньому не перевірено.")
                 continue
-            fresh = not (s or {}).get("error")
-            if not fresh:
+            error = (s or {}).get("error")
+            fresh = "part" if error == "partial" else not error
+            if fresh == "part":
+                gaps.append(f"Роутер «{name}» зараз показує не всі пристрої: частина його точок не відповідає.")
+            elif not fresh:
                 gaps.append(f"Роутер «{name}» зараз не відповідає: дані про мережу можуть бути застарілими.")
             out.append((rec, data, fresh))
         return out, {str(rec.get("id")) for rec, _ in pairs}
 
     def _devices(self, rows: list[tuple[dict, dict, bool]], live: set[str] | None, now: float) -> bool:
         """Звіряє клієнтів роутерів зі знайомими. Перший повний знімок роутера — відлік: усе, що в ньому є, знайоме.
-        Порожній чи давній знімок відліком не стає: інакше наступного разу новим виявився б увесь дім."""
+        Порожній, давній чи неповний знімок відліком не стає: інакше наступного разу новим виявився б увесь дім. А коли
+        відлік уже є, з неповного звіряємо тих, кого видно; кого не видно — ті лишаються знайомими."""
         changed = False
         self._over = False
         for rec, data, fresh in rows:
@@ -186,7 +190,7 @@ class Security(Engine):
             if not fresh:
                 continue
             if rid not in self._base:
-                if not seen:
+                if not seen or fresh == "part":
                     continue
                 for c in seen + [k for k in data.get("known") or [] if isinstance(k, dict) and k.get("id")]:
                     m = str(c["id"])
@@ -393,7 +397,7 @@ class Security(Engine):
         if over:
             gaps.append(f"Нових пристроїв більше, ніж Mozok показує ({MAX_NEW}): решту видно в роутері.")
         for rec, _d, fresh in rows:
-            if fresh and str(rec.get("id")) not in self._base:
+            if fresh is True and str(rec.get("id")) not in self._base:
                 gaps.append(f"Роутер «{_clip(rec.get('name') or rec.get('id'))}» не показав жодного клієнта: відліку знайомих пристроїв іще немає.")
         slow = self._slow
         if slow is None or now - slow[0] >= (SLOW_EVERY if slow[3] else RETRY_SEC):
