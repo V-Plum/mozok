@@ -125,9 +125,6 @@ class Window:
     def shot(self, path: pathlib.Path) -> None:
         path.write_bytes(base64.b64decode(self.cmd("Page.captureScreenshot", format="png")["data"]))
 
-    def close(self) -> None:
-        self.ws.close()
-
 
 def start() -> subprocess.Popen:
     return subprocess.Popen([str(APP / "mozok.exe")])
@@ -185,9 +182,8 @@ def run(out: pathlib.Path) -> None:
         w.shot(out / "3-overview.png")
 
         step("перезапуск застосунку")
-        w.close()
+        quit_app(proc, w)
         window.clear()
-        quit_app(proc, w := Window())
         proc = start()
         until("ядро відповідає знову", lambda: home_step()["state"] == "done", 120, 1)
         window.append(w := Window())
