@@ -235,7 +235,7 @@ vitals:
 def child_env(data: pathlib.Path, home_port: int, lang: str = "uk", agent: bool = False) -> dict:
     import demo_home
     env = {k: v for k, v in os.environ.items() if not k.startswith(("MOZOK_", "CC_", "HA_", "CLAUDE")) and k != "AIHOME_HA_CREDENTIALS"}
-    env.update(MOZOK_DATA=str(data), MOZOK_HOUSE="", MOZOK_DEMO="1", HA_URL=f"http://127.0.0.1:{home_port}", HA_TOKEN=demo_home.TOKEN, PYTHONUTF8="1", MOZOK_DEMO_LANG=lang,
+    env.update(MOZOK_DATA=str(data), MOZOK_HOUSE="", MOZOK_VAULT="keyring", MOZOK_DEMO="1", HA_URL=f"http://127.0.0.1:{home_port}", HA_TOKEN=demo_home.TOKEN, PYTHONUTF8="1", MOZOK_DEMO_LANG=lang,
                CLAUDE_CONFIG_DIR=str(data / "no-claude"))      # налаштувань справжнього Claude Code демо не бачить: там бувають секрети серверів MCP
     if agent:
         env["MOZOK_DEMO_AGENT"] = "1"
