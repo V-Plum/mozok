@@ -6,7 +6,9 @@ Claude Code веде пам'ять окремо для кожної робочо
 
   • Файл, який агент змінив, поки власник його правив, не перезаписується: запис приймається лише до тієї версії, яку
     людина бачила.
-  • Видалене й попередні версії виправленого лежать у `state/memory_trash/` ще 30 днів; звідти діє «Повернути».
+  • Видалене й попередні версії виправленого лежать у `state/memory_trash/` ще 30 днів: видалене повертається кнопкою,
+    попередню версію можна відкрити у формі й зберегти.
+  • Тека пам'яті в Claude Code одна на git-репозиторій: підтеки й робочі дерева ведуть у пам'ять головного.
   • Сюди пише лише людина: інструмента для агентів немає, у них свій — самі файли.
 """
 from __future__ import annotations
@@ -22,9 +24,10 @@ import time
 from . import paths
 
 INDEX = "MEMORY.md"
+LOADED_LINES, LOADED_BYTES = 200, 25_000        # стільки переліку Claude Code читає на початку розмови
 MAX_FILE = 200_000
 TRASH_DAYS = 30
-_FILE = re.compile(r"^[\w][\w.\- ]{0,120}\.md$")
+_FILE = re.compile(r"^(?![. ])[^\\/:*?\"<>|\x00-\x1f]{1,120}\.md$")
 _LINK = re.compile(r"^(\s*[-*]\s*\[)([^\]\n]*)(\]\()([^)\n]+)(\))([^\n]*)$")
 TYPES = ("user", "feedback", "project", "reference")
 
@@ -40,6 +43,26 @@ class Changed(MemoryError_):
 def slug(cwd: str) -> str:
     """Назва теки проєкту, як її складає Claude Code: усе, крім латинських літер і цифр, — дефіс."""
     return re.sub(r"[^A-Za-z0-9]", "-", str(cwd))
+
+
+def project_root(cwd: str) -> str:
+    """Корінь, за яким Claude Code обирає теку пам'яті: головна копія git-репозиторію або сама тека."""
+    here = pathlib.Path(os.path.normpath(cwd))
+    for d in (here, *here.parents):
+        g = d / ".git"
+        try:
+            if g.is_dir():
+                return str(d)
+            if g.is_file():                       # робоче дерево: «gitdir: …/.git/worktrees/назва», поруч commondir
+                m = re.match(r"gitdir:\s*(.+)", g.read_text(encoding="utf-8", errors="replace"))
+                own = pathlib.Path(os.path.normpath(d / m.group(1).strip())) if m else None
+                if own is not None and (own / "commondir").is_file():
+                    main = pathlib.Path(os.path.normpath(own / (own / "commondir").read_text(encoding="utf-8").strip()))
+                    return str(main.parent if main.name == ".git" else d)
+                return str(d)
+        except OSError:
+            break
+    return str(here)
 
 
 def _sha(b: bytes) -> str:
@@ -66,35 +89,68 @@ def _value(raw: str) -> str:
     return raw[1:-1].replace("''", "'") if raw[:1] == "'" and raw[-1:] == "'" and len(raw) > 1 else raw
 
 
+def _span(lines: list[str], i: int) -> int:
+    """Кінець значення, що почалося в рядку i: продовження — рядки з більшим відступом і порожні між ними."""
+    pad = len(lines[i]) - len(lines[i].lstrip())
+    end = i + 1
+    for j in range(i + 1, len(lines)):
+        if lines[j].strip():
+            if len(lines[j]) - len(lines[j].lstrip()) <= pad:
+                break
+            end = j + 1
+    return end
+
+
 def _head(lines: list[str]) -> dict:
     out = {}
-    for ln in lines:
+    for i, ln in enumerate(lines):
         m = re.match(r"^\s*(name|description|type):(.*)$", ln)
-        if m and m.group(1) not in out:
-            out[m.group(1)] = _value(m.group(2))
+        if not m or m.group(1) in out:
+            continue
+        rest = [x.strip() for x in lines[i + 1:_span(lines, i)]]
+        first = m.group(2).strip()
+        if re.fullmatch(r"[|>][+\-\d]*", first):
+            out[m.group(1)] = ("\n" if first[0] == "|" else " ").join(x for x in rest if x or first[0] == "|").strip()
+        else:
+            out[m.group(1)] = _value(" ".join([first, *(x for x in rest if x)]))
     return out
 
 
 class AgentMemory:
     def __init__(self, cwds, root: pathlib.Path | None = None, trash: pathlib.Path | None = None, now=time.time):
         self._cwds, self._now = cwds, now
-        self.root = root or pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or pathlib.Path.home() / ".claude") / "projects"
+        home = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or pathlib.Path.home() / ".claude")
+        self.root, self.settings = root or home / "projects", home / "settings.json"
         self.trash = trash or paths.STATE / "memory_trash"
         self._lock = threading.Lock()
 
     # ---- де шукати ----
-    def places(self) -> list[dict]:
-        out, seen = [], set()
+    def _known(self) -> dict[str, str]:
+        """{тека проєкту: робоча тека}: корінь репозиторію, а слідом сама тека — так пам'ять клали старіші версії."""
+        out, seen = {}, set()
         for cwd in self._cwds():
-            key = slug(cwd).lower()
-            if not cwd or key in seen:
+            if not cwd:
                 continue
-            seen.add(key)
-            d = self.root / slug(cwd) / "memory"
-            n = sum(1 for _ in self._files(d))
-            if n or not out:                      # типова тека є завжди; решта — лише коли там щось є
-                out.append({"id": slug(cwd), "cwd": str(cwd), "count": n})
+            for d in (project_root(str(cwd)), os.path.normpath(str(cwd))):
+                if slug(d).lower() not in seen:
+                    seen.add(slug(d).lower())
+                    out[slug(d)] = d
         return out
+
+    def places(self) -> list[dict]:
+        out, gone = [], {r["place"] for r in self._trash() if r.get("why") == "delete"}
+        for k, (pid, cwd) in enumerate(self._known().items()):
+            n = sum(1 for _ in self._files(self.root / pid / "memory"))
+            if n or not k or pid in gone:         # типова тека є завжди; решта — коли там щось є або є що повернути
+                out.append({"id": pid, "cwd": cwd, "count": n})
+        return out
+
+    def _moved(self) -> bool:
+        """Пам'ять перенесено налаштуванням autoMemoryDirectory: де саме вона лежить, Mozok не вгадує."""
+        try:
+            return bool(json.loads(self.settings.read_text(encoding="utf-8")).get("autoMemoryDirectory"))
+        except (OSError, ValueError, AttributeError):
+            return False
 
     @staticmethod
     def _files(d: pathlib.Path):
@@ -106,7 +162,7 @@ class AgentMemory:
             return
 
     def _dir(self, place: str) -> pathlib.Path:
-        if not any(p["id"] == place for p in self.places()):
+        if place not in self._known():
             raise MemoryError_("Такої теки пам'яті немає.")
         return self.root / place / "memory"
 
@@ -126,6 +182,12 @@ class AgentMemory:
             raise MemoryError_("Такого запису в пам'яті вже немає.") from None
 
     # ---- перелік MEMORY.md ----
+    @staticmethod
+    def _row(ln: str):
+        """Рядок переліку рівно про один файл: (назва, файл, решта). Рядок із кількома посиланнями не чіпаємо."""
+        m = _LINK.match(ln)
+        return None if not m or "](" in m.group(6) else (m.group(2).strip(), re.sub(r"^\./", "", m.group(4).strip()), m.group(6))
+
     def _index(self, d: pathlib.Path) -> dict[str, dict]:
         out = {}
         try:
@@ -133,9 +195,9 @@ class AgentMemory:
         except OSError:
             return out
         for ln in text.replace("\r\n", "\n").split("\n"):
-            m = _LINK.match(ln)
+            m = self._row(ln)
             if m:
-                out.setdefault(m.group(4).strip(), {"title": m.group(2).strip(), "hook": re.sub(r"^\s*[—–:-]\s*", "", m.group(6)).strip()})
+                out.setdefault(m[1], {"title": m[0], "hook": re.sub(r"^\s*[—–:-]\s*", "", m[2]).strip()})
         return out
 
     def _reindex(self, d: pathlib.Path, name: str, title: str | None = None, hook: str | None = None, line: str | None = None) -> str | None:
@@ -152,14 +214,20 @@ class AgentMemory:
         nl = "\r\n" if "\r\n" in raw else "\n"
         rows, was, out = raw.replace("\r\n", "\n").split("\n"), None, []
         new = line if line is not None else None if title is None else f"- [{title}]({name})" + (f" — {hook}" if hook else "")
+        tail = False                              # рядок, що продовжує запис переліку, іде разом із ним
         for ln in rows:
-            m = _LINK.match(ln)
-            if m and m.group(4).strip() == name:
+            m = self._row(ln)
+            if m and m[1] == name:
+                tail = True
                 was = was or ln
                 if new is not None:
                     out.append(new)
                     new = None
                 continue
+            if tail and re.match(r"^\s{2,}(?![-*]\s)\S", ln):
+                was += "\n" + ln
+                continue
+            tail = False
             out.append(ln)
         if new is not None:
             while out and not out[-1].strip():
@@ -183,12 +251,22 @@ class AgentMemory:
 
     # ---- читання ----
     def describe(self, place: str | None = None) -> dict:
+        self._purge()
         places = self.places()
         place = place if any(p["id"] == place for p in places) else (max(places, key=lambda p: p["count"])["id"] if places and not places[0]["count"] else places[0]["id"] if places else None)
-        items = []
+        items, skipped, index = [], 0, {"lines": 0, "bytes": 0}
         if place:
             d = self.root / place / "memory"
             idx = self._index(d)
+            try:
+                raw = (d / INDEX).read_bytes()
+                index = {"lines": raw.count(b"\n"), "bytes": len(raw)}
+            except OSError:
+                pass
+            try:
+                skipped = sum(1 for p in d.rglob("*.md") if p.parent != d)
+            except OSError:
+                pass
             for p in self._files(d):
                 try:
                     st = p.stat()
@@ -200,7 +278,8 @@ class AgentMemory:
                 items.append({"file": p.name, "title": (row or {}).get("title") or h.get("name") or p.stem, "description": h.get("description") or (row or {}).get("hook") or "",
                               "type": h.get("type") if h.get("type") in TYPES else "", "changed": st.st_mtime, "size": st.st_size, "listed": row is not None, "text": body[:20000]})
             items.sort(key=lambda x: x["changed"], reverse=True)
-        return {"places": places, "place": place, "items": items, "removed": self._removed(place)}
+        return {"places": places, "place": place, "items": items, "removed": self._removed(place), "skipped": skipped, "moved": self._moved(),
+                "long": index["lines"] > LOADED_LINES or index["bytes"] > LOADED_BYTES}
 
     def read(self, place: str, name: str) -> dict:
         p = self._path(place, name)
@@ -208,7 +287,7 @@ class AgentMemory:
         lines, body = _split(raw.decode("utf-8", errors="replace").replace("\r\n", "\n"))
         h, row = _head(lines), self._index(p.parent).get(p.name) or {}
         return {"file": p.name, "title": row.get("title") or h.get("name") or p.stem, "hook": row.get("hook") or "", "description": h.get("description") or "",
-                "described": any(re.match(r"^description:", x) for x in lines), "type": h.get("type") or "", "body": body, "sha": _sha(raw), "path": str(p)}
+                "described": any(re.match(r"^description:", x) for x in lines), "type": h.get("type") or "", "body": body, "sha": _sha(raw), "path": str(p), "previous": self._previous(place, name), "listed": bool(row)}
 
     # ---- зміни ----
     def save(self, place: str, name: str, sha: str, body: str, description: str | None = None, title: str | None = None, hook: str | None = None) -> dict:
@@ -218,7 +297,10 @@ class AgentMemory:
             raw = self._read(p)
             if _sha(raw) != sha:
                 raise Changed("Агент змінив цей запис, поки ви його правили. Перегляньте нову версію й повторіть зміну.")
-            old = raw.decode("utf-8", errors="replace")
+            try:
+                old = raw.decode("utf-8")
+            except UnicodeDecodeError:            # правка зіпсувала б решту тексту назавжди
+                raise MemoryError_("Файл записано не в UTF-8: тут його можна лише видалити.") from None
             nl = "\r\n" if "\r\n" in old else "\n"
             lines, _ = _split(old.replace("\r\n", "\n"))
             body = str(body).replace("\r\n", "\n").strip("\n")
@@ -227,26 +309,35 @@ class AgentMemory:
             if description is not None and lines:
                 for i, ln in enumerate(lines):
                     if ln.startswith("description:"):
-                        cut = i + 1                   # опис у кілька рядків (продовження з відступом) замінюється цілком
-                        while cut < len(lines) and re.match(r"^\s+\S", lines[cut]):
-                            cut += 1
-                        if one(description, 2000) != _value(ln[12:]) or cut > i + 1:
-                            lines[i:cut] = ["description: " + json.dumps(one(description, 2000), ensure_ascii=False)]
+                        if one(description, 2000) != one(_head(lines).get("description"), 2000):      # опис у кілька рядків замінюється цілком
+                            lines[i:_span(lines, i)] = ["description: " + json.dumps(one(description, 2000), ensure_ascii=False)]
                         break
             text = ("---\n" + "\n".join(lines) + "\n---\n\n" if lines else "") + body + "\n"
             data = text.replace("\n", nl).encode("utf-8")
             if len(data) > MAX_FILE:
                 raise MemoryError_("Файл завеликий, щоб правити його тут.")
-            if data != raw:
-                self._keep(place, name, raw, None, "edit")
-                self._write(p, data)
+            back = None                           # перелік — першим: не записався він — не змінилось нічого
             if title is not None or hook is not None:
                 row = self._index(p.parent).get(name)
                 t = one(title, 200).replace("[", "(").replace("]", ")") or (row or {}).get("title") or p.stem
                 h = one(hook, 1000) if hook is not None else (row or {}).get("hook") or ""
                 if row != {"title": t, "hook": h}:
-                    self._reindex(p.parent, name, t, h)
+                    back = (self._reindex(p.parent, name, t, h),)
+            if data != raw:
+                try:
+                    self._keep(place, name, raw, None, "edit")
+                    self._write(p, data)
+                except MemoryError_:
+                    if back:
+                        self._undo_row(p.parent, name, back[0])
+                    raise
             return self.read(place, name)
+
+    def _undo_row(self, d, name, line) -> None:
+        try:
+            self._reindex(d, name, line=line)
+        except MemoryError_:
+            pass
 
     def delete(self, place: str, name: str, sha: str) -> dict:
         with self._lock:
@@ -254,44 +345,56 @@ class AgentMemory:
             raw = self._read(p)
             if _sha(raw) != sha:
                 raise Changed("Агент змінив цей запис, поки ви його переглядали. Перегляньте нову версію, перш ніж видаляти.")
-            row = next((ln for ln in self._lines(p.parent) if (m := _LINK.match(ln)) and m.group(4).strip() == name), None)
-            kid = self._keep(place, name, raw, row, "delete")      # спершу копія, потім видалення
+            row = self._reindex(p.parent, name)                    # перелік, копія, і лише тоді сам файл
             try:
+                kid = self._keep(place, name, raw, row, "delete")
                 p.unlink()
-            except OSError as e:
-                raise MemoryError_(f"Не вдалося видалити: {e.strerror or e}") from None
-            self._reindex(p.parent, name)
+            except (OSError, MemoryError_) as e:
+                if row:
+                    self._undo_row(p.parent, name, row)
+                raise MemoryError_(f"Не вдалося видалити: {getattr(e, 'strerror', None) or e}") from None
             return {"id": kid}
-
-    @staticmethod
-    def _lines(d: pathlib.Path) -> list[str]:
-        try:
-            return (d / INDEX).read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").split("\n")
-        except OSError:
-            return []
 
     # ---- кошик ----
     def _keep(self, place, name, raw: bytes, row, why: str) -> str:
         kid = f"{int(self._now())}-{secrets.token_hex(4)}"
         rec = {"id": kid, "at": self._now(), "place": place, "file": name, "line": row, "why": why, "text": raw.decode("utf-8", errors="surrogateescape")}
         self._write(self.trash / f"{kid}.json", json.dumps(rec).encode("utf-8"))       # surrogateescape переживає JSON як \\udcXX
-        for f in self.trash.glob("*.json"):
+        self._purge()
+        return kid
+
+    def _purge(self) -> None:
+        for f in self.trash.glob("*.json") if self.trash.is_dir() else []:
             try:
                 if int(f.name.split("-")[0]) < self._now() - TRASH_DAYS * 86400:
                     f.unlink()
             except (OSError, ValueError):
                 pass
-        return kid
 
-    def _removed(self, place) -> list[dict]:
+    def _trash(self) -> list[dict]:
         out = []
         for f in sorted(self.trash.glob("*.json"), reverse=True) if self.trash.is_dir() else []:
             try:
                 r = json.loads(f.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
+            if isinstance(r, dict):
+                out.append(r)
+        return out
+
+    def _previous(self, place, name) -> dict | None:
+        """Остання версія до правки в Mozok: {at, body}."""
+        r = next((r for r in self._trash() if r.get("why") == "edit" and (r.get("place"), r.get("file")) == (place, name)), None)
+        return {"at": r["at"], "body": _split(r["text"].replace("\r\n", "\n"))[1]} if r else None
+
+    def _removed(self, place) -> list[dict]:
+        out, seen = [], set()
+        for r in self._trash():
+            if r.get("file") in seen:             # видаляли двічі — повертається останнє
+                continue
             if r.get("why") == "delete" and r.get("place") == place and not (self.root / place / "memory" / str(r.get("file"))).exists():
-                m = _LINK.match(r.get("line") or "")
+                seen.add(r["file"])
+                m = _LINK.match((r.get("line") or "").split("\n")[0])
                 out.append({"id": r["id"], "file": r["file"], "title": m.group(2) if m else r["file"], "at": r["at"]})
         return out[:20]
 

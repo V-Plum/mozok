@@ -790,8 +790,9 @@ export type MemoryItem = { file: string; title: string; description: string; typ
 export type MemoryInfo = {
   places: { id: string; cwd: string; count: number }[]; place: string | null; items: MemoryItem[];
   removed: { id: string; file: string; title: string; at: number }[];
+  skipped: number; moved: boolean; long: boolean;       // файли в підтеках; пам'ять перенесено налаштуванням; перелік довший, ніж агент читає
 };
-export type MemoryRecord = { file: string; title: string; hook: string; description: string; described: boolean; type: string; body: string; sha: string; path: string };
+export type MemoryRecord = { file: string; title: string; hook: string; description: string; described: boolean; type: string; body: string; sha: string; path: string; listed: boolean; previous: { at: number; body: string } | null };
 /** Підсумок дій агентів (AH-238): n — скільки (для файлів — різних файлів); result перекладає ядро, text — як є. */
 export type AgentLogGroup = {
   kind: string; n: number; failed: number; more: number;

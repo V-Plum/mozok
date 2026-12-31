@@ -1129,7 +1129,8 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         out = [DEFAULT_CWD] + [c.meta.get("cwd") or "" for c in list(facade.chats.chats.values())] if facade.chats else [DEFAULT_CWD]
         try:
             out += [e.get("cwd") or "" for e in facade.errands.describe()["items"]] if getattr(facade, "errands", None) is not None else []
-        except Exception:                                        # noqa: BLE001 — доручення не читаються: пам'ять решти тек показуємо
+            out += [t.get("cwd") or "" for t in list(getattr(facade.agents, "_tabs", []))] if getattr(facade, "agents", None) is not None else []
+        except Exception:                                        # noqa: BLE001 — доручення чи вкладки не читаються: пам'ять решти тек показуємо
             pass
         return out
     memory = agent_memory.AgentMemory(_memory_cwds)

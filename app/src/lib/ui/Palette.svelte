@@ -63,9 +63,11 @@
   function run(r: Row | undefined) {
     if (!r || r.off) return;
     ran = true;
+    if (r.key.startsWith("a:")) back?.focus({ preventScroll: true });   // дія може спитати підтвердження: після нього фокус вернеться туди, звідки прийшли
     onclose();
     r.run();
   }
+  let back: HTMLElement | null = null;
   let ran = false;                   // щось обрано: фокус далі належить тому, що відкрилось, а не кнопці, звідки прийшли
   function key(e: KeyboardEvent) {
     if (e.isComposing) return;
@@ -76,7 +78,7 @@
     else if (e.key === "Tab") e.preventDefault();             // фокус лишається в полі, рядки ходять стрілками
   }
   function modal(node: HTMLInputElement) {
-    const back = document.activeElement as HTMLElement | null;
+    back = document.activeElement as HTMLElement | null;
     node.focus({ preventScroll: true });
     return () => { if (!ran && (!document.activeElement || document.activeElement === document.body || document.activeElement === node)) back?.focus?.({ preventScroll: true }); };
   }

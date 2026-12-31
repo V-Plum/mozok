@@ -15,12 +15,12 @@ HIDDEN = "•••"
 MAX_HITS, PER_CHAT, AROUND = 40, 4, 70
 MAX_TEXT = 20_000                  # символів однієї репліки в експорті
 
-_HUMAN = r"(?:парол(?:ь|я|ю|ем|і|ів)|фраз\w{0,3}[ -]пароль|password|passwd|passphrase|passcode|pass|pwd|psk)"            # слово саме по собі, а не частина назви змінної
-_CODE = (r"(?:(?:пін|pin)(?:[\- ]?(?:код\w{0,3}|code))?|код\w{0,3}[ \t]+(?:доступу|замка|сигналізації|домофона|воріт|хвіртки|дверей|гаража|сейфа|під'їзду|від[ \t]+[\w']{3,20})"
+_HUMAN = r"(?:парол(?:ь|я|ю|ем|і|ів)|фраз\w{0,3}[ -]пароль|парольн\w{1,3}[ \t]+фраз\w{0,3}|кодов\w{1,3}[ \t]+слов\w{0,3}|password|passwd|passphrase|passcode|pass|pwd|psk)"            # слово саме по собі, а не частина назви змінної
+_CODE = (r"(?:(?:пін|пин|pin)(?:[\- ]?(?:код\w{0,3}|code))?|код\w{0,3}[ \t]+(?:доступу|замка|сигналізації|домофона|воріт|хвіртки|дверей|гаража|сейфа|під'їзду|від[ \t]+[\w']{3,20})"
          r"|(?:alarm|gate|door|lock|garage|safe|entry|access|security)[ \t]+code)")
 _NAME = (r"(?:[\w.\-]{0,60}?(?:passw(?:or)?d|passphrase|passcode|pwd|secret|token|api[_\-]?key|private[_\-]?key|access[_\-]?key|credential|authorization)[\w.\-]{0,60}"
          r"|(?:[\w.\-]{0,60}?[_.\-])?(?:pass|pw|psk)|[\w.\-]{0,60}?[_\-]key|(?-i:[A-Za-z]{0,40}?[a-z]Key)"
-         r"|(?:api|private|access|secret)[ \t]+key|" + _HUMAN + r"|токен(?!ізац)\w{0,3}|секрет(?!ар)\w{0,4}|ключ(?:ем|а|і)?[ \t]+(?:api|доступу|шифрування)|" + _CODE + r")")
+         r"|(?:api|private|access|secret)[ \t]+key|" + _HUMAN + r"|токен(?!ізац)\w{0,3}|секрет(?!ар)\w{0,4}|ключ(?:ем|а|і)?[ \t]+(?:api|доступу|шифрування|від[ \t]+[\w\-]{1,20}|wpa\d?|wi-?fi|мережі)|network[ \t]+key|" + _CODE + r")")
 _SKIP = r"(?!•••|!secret\b|\$\{[^}\n]{0,80}\}(?!\S)|\{\{|<[^<>\n\d]{1,60}>(?!\w)|\*{3})"
 _QUOTED = r"(\\\"(?:[^\"\\\n]|\\(?!\"))*\\\"|\"(?:\\.|[^\"\\\n])*\"|'[^'\n]*'|\[[^\]\n]{0,2000}\]|(?:(?:bearer|basic|token|digest|apikey)[ \t]+)?[^\s\"'`]+)"
 _SEP = r"(?::=|=>|->|→|[:=]|—|–|-(?=[ \t]))"
@@ -32,7 +32,7 @@ _TAIL = re.compile(r"[`*)\]},.;:!?\"']*$")
 def _value(m: re.Match) -> str:
     """Ім'я + роздільник + значення: значення зникає, розділовий знак після нього лишається."""
     head, value = m.group(1), m.group(2)
-    if re.search(r"[—–\-][ \t*`]*$", head) and re.fullmatch(r"[а-яіїєґ']+[.,;:]?", value):
+    if re.search(r"[—–\-][ \t*`]*$", head) and re.fullmatch(r"це|то|не|у|в|на|з" if re.match(r"(?i)[\"'`*]*" + _HUMAN + r"(?!\w)", head) else r"[а-яіїєґ']+[.,;:]?", value):
         return m.group(0)               # «токен — це рядок»: пояснення, а не значення
     if _KEEP.match(value) or (_COUNT.search(re.split(r"[\s:=*\"'`]", head.strip())[0]) and re.fullmatch(r"[\d.,]+[kкmм]?[,.;)]*", value, re.I)):
         return m.group(0)
@@ -47,7 +47,13 @@ _RULES = [
                 r"|\b(?:npm|hf)_[A-Za-z0-9]{16,}|\bGOCSPX-[\w\-]{10,}|\bya29\.[\w\-.]{10,}|\btskey-[\w\-]{10,}|\bAGE-SECRET-KEY-\w+"), HIDDEN),
     (re.compile(r"(?<!\d)\d{8,10}:[A-Za-z0-9_\-]{35}(?![\w\-])"), HIDDEN),                       # бот Telegram, і в адресі /bot…/ теж
     (re.compile(r"(?i)(hooks\.slack\.com/services/|discord(?:app)?\.com/api/webhooks/|/api/webhook/)[^\s\"'<>)`•]+"), r"\1" + HIDDEN),
-    (re.compile(r"(?i)\bWIFI:[^\n]*?;;"), HIDDEN),
+    (re.compile(r"(?i)\bWIFI:[^\n]{0,300}?;;"), HIDDEN),
+    (re.compile(r"(?i)(?<![0-9a-f:])(?:[0-9a-f]{2}[:, ]){7,}[0-9a-f]{2}(?![0-9a-f])"), HIDDEN),        # ключ мережі парами; MAC коротший
+    (re.compile(r"(?i)(\b(?:2fa|totp|otp|двофактор\w{0,8})\b[^\n]{0,40}?)\b(?:[a-z2-7]{16,64}|(?:[a-z2-7]{4} ){3,}[a-z2-7]{4})\b"), r"\1" + HIDDEN),
+    # «пароль «калинка»», «пароль admin», «password is hunter»
+    (re.compile(r"(?i)(?<![\w.\-/])(" + _HUMAN + r"(?:[ \t]+[\w\-'.]{1,24}){0,3}[ \t]+[«“„])(?!•••)[^»”“\n]{1,80}(?=[»”“])"), r"\1" + HIDDEN),
+    (re.compile(r"(?i)(?<![\w.\-/])(парол(?:ь|я|ю|ем)[ \t]+)(?!wi-?fi|home|nas|mqtt|api|ssh|root|ha\b)[a-z][a-z0-9]{3,40}(?![\w])"), r"\1" + HIDDEN),
+    (re.compile(r"(?i)(?<![\w.\-/])((?:password|passphrase|passcode)[ \t]+(?:is|was)[ \t]+)(?!(?:not|the|a|an|too|now|in|on|at|for|only|set|empty|required|missing|wrong|correct|incorrect|invalid|valid|stored|hidden|never|always|also|still|kept|saved|changed)\b|•••)[^\s,;•]+"), r"\1" + HIDDEN),
     (re.compile(r"(?<![\d\-])\d{3}-\d{2}-\d{3}(?![\d\-])"), HIDDEN),                             # код HomeKit
     (re.compile(r"(?im)\b((?:proxy-)?authorization|(?:set-)?cookie)([\"'`]*[ \t]*[:=][ \t]*+[\"']?+)(?!•••)[^\n\"']+"), r"\1\2" + HIDDEN),
     (re.compile(r"(?i)\b(bearer|basic)[ \t]+" + _SKIP + r"(?=[a-z._~+/\-]*[\d=]|(?-i:[a-z]*[A-Z]+[a-z]+[A-Z]))[A-Za-z0-9._~+/=\-]{8,}"), r"\1 " + HIDDEN),
@@ -69,11 +75,12 @@ _RULES = [
     (re.compile(r"(?i)(?<![\w.\-/])(" + _HUMAN + r"(?:[ \t]+(?:\([^)\n]{0,40}\)|[\w\-'.]{1,24})){0,4}[\"'`*]*[ \t]*[:=→][ \t*`]*+)" + _SKIP
                 + r"(?!(?:none|null|true|false|str|string)\b)([^\s|,;•\"'`][^\n|,;•\"'`]{0,80}?)(?=[\"'`*]*(?:[,;.!?)][ \t\n]|[ \t]*\||[ \t]+(?:#|--)|[ \t]*$|[\"'`]))", re.M), r"\1" + HIDDEN),
     (re.compile(r"(?i)((?<![\w])\\?[\"']?" + _NAME + r"\\?[\"'`*]*[ \t]*" + _SEP + r"[ \t*`]*+)" + _SKIP + _QUOTED), _value),
+    (re.compile(r"(?i)(?<![\w.\-/])(" + _HUMAN + r"(?:[ \t]+[\w\-'.]{1,24}){1,4}[*`]*[ \t]+[—–\-][ \t*`]+)" + _SKIP + r"([^\s|,;•]+)"), _value),
     # «код від воріт: 4821», «PIN 4821», «код замка — 4821»
-    (re.compile(r"(?i)(?<!\w)(" + _CODE + r"[^\n\d•]{0,24}?)(?<!\d)\d{4,8}(?!\d)"), r"\1" + HIDDEN),
+    (re.compile(r"(?i)(?<!\w)(" + _CODE + r"[^\n\d•]{0,24}?)(?<!\d)\d(?:[ \-]?\d){3,7}(?!\d)"), r"\1" + HIDDEN),
 ]
 _LONG = re.compile(r"(?<![\w+\-])[A-Za-z0-9_+=\-]{32,}(?![\w+\-])|(?<![\w+/\-.:\\])[A-Za-z0-9+/]{40,120}={0,2}(?![\w+/=\-.])")
-_WORD = re.compile(r"(?i)(?<![\w])(?:" + _HUMAN + r"|токен(?!ізац)\w{0,3}|token|secret|секрет(?!ар)\w{0,4}|api[ _\-]?key|ключ(?:ем|а|і)?[ \t]+(?:api|доступу|шифрування))(?!\w)")
+_WORD = re.compile(r"(?i)(?<![\w])(?:" + _HUMAN + r"|токен(?!ізац)\w{0,3}|token|secret|секрет(?!ар)\w{0,4}|api[ _\-]?key|ключ(?:ем|а|і)?[ \t]+(?:api|доступу|шифрування|від[ \t]+[\w\-]{1,20}|wpa\d?|wi-?fi|мережі))(?!\w)")
 _TOKENISH = re.compile(r"(?<![\w./\\:@\-])(?=[\w!@#$%^&+=~\-]{0,64}?\d)(?=[\w!@#$%^&+=~\-]{0,64}?[^\W\d_])[\w!@#$%^&+=~\-]{6,128}(?![\w/\\:]|\.\w)")
 
 
@@ -102,7 +109,7 @@ def _near(text: str) -> str:
             spans.append([a, b])
     out, last = [], 0
     for a, b in spans:
-        out += [text[last:a], _TOKENISH.sub(lambda m: m.group(0) if re.fullmatch(r"[a-z]+(?:_[a-z]+)*_?\d{0,2}|[\d.]+\w{0,3}|[A-Z]{1,6}-\d{1,6}", m.group(0)) else HIDDEN, text[a:b])]
+        out += [text[last:a], _TOKENISH.sub(lambda m: m.group(0) if re.fullmatch(r"[a-z]+(?:_[a-z]+)+_?\d{0,2}|[a-z]+\d|[\d.]+\w{0,3}|[A-Z]{1,6}-\d{1,6}", m.group(0)) else HIDDEN, text[a:b])]
         last = b
     return "".join(out) + text[last:]
 
@@ -126,6 +133,11 @@ def _tables(text: str) -> str:
 def secretive(text: str) -> bool:
     """Чи йдеться в тексті (питанні) про пароль, код чи ключ: тоді відповідь на нього ховаємо цілком."""
     return bool(_WORD.search(text) or re.search(r"(?i)(?<!\w)" + _CODE + r"(?!\w)", text))
+
+
+def asks_secret(text: str) -> bool:
+    """Чи просить агент назвати пароль, код чи ключ: питанням, проханням або двокрапкою в кінці. Коротка відповідь на це — секрет."""
+    return secretive(text) and bool(re.search(r"(?i)\?|:\s*$|(?<!\w)(?:напиш|введ|назв|надішл|скаж|вкаж|дайте|дай |повідом|send|enter|type|give|tell|provide|share)", text))
 
 
 def mask(text: str, known=()) -> str:
@@ -249,7 +261,7 @@ def to_markdown(chat, known=(), lang: str = "uk", now: float | None = None) -> d
         if kind == "user":
             files = [safe(f.get("name"), 200) for f in e.get("files") or [] if isinstance(f, dict)]
             words = str(e.get("text") or "").strip()
-            if words and len(words) <= 80 and "?" in before[-400:] and secretive(before[-400:]) and re.search(r"\d|^\S+$", words):
+            if words and len(words) <= 80 and len(words.split()) <= 6 and asks_secret(before[-400:]):
                 words, hidden = HIDDEN, hidden + 1
             text = f"### {say('Власник', 'Owner')} · {when(e.get('t'))}" + (say(" · агент не отримав", " · not delivered to the agent") if e.get("seq") in lost else "") + "\n\n" + safe(words)
             before = ""

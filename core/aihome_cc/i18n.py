@@ -310,6 +310,7 @@ EN = {
     "Агент змінив цей запис, поки ви його правили. Перегляньте нову версію й повторіть зміну.": "The agent changed this record while you were editing it. Look at the new version and make your change again.",
     "Запис не може бути порожнім. Якщо він зайвий — видаліть його.": "A record cannot be empty. If you do not need it, delete it.",
     "Агент змінив цей запис, поки ви його переглядали. Перегляньте нову версію, перш ніж видаляти.": "The agent changed this record while you were viewing it. Look at the new version before deleting.",
+    "Файл записано не в UTF-8: тут його можна лише видалити.": "The file is not in UTF-8: here you can only delete it.",
     "Цього запису в кошику вже немає.": "This record is no longer in the trash.",
     "Запис із такою назвою вже є: агент створив його знову.": "A record with this name already exists: the agent created it again.",
     "Спершу ввімкніть доступ із мережі.": "Turn on network access first.",

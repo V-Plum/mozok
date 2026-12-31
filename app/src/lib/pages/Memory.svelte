@@ -1,3 +1,8 @@
+<script lang="ts" module>
+  type Form = { title: string; hook: string; description: string; body: string };
+  const DRAFT = "cc.memdraft";        // незбережена правка переживає перехід на іншу сторінку й перезавантаження
+</script>
+
 <script lang="ts">
   // Пам'ять агента (AH-231): що Claude Code запам'ятав про дім і вподобання — знайти, виправити, видалити.
   import { onMount } from "svelte";
@@ -13,7 +18,8 @@
   let q = $state("");
   let open = $state<MemoryRecord | null>(null);
   let editing = $state(false);
-  let form = $state({ title: "", hook: "", description: "", body: "" });
+  let form = $state<Form>({ title: "", hook: "", description: "", body: "" });
+  let theirs = $state<MemoryRecord | null>(null);      // поки власник правив, агент записав своє: вибирає людина
   let busy = $state("");
   const canAct = $derived(!isWeb || core.web.level === "full");
   const TYPE: Record<string, () => string> = { user: () => t("про вас"), feedback: () => t("ваше побажання"), project: () => t("проєкт"), reference: () => t("довідка") };
@@ -27,11 +33,28 @@
   const dirty = $derived(editing && !!open && (form.title !== open.title || form.hook !== open.hook || form.description !== open.description || form.body.trim() !== open.body.trim()));
   const stamp = (ts: number) => new Date(ts * 1000).toLocaleDateString(locale(), { day: "numeric", month: "short", year: new Date(ts * 1000).getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
 
+  let gen = 0;
   async function load(place = info?.place ?? undefined) {
-    try { info = await memoryGet(place); trouble = ""; }
-    catch (e) { trouble = why(e, t("Ядро не відповіло.")); }
+    const mine = ++gen;
+    try { const r = await memoryGet(place); if (mine === gen) { info = r; trouble = ""; } }
+    catch (e) { if (mine === gen) trouble = why(e, t("Ядро не відповіло.")); }
   }
-  onMount(() => { load(); });
+  onMount(() => {
+    let kept: { place: string; open: MemoryRecord; form: Form } | null = null;
+    try { kept = JSON.parse(sessionStorage.getItem(DRAFT) ?? "null"); } catch {}
+    load(kept?.place).then(() => {
+      if (kept && !open && info?.place === kept.place && info.items.some((x) => x.file === kept.open.file)) { open = kept.open; form = kept.form; editing = true; }
+      ready = true;
+    });
+  });
+  let ready = $state(false);
+  $effect(() => {
+    if (!ready) return;
+    try {
+      if (dirty && open) sessionStorage.setItem(DRAFT, JSON.stringify({ place: info?.place, open, form }));
+      else sessionStorage.removeItem(DRAFT);
+    } catch {}
+  });
   async function show(x: MemoryItem) {
     if (dirty || busy) return;
     if (open?.file === x.file) { open = null; editing = false; return; }
@@ -43,7 +66,7 @@
   function edit() {
     if (!open) return;
     form = { title: open.title, hook: open.hook, description: open.description, body: open.body.trim() };
-    editing = true;
+    editing = true; theirs = null;
   }
   async function act(body: Record<string, unknown>, done: string): Promise<boolean> {
     busy = "act";
@@ -53,22 +76,31 @@
       return true;
     } catch (e) {
       toast(false, why(e, t("Ядро не відповіло.")));
-      // Агент устиг змінити запис: нова версія стає на місце старої, а набране лишається у формі.
+      // Агент устиг змінити запис: показуємо його версію поруч із набраним, а не підміняємо одне одним мовчки.
       if (e instanceof ApiError && e.status === 409 && open) {
-        const mine = editing ? $state.snapshot(form) : null;
-        open = await memoryRead(info?.place ?? "", open.file).catch(() => open);
-        if (mine) form = mine;
+        const now = await memoryRead(info?.place ?? "", open.file).catch(() => null);
+        if (editing) theirs = now;
+        else if (now) open = now;
       }
       return false;
     } finally {
       busy = "";
     }
   }
+  /** mine — записати набране поверх нової версії агента; поля, яких власник не чіпав, лишаються агентові. */
+  function resolve(mine: boolean) {
+    if (!theirs || !open) return;
+    const was: Form = { title: open.title, hook: open.hook, description: open.description, body: open.body.trim() }, now: Form = { title: theirs.title, hook: theirs.hook, description: theirs.description, body: theirs.body.trim() };
+    if (mine) for (const k of ["title", "hook", "description", "body"] as const) if (form[k] === was[k]) form[k] = now[k];
+    if (!mine) editing = false;
+    open = theirs; theirs = null;
+    if (mine) save();
+  }
   async function save() {
-    if (!open) return;
+    if (!open || theirs) return;
     const row = form.title !== open.title || form.hook !== open.hook;      // перелік чіпаємо, лише коли його рядок справді змінили
     const file = open.file;
-    if (await act({ file, sha: open.sha, body: form.body, description: form.description, ...(row ? { title: form.title, hook: form.hook } : {}) }, t("Запис виправлено."))) {
+    if (await act({ file, sha: open.sha, body: form.body, ...(form.description !== open.description ? { description: form.description } : {}), ...(row ? { title: form.title, hook: form.hook } : {}) }, t("Запис виправлено."))) {
       editing = false;
       open = await memoryRead(info?.place ?? "", file).catch(() => null);
     }
@@ -87,12 +119,16 @@
     <div class="row">
       <input type="search" bind:value={q} placeholder={t("Знайти в пам'яті")} aria-label={t("Знайти в пам'яті")} spellcheck="false" />
       {#if (info?.places.length ?? 0) > 1}
-        <select aria-label={t("Робоча тека")} value={info?.place} disabled={editing} onchange={(e) => { open = null; load(e.currentTarget.value); }}>
+        <select aria-label={t("Робоча тека")} value={info?.place} disabled={dirty} onchange={(e) => { open = null; editing = false; load(e.currentTarget.value); }}>
           {#each info?.places ?? [] as p (p.id)}<option value={p.id}>{p.cwd} · {p.count}</option>{/each}
         </select>
       {/if}
       {#if info?.items.length}<span class="muted num">{q.trim() ? t("{n} із {all}", { n: shown.length, all: info.items.length }) : t("записів: {n}", { n: info.items.length })}</span>{/if}
     </div>
+    {#if info?.moved}<p class="warn">{t("У налаштуваннях Claude Code пам'ять перенесено в іншу теку (autoMemoryDirectory). Нових записів звідти Mozok не показує.")}</p>{/if}
+    {#if info?.long}<p class="warn">{t("Перелік задовгий: на початку розмови агент читає лише перші 200 рядків або 25 КБ. Скоротіть рядки або видаліть зайві записи.")}</p>{/if}
+    {#if info?.skipped}<p class="muted">{t("Файлів у підтеках, яких тут не видно: {n}", { n: info.skipped })}</p>{/if}
+    {#if dirty}<p class="muted">{t("Є незбережена правка: інші записи відкриються, коли ви її збережете чи скасуєте.")}</p>{/if}
   </article>
 
   {#if !info}
@@ -108,19 +144,30 @@
         <li class={{ on }}>
           <button class="head" aria-expanded={on} disabled={dirty && !on} onclick={() => show(x)}>
             <b>{x.title}</b>
-            <span class="muted meta num">{[TYPE[x.type]?.(), stamp(x.changed)].filter(Boolean).join(" · ")}</span>
+            <span class="muted meta num">{[x.listed ? "" : t("не в переліку"), TYPE[x.type]?.(), stamp(x.changed)].filter(Boolean).join(" · ")}</span>
             {#if x.description && !on}<span class="muted about">{x.description}</span>{/if}
           </button>
           {#if on && open}
             {#if editing}
               <div class="form">
+                {#if theirs}
+                  <div class="clash" role="alert">
+                    <b>{t("Поки ви правили, агент змінив цей запис. Його версія:")}</b>
+                    {#if theirs.hook !== open.hook}<p class="muted">{theirs.hook}</p>{/if}
+                    <div class="text selectable">{theirs.body.trim()}</div>
+                    <div class="row">
+                      <Button kind="accent" disabled={!!busy} onclick={() => resolve(true)}>{t("Записати мій варіант")}</Button>
+                      <Button kind="ghost" disabled={!!busy} onclick={() => resolve(false)}>{t("Лишити версію агента")}</Button>
+                    </div>
+                  </div>
+                {/if}
                 <label><span class="muted">{t("Назва")}</span><input bind:value={form.title} maxlength="200" /></label>
                 <label><span class="muted">{t("Рядок у переліку: його агент читає на початку кожної розмови")}</span><textarea bind:value={form.hook} rows="2" maxlength="1000"></textarea></label>
                 {#if open.described}<label><span class="muted">{t("Опис: за ним агент вирішує, чи відкривати запис")}</span><textarea bind:value={form.description} rows="2" maxlength="2000"></textarea></label>{/if}
                 <label><span class="muted">{t("Текст")}</span><textarea class="body" bind:value={form.body} rows="12" spellcheck="false"></textarea></label>
                 <div class="row">
-                  <Button kind="accent" busy={busy === "act"} disabled={!dirty || !form.body.trim() || !!busy} onclick={save}>{t("Зберегти")}</Button>
-                  <Button kind="ghost" onclick={() => (editing = false)}>{t("Скасувати")}</Button>
+                  <Button kind="accent" busy={busy === "act"} disabled={!dirty || !form.body.trim() || !!busy || !!theirs} onclick={save}>{t("Зберегти")}</Button>
+                  <Button kind="ghost" onclick={() => { editing = false; if (theirs) { open = theirs; theirs = null; } }}>{t("Скасувати")}</Button>
                 </div>
               </div>
             {:else}
@@ -129,6 +176,7 @@
               <div class="row">
                 {#if canAct}
                   <Button disabled={!!busy} onclick={edit}>{t("Змінити")}</Button>
+                  {#if open.previous}<Button kind="ghost" disabled={!!busy} onclick={() => { const old = open?.previous?.body.trim() ?? ""; edit(); form.body = old; }}>{t("Попередня версія")}</Button>{/if}
                   <Button kind="ghost" busy={busy === "act"} disabled={!!busy} onclick={remove}>{t("Видалити")}</Button>
                 {/if}
                 <span class="muted path selectable">{open.path}</span>
@@ -173,6 +221,9 @@
   .desc { margin-bottom: var(--s3); overflow-wrap: anywhere; }
   .text { white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: var(--s3); }
   .path { font-size: var(--f-xs); overflow-wrap: anywhere; min-width: 0; }
+  .warn { color: var(--warn); }
+  .clash { display: grid; gap: var(--s2); padding: var(--s3); border-radius: var(--r-s); box-shadow: inset 0 0 0 1px var(--warn); min-width: 0; }
+  .clash .text { max-height: 40vh; overflow-y: auto; margin: 0; }
   .form { display: grid; gap: var(--s3); }
   .form label { display: grid; gap: 4px; font-size: var(--f-xs); min-width: 0; }
   input, textarea, select {

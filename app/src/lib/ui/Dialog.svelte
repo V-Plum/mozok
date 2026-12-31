@@ -3,6 +3,7 @@
   import { t } from "$lib/i18n.svelte";
   import type { ActionDef } from "$lib/types";
   import Button from "./Button.svelte";
+  import { modal, trap } from "./modal";
 
   let { action, onconfirm, oncancel }: {
     action: ActionDef; onconfirm: () => void; oncancel: () => void;
@@ -16,19 +17,6 @@
 
   function key(e: KeyboardEvent) {
     if (e.key === "Escape") oncancel();
-  }
-  // Фокус — у вікні підтвердження, а не на тому, що під ним: інакше Enter натискав би кнопку сторінки. На саме вікно, не на
-  // кнопку: випадковий Enter нічого не підтверджує. Tab із вікна не виходить; після закриття фокус вертається.
-  function modal(node: HTMLElement) {
-    const back = document.activeElement as HTMLElement | null;
-    (node.querySelector("input") ?? node).focus({ preventScroll: true });
-    return () => { if (!document.activeElement || document.activeElement === document.body || node.contains(document.activeElement)) back?.focus?.({ preventScroll: true }); };
-  }
-  function trap(e: KeyboardEvent) {
-    if (e.key !== "Tab") return;
-    const all = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>("button:not(:disabled), input")];
-    const first = all[0], last = all[all.length - 1], at = document.activeElement;
-    if (e.shiftKey ? at === first || at === e.currentTarget : at === last) { e.preventDefault(); (e.shiftKey ? last : first)?.focus(); }
   }
 </script>
 

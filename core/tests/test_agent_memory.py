@@ -44,7 +44,7 @@ check("text for the search has no header", "Тиск" in by["boiler.md"]["text"]
 check("a project Mozok does not work with is not listed", all(p["id"] != am.slug(FOREIGN) for p in e["places"]))
 check("nor read", raises(am.MemoryError_, m.read, am.slug(FOREIGN), "x.md"))
 check("an unknown place falls back to the first", m.describe("../..")["place"] == P)
-for bad in ("../boiler.md", "..\\boiler.md", "MEMORY.md", "memory.md", "notes.txt", "", "a/b.md", "C:boiler.md", "boiler.md:x.md", ".md"):
+for bad in ("../boiler.md", "..\\boiler.md", "MEMORY.md", "memory.md", "notes.txt", "", "a/b.md", "C:boiler.md", "boiler.md:x.md", ".md", "..md", "a\x00.md"):
     check(f"bad name: {bad!r}", raises(am.MemoryError_, m.read, P, bad))
 
 # ---- правка ----
@@ -74,6 +74,44 @@ m.save(P, "multi.md", r["sha"], "Текст", description="один рядок")
 check("a folded description is replaced whole", (d / "multi.md").read_bytes().decode() == '---\nname: multi\ndescription: "один рядок"\ntype: user\n---\n\nТекст\n')
 (d / "multi.md").unlink()
 
+# ---- опис у кілька рядків: правка самого тексту його не чіпає ----
+for name, head, want in (("folded", "description: >\n  перший\n  другий", "перший другий"), ("blank", "description: >-\n  перший\n\n  другий", "перший другий"), ("wrapped", "description: просте довге\n  продовження", "просте довге продовження")):
+    src = f"---\nname: x\n{head}\nmetadata:\n  type: user\n---\n\nТекст\n"
+    (d / "multi.md").write_bytes(src.encode())
+    r = m.read(P, "multi.md")
+    check(f"{name}: read whole", r["description"] == want and r["type"] == "user")
+    m.save(P, "multi.md", r["sha"], "Новий текст", description=r["description"])
+    check(f"{name}: editing the text keeps it", (d / "multi.md").read_bytes().decode() == src.replace("Текст", "Новий текст"))
+    m.save(P, "multi.md", m.read(P, "multi.md")["sha"], "Новий текст", description="інше")
+    check(f"{name}: replaced whole", (d / "multi.md").read_bytes().decode() == '---\nname: x\ndescription: "інше"\nmetadata:\n  type: user\n---\n\nНовий текст\n')
+check("the previous version can be looked at", m.read(P, "multi.md")["previous"]["body"] == "Новий текст\n" and m.read(P, "plain.md")["previous"]["body"].startswith("Без шапки"))
+(d / "multi.md").unlink()
+(d / "cp.md").write_bytes("текст".encode("cp1251"))
+check("a file that is not UTF-8 is not edited", raises(am.MemoryError_, m.save, P, "cp.md", m.read(P, "cp.md")["sha"], "x") and (d / "cp.md").read_bytes() == "текст".encode("cp1251"))
+(d / "cp.md").unlink()
+
+# ---- перелік: спільні рядки, продовження, зайнятий файл ----
+keep = (d / "MEMORY.md").read_bytes()
+(d / "MEMORY.md").write_bytes("- [X](x.md), [Y](y.md) — обидва\n- [Z](./z.md) — довго\n  і далі\n- [W](w.md)\n".encode())
+for n in "xyz": (d / f"{n}.md").write_text(n, encoding="utf-8")
+m.delete(P, "x.md", m.read(P, "x.md")["sha"])
+check("a line with two links stays", "[Y](y.md)" in (d / "MEMORY.md").read_text(encoding="utf-8"))
+kid = m.delete(P, "z.md", m.read(P, "z.md")["sha"])["id"]
+check("a line goes with its continuation", (d / "MEMORY.md").read_text(encoding="utf-8") == "- [X](x.md), [Y](y.md) — обидва\n- [W](w.md)\n")
+m.restore(kid)
+check("and returns with it", "- [Z](./z.md) — довго\n  і далі\n" in (d / "MEMORY.md").read_text(encoding="utf-8"))
+real = am.AgentMemory._write
+def busy(path, data):
+    if path.name == "MEMORY.md": raise am.MemoryError_("Не вдалося записати: зайнято")
+    return real(path, data)
+am.AgentMemory._write = staticmethod(busy)
+check("a busy list: nothing is deleted", raises(am.MemoryError_, m.delete, P, "z.md", m.read(P, "z.md")["sha"]) and (d / "z.md").exists())
+check("a busy list: nothing is saved", raises(am.MemoryError_, m.save, P, "z.md", m.read(P, "z.md")["sha"], "інше", None, "Назва") and (d / "z.md").read_text(encoding="utf-8") == "z")
+am.AgentMemory._write = staticmethod(real)
+for n in "yz": (d / f"{n}.md").unlink()
+for f in (tmp / "trash").glob("*.json"): f.unlink()
+(d / "MEMORY.md").write_bytes(keep)
+
 # ---- видалення й повернення ----
 r = m.read(P, "boiler.md")
 check("deleting an old version is refused", raises(am.Changed, m.delete, P, "boiler.md", "0" * 24) and (d / "boiler.md").exists())
@@ -95,6 +133,28 @@ clock[0] += (am.TRASH_DAYS + 1) * 86400
 m.delete(P, "raw.md", m.read(P, "raw.md")["sha"])
 check("old copies leave the trash", len(list((tmp / "trash").glob("*.json"))) == 1)
 check("no temporary files left", not list(tmp.rglob("*.mozok-tmp")))
+
+# остання пам'ять не типової теки: видалене звідти можна повернути
+od = tmp / "projects" / am.slug(OTHER) / "memory"; od.mkdir(parents=True)
+(od / "one.md").write_text("єдиний", encoding="utf-8")
+O = am.slug(OTHER)
+kid = m.delete(O, "one.md", m.read(O, "one.md")["sha"])["id"]
+check("the emptied folder is still shown while there is something to return", m.describe(O)["place"] == O and [x["id"] for x in m.describe(O)["removed"]] == [kid])
+m.restore(kid)
+check("and it returns", (od / "one.md").read_text(encoding="utf-8") == "єдиний")
+clock[0] += 0
+
+# ---- одна пам'ять на репозиторій ----
+repo, tree = tmp / "repo", tmp / "tree"
+(repo / ".git" / "worktrees" / "tree").mkdir(parents=True); (repo / "sub" / "deep").mkdir(parents=True); tree.mkdir()
+(repo / ".git" / "worktrees" / "tree" / "commondir").write_text("../..\n", encoding="utf-8")
+(tree / ".git").write_text(f"gitdir: {(repo / '.git' / 'worktrees' / 'tree').as_posix()}\n", encoding="utf-8")
+check("a subfolder and a worktree lead to the main copy", am.project_root(str(repo / "sub" / "deep")) == str(repo) and am.project_root(str(tree)) == str(repo))
+check("a trailing slash changes nothing", am.project_root("D:\\My Home\\") == CWD)
+m3 = am.AgentMemory(lambda: [str(tree)], root=tmp / "projects", trash=tmp / "trash3")
+check("the page opens the memory of the repository", m3.describe()["place"] == am.slug(str(repo)))
+m3.settings = tmp / "settings.json"; m3.settings.write_text('{"autoMemoryDirectory": "~/m"}', encoding="utf-8")
+check("a moved memory is told", m3.describe()["moved"] is True and m.describe()["moved"] is False or m.settings.exists())
 
 # другий проєкт із більшою пам'яттю: типова тека порожня — показуємо ту, де щось є
 m2 = am.AgentMemory(lambda: [r"D:\Empty", CWD], root=tmp / "projects", trash=tmp / "trash")

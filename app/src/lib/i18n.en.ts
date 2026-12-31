@@ -1716,4 +1716,13 @@ export const EN: Record<string, string> = {
   "не вдалося: {n}": "failed: {n}",
   "і ще {n}": "and {n} more",
   "Читання тут немає: лише зміни, команди й відмови. Правки файлів і команди видно, доки розмову не закрито; роботу агентів у терміналі поза Mozok не видно.": "Reading is not listed: only changes, commands and refusals. File edits and commands are visible until the conversation is closed; what agents do in a terminal outside Mozok is not visible.",
+  "У налаштуваннях Claude Code пам'ять перенесено в іншу теку (autoMemoryDirectory). Нових записів звідти Mozok не показує.": "In the Claude Code settings the memory is moved to another folder (autoMemoryDirectory). Mozok does not show new records from there.",
+  "Перелік задовгий: на початку розмови агент читає лише перші 200 рядків або 25 КБ. Скоротіть рядки або видаліть зайві записи.": "The list is too long: at the start of a conversation the agent reads only the first 200 lines or 25 KB. Shorten the lines or delete records you do not need.",
+  "Файлів у підтеках, яких тут не видно: {n}": "Files in subfolders that are not shown here: {n}",
+  "Є незбережена правка: інші записи відкриються, коли ви її збережете чи скасуєте.": "You have an unsaved edit: other records will open once you save or cancel it.",
+  "не в переліку": "not in the list",
+  "Поки ви правили, агент змінив цей запис. Його версія:": "While you were editing, the agent changed this record. Its version:",
+  "Записати мій варіант": "Save my version",
+  "Лишити версію агента": "Keep the agent’s version",
+  "Попередня версія": "Previous version",
 };

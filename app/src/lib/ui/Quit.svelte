@@ -7,6 +7,7 @@
   import { t } from "$lib/i18n.svelte";
   import type { ActivityInfo } from "$lib/types";
   import Button from "./Button.svelte";
+  import { modal, trap } from "./modal";
 
   let { oncancel }: { oncancel: () => void } = $props();
 
@@ -56,7 +57,7 @@
 
 <div class="scrim" transition:fade={{ duration: 140 }} onclick={() => !leaving && oncancel()} role="presentation"></div>
 <div class="wrap">
-  <div class="dialog glass-3" role="alertdialog" aria-modal="true" aria-labelledby="quit-title"
+  <div class="dialog glass-3" role="alertdialog" aria-modal="true" aria-labelledby="quit-title" tabindex="-1" {@attach modal} onkeydown={trap}
        transition:scale={{ duration: 180, start: 0.96 }}>
     <h2 id="quit-title">{t("Вийти з Mozok?")}</h2>
     <p class="warn">{t("Дім лишиться без нагляду, доки ви не запустите Mozok знову.")}</p>

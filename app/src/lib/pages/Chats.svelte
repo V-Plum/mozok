@@ -4,7 +4,7 @@
   // сюди приходять готові події: текст, виклики інструментів, запити дозволів, підсумок ходу.
   import { onMount, tick } from "svelte";
   import { slide } from "svelte/transition";
-  import { chatExport, chatFile, chatNew, chatPost, chats as loadChats, chatsSearch, chatView, core, isWeb, mentions, ui, why } from "$lib/core.svelte";
+  import { ApiError, chatExport, chatFile, chatNew, chatPost, chats as loadChats, chatsSearch, chatView, core, isWeb, mentions, ui, why } from "$lib/core.svelte";
   import { locale, t } from "$lib/i18n.svelte";
   import { prefs } from "$lib/prefs.svelte";
   import { phone, touch } from "$lib/phone.svelte";
@@ -484,13 +484,18 @@
     const mine = ++loop;
     events = []; view = null; stick = true;
     dropThumbs(); renaming = false; rulesOpen = false; budgetOpen = false; zoom = null;
-    try {
-      const first = await chatView(id, 0);
-      if (mine !== loop) return;            // поки вантажилась, відкрили іншу
-      apply(first, true);
-      if (wanted?.chat === id) tick().then(land);
-    } catch {
-      return;
+    for (;;) {
+      try {
+        const first = await chatView(id, 0);
+        if (mine !== loop) return;            // поки вантажилась, відкрили іншу
+        apply(first, true);
+        if (wanted?.chat === id) tick().then(land);
+        break;
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) return;      // розмови вже немає
+        await new Promise((r) => setTimeout(r, 2000));
+        if (mine !== loop) return;
+      }
     }
     while (mine === loop) {
       try {
@@ -531,7 +536,7 @@
   $effect(() => {
     if (ui.openChat && info?.chats.some((c) => c.id === ui.openChat)) {
       adding = false; wanted = null; active = ui.openChat; ui.openChat = "";
-      if (ui.draft?.chat === active) { draft = ui.draft.text; ui.draft = null; }
+      if (ui.draft?.chat === active) { draft = draft.trim() ? draft + "\n\n" + ui.draft.text : ui.draft.text; ui.draft = null; }
     }
   });
   const seenSent = new Map<string, number>();   // seq рахується в кожній розмові окремо
