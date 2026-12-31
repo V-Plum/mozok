@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import math
 import pathlib
+import re
 import time
 import urllib.error
 import urllib.request
@@ -20,6 +21,21 @@ FILES = {
     "dashboards/main.yaml": "title: Home\nviews:\n  - title: Overview\n    cards: []\n",
 }
 
+MEMORY = {      # що «запам'ятав» вигаданий агент (AH-231)
+    "uk": [
+        ("quiet-hours", "feedback", "Тихі години", "після 22:00 без голосових оголошень у спальнях", "Після 22:00 не вмикати голосові оголошення у спальнях.\n\n**Чому:** діти сплять.\n**Як діяти:** термінове — лише пуш на телефон."),
+        ("boiler-pressure", "project", "Котел", "робочий тиск 1,5 бар, обслуговування восени", "Робочий тиск холодної системи — 1,5 бар. Нижче 1,0 — підкачати й перевірити вузол у котельні.\n\nОбслуговування щоосені."),
+        ("ask-before-restart", "feedback", "Перезапуск — із дозволу", "Home Assistant не перезапускати вдень без запитання", "Удень Home Assistant працює на всю родину: спершу запитати, а краще відкласти на ніч."),
+        ("router-place", "reference", "Де роутер", "шафа в коридорі, гостьова мережа окремо", "Роутер у шафі в коридорі. Гостьова мережа відділена від пристроїв дому."),
+    ],
+    "en": [
+        ("quiet-hours", "feedback", "Quiet hours", "no voice announcements in the bedrooms after 22:00", "No voice announcements in the bedrooms after 22:00.\n\n**Why:** the children are asleep.\n**What to do:** urgent things go to the phone only."),
+        ("boiler-pressure", "project", "Boiler", "working pressure 1.5 bar, serviced in autumn", "Working pressure of the cold system is 1.5 bar. Below 1.0, top it up and check the valves in the boiler room.\n\nServiced every autumn."),
+        ("ask-before-restart", "feedback", "Ask before a restart", "do not restart Home Assistant in the daytime without asking", "In the daytime the whole family relies on Home Assistant: ask first, or better leave it for the night."),
+        ("router-place", "reference", "Where the router is", "hallway cabinet, guest network kept apart", "The router is in the hallway cabinet. The guest network is separate from the home devices."),
+    ],
+}
+
 
 def seed(data: pathlib.Path, lang: str = "uk") -> None:
     """До запуску ядра: вигадані файли «дому», які буде що копіювати."""
@@ -27,6 +43,13 @@ def seed(data: pathlib.Path, lang: str = "uk") -> None:
         p = data / "demo-home-files" / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text, encoding="utf-8")
+    memory = data / "no-claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(data / "demo-home-files")) / "memory"
+    memory.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for name, kind, title, about, body in MEMORY.get(lang, MEMORY["uk"]):
+        (memory / f"{name}.md").write_text(f"---\nname: {name}\ndescription: {json.dumps(about, ensure_ascii=False)}\nmetadata:\n  type: {kind}\n---\n\n{body}\n", encoding="utf-8")
+        rows.append(f"- [{title}]({name}.md) — {about}\n")
+    (memory / "MEMORY.md").write_text("# Memory index\n\n" + "".join(rows), encoding="utf-8")
     (data / "demo-copies").mkdir(exist_ok=True)
     now = time.time()
     state = data / "state"

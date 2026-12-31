@@ -107,7 +107,7 @@ def stand_in_agent(data: pathlib.Path) -> None:
 
     chats.ChatRegistry = Registry
     facade.ServiceFacade.agents_shown = True
-    http_api.AGENT_WRITES = tuple(p for p in http_api.AGENT_WRITES if p not in ("/api/v1/chats", "/api/v1/errands", "/api/v1/mentions"))
+    http_api.AGENT_WRITES = tuple(p for p in http_api.AGENT_WRITES if p not in ("/api/v1/chats", "/api/v1/memory", "/api/v1/errands", "/api/v1/mentions"))
 
 
 def run_core() -> None:

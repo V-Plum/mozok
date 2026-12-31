@@ -331,20 +331,23 @@
     adding = false; sheet = "";
     wanted = match ? { chat, q: match, seq } : null;
     if (active !== chat) active = chat;
-    else if (match) land();
+    else if (match && view?.chat.id === chat) land();      // стрічка ще вантажиться — стане follow()
   }
   function land() {
     const w = wanted;
     if (!w || w.chat !== active) return;
     wanted = null;
     find(true, false);
+    const card = blocks.find((b): b is ToolBlock => b.kind === "tool" && (b.ask?.seq === w.seq || b.answer?.seq === w.seq));
+    if (card) open[tid(card)] = true;       // план і відповідь на питання живуть у картці: розгортаємо, щоб збіг було видно
+    const spot = String(card?.ev.seq ?? w.seq);
     lastQ = q = w.q;                        // не перший збіг у стрічці, а саме знайдена репліка
     tick().then(() => {
       scan();
-      const at = ranges.findIndex((r) => r.startContainer.parentElement?.closest<HTMLElement>("[data-seq]")?.dataset.seq === String(w.seq));
+      const at = ranges.findIndex((r) => r.startContainer.parentElement?.closest<HTMLElement>("[data-seq]")?.dataset.seq === spot);
       hit = Math.max(0, at);
       if (at >= 0) step(0);
-      else { stick = false; (feed?.querySelector(`[data-seq="${w.seq}"]`) ?? null)?.scrollIntoView({ block: "center" }); }   // збіг розірвано форматуванням: стаємо на саму репліку
+      else { stick = false; (feed?.querySelector(`[data-seq="${spot}"]`) ?? null)?.scrollIntoView({ block: "center" }); }   // збіг розірвано форматуванням: стаємо на саму репліку
     });
   }
   // Експорт (AH-228): спершу показуємо, що саме піде назовні.
@@ -482,7 +485,9 @@
     events = []; view = null; stick = true;
     dropThumbs(); renaming = false; rulesOpen = false; budgetOpen = false; zoom = null;
     try {
-      apply(await chatView(id, 0), true);
+      const first = await chatView(id, 0);
+      if (mine !== loop) return;            // поки вантажилась, відкрили іншу
+      apply(first, true);
       if (wanted?.chat === id) tick().then(land);
     } catch {
       return;
@@ -524,7 +529,10 @@
     return () => { ui.chat = ""; };
   });
   $effect(() => {
-    if (ui.openChat && info?.chats.some((c) => c.id === ui.openChat)) { adding = false; active = ui.openChat; ui.openChat = ""; }
+    if (ui.openChat && info?.chats.some((c) => c.id === ui.openChat)) {
+      adding = false; wanted = null; active = ui.openChat; ui.openChat = "";
+      if (ui.draft?.chat === active) { draft = ui.draft.text; ui.draft = null; }
+    }
   });
   const seenSent = new Map<string, number>();   // seq рахується в кожній розмові окремо
   function seenNow() {
@@ -730,7 +738,7 @@
 {/snippet}
 
 {#snippet chatRow(c: ChatMeta)}
-  <button class={["chat", { on: c.id === active }]} title={c.title} onclick={() => { adding = false; sheet = ""; active = c.id; }}>
+  <button class={["chat", { on: c.id === active }]} title={c.title} onclick={() => { adding = false; sheet = ""; wanted = null; active = c.id; }}>
     <span class={["dot", { busy: c.busy, wait: c.waiting > 0, unread: c.unread && c.id !== active }]}></span>
     <span class="name">{c.title}</span>
     {#if c.waiting}<span class="badge num" title={t("чекає вашого дозволу")}>{c.waiting}</span>{/if}
@@ -762,7 +770,7 @@
 {/snippet}
 
 {#snippet toolCard(b: Extract<Block, { kind: "tool" }>)}
-  <div class={["tool", { waiting: isWaiting(b), bad: b.result && !b.result.ok, sub: isAgent(b) }]}>
+  <div data-seq={b.ev.seq} class={["tool", { waiting: isWaiting(b), bad: b.result && !b.result.ok, sub: isAgent(b) }]}>
     <button class="thead" onclick={() => (open[tid(b)] = !open[tid(b)])} aria-expanded={!!open[tid(b)]}>
       <span class="mark">{#if isWaiting(b)}?{:else if !b.result}<i class="spin"></i>{:else if b.result.ok}✓{:else}!{/if}</span>
       {#if isAgent(b)}
@@ -1189,7 +1197,7 @@
 {#if exported}
   <Sheet title={t("Експорт розмови")} onclose={() => (exported = null)}>
     <div class="export">
-      <p class="muted">{t("Повідомлень: {n}. Приховано місць, схожих на паролі й ключі: {h}. Вивід інструментів не включено. Перегляньте текст, перш ніж ділитися: автоматична перевірка може щось пропустити.", { n: exported.messages, h: exported.hidden })}</p>
+      <p class="muted">{t("Повідомлень: {n}. Приховано місць, схожих на паролі й ключі: {h}. Вивід інструментів не включено. Імена, адреси й назви файлів лишаються. Перегляньте текст, перш ніж ділитися: автоматична перевірка може щось пропустити.", { n: exported.messages, h: exported.hidden })}</p>
       <textarea readonly value={exported.text} aria-label={t("Текст експорту")} spellcheck="false"></textarea>
       <div class="row"><Button kind="accent" onclick={saveExport}>{t("Зберегти файл")}</Button><Button onclick={() => copyText(exported!.text).then(() => toast(true, t("Скопійовано."))).catch(() => toast(false, t("Не вдалося скопіювати.")))}>{t("Копіювати")}</Button></div>
     </div>

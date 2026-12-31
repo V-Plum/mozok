@@ -43,6 +43,7 @@
   import Stack from "$lib/ui/charts/Stack.svelte";
   import Chats from "$lib/pages/Chats.svelte";
   import Errands from "$lib/pages/Errands.svelte";
+  import Memory from "$lib/pages/Memory.svelte";
   import Inbox from "$lib/pages/Inbox.svelte";
   import Setup from "$lib/pages/Setup.svelte";
   import Pulse from "$lib/pages/Pulse.svelte";
@@ -111,7 +112,7 @@
   let slim = $state(localStorage.getItem("cc.slim") === "1"); // бічну панель згорнуто до значків
   $effect(() => localStorage.setItem("cc.slim", slim ? "1" : "0"));
   let dataTab = $state<"model" | "collector" | "store">("model");
-  let agentView = $state<"chats" | "errands" | "terminals">((["terminals", "errands"] as const).find((v) => v === localStorage.getItem("cc.agents")) ?? "chats");
+  let agentView = $state<"chats" | "errands" | "memory" | "terminals">((["terminals", "errands", "memory"] as const).find((v) => v === localStorage.getItem("cc.agents")) ?? "chats");
   $effect(() => localStorage.setItem("cc.agents", agentView));
   $effect(() => { if (core.features?.demo && agentView === "terminals") agentView = "chats"; });   // у демо термінали порожні
   const jOk = $derived(entries.filter((e) => e.ok).length);
@@ -221,7 +222,7 @@
   const agentPage = $derived(pages.some((p) => p.id === "agents"));
   const places = $derived([
     ...pages.map((p) => ({ id: p.id as string, page: p.id as string, title: p.title() })),
-    ...(agentPage ? [{ id: "agents.chats", title: t("Розмови") }, { id: "agents.errands", title: t("Доручення") }, ...(core.features?.demo ? [] : [{ id: "agents.terminals", title: t("Термінали") }])].map((x) => ({ ...x, page: "agents", under: t("Агенти") })) : []),
+    ...(agentPage ? [{ id: "agents.chats", title: t("Розмови") }, { id: "agents.errands", title: t("Доручення") }, { id: "agents.memory", title: t("Пам'ять") }, ...(core.features?.demo ? [] : [{ id: "agents.terminals", title: t("Термінали") }])].map((x) => ({ ...x, page: "agents", under: t("Агенти") })) : []),
     ...(pages.some((p) => p.id === "data") ? [{ id: "data.model", title: t("Модель будинку") }, { id: "data.collector", title: t("Колектор") }, { id: "data.store", title: t("База") }].map((x) => ({ ...x, page: "data", under: t("Дані") })) : []),
   ]);
   function openPlace(id: string) {
@@ -236,21 +237,25 @@
     try {
       const title = text.replace(/\s+/g, " ").slice(0, 60);
       id = (await chatNew({ title, mode: "manual", snapshot: prefs.chatSnapshot })).opened ?? "";
-      if (id) await chatPost(id, { send: text, after: 0 });
+      if (id) { ui.draft = { chat: id, text }; await chatPost(id, { send: text, after: 0 }); ui.draft = null; }
     } catch (e) {
       toast(false, why(e, t("Ядро не відповіло.")));
       if (!id) { unsent = text; palette = true; }
     }
-    openChat(id);                                  // і після збою: розмова вже є, а текст помилки — на екрані
+    openChat(id);                                  // і після збою: розмова вже є, а невідправлене питання стоїть у полі
   }
   function hotkey(e: KeyboardEvent) {
-    // За кодом клавіші, а не літерою: на українській розкладці там «л». У терміналі Ctrl+K — команда самої оболонки.
-    if (e.code !== "KeyK" || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.repeat) return;
+    // На латинській розкладці вирішує літера, на решті — місце клавіші: на українській там «л». У терміналі Ctrl+K — команда самої оболонки.
+    if (!(/^[a-z]$/i.test(e.key) ? e.key.toLowerCase() === "k" : e.code === "KeyK") || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.repeat) return;
     if ((e.target as HTMLElement | null)?.closest?.(".xterm")) return;
     e.preventDefault();
     if (palette) palette = false;
-    else if (!pending && !quitting && !(isWeb && core.web.paired === false) && !document.querySelector('[aria-modal="true"]')) palette = true;
+    else openPalette();
   }
+  function openPalette() {
+    if (!pending && !quitting && !(isWeb && core.web.paired === false) && !document.querySelector('[aria-modal="true"]')) palette = true;
+  }
+  $effect(() => { if (pending || quitting) palette = false; });   // підтвердження з трея чи сповіщення не ховається під палітрою
   const toolName = (n: string | undefined) => (n ?? "").replace(/^mcp__([^_]+(?:_[^_]+)*?)__/, "$1 · ");
   async function osNotify(title: string, body: string) {
     try {
@@ -452,12 +457,12 @@
 
   // Знак у треї (AH-275): жовтий чи червоний за найгіршим станом, сірий — ядро мовчить. Міняється не частіше ніж раз на 4 с,
   // тож коротке мигання стану його не смикає; «невідомо» після старту — звичайний знак.
-  const trayWant = $derived(!core.online ? (core.seen || core.problem ? "off" : "") : overall === "warn" || overall === "crit" ? overall : "");
-  let trayMark = $state("");
+  const trayWant = $derived(!core.online ? (core.seen || core.problem ? "off" : null) : overall === "warn" || overall === "crit" ? overall : "");
+  let trayMark = $state<string | null>(null);      // null — ще не знаємо: оболонка лишає той значок, що є (сторінку могли перезавантажити посеред проблеми)
   let trayAt = 0;
   $effect(() => {
     const want = trayWant;
-    if (want === untrack(() => trayMark)) return;
+    if (want === null || want === untrack(() => trayMark)) return;
     const timer = setTimeout(() => { trayMark = want; trayAt = Date.now(); }, Math.max(1000, trayAt + 4000 - Date.now()));
     return () => clearTimeout(timer);
   });
@@ -556,7 +561,7 @@
       </button>
     </div>
     {#if !phone.current}
-      <button class="nav find" onclick={() => (palette = true)} title={t("Знайти розділ, дію чи розмову (Ctrl+K)")} aria-haspopup="dialog" aria-keyshortcuts="Control+K">
+      <button class="nav find" onclick={openPalette} title={t("Знайти розділ, дію чи розмову (Ctrl+K)")} aria-haspopup="dialog" aria-keyshortcuts="Control+K">
         <Icon name="search" /><span>{t("Знайти")}</span><kbd>Ctrl K</kbd>
       </button>
     {/if}
@@ -581,7 +586,7 @@
     <header class="bar">
       <h1>{current.title()}</h1>
       {#if page === "agents"}
-        <Seg bind:value={agentView} label={t("Агенти")} options={[["chats", t("Розмови")], ["errands", t("Доручення")], ...(core.features?.demo ? [] : [["terminals", core.features?.helper ? t("Термінали й {name}", { name: core.features.helper }) : t("Термінали")] as [typeof agentView, string]])]} />
+        <Seg bind:value={agentView} label={t("Агенти")} options={[["chats", t("Розмови")], ["errands", t("Доручення")], ["memory", t("Пам'ять")], ...(core.features?.demo ? [] : [["terminals", core.features?.helper ? t("Термінали й {name}", { name: core.features.helper }) : t("Термінали")] as [typeof agentView, string]])]} />
       {:else if page === "data"}
         <Seg bind:value={dataTab} label={t("Дані")} options={[["model", t("Модель будинку")], ["collector", t("Колектор")], ["store", t("База")]]} />
       {/if}
@@ -730,7 +735,7 @@
         {:else if page === "updates"}
           <Updates {toast} onsetup={() => (page = "settings")} onchat={openChat} />
         {:else if page === "agents"}
-          {#if agentView === "chats"}<Chats {toast} />{:else if agentView === "errands"}<Errands {toast} onchat={openChat} />{:else}<Agents {toast} />{/if}
+          {#if agentView === "chats"}<Chats {toast} />{:else if agentView === "errands"}<Errands {toast} onchat={openChat} />{:else if agentView === "memory"}<Memory {toast} />{:else}<Agents {toast} />{/if}
         {:else if page === "data"}
           <Data {toast} start={sub} bind:tab={dataTab} />
         {:else if page === "journal"}

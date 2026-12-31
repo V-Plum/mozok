@@ -151,7 +151,7 @@
 
 <style>
   .stack {
-    position: fixed; top: var(--s5); right: var(--s5); z-index: 30; display: grid; gap: var(--s2);
+    position: fixed; top: var(--s5); right: var(--s5); z-index: 34; display: grid; gap: var(--s2);
     width: min(480px, calc(100vw - 2 * var(--s3))); max-height: calc(100vh - 2 * var(--s5)); overflow-y: auto;
   }
   .stack.inline { position: static; width: auto; max-height: none; overflow: visible; gap: var(--s3); }

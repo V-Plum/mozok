@@ -24,7 +24,7 @@ export function why(e: unknown, fallback: string): string {
 
 export const core = $state({
   online: false,
-  seen: false, // чи було хоч одне з'єднання
+  seen: false, // чи вже є що сказати про ядро: воно відповідало або мовчить довше, ніж триває запуск
   state: null as SystemState | null,
   actions: {} as Record<string, ActionDef>,
   running: {} as Record<string, boolean>,
@@ -40,7 +40,7 @@ export const core = $state({
 });
 
 /** Що зараз перед очима: відкрита розмова (її запити видно в самій стрічці) і прохання відкрити іншу. */
-export const ui = $state({ chat: "", openChat: "" });
+export const ui = $state({ chat: "", openChat: "", draft: null as { chat: string; text: string } | null });   // draft — невідправлений текст для розмови, яку зараз відкриють
 
 let base = "";
 let token = "";
@@ -49,6 +49,7 @@ let signing = false; // ядро каже, чи чекає підпису (бе�
 
 const LINK_MS = 8000; // на під'єднання; далі — нова спроба
 const SILENCE_MS = 20000; // ядро озивається щонайменше раз на 10 с; довша тиша — з'єднання мертве
+const STARTUP_MS = 25000; // стільки ядро може підніматись після відкриття вікна: доти це «під'єднуюсь», а не «не відповідає»
 const GRACE_MS = 5000; // короткий обрив не показуємо
 let uiSeen = "";
 /** На сервері оновили інтерфейс — після відновлення зв'язку сторінка перечитується сама. */
@@ -232,7 +233,7 @@ export function connect(): () => void {
     clearTimeout(timer);
     old?.close();
     if (stopped) return;
-    if (!core.online) core.seen = true;
+    if (!core.online) core.seen ||= performance.now() > STARTUP_MS;
     else grace ??= setTimeout(() => { grace = undefined; core.online = false; }, GRACE_MS);
     timer = setTimeout(open, core.online ? 300 : 2000);
   };
@@ -448,6 +449,16 @@ export async function chatPost(id: string, body: Record<string, unknown>): Promi
 /** Пошук у словах людини й агента в усіх розмовах (AH-228). */
 export async function chatsSearch(q: string): Promise<import("./types").ChatFound[]> {
   return (await call<{ found: import("./types").ChatFound[] }>("/api/v1/chats/search?q=" + encodeURIComponent(q))).found;
+}
+/** Пам'ять агента (AH-231). */
+export async function memoryGet(place?: string): Promise<import("./types").MemoryInfo> {
+  return call("/api/v1/memory" + (place ? "?place=" + encodeURIComponent(place) : ""));
+}
+export async function memoryRead(place: string, file: string): Promise<import("./types").MemoryRecord> {
+  return call(`/api/v1/memory?place=${encodeURIComponent(place)}&file=${encodeURIComponent(file)}`);
+}
+export async function memoryPost(body: Record<string, unknown>): Promise<import("./types").MemoryInfo> {
+  return call("/api/v1/memory", body);
 }
 /** Розмова як Markdown; секрети приховує ядро. */
 export async function chatExport(id: string): Promise<{ name: string; text: string; messages: number; hidden: number }> {

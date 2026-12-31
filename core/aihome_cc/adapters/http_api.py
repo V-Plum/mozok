@@ -44,7 +44,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from .. import OWNER_KEY, home as home_mod, owner as owner_mod, paths
 from ..home import link
-from .. import chat_text, chats as chats_mod, discovery, i18n
+from .. import agent_memory, chat_text, chats as chats_mod, discovery, i18n
 from .. import state as state_mod
 from ..actions import ActionError
 from ..facade import ServiceFacade
@@ -62,7 +62,7 @@ VIEW_ONLY = "Цей пристрій під'єднано лише для пер�
 LOCAL_ONLY = "Це доступно лише у вікні застосунку на самому комп'ютері."
 AGENTS_OFF = "Агентів у цьому Mozok вимкнено (agents.enabled у налаштуваннях ядра)."
 # Без агентів (agents.enabled: false): усе, що запускає Claude Code, хост терміналів чи читає їхні налаштування.
-AGENT_WRITES = ("/api/v1/agents", "/api/v1/chats", "/api/v1/errands", "/api/v1/mentions", "/api/v1/updates/review", "/api/v1/voice/turn")
+AGENT_WRITES = ("/api/v1/agents", "/api/v1/chats", "/api/v1/memory", "/api/v1/errands", "/api/v1/mentions", "/api/v1/updates/review", "/api/v1/voice/turn")
 AGENT_ALL = ("/api/v1/mcp",)
 AGENT_SETUP = ("assistant_plugin", "terminal", "host_start", "chat")     # кроки майстра, що запускають агента чи пишуть у його налаштування
 
@@ -87,7 +87,7 @@ class _AsErrand:
 
 FULL_ONLY = "Для цього потрібен повний рівень пристрою. Дати його можна у вікні застосунку на самому комп'ютері."
 # Рядки журналу з назвами розмов, доручень і сесій агентів: пристрій без повного рівня їх не бачить (AH-257).
-AGENT_ROWS = ("chats.", "errand.", "errands.", "agents.", "updates.review")
+AGENT_ROWS = ("chats.", "memory.", "errand.", "errands.", "agents.", "updates.review")
 LEVEL_TEXT = {"view": "лише перегляд", "act": "перегляд і дії", "full": "повний контроль, з розмовами й терміналом агентів"}
 DISK_FAILED = "Зміну не вдалося записати. Спробуйте ще раз."
 OWNER_ONLY = "Зміни приймаються лише з вікна Mozok: токена з файлу для цього не досить."
@@ -1123,6 +1123,55 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             facade.journal.add(r.state.actor, "chats.about", True, f"Відкрито розмову «{chat.meta['title']}»")
         return _Json(dict(facade.chats.describe(), opened=chat.meta["id"]))
 
+    # ---- пам'ять агента (AH-231) ----
+    def _memory_cwds() -> list[str]:
+        from ..agents import DEFAULT_CWD
+        out = [DEFAULT_CWD] + [c.meta.get("cwd") or "" for c in list(facade.chats.chats.values())] if facade.chats else [DEFAULT_CWD]
+        try:
+            out += [e.get("cwd") or "" for e in facade.errands.describe()["items"]] if getattr(facade, "errands", None) is not None else []
+        except Exception:                                        # noqa: BLE001 — доручення не читаються: пам'ять решти тек показуємо
+            pass
+        return out
+    memory = agent_memory.AgentMemory(_memory_cwds)
+
+    # Самі записи — JSONResponse, а не _Json: слова агента не перекладаються.
+    async def memory_get(r):
+        try:
+            if r.query_params.get("file"):
+                return JSONResponse(await run_in_threadpool(memory.read, r.query_params.get("place") or "", r.query_params["file"]))
+            return JSONResponse(await run_in_threadpool(memory.describe, r.query_params.get("place")))
+        except agent_memory.MemoryError_ as e:
+            return _Json({"error": str(e)}, status_code=404)
+
+    async def memory_post(r):
+        try:
+            body = await r.json()
+        except ValueError:
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
+        place, name, sha, who = str(body.get("place") or ""), str(body.get("file") or ""), str(body.get("sha") or ""), r.state.actor
+        text = lambda k: body[k] if isinstance(body.get(k), str) else None
+        try:
+            if isinstance(body.get("body"), str):
+                out = await run_in_threadpool(memory.save, place, name, sha, body["body"], text("description"), text("title"), text("hook"))
+                facade.journal.add(who, "memory.edit", True, f"Пам'ять агента: виправлено запис «{out['title']}»")
+                return JSONResponse(dict(await run_in_threadpool(memory.describe, place), saved=out))
+            if body.get("delete") is True:
+                title = (await run_in_threadpool(memory.read, place, name))["title"]
+                gone = await run_in_threadpool(memory.delete, place, name, sha)
+                facade.journal.add(who, "memory.delete", True, f"Пам'ять агента: видалено запис «{title}»")
+                return JSONResponse(dict(await run_in_threadpool(memory.describe, place), deleted=gone["id"]))
+            if isinstance(body.get("restore"), str):
+                back = await run_in_threadpool(memory.restore, body["restore"])
+                facade.journal.add(who, "memory.restore", True, f"Пам'ять агента: повернуто запис {back['file']}")
+                return JSONResponse(await run_in_threadpool(memory.describe, back["place"]))
+        except agent_memory.Changed as e:
+            return _Json({"error": str(e), "changed": True}, status_code=409)
+        except agent_memory.MemoryError_ as e:
+            return _Json({"error": str(e)}, status_code=400)
+        return _Json({"error": "Невідома дія."}, status_code=400)
+
     async def chats_search(r):
         """Пошук у словах людини й агента в усіх розмовах (AH-228)."""
         return _Json({"found": await run_in_threadpool(chat_text.search, list(facade.chats.chats.values()), r.query_params.get("q") or "")})
@@ -2019,6 +2068,8 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         Route("/api/v1/errands", v1(errands_get, "agents-read"), methods=["GET"]),
         Route("/api/v1/errands", v1(errands_post, "agents"), methods=["POST"]),
         Route("/api/v1/chats", v1(chats_get, "agents-read"), methods=["GET"]),
+        Route("/api/v1/memory", v1(memory_get, "agents-read"), methods=["GET"]),
+        Route("/api/v1/memory", v1(memory_post, "agents"), methods=["POST"]),
         Route("/api/v1/mentions", v1(mentions_get, "agents"), methods=["GET"]),      # підказка потрібна лише тому, хто може писати агентові
         Route("/api/v1/chats", v1(chats_new, "agents"), methods=["POST"]),
         Route("/api/v1/chats/about", v1(chats_about, "agents"), methods=["POST"]),

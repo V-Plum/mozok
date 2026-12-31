@@ -193,9 +193,9 @@ async fn open_setup(app: AppHandle) {
 fn set_tray(app: AppHandle, shell: State<Shell>, tooltip: String, muted: bool, mark: Option<String>) {
     if let Some(tray) = app.tray_by_id("main") {
         // Знак у кольорі стану (AH-275); картинки малює scripts/tray_icons.py. Те саме двічі не ставимо: Windows перемальовує трей.
-        let mark = mark.unwrap_or_default();
+        // Немає значення — сторінка ще не знає стану: значок лишається, який був.
         let mut shown = shell.tray_mark.lock().unwrap_or_else(|e| e.into_inner());
-        if *shown != mark {
+        if let Some(mark) = mark.filter(|m| *m != *shown) {
             let icon = match mark.as_str() {
                 "warn" => Some(tauri::include_image!("icons/tray-warn.png")),
                 "crit" => Some(tauri::include_image!("icons/tray-crit.png")),

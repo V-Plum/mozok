@@ -785,3 +785,10 @@ export interface VoiceLocal {
   settings: { hotkey: { enabled: boolean; keys: string; mode: "hold" | "toggle" }; wake: { enabled: boolean; phrase: string; sensitivity: number }; mic: string; sounds: boolean };
   mics: string[]; mic_default: string | null; hotkey_error: string; wake_available: boolean; wake_error: string; phase: string;
 }
+/** Пам'ять агента (AH-231): places — робочі теки, з якими працює Mozok; listed — чи є запис у переліку, який агент читає на старті. */
+export type MemoryItem = { file: string; title: string; description: string; type: string; changed: number; size: number; listed: boolean; text: string };
+export type MemoryInfo = {
+  places: { id: string; cwd: string; count: number }[]; place: string | null; items: MemoryItem[];
+  removed: { id: string; file: string; title: string; at: number }[];
+};
+export type MemoryRecord = { file: string; title: string; hook: string; description: string; described: boolean; type: string; body: string; sha: string; path: string };

@@ -17,13 +17,26 @@
   function key(e: KeyboardEvent) {
     if (e.key === "Escape") oncancel();
   }
+  // Фокус — у вікні підтвердження, а не на тому, що під ним: інакше Enter натискав би кнопку сторінки. На саме вікно, не на
+  // кнопку: випадковий Enter нічого не підтверджує. Tab із вікна не виходить; після закриття фокус вертається.
+  function modal(node: HTMLElement) {
+    const back = document.activeElement as HTMLElement | null;
+    (node.querySelector("input") ?? node).focus({ preventScroll: true });
+    return () => { if (!document.activeElement || document.activeElement === document.body || node.contains(document.activeElement)) back?.focus?.({ preventScroll: true }); };
+  }
+  function trap(e: KeyboardEvent) {
+    if (e.key !== "Tab") return;
+    const all = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>("button:not(:disabled), input")];
+    const first = all[0], last = all[all.length - 1], at = document.activeElement;
+    if (e.shiftKey ? at === first || at === e.currentTarget : at === last) { e.preventDefault(); (e.shiftKey ? last : first)?.focus(); }
+  }
 </script>
 
 <svelte:window onkeydown={key} />
 
 <div class="scrim" transition:fade={{ duration: 140 }} onclick={oncancel} role="presentation"></div>
 <div class="wrap">
-  <div class="dialog glass-3" role="alertdialog" aria-modal="true" aria-labelledby="dlg-title"
+  <div class="dialog glass-3" role="alertdialog" aria-modal="true" aria-labelledby="dlg-title" tabindex="-1" {@attach modal} onkeydown={trap}
        transition:scale={{ duration: 180, start: 0.96 }}>
     <h2 id="dlg-title">{action.title}?</h2>
     {#if action.target}<p class="target">{action.target}</p>{/if}
@@ -31,8 +44,7 @@
     {#if dangerous}
       <label>
         <span class="muted">{t("Щоб підтвердити, введіть «{target}»", { target: action.target })}</span>
-        <!-- svelte-ignore a11y_autofocus -->
-        <input bind:value={typed} autofocus spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off" />
+        <input bind:value={typed} spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off" />
       </label>
     {/if}
     <div class="row">
@@ -49,7 +61,7 @@
   .wrap { position: fixed; inset: 0; display: grid; place-items: center; z-index: 11; pointer-events: none; }
   .dialog {
     pointer-events: auto; width: min(440px, calc(100vw - 48px)); padding: var(--s5);
-    border-radius: var(--r-l); display: grid; gap: var(--s3);
+    border-radius: var(--r-l); display: grid; gap: var(--s3); outline: none;
   }
   h2 { font-size: var(--f-l); font-weight: 600; letter-spacing: -0.01em; }
   .target { font-weight: 600; }

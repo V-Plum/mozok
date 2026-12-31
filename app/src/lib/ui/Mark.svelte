@@ -103,8 +103,6 @@
           timer = setTimeout(settle, isVideo ? LOOP[k] + 2000 : LOOP[k] - ((performance.now() - began) % LOOP[k]));
         }
       } else if (still) {
-        for (const p of box?.querySelectorAll<SVGElement>(".beat") ?? []) // «подих» не обривається: дотягується до повного кольору
-          p.animate([{ opacity: getComputedStyle(p).opacity }, { opacity: 1 }], { duration: 600, easing: "ease" });
         later = setTimeout(() => { // кольори вже звичайні: на місце нерухомого знака — той самий, що вміє рухатись
           still = false;
           if (isVideo) tinted = false;
@@ -117,6 +115,14 @@
     });
   });
   onDestroy(() => clearTimeout(later));
+  // «Подих» частини, що вже не проблемна, не обривається: дотягується до повного кольору.
+  const beats = $derived([0, 1, 2, 3].map((i) => !!look && RED.includes(i < 3 ? look.parts[i] : look.core)));
+  $effect.pre(() => {
+    const on = beats;
+    untrack(() => box?.querySelectorAll<SVGElement>("polygon[data-i]").forEach((p, i) => {
+      if (!on[i] && p.classList.contains("beat")) p.animate([{ opacity: getComputedStyle(p).opacity }, { opacity: 1 }], { duration: 600, easing: "ease" });
+    }));
+  });
 
   function run(on: boolean) {
     moving = on;
@@ -165,11 +171,13 @@
       style:--mk0={tone(look?.parts[0], "#6CB6F8")} style:--mk1={tone(look?.parts[1], "#4A90E2", true)} style:--mk2={tone(look?.parts[2], "#68B4F8")}
       onpointerenter={() => { if (!moving && !alarm) play(1); }}>
   {#if still}
-    <svg viewBox="-16 -16 544 544"><g stroke-width="8" stroke-linejoin="round">
+    <!-- об'ємний знак у своєму кадрі трохи менший за плаский: поле ширше, щоб підміна не «підстрибувала» -->
+    <svg viewBox={isVideo ? "-44.5 -44.5 601 601" : "-16 -16 544 544"}><g stroke-width="8" stroke-linejoin="round">
       {#each SHAPE as [e, points], i (e)}
-        <polygon class={{ beat: look && RED.includes(i < 3 ? look.parts[i] : look.core) }} {points} fill={`var(--mk${e})`} stroke={`var(--mk${e})`} />
+        <polygon data-i={i} class={{ beat: beats[i] }} {points} fill={`var(--mk${e})`} stroke={`var(--mk${e})`} />
       {/each}
     </g></svg>
+    {#if isVideo}<img class={["bevel", { gone: tinted && alarm }]} src="/mozok_3d_still.png" alt="" />{/if}
   {:else if isVideo && flat}
     <img src="/mozok_3d_still.png" alt="" />
   {:else if isVideo}
@@ -180,10 +188,13 @@
 </span>
 
 <style>
-  .mozok-mark { flex: none; display: block; transition: --mkfx 600ms ease, --mkk 600ms ease, --mk0 600ms ease, --mk1 600ms ease, --mk2 600ms ease; }
+  .mozok-mark { flex: none; display: grid; transition: --mkfx 600ms ease, --mkk 600ms ease, --mk0 600ms ease, --mk1 600ms ease, --mk2 600ms ease; }
   /* проблемна частина повільно «дихає»; спокійні стоять */
   .beat { animation: beat 3.2s ease-in-out infinite; }
   @keyframes beat { 50% { opacity: 0.55; } }
   :global(:root[data-motion="off"]) .beat { animation: none; }
-  .mozok-mark :global(svg), video, img { display: block; width: 100%; height: 100%; }
+  /* об'ємний вигляд розчиняється в плаский і назад; назад — коли кольори вже повернулись */
+  .bevel { transition: opacity 250ms ease 500ms; }
+  .bevel.gone { opacity: 0; transition-delay: 0ms; }
+  .mozok-mark :global(svg), video, img { grid-area: 1 / 1; display: block; min-width: 0; min-height: 0; width: 100%; height: 100%; }
 </style>

@@ -46,7 +46,7 @@
     const acts = !canAct || !core.online ? [] : pick(Object.values(core.actions).map((a) => ({
       key: "a:" + a.id, group: t("Дії"), icon: "play", title: a.title, note: core.running[a.id] ? t("виконується") : a.target, risk: a.risk, off: !!core.running[a.id], run: () => onaction(a.id),
     })), typed ? 8 : 5);
-    const talks = pick(list.map((c) => ({ key: "c:" + c.id, group: t("Розмови"), icon: "agents", title: c.title, note: "", run: () => onchat(c.id) })), typed ? 6 : 4);
+    const talks = !agents ? [] : pick(list.map((c) => ({ key: "c:" + c.id, group: t("Розмови"), icon: "agents", title: c.title, note: "", run: () => onchat(c.id) })), typed ? 6 : 4);
     const ask: Row[] = typed && agents && core.online ? [{ key: "ask", group: t("Агент"), icon: "agents", title: t("Спитати агента: {text}", { text: q.trim() }), note: t("нова розмова"), run: () => onask(q.trim()) }] : [];
     return [...go, ...acts, ...talks, ...ask];
   });
@@ -62,9 +62,11 @@
   }
   function run(r: Row | undefined) {
     if (!r || r.off) return;
+    ran = true;
     onclose();
     r.run();
   }
+  let ran = false;                   // щось обрано: фокус далі належить тому, що відкрилось, а не кнопці, звідки прийшли
   function key(e: KeyboardEvent) {
     if (e.isComposing) return;
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onclose(); }
@@ -76,7 +78,7 @@
   function modal(node: HTMLInputElement) {
     const back = document.activeElement as HTMLElement | null;
     node.focus({ preventScroll: true });
-    return () => { if (!document.activeElement || document.activeElement === document.body || document.activeElement === node) back?.focus?.({ preventScroll: true }); };
+    return () => { if (!ran && (!document.activeElement || document.activeElement === document.body || document.activeElement === node)) back?.focus?.({ preventScroll: true }); };
   }
   onMount(() => {
     if (agents && core.online) loadChats().then((i) => (list = [...i.chats].sort((a, b) => (b.last ?? 0) - (a.last ?? 0)))).catch((e) => (trouble = why(e, t("Ядро не відповіло."))));
