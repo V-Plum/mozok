@@ -13,6 +13,12 @@ replace Home Assistant or its dashboards: it sits beside it and takes care of th
 > Early version (0.2). Windows 11, 64-bit; Windows 10 (1809 or later) should work but is less tested. The interface
 > is in Ukrainian and English.
 
+![Overview: the state of the home, energy, this computer](docs/screens/overview-dark-en.png)
+
+![Updates: what is waiting, release notes, a review by the agent](docs/screens/updates-dark-en.png)
+
+The screenshots show a made-up home from the demo mode (see [Try it without Home Assistant](#try-it-without-home-assistant)).
+
 ## What it does
 
 - **Overview.** One screen with the state of the home: Home Assistant, its integrations, Zigbee and Thread, the
@@ -151,7 +157,17 @@ A full local build — pages, the embedded Python with the core, the exe and the
 build produces no update files of its own. It still checks for official releases and will offer them when a newer
 version appears; decline, and keep automatic install off, if you want to stay on your own build.
 Releases are built by GitHub Actions when a `vX.Y.Z` tag is pushed (the version lives in
-`app/src-tauri/tauri.conf.json`, `app/src-tauri/Cargo.toml` and `app/package.json`).
+`app/src-tauri/tauri.conf.json`, `app/src-tauri/Cargo.toml`, `app/package.json` and `core/aihome_cc/__init__.py`).
+
+### Try it without Home Assistant
+
+`python core/tools/demo.py` starts a real core on a made-up home: a stand-in that answers like Home Assistant
+(rooms, devices, updates, add-ons), a separate port (8797) and a throwaway data folder. It does not touch a
+Mozok already installed on the machine, the Windows password store, or any real home; agents are switched off
+in it. Add `--lang en` for English names. Open the development window on it with the address the script prints
+(`bun run dev` in `app`, then `http://localhost:1420/?core=…&token=…`).
+
+`python core/tools/demo_shots.py` takes the screenshots above from that demo (it needs Edge or Chrome).
 
 ## Layout
 
