@@ -41,6 +41,14 @@ jobs:
         run: |
           cd app; bun run build; if ($LASTEXITCODE) { exit 1 }
           cd ..; python -X utf8 stage.py
+      # Without the secret the release goes out unsigned, as before (docs/RELEASING.md)
+      - name: Code signing certificate
+        id: signing
+        shell: pwsh
+        env:
+          MOZOK_CODESIGN_P12: ${{ secrets.MOZOK_CODESIGN_P12 }}
+          MOZOK_CODESIGN_P12_PASS: ${{ secrets.MOZOK_CODESIGN_P12_PASS }}
+        run: scripts/signing.ps1 -Setup
       - uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # action-v1.0.1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -49,7 +57,7 @@ jobs:
         with:
           projectPath: app
           tauriScript: bun run tauri
-          args: --config src-tauri/bundle.conf.json
+          args: --config src-tauri/bundle.conf.json ${{ steps.signing.outputs.args }}
           tagName: ${{ github.ref_name }}
           releaseName: Mozok ${{ github.ref_name }}
           generateReleaseNotes: true
@@ -57,3 +65,7 @@ jobs:
           prerelease: false
           uploadUpdaterJson: true
           updaterJsonPreferNsis: true
+      - name: The published installer is signed
+        if: steps.signing.outputs.args != ''
+        shell: pwsh
+        run: scripts/signing.ps1 -Check app/src-tauri/target/release/bundle/nsis/*-setup.exe

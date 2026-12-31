@@ -1,0 +1,66 @@
+name: Package
+# Builds the installer the way a release does, signs it with a certificate made on the spot, installs it and
+# checks the signatures. Publishes nothing and uses no secrets.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/package.yml
+      - .github/workflows/release.yml
+      - scripts/signing.ps1
+      - stage.py
+      - app/src-tauri/tauri.conf.json
+      - app/src-tauri/bundle.conf.json
+      - app/src-tauri/installer/**
+permissions:
+  contents: read
+concurrency:
+  group: package-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: app/src-tauri
+          # Бібліотеку розпізнавання мови її збірка качає в target/sherpa-onnx-prebuilt. Кеш цю теку сам не
+          # зберігає, а вдруге скрипт збірки не запускається — без неї лінкування падає.
+          cache-directories: app/src-tauri/target/sherpa-onnx-prebuilt
+          prefix-key: v2-rust
+      - name: Install
+        working-directory: app
+        run: bun install --frozen-lockfile
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Interface, embedded Python and core for the installer
+        run: |
+          cd app; bun run build; if ($LASTEXITCODE) { exit 1 }
+          cd ..; python -X utf8 stage.py
+      - name: Certificate made on the spot
+        id: signing
+        shell: pwsh
+        run: scripts/signing.ps1 -Setup -Throwaway
+      - name: Installer
+        working-directory: app
+        shell: pwsh
+        run: |
+          # Update files need the project's key, which this check has no business with
+          '{"bundle":{"createUpdaterArtifacts":false}}' | Set-Content -Encoding ascii src-tauri/target/no-updater.conf.json
+          $signing = "${{ steps.signing.outputs.args }}".Split(" ")
+          bun run tauri build --config src-tauri/bundle.conf.json --config src-tauri/target/no-updater.conf.json @signing
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Install it and check every signature
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem app/src-tauri/target/release/bundle/nsis/*-setup.exe)[0].FullName
+          $p = Start-Process $setup -ArgumentList /S -PassThru
+          if (-not $p.WaitForExit(300000)) { throw "the installer is still running after 5 minutes" }
+          if ($p.ExitCode) { throw "the installer failed: $($p.ExitCode)" }
+          scripts/signing.ps1 -Check $setup, "$env:LOCALAPPDATA\Mozok\mozok.exe", "$env:LOCALAPPDATA\Mozok\uninstall.exe"
