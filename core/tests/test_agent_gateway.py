@@ -523,6 +523,11 @@ gw232.rules.add({"key": "job_run:j.conf", "title": "t", "target": "Бекап"},
 check("dry run: a standing permission counts, in an errand only if marked for errands", dry("job_run", {"id": "j.conf"})["would"] == "run" and dry("job_run", {"id": "j.conf"}, errand=True)["would"] == "ask")
 gw232.call("action_run", {"id": "plex.restart"}, "mcp:X"); p232 = gw232.approvals.pending()[0]
 check("the request carries the consequences", p232["effects"] == [{"note": "Plex зараз хтось дивиться."}] and "effects" not in _st.slim_approvals([p232], "view")[0])
+def meanwhile(*a):
+    order.append([x["kind"] if "kind" in x else x.get("action") for x in f298.journal.tail(1)]); gw232.approvals.decide(gw232.approvals.pending()[-1]["id"], False, "ui"); return ["запізно"]
+order = []; f298.actions.preview = meanwhile; r = gw232.call("action_run", {"id": "plex.restart"}, "mcp:Late")
+check("the request is journalled before the consequences are worked out", "mcp.request" in str(order))
+check("a request decided meanwhile is not touched by them", "effects" not in gw232.approvals.get(r["approval_id"]) and gw232.approvals.get(r["approval_id"])["state"] != "pending")
 f298.actions.preview = lambda *a: 1 / 0
 check("a preview that fails does not stop the request", gw232.call("action_run", {"id": "plex.restart"}, "mcp:Y")["status"] == "approval_required" and "effects" not in gw232.approvals.pending()[1])
 f298.actions = Actions()

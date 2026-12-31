@@ -62,6 +62,7 @@ ERRAND_SETUP = ("Mozok: доручення не править налаштув�
 ERRAND_SAFE = frozenset({"Read", "Grep", "Glob", "LS", "NotebookRead", "LSP", "ToolSearch", "TodoWrite", "TodoRead", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet",
                          "Agent", "Task", "TaskOutput", "BashOutput", "TaskStop", "KillShell", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode"}) | WRITERS
 ERRAND_UNREAD = ERRAND_MARK + "зробило виклик, який не вдалося перевірити. Його не виконано."
+ROLE_ASKS = "Mozok: роль цієї розмови питає власника про кожну зміну."
 ERRAND_ASKS = "Mozok: у дорученні цей інструмент потребує дозволу власника."
 KIT_SKILL = re.compile(r"^mozok:([a-z0-9][a-z0-9-]{0,63})$")
 ERRAND_SETUP_DIRS = (".claude", ".git", ".vscode", ".codex")
@@ -79,7 +80,7 @@ UNDO_MAX_TOTAL = 50 * 2 ** 20               # стеля копій на одн�
 _TOKEN = re.compile(r"[^\s\"'`;|&()<>=,]+")
 _CD = frozenset({"cd", "pushd", "chdir", "set-location", "sl", "push-location"})
 _WILD = re.compile(r"[*?\[{]")
-_SELF = frozenset(posixpath.normpath(str(pathlib.Path(__file__).resolve().with_name(n)).replace("\\", "/").lower()) for n in ("agent_guard.py", "codex_guard.py"))
+_SELF = frozenset(posixpath.normpath(str(pathlib.Path(__file__).resolve().with_name(n)).replace("\\", "/").lower()) for n in ("agent_guard.py", "codex_guard.py", "agent_roles.py"))
 
 
 def _resolve(text: str, cwd: str = "") -> str:
@@ -326,6 +327,14 @@ def keep_after(directory: str, tool: str, tool_input, cwd: str = "", now=time.ti
         return
 
 
+def _role(argv: list) -> str:
+    """Роль із командного рядка; прапорець без значення — невідома роль, а не її відсутність."""
+    if "--role" not in argv:
+        return ""
+    k = argv.index("--role") + 1
+    return argv[k] if k < len(argv) and argv[k] and not argv[k].startswith("--") else "?"
+
+
 def _b64_arg(argv: list, flag: str) -> str | None:
     """Значення прапорця (тека в base64: шлях не має залежати від оболонки, якою CLI запускає хук). None — прапорця немає; "" — не розібрати."""
     if flag not in argv[1:]:
@@ -341,7 +350,7 @@ def main(argv=None) -> int:
     try:
         return _main(argv)
     except Exception:                    # noqa: BLE001 — збій хука CLI вважає згодою; у дорученні має бути відмова
-        if "--errand" not in argv:
+        if "--errand" not in argv and "--role" not in argv:
             raise
         sys.stderr.buffer.write(ERRAND_UNREAD.encode("utf-8"))
         return 2
@@ -353,7 +362,7 @@ def _main(argv) -> int:
     except ValueError:
         event = None
     tool = str(event.get("tool_name", "")) if isinstance(event, dict) else ""
-    if not tool and "--errand" in argv:  # виклик доручення, якого не розібрати: власника поруч немає, тож ні
+    if not tool and ("--errand" in argv or "--role" in argv):  # виклик доручення, якого не розібрати: власника поруч немає, тож ні
         sys.stderr.buffer.write(ERRAND_UNREAD.encode("utf-8"))
         return 2
     if not isinstance(event, dict) or tool.startswith(OWN_TOOLS):
@@ -370,14 +379,27 @@ def _main(argv) -> int:
         if why:
             sys.stderr.buffer.write(why.encode("utf-8"))
             return 2
+    role, asks = _role(argv), False
+    if role:                             # роль розмови (AH-235): чого вона не має, того немає й з дозволом власника
+        if __package__:
+            from . import agent_roles as roles
+        else:                            # хук запущено файлом: сусідній модуль лежить поруч
+            import agent_roles as roles
+        data = event.get("tool_input") if isinstance(event.get("tool_input"), dict) else {}
+        own = tool == "Skill" and own_skill(data.get("skill"), argv[0])
+        why = roles.cli_refusal(role, tool, own) or (ERRAND_DOOR if isinstance(data.get("command"), str) and _DOORS.search(data["command"]) else None)
+        if why:
+            sys.stderr.buffer.write(why.encode("utf-8"))
+            return 2
+        asks = roles.cli_asks(role, tool, own)
     if blocked(event.get("tool_input"), argv[0] if argv else "", cwd, tool):
         sys.stderr.buffer.write(REASON.encode("utf-8"))
         return 2
     undo = _b64_arg(argv, "--undo")
     if undo:                             # виклик дозволено: копія файла перед правкою (AH-225)
         keep_before(undo, tool, event.get("tool_input"), cwd)
-    if root is not None and errand_asks(tool, event.get("tool_input"), argv[0]):      # «спитати» від хука переважає «дозволяти» з налаштувань користувача
-        sys.stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": ERRAND_ASKS}}))
+    if asks or root is not None and errand_asks(tool, event.get("tool_input"), argv[0]):      # «спитати» від хука переважає «дозволяти» з налаштувань користувача
+        sys.stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "ask", "permissionDecisionReason": ROLE_ASKS if asks else ERRAND_ASKS}}))
     return 0
 
 

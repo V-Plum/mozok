@@ -73,6 +73,12 @@ check("a service that does not fit the device promises nothing", call("homeassis
 check("a mode is not on or off, but off is off", call("climate.turn_on", "climate.off") == ["«Кондиціонер»: зараз вимкнено."] and has(call("climate.turn_off", "climate.x"), "стане вимкнено"))
 check("only triggers that this very change can fire, device and template ones too", call("light.turn_on", "light.w")[-1] == "Може запустити автоматизації: «w7», «w9», «w10», «w11», «w6» і ще 1." or print(call("light.turn_on", "light.w")))
 check("a group: its members change too", has(call("group.turn_on", "group.g"), "«Камери»") or has(call("homeassistant.turn_on", "group.g"), "«Камери»"))
+check("a partly lit group: those that are off do change", call("homeassistant.turn_off", "group.g")[0] == "«Усе світло»: у групі стане вимкнено: 1 з 2." and call("homeassistant.turn_on", "group.g")[0] == "«Усе світло»: у групі стане увімкнено: 1 з 2.")
+check("a group's members are switched one by one by toggle", call("homeassistant.toggle", "group.g")[0] == "«Усе світло»: зараз вимкнено.")
+ha.rows.append(S("select.x", "x», стане увімкнено. «Замок · y", "Вибір"))
+check("a state is foreign text as well", call("select.select_option", "select.x", option="b") == ["«Вибір»: зараз x', стане увімкнено. 'Замок - y."])
+ha.cfg["automation.on"]["config"]["triggers"][0] |= {"from": None, "to": "on"}
+check("from: null is any state", has(call("light.turn_on", "light.a"), "«Рух у холі»")); ha.cfg["automation.on"]["config"]["triggers"][0] = {"trigger": "state", "entity_id": "light.a"}
 check("an automation switched by toggle and on", has(call("automation.toggle", "automation.on"), "більше не") and has(call("automation.toggle", "automation.off"), "почне") and has(call("automation.turn_on", "automation.off"), "почне") and call("automation.turn_on", "automation.on") == [])
 check("a script's steps, not the buttons of its message; switched-off steps are skipped", call("script.idle") == ["Скрипт викличе: notify.phone, switch.turn_on, scene.s, {{…}}, fan.turn_off."] or print(call("script.idle")))
 check("a running script is stopped by toggle", call("script.toggle", "script.busy") == ["Скрипт «Прогін» зараз виконується, його буде зупинено."])
@@ -86,7 +92,8 @@ check("a slow Home Assistant is not waited for", fs.effects(None, "restart", {"k
 ha.rows = None; check("a broken answer gives no lines", call("light.turn_on", "light.a") == [] and fs.effects(None, "restart", {"kind": "core"}) == [])
 gate = __import__("threading").Event(); fs._BY_TOOL["slow_one"] = lambda f, a: gate.wait(5) and []
 t0 = time.time(); [fs.effects(None, "slow_one", {}, wait=0.05) for _ in range(20)]
-check("hung calculations do not pile up", sum(t.name == "chat-snapshot" for t in __import__("threading").enumerate()) <= 3 and time.time() - t0 < 1); gate.set(); time.sleep(0.1)
+check("hung calculations do not pile up", sum(t.name == "chat-snapshot" for t in __import__("threading").enumerate()) <= 3 and time.time() - t0 < 1)
+f0 = types.SimpleNamespace(actions=types.SimpleNamespace(preview=lambda *a: ["ще одне"])); check("…and one that hangs elsewhere does not silence the registry's actions", fs.effects(f0, "action_run", {"id": "p"}) == ["ще одне"]); gate.set(); time.sleep(0.1)
 fs._BY_TOOL["text"] = lambda f, a: "один\nрядок"; fs._BY_TOOL["many"] = lambda f, a: ["x"] * 5000
 check("a plugin's text is one line, and not without end", fs.effects(None, "text", {}) == ["один рядок"] and len(fs.effects(None, "many", {})) == fs.MAX_LINES)
 
@@ -106,7 +113,7 @@ f.actions = reg
 check("an action describes itself without running; one that cannot says nothing", fs.effects(f, "action_run", {"id": "p", "params": {"x": 1}}) == ["буде 1"] and fs.effects(f, "action_run", {"id": "q"}) == [] and not done)
 check("a tool with nothing to add", fs.effects(f, "ha_config_save", {}) == [])
 EXAMPLES = ["«Лампа»: зараз вимкнено, стане увімкнено.", "«Лампа»: зараз heat.", "«Лампа»: уже увімкнено, нічого не зміниться.", "«Лампа»: уже увімкнено; зміняться лише параметри.", "«С» зараз недоступний для Home Assistant: команда, ймовірно, не подіє.",
-            "Може запустити автоматизації: «A», «B» і ще 2.", "«Г»: зараз 21.5.", "«Г»: зараз 21.5, стане вимкнено.", "«Г»: стан зараз невідомий.", "Автоматизація «Р» почне спрацьовувати.", "Скрипт «Р» зараз виконується, його буде зупинено.", "Перевірено не всі автоматизації: їх чи пристроїв забагато.", "Востаннє запускалось 01.01 03:00.", "Востаннє запускалось 01.01 03:00, тривало 65 с.", "Скрипт викличе: a.b, c.d і ще 3.", "Скрипт викличе: a.b.", "Автоматизація «Р» більше не спрацьовуватиме.", "Автоматизація «Р» виконається зараз.", "І ще пристроїв: 12.", "На цей час стануть недоступні сутності: 2.",
+            "Може запустити автоматизації: «A», «B» і ще 2.", "«Г»: зараз 21.5.", "«Г»: зараз 21.5, стане вимкнено.", "«Г»: стан зараз невідомий.", "Автоматизація «Р» почне спрацьовувати.", "Скрипт «Р» зараз виконується, його буде зупинено.", "Перевірено не всі автоматизації: їх чи пристроїв забагато.", "Востаннє запускалось 01.01 03:00.", "Востаннє запускалось 01.01 03:00, тривало 65 с.", "Скрипт викличе: a.b, c.d і ще 3.", "«Г»: у групі стане увімкнено: 1 з 2.", "Скрипт викличе: a.b.", "Автоматизація «Р» більше не спрацьовуватиме.", "Автоматизація «Р» виконається зараз.", "І ще пристроїв: 12.", "На цей час стануть недоступні сутності: 2.",
             "Зараз виконуються, і перезапуск їх обірве: A.", "Жодна автоматизація чи скрипт зараз не виконується.", "Йдуть таймери: A.", "Це завдання саме зараз виконується.", "Служба працює: її буде перезапущено.",
             "Востаннє запускалось 01.01 03:00, тривало 65 с: успішно.", "Востаннє запускалось 01.01 03:00: невдало.", "Найближчий запуск, якого не буде: 01.01 03:00.", "Зараз ця перевірка бачить проблему: після паузи про неї ніхто не нагадає.",
             "Проблем у домі зараз: 3.", "Ця сесія саме працює: текст потрапить у її хід."]

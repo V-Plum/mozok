@@ -126,6 +126,8 @@ sent = []
 pl.link.request = lambda m, path, body=None, timeout=20: sent.append(path)
 ha_tools._states = lambda: [S("light.a", "on")]; ha_tools._registry = lambda: {}
 f.protect = types.SimpleNamespace(patterns=lambda: [])
+pv = f.actions.preview("batteries.lamp")
+check("a described action tells what would happen, and sends nothing", pv == ["«LIGHT.A»: уже увімкнено, нічого не зміниться."] and sent == [] or print(pv))
 r1 = f.actions.run("batteries.lamp", "ui")
 f.protect = types.SimpleNamespace(patterns=lambda: ["light.a"])
 r2 = f.actions.run("batteries.lamp", "ui")

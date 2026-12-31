@@ -16,7 +16,7 @@ import secrets
 import threading
 import time
 
-from . import paths
+from . import agent_roles, paths
 from . import __version__
 from .agent_gateway import GatewayError, TOOLS
 
@@ -116,12 +116,17 @@ _HINT = (" Якщо відповідь має status=approval_required — вл�
          "mozok_approval_wait з approval_id. Не повторюйте запит і не шукайте обхідних шляхів.")
 
 
-def tool_list() -> list[dict]:
+def tool_list(role: str = "") -> list[dict]:
+    """role — роль розмови (AH-235): чого вона не має, того агент і не бачить."""
     out = []
     for name, t in TOOLS.items():
+        if agent_roles.tool_refusal(role, name, bool(t.get("read"))):
+            continue
         out.append({"name": "mozok_" + name, "description": "Mozok: " + t["description"] + ("" if t.get("read") else _HINT),
                     "inputSchema": _schema(t["params"]),
                     "annotations": {"readOnlyHint": bool(t.get("read"))}})
+    if role == "watcher" or not agent_roles.known(role):      # запитів така розмова не створює
+        return out
     out.append({"name": "mozok_approval_wait",
                 "description": "Mozok: дочекатися рішення власника щодо запиту (до timeout_sec, не більше 110 с). "
                                "Повертає стан; якщо досі pending — можна викликати ще раз. unknown — ядро перезапустилось під час дії: невідомо, чи вона виконалась; прочитайте стан, не повторюйте наосліп.",
@@ -176,7 +181,7 @@ def handle(gateway, msg, actor: str, sleep=time.sleep) -> dict | None:
     if method == "ping":
         return {"jsonrpc": "2.0", "id": mid, "result": {}}
     if method == "tools/list":
-        return {"jsonrpc": "2.0", "id": mid, "result": {"tools": tool_list()}}
+        return {"jsonrpc": "2.0", "id": mid, "result": {"tools": tool_list(getattr(gateway, "role", ""))}}
     if method == "tools/call":
         try:
             out = _call_tool(gateway, params.get("name"), params.get("arguments"), actor, sleep)

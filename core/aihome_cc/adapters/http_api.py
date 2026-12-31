@@ -77,8 +77,8 @@ class _FromChat:
     доручення позначає як «без власника поруч» (AH-244)."""
     ASKED: dict[str, str] = {}             # запит на дозвіл → розмова, що його створила; після перезапуску ядра посилання просто немає
 
-    def __init__(self, gateway, chat: str, errand: bool = False):
-        self._g, self._chat, self._errand = gateway, chat, errand
+    def __init__(self, gateway, chat: str, errand: bool = False, role: str = ""):
+        self._g, self._chat, self._errand, self.role = gateway, chat, errand, role      # role читає mcp_http.handle для списку інструментів
 
     def __getattr__(self, name):
         return getattr(self._g, name)
@@ -86,7 +86,7 @@ class _FromChat:
     def call(self, tool, args, actor):
         token = ORIGIN.set({"chat": self._chat})
         try:
-            out = self._g.call(tool, args, actor, **({"errand": True} if self._errand else {}))
+            out = self._g.call(tool, args, actor, **({"errand": True} if self._errand else {}), **({"role": self.role} if self.role else {}))
         finally:
             ORIGIN.reset(token)
         if isinstance(out, dict) and out.get("status") == "approval_required" and out.get("approval_id"):
@@ -1099,7 +1099,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         try:
             chat = await run_in_threadpool(
                 facade.chats.create, str(body.get("title") or ""), str(body.get("cwd") or ""),
-                str(body.get("model") or ""), str(body.get("effort") or ""), str(body.get("mode") or ""), body.get("budget"), body.get("snapshot") is True)
+                str(body.get("model") or ""), str(body.get("effort") or ""), str(body.get("mode") or ""), body.get("budget"), body.get("snapshot") is True, role=str(body.get("role") or ""))
         except AgentError as e:
             return _chat_err(e)
         facade.journal.add(r.state.actor, "chats.open", True, f"Відкрито розмову «{chat.meta['title']}»")
@@ -1367,7 +1367,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             return _Json({"error": "unknown chat"}, status_code=401)
         if chat is not None:
             errand = chat.is_errand()        # доручення: сталі дозволи — лише позначені для доручень (AH-244)
-            gateway, client = _FromChat(facade.gateway, cid, errand), "Доручення" if errand else client
+            gateway, client = _FromChat(facade.gateway, cid, errand, chat.meta.get("role") or ""), "Доручення" if errand else client
         out = await run_in_threadpool(mcp_mod.handle, gateway, msg, "mcp:" + client)
         return _Json(out) if out is not None else Response(status_code=202)
 

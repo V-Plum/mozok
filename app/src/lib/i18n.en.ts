@@ -1851,4 +1851,7 @@ export const EN: Record<string, string> = {
   "Змінено поля: {list}": "Changed fields: {list}",
   "Востаннє звірено {t}.": "Last compared {t}.",
   "Остання звірка не вдалася: {e}": "The last comparison failed: {e}",
+  "звичайний агент": "ordinary agent",
+  "роль: {r}": "role: {r}",
+  "Змінити роль потім не можна: відкрийте нову розмову.": "The role cannot be changed later: open a new conversation.",
 };

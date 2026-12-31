@@ -660,7 +660,7 @@ export interface CollectorPlan {
 export interface CollectorSettingsResult { settings: CollectorSettings; collector: CollectorInfo }
 /** Розмова з агентом у власній оболонці (AH-174). */
 export interface ChatMeta {
-  id: string; title: string; cwd: string; model: string; effort: string; mode: string;
+  id: string; title: string; cwd: string; model: string; effort: string; mode: string; role?: string;
   created: number; last: number | null; alive: boolean; busy: boolean; waiting: number; unread?: boolean;
   allow?: string[]; allow_until?: Record<string, number>; budget?: ChatBudget; budget_blind?: boolean; files_bytes?: number; // AH-176: правила «завжди дозволяти», обсяг вкладень
 }
@@ -675,6 +675,7 @@ export interface ChatEvent {
   restored?: string[]; deleted?: string[]; skipped?: { path: string; reason: string }[]; kept?: string | null; title?: string; // AH-225
   queued?: boolean; context?: string; stopped?: boolean; of?: number | number[]; tokens?: number;
   always?: boolean;
+  once?: boolean; // AH-235: роль питає щоразу, «завжди» й «на годину» не пропонуємо
   question?: boolean; answers?: Record<string, string>; // AH-222: питання агента з варіантами
   plan?: boolean; plan_text?: string; plan_cut?: boolean; // AH-223: план агента на затвердження
   diff?: FileDiff;
@@ -692,7 +693,10 @@ export function questionsOf(input: unknown): AgentQuestion[] {
   return Array.isArray(qs) ? qs.filter((q): q is AgentQuestion => !!q && typeof q.question === "string" && Array.isArray(q.options)) : [];
 }
 /** Доручення агентові за розкладом (AH-203). */
+/** Роль агента (AH-235): що розмові можна взагалі, незалежно від дозволів. */
+export interface AgentRole { id: string; title: string; note: string }
 export interface Errand {
+  role?: string;
   id: string; title: string; prompt: string; daily?: string | null; weekly?: string | null; cwd: string; model: string; effort: string;
   budget: ChatBudget; next?: number | null; paused: boolean; running: boolean; chat: string | null; by?: string | null; allow?: string[];
   last?: { at: number; ok: boolean | null; note: string; chat?: string } | null;
@@ -700,7 +704,7 @@ export interface Errand {
 export interface ErrandsInfo {
   items: Errand[]; max: number; models: string[]; efforts: string[]; default_cwd: string;
   budget_max: Required<ChatBudget>; default_budget: ChatBudget; max_prompt: number; keep: number; opened?: string | null;
-  allow_policy?: "errand" | "run";
+  allow_policy?: "errand" | "run"; roles?: AgentRole[];
 }
 /** Підказка згадки через @ (AH-226): id — те, що піде агентові; name і where — чужий текст, без перекладу. */
 export interface MentionItem { kind: "entity" | "automation" | "file"; id: string; name: string; where: string }
@@ -715,6 +719,7 @@ export interface UndoPlan {
 }
 export interface ChatsInfo {
   budget_max?: Required<ChatBudget>;
+  roles?: AgentRole[]; // AH-235
   chats: ChatMeta[]; models: string[]; efforts: string[]; modes: string[]; max: number;
   available: boolean; default_cwd: string; opened?: string;
   limits?: { items: AgentLimit[]; updated: number | null } | null; max_chat_bytes?: number; // AH-176

@@ -26,7 +26,7 @@ class HA:
         self.yaml = {"automation.pack": {"id": "pack", "alias": "З пакета", "triggers": [], "actions": [{"action": "notify.x", "data": {"token": "SECRET-1"}}]}}
         self.ghosts, self.off, self.names, self.broken, self.mute, self.reject = set(), set(), {}, set(), set(), None
         self.lag, self.wait, self.dead_after, self.rest_down = 0, 0, None, False
-        self.gets = 0; self.reload()
+        self.gets = 0; self.no_text = set(); self.hook = None; self.reload()
     def reload(self): self.live = {k: self.expand(c) for k, c in self.conf.items()}
     def edit(self, key, cfg):
         if cfg is None: del self.conf[key]
@@ -52,6 +52,7 @@ class HA:
         _, _, _, kind, _, cid = path.split("/"); key = (kind, cid)
         if self.rest_down: raise OSError("timed out")
         if method == "GET": self.gets += 1
+        if method == "GET" and kind in self.no_text: raise urllib.error.HTTPError(path, 500, "secrets", {}, io.BytesIO(b"{}"))
         if method != "POST" and key not in self.conf: raise urllib.error.HTTPError(path, 404, "nf", {}, io.BytesIO(b"{}"))
         if method == "GET": return copy.deepcopy(self.conf[key])
         if method == "DELETE": del self.conf[key]
@@ -68,6 +69,7 @@ class HA:
             elif t.endswith("registry/list"): out.append([])
             elif t == "validate_config": out.append({"actions": {"valid": self.reject is None, "error": self.reject}})
             elif t in ("automation/config", "script/config"):
+                if self.hook: self.hook()
                 cfg = self.yaml.get(e) or next((c2 for k, c2 in self.live.items() if self.eid(k) == e and k not in self.off), None)
                 out.append(None if e in self.mute or cfg is None else {"config": copy.deepcopy(cfg)})
             else: raise AssertionError(t)
@@ -210,11 +212,39 @@ check("an unknown id is refused", refused(e.detail, "nope", part="немає"))
 
 # тексти, яких ще не прочитано
 hc.RESOLVE = 1; e5 = fresh(); step(e5); ha.edit(A("5"), bp(3)); ha.edit(A(), auto("Рано")); step(e5); un = [r for r in e5._rows() if r.get("unread")]
-check("a change before the first reading of the text is shown, but cannot be undone", un and e5.detail(un[0]["id"])["undo"] is None and "раніше" in e5.detail(un[0]["id"])["why"]); hc.RESOLVE = 10; step(e)
+check("a change before the first reading of the text is shown, but cannot be undone", un and e5.detail(un[0]["id"])["undo"] is None and "не має" in e5.detail(un[0]["id"])["why"]); hc.RESOLVE = 10; step(e)
 hc.READ = 2
 for i in range(6): ha.edit(A(f"m{i}"), auto(f"M{i}", i=f"m{i}"))
 got = [step(e) for _ in range(8)]
 check("many changes at once are read over several rounds, none is lost", max(got) <= 2 and sum(got) == 6); hc.READ = 20
+
+# тексти, яких Home Assistant не віддає (`!secret` у automations.yaml)
+ha.no_text = {"automation"}; ha.edit(A(), auto("Без тексту")); ha.edit(("script", "night"), {"alias": "Ніч 9", "sequence": []})
+check("a refused text stops neither the row nor the other kinds", step(e) == 2 and {x["kind"] for x in e.describe()["items"][:2]} == {"automation", "script"} and "код 500" in e.describe()["error"])
+bad = next(x for x in e.describe()["items"] if x["kind"] == "automation"); check("…the row names the fields and cannot be undone", e.detail(bad["id"])["parts"] == ["alias"] and e.detail(bad["id"])["undo"] is None)
+ha.edit(A("m0"), None); check("…and a deletion is seen by its absence, twice", step(e) == 0 and step(e) == 1 and top()["what"] == "deleted")
+ha.no_text = set(); step(e); step(e); ha.edit(A(), auto("З текстом")); check("…when the texts are back, so is the undo", step(e) == 1 and e.detail(top()["id"])["undo"] and e.describe()["error"] == "")
+# багато повернулось одразу; прочитане раніше, ніж перечитав Home Assistant; перенесене у файл
+hc.READ = 3; keys = [A(f"g{i}") for i in range(8)]; ha.ghosts = set(keys)
+for k in keys: ha.edit(k, auto(k[1], i=k[1]))
+for _ in range(9): step(e)
+for k in keys: ha.edit(k, None)
+for _ in range(9): step(e)
+for k in keys: ha.edit(k, auto(k[1], i=k[1]))
+check("many coming back at once are all created", sum(step(e) for _ in range(12)) == 8)
+for k in keys: ha.edit(k, None)
+for _ in range(9): step(e)
+hc.READ = 20; ha.ghosts = set(); step(e)
+e6 = fresh(); ha.conf[A()] = auto("Ще не діє"); step(e6); ha.reload()
+check("a text read before Home Assistant loaded it is still a change", step(e6) == 1 and e6.detail(top(e6)["id"])["undo"] is None); step(e)
+ha.edit(A("7"), auto("Переїзд", i="7")); step(e); mv = top(); d = e.detail(mv["id"]); del ha.conf[A("7")]
+check("an automation moved into a package is not offered for undo", d["undo"] and e.detail(mv["id"])["undo"] is None and "YAML" in e.detail(mv["id"])["why"]); ha.reload(); step(e)
+def late(): ha.hook = None; ha.conf[A()] = auto("Чужа посередині")
+old = h._config(*A()); ha.hook = late
+check("an edit made while the write was being prepared is not overwritten", refused(h.put, *A(), auto("Моя"), old, kind=h.Stale) and ha.conf[A()]["alias"] == "Чужа посередині")
+ha.reload(); step(e)
+old = h._config(*A()); ha.lag = 10 ** 9
+check("a slow reload of a healthy one is not rolled back", refused(h.put, *A(), auto("Повільний дім"), old, wait=0, part="досі працює зі старим", kind=h.Unsure) and ha.conf[A()]["alias"] == "Повільний дім"); ha.lag = ha.wait = 0; ha.reload(); step(e)
 
 # сховище
 check("search works by name and entity", len(e.describe("другий")["items"]) == 2 and e.describe("нема такого")["items"] == [])
@@ -226,6 +256,9 @@ hc.MAX_ROWS = 5
 for k in range(12): ha.edit(A(), auto(f"n{k}")); step(e)
 check("the journal is trimmed from the oldest end", 5 <= len(e._rows()) <= 11 and top()["name"] == "n11")
 (tmp / "c.json").write_text("{", encoding="utf-8"); e3 = fresh(tmp)
+with (tmp / "l.jsonl").open("a", encoding="utf-8") as f: f.write(json.dumps({"id": "old1", "ts": 1, "what": "changed", "kind": "automation", "after": {"k": "OLD-SECRET"}}) + "\n")
+e3 = fresh(tmp)
+check("rows of the first version are thrown out of the file", "OLD-SECRET" not in (tmp / "l.jsonl").read_text(encoding="utf-8") and refused(e3.detail, "old1", part="немає"))
 check("an unreadable memory starts a new baseline and keeps the journal", step(e3) == 0 and e3.describe()["ready"] and top(e3)["name"] == "n11")
 check("agents cannot write either file", all(agent_guard.blocked({"file_path": str(agent_guard and hc.paths.STATE / n)}, str(hc.paths.STATE)) for n in ("ha_changes.json", "ha_changes.jsonl")))
 

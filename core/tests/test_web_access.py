@@ -716,7 +716,7 @@ class GW3:
         f.journal.add(by, "mcp.approve", True, "Дозволено"); f.journal.add("mcp:Claude Code (дозволив ui)", "failed.ha_call", False, "500", {"title": "Увімкнути", "target": "Лампа", "error": "500"}); return dict(self.recs[rid])
     def describe(self): return {"pending": [], "recent": [], "rules": []}
 f.gateway = GW3()
-f.chats = _t0.SimpleNamespace(chats={}, by_key=lambda cid, key: _t0.SimpleNamespace(is_errand=lambda: False) if (cid, key) == ("c1", "k1") else None)
+f.chats = _t0.SimpleNamespace(chats={}, by_key=lambda cid, key: _t0.SimpleNamespace(is_errand=lambda: False, meta={}) if (cid, key) == ("c1", "k1") else None)
 def tool_(name, **h): return shut.post("/api/agent/mcp", headers={**AG, **h}, json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": {}}})
 mine_ = {"x-mozok-chat": "c1", "x-mozok-chat-key": "k1"}
 codes_ = [tool_("mozok_job_run", **mine_).status_code, tool_("mozok_ha_call", **mine_).status_code, tool_("mozok_job_run").status_code, tool_("mozok_job_run", **{"x-mozok-chat": "c1", "x-mozok-chat-key": "no"}).status_code]

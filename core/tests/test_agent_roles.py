@@ -1,0 +1,134 @@
+"""Ролі агентів (AH-235): кожен рубіж окремо — шлюз, список MCP, хук, файл налаштувань, місток дозволів, доручення."""
+import json, logging, pathlib, subprocess, sys, tempfile, threading, time, types
+import _env  # noqa: F401
+from aihome_cc import agent_guard as g, agent_gateway as gw, agent_roles as ro, agents, chats as ch, errands as er, mcp_http as mh, paths
+
+ok = fail = 0
+def check(name, cond):
+    global ok, fail
+    if cond: ok += 1
+    else: fail += 1; print("FAIL", name)
+READ = {k for k, v in gw.TOOLS.items() if v.get("read")}
+
+# ---- що має роль ----
+names = lambda role: {t["name"].removeprefix("mozok_") for t in mh.tool_list(role)}      # noqa: E731
+check("without a role nothing changes", names("") == set(gw.TOOLS) | {"approval_wait"})
+check("the watcher sees every reading tool and no other", names("watcher") == READ)
+check("the network role: the network, its guide, its requests", names("network") == {k for k in gw.TOOLS if k.startswith("net_")} | {"guide", "dry_run", "approval_status", "approval_wait"})
+check("the maker sees everything", names("maker") == names(""))
+check("an unknown role sees nothing and may do nothing", names("nope") == set() and all(ro.tool_refusal("nope", k, True) for k in gw.TOOLS) and ro.cli_refusal("nope", "Read") and ro.asks_always("nope"))
+check("the role text goes into a command line: plain ASCII, one line, no shell signs", all(r["prompt"].isascii() and not set(r["prompt"]) & set("\"&|^%!<>`\r\n") for r in ro.ROLES.values()))
+check("the watcher's tools of the CLI only read", not (ro.ROLES["watcher"]["cli"] & (g.WRITERS | {"Bash", "PowerShell", "WebFetch", "WebSearch", "Agent", "Task", "Monitor"})))
+
+# ---- шлюз ----
+ran = []
+class Acts:
+    def risk(self, aid, params=None): return "confirm"
+class Rules:
+    def has(self, key, errand=False): return True
+    def temporary(self, key): return False
+fac = types.SimpleNamespace(journal=types.SimpleNamespace(add=lambda *a, **k: None), config=types.SimpleNamespace(get=lambda k, d=None: d), telegram=None)
+G = gw.AgentGateway(fac, logging.getLogger("t"), approvals=gw.Approvals(pathlib.Path(tempfile.mkdtemp()) / "a.json"), rules=Rules())
+G._plan = lambda tool, args: (args, "confirm", "Т", "Ц", "с")
+G._perform = lambda tool, clean, *a, **k: ran.append(tool) or "зроблено"
+G._read = lambda tool, args: {"read": tool}
+G._rule = lambda tool, clean, title, target: {"key": tool, "title": title, "target": target}
+G._effects = lambda *a: []
+def no(fn, *a, part="Роль", **k):
+    try: fn(*a, **k); return False
+    except gw.GatewayError as e: return part in str(e)
+check("a standing permission works for an ordinary agent", G.call("job_run", {"id": "a"}, "x")["status"] == "ok" and ran == ["job_run"]); ran.clear()
+check("…but lets the watcher and the network role do nothing", no(G.call, "job_run", {"id": "a"}, "x", role="watcher") and no(G.call, "job_run", {"id": "a"}, "x", role="network") and no(G.call, "notifications_mute", {"minutes": None}, "x", role="watcher") and not ran)
+r = G.call("job_run", {"id": "a"}, "x", role="maker")
+check("the maker is asked about every time, and no standing permission can be given", r["status"] == "approval_required" and not ran and G.approvals.pending()[0].get("rule") is None)
+check("the network role reads the network, not the home", G.call("net_overview", {}, "x", role="network")["status"] == "ok" and no(G.call, "ha_states", {}, "x", role="network") and no(G.call, "state", {}, "x", role="network") and no(G.call, "journal", {}, "x", role="network"))
+check("…and two topics of the guide", G.call("guide", {"topic": "network"}, "x", role="network") and G.call("guide", {}, "x", role="network") and no(G.call, "guide", {"topic": "zigbee"}, "x", role="network"))
+check("a dry run does not go round the role", no(G.call, "dry_run", {"tool": "job_run", "args": {"id": "a"}}, "x", role="watcher") and no(G.call, "dry_run", {"tool": "mozok_ha_call", "args": {}}, "x", role="network")
+      and G.call("dry_run", {"tool": "job_run", "args": {"id": "a"}}, "x", role="maker")["result"]["would"] == "ask" and G.call("dry_run", {"tool": "job_run", "args": {"id": "a"}}, "x")["result"]["would"] == "run")
+check("an unknown role is refused even reading", no(G.call, "state", {}, "x", role="zzz", part="невідома"))
+from aihome_cc.adapters.http_api import _FromChat
+listed = mh.handle(_FromChat(G, "c", False, "watcher"), {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, "x")["result"]["tools"]
+called = mh.handle(_FromChat(G, "c", False, "watcher"), {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "mozok_job_run", "arguments": {"id": "a"}}}, "x")["result"]
+check("over MCP the list is narrowed and a hidden tool is refused", len(listed) == len(READ) and called["isError"] and "Роль" in called["content"][0]["text"] and not ran)
+
+# ---- хук ----
+cwd = tempfile.mkdtemp()
+def hook(role, tool, inp=None, raw=None, extra=()):
+    cmd = [sys.executable, g.__file__, str(paths.STATE), *extra, *(["--role", role] if role is not None else [])]
+    p = subprocess.run(cmd, input=raw if raw is not None else json.dumps({"tool_name": tool, "tool_input": inp or {}, "cwd": cwd}).encode(), capture_output=True)
+    return p.returncode, "ask" if b'"ask"' in p.stdout else ""
+W = {"file_path": str(pathlib.Path(cwd) / "a.txt"), "content": ""}
+got = {}
+def run(k, *a, **kw): got[k] = hook(*a, **kw)
+jobs = {"w read": ("watcher", "Read", {"file_path": W["file_path"]}), "w write": ("watcher", "Write", W), "w bash": ("watcher", "Bash", {"command": "ls"}), "w mcp": ("watcher", "mcp__other__do"), "w new": ("watcher", "SomethingNew"), "w skill": ("watcher", "Skill", {"skill": "deploy"}),
+        "w own": ("watcher", "mcp__mozok__mozok_state"), "w ask": ("watcher", "AskUserQuestion"), "n read": ("network", "Read", {"file_path": W["file_path"]}), "n todo": ("network", "TodoWrite"), "m read": ("maker", "Read", {"file_path": W["file_path"]}),
+        "m write": ("maker", "Write", W), "m bash": ("maker", "Bash", {"command": "ls"}), "m door": ("maker", "Bash", {"command": "curl http://127.0.0.1:8787/api/v1/state"}), "none": (None, "Write", W), "zzz": ("zzz", "Read", {"file_path": W["file_path"]}), "empty": ("", "Read", {"file_path": W["file_path"]}),
+        "m keys": ("maker", "Read", {"file_path": str(paths.STATE / "api_token")})}
+ts = [threading.Thread(target=run, args=(k, *a)) for k, a in jobs.items()] + [threading.Thread(target=run, args=("bad", "watcher", ""), kwargs={"raw": b"{"})]
+[t.start() for t in ts]; [t.join() for t in ts]
+check("hook, watcher: reads; does not write, run, reach foreign servers or tools it does not know", [got["w " + k][0] for k in ("read", "own", "ask", "write", "bash", "mcp", "new", "skill")] == [0, 0, 0, 2, 2, 2, 2, 2] or print(got))
+check("hook, network role: not even files", got["n read"][0] == 2 and got["n todo"][0] == 0)
+check("hook, maker: reads freely, is asked about writing and commands, does not reach the core by itself", got["m read"] == (0, "") and got["m write"] == (0, "ask") and got["m bash"] == (0, "ask") and got["m door"][0] == 2)
+check("hook: Mozok's keys stay closed whatever the role", got["m keys"][0] == 2)
+check("hook: no role — as before; an unknown or empty one, or an unreadable call — no", got["none"] == (0, "") and got["zzz"][0] == 2 and got["empty"][0] == 2 and got["bad"][0] == 2)
+
+# ---- файл налаштувань і запуск ----
+d = pathlib.Path(tempfile.mkdtemp())
+cfg = json.loads(pathlib.Path(agents.guard_settings(d, chat="c1", role="network")).read_text(encoding="utf-8"))
+check("settings: the hook knows the role and gets more time; the second line denies", "--role network" in cfg["hooks"]["PreToolUse"][0]["hooks"][0]["command"] and cfg["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"] >= 30 and {"Bash", "Write", "Read", "WebFetch", "Agent"} <= set(cfg["permissions"]["deny"]))
+cfg = json.loads(pathlib.Path(agents.guard_settings(d, errand_root=cwd, chat="c2", role="maker")).read_text(encoding="utf-8"))
+check("settings: an errand with a role keeps both sets of rules", {"Bash", "Write", "Edit"} <= set(cfg["permissions"]["ask"]) and "--errand" in cfg["hooks"]["PreToolUse"][0]["hooks"][0]["command"])
+class Proc:
+    pid = 1
+    def __init__(self): self.stdin, self.stdout, self.stderr, self.dead = types.SimpleNamespace(write=lambda b: None, flush=lambda: None, close=lambda: None), iter(()), iter(()), None
+    def poll(self): return self.dead
+    def terminate(self): self.dead = 0
+    kill = terminate
+    def wait(self, timeout=None): return 0
+reg = ch.ChatRegistry(logging.getLogger("t"), state=pathlib.Path(tempfile.mkdtemp()), exe=lambda: "claude")
+def nochat(fn, *a, part="", **k):
+    try: fn(*a, **k); return False
+    except ch.ChatError as e: return part in str(e)
+c = reg.create("Огляд", cwd, role="watcher", snapshot=True); a = c.argv()
+check("a chat with a role: only our servers, the role in the prompt, asking mode", "--strict-mcp-config" in a and "--allowedTools=mcp__mozok" in a and a[a.index("--append-system-prompt") + 1] == ro.ROLES["watcher"]["prompt"] and a[a.index("--permission-mode") + 1] == "manual")
+srv = json.loads(reg.perm_config(c).read_text(encoding="utf-8"))["mcpServers"]
+check("…its bridge names the conversation, so the gateway knows the role", set(srv) == {"mozok_ask", "mozok"} and srv["mozok"]["env"]["MOZOK_CHAT"] == c.meta["id"])
+other = [m for m in ch.MODES if m not in ch.ROLE_MODES]
+check("a mode that does not ask is refused with a role", other and nochat(reg.create, "x", cwd, mode=other[0], role="maker", part="режим") and nochat(reg.set_options, c.meta["id"], mode=other[0], part="режим"))
+check("an unknown role, a role for Codex", nochat(reg.create, "x", cwd, role="boss", part="ролі"))
+check("the network role gets no snapshot of the home, the watcher does", "snapshot" not in reg.create("м", cwd, role="network", snapshot=True).meta and c.meta["snapshot"] is True)
+check("the window knows the roles and the role of a chat", [r["id"] for r in reg.describe()["roles"]] == list(ro.ROLES) and c.public()["role"] == "watcher")
+plain = reg.create("Звичайна", cwd); a = plain.argv()
+check("an ordinary chat is as it was", "--strict-mcp-config" not in a and "--append-system-prompt" not in a and "role" not in plain.meta)
+
+# ---- місток дозволів ----
+check("a request the hook let through is refused by the core too", c.ask("Bash", {"command": "ls"}, "t")["allow"] is False and c.ask("mcp__other__x", {}, "t")["allow"] is False)
+m = reg.create("Майстер", cwd, role="maker"); m.meta["allow"] = ["Bash"]; m.meta["allow_until"] = {"Edit": time.time() + 600}
+out = []
+def asked(tool, **ans):
+    th = threading.Thread(target=lambda: out.append(m.ask(tool, {"command": "ls"}, "t"))); th.start()
+    for _ in range(200):
+        p = [x for x in m.pending.values() if not x["done"]]
+        if p: break
+        time.sleep(0.01)
+    if not p: return None
+    kept = m.answer(p[0]["req"], True, "", "ui", **ans); th.join(5)
+    return p[0].get("once"), kept
+check("the maker is asked although a permission is stored, and none can be given", asked("Bash", always=True) == (True, None) and asked("Edit", minutes=60) == (True, None) and asked("Write", always=True) == (True, None) and out[-1]["allow"] and m.meta["allow"] == ["Bash"])
+u = m.emit("user", text="Питання"); m.emit("text", text="Відповідь"); b = reg.branch(m.meta["id"], u["seq"]); check("a branch keeps the role", b.meta["role"] == "maker")
+
+# ---- доручення ----
+raw = {"title": "Ніч", "prompt": "Подивись", "daily": "07:00", "cwd": cwd}
+E = lambda **k: er.clean({**raw, **k})      # noqa: E731
+def bad(**k):
+    try: E(**k); return False
+    except er.ErrandError: return True
+check("an errand: the role is kept, an unknown one is refused, none leaves no field", E(role="watcher")["role"] == "watcher" and bad(role="boss") and "role" not in E())
+check("a run under another role is another task", er._task(E(role="watcher")) != er._task(E()) and er._task(E()) == er._task({"prompt": "Подивись", "cwd": cwd}))
+e = er.Errands(types.SimpleNamespace(chats=reg, config=fac.config, journal=fac.journal), logging.getLogger("t"), path=pathlib.Path(tempfile.mkdtemp()) / "e.json")
+row = e.save(dict(raw, role="maker"), "ui"); e._items[0]["allow"] = ["Bash"]; with_role = e._allow_payload()
+check("the seal covers the role", b"maker" in with_role)
+again = e.save(dict(raw, id=row["id"], role="watcher"), "ui")
+check("changing the role drops the standing permissions; an errand can lose its role", again.get("allow_reset") and "allow" not in e._items[0] and e.describe()["items"][0]["role"] == "watcher" and "role" not in (e.save(dict(raw, id=row["id"]), "ui") and e._items[0]))
+print(f"{ok} ok, {fail} fail")
+raise SystemExit(1 if fail else 0)

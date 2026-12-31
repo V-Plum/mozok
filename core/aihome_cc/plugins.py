@@ -479,7 +479,7 @@ class Plugins:
                 raise ActionError(f"Home Assistant не виконав дію: {e}") from None
             return str(a.get("done") or "Виконано.")
         api.action(f"{api.id}.{a['id']}", str(a["title"]), risk, str(a.get("summary") or f"Викличе {a['service']} у Home Assistant."),
-                   run, target=str(a.get("target_name") or ids or a["service"]))
+                   run, target=str(a.get("target_name") or ids or a["service"]), preview=preview)
 
     # ---- рядки огляду ----
     def items(self, telemetry: dict) -> dict[str, list]:

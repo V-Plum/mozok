@@ -383,6 +383,7 @@ def _shape(entity_id: str, base: float, at: float, k: int) -> float:
 def app_for(home: Home) -> Starlette:
     def guard(fn):
         async def inner(request):
+            await request.body()      # відповідь поверх непрочитаного тіла Windows обриває (WinError 10053)
             if time.time() < home.down_until:
                 return PlainTextResponse("restarting", status_code=503)
             if request.headers.get("authorization") != f"Bearer {TOKEN}":

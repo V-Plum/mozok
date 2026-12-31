@@ -91,6 +91,10 @@ class NotLoaded(HaToolError):
     """Home Assistant не завантажив записаний текст; попередній уже повернуто."""
 
 
+class Refused(HaToolError):
+    """Home Assistant відповів, але текст для редагування не віддав (наприклад, у automations.yaml є `!secret`)."""
+
+
 class Stale(HaToolError):
     """Текст змінили, поки запис чекав: нічого не записано."""
 
@@ -314,8 +318,8 @@ def _config(kind: str, cid: str) -> dict | None:
         if e.code == 404:
             return None
         if e.code in (401, 403):
-            _no("Home Assistant відмовив: токен Mozok не має прав адміністратора.")
-        _no(f"Home Assistant відхилив запит (код {e.code}).")
+            raise Refused("Home Assistant відмовив: токен Mozok не має прав адміністратора.")
+        raise Refused(f"Home Assistant відхилив запит (код {e.code}).") from None
     except HomeError as e:
         raise HaToolError(str(e)) from None
     except Exception:                       # noqa: BLE001
@@ -1132,12 +1136,12 @@ def _entity_of(kind: str, cid: str) -> tuple[str, bool]:
 
 
 def _loaded(kind: str, cid: str, wait: float, want: dict, was: str | None, sleep=time.sleep) -> str | None:
-    """Чи Home Assistant працює вже з новим текстом: id сутності або None. Він відповідає на запис раніше, ніж перечитає
+    """Чи Home Assistant працює вже з новим текстом: id сутності або None; досі зі старим, хоч сутність здорова, — Unsure. Він відповідає на запис раніше, ніж перечитає
     файл, тож сама наявність сутності нічого не доводить: чекаємо на новий текст (was — відбиток того, що діяв до запису)."""
     end, named = time.time() + wait, _entity_of(kind, cid)
     if named[1]:                                 # вимкнена в реєстрі: не завантажується зовсім, перевіряти нічого
         return named[0]
-    stale = None
+    stale, end2 = None, end + wait               # здорова сутність зі старим текстом — радше довге перечитування, ніж хиба: чекаємо вдвічі довше
     while True:
         for s in _states():
             eid = s["entity_id"]
@@ -1147,9 +1151,10 @@ def _loaded(kind: str, cid: str, wait: float, want: dict, was: str | None, sleep
             if now is None or was is None or now != was or now == _hash({k: v for k, v in want.items() if k != "id"}):
                 return eid
             stale = eid
-        if time.time() >= end:
-            # Blueprint: Home Assistant показує розгорнутий текст, і не кожна зміна в ньому помітна.
-            return stale if "use_blueprint" in want else None
+        if time.time() >= end and (stale is None or "use_blueprint" in want):
+            return stale                         # blueprint: видно лише розгорнутий текст, і не кожна зміна в ньому помітна
+        if time.time() >= end2:
+            raise Unsure("Текст записано, але Home Assistant досі працює зі старим: можливо, він ще перечитує файл.")
         sleep(1)
 
 
@@ -1170,11 +1175,11 @@ def _bare(cfg: dict | None) -> dict | None:
 def put(kind: str, cid: str, cfg: dict, old: dict | None, wait: float = 12) -> str:
     """Записати текст: копія старого, запис, перевірка, що діє вже новий; ні — повернути, як було, і NotLoaded.
     Коли Home Assistant замовк посередині, так і каже (Unsure): чи записалось, невідомо."""
-    _same(kind, cid, old)
     ver = _save_backup(kind, cid, old) if old is not None else ""
     kept = f" Попередній текст збережено: версія {ver}." if ver else ""
     eid = _entity_of(kind, cid)[0] or next((s["entity_id"] for s in _states() if s["entity_id"].startswith(kind + ".") and str((s.get("attributes") or {}).get("id") or "") == cid), "")
     was = _running(kind, eid) if eid and old is not None else None
+    _same(kind, cid, old)                        # останнє перед записом: усе повільне вже позаду
     try:
         _api("POST", _path(kind, cid), _bare(cfg))
     except HaToolError as e:
@@ -1186,21 +1191,23 @@ def put(kind: str, cid: str, cfg: dict, old: dict | None, wait: float = 12) -> s
             raise e
     try:
         eid = _loaded(kind, cid, wait, cfg, was)
+    except Unsure as e:
+        raise Unsure(str(e) + kept) from None
     except HaToolError:
         raise Unsure("Текст записано, але Home Assistant замовк: чи він завантажився, невідомо." + kept) from None
     if eid is None:
         try:
             _api("POST", _path(kind, cid), _bare(old)) if old is not None else _api("DELETE", _path(kind, cid))
-        except HaToolError:
-            raise Unsure("Home Assistant не завантажив новий текст, і повернути попередній не вдалося: він замовк. Зараз там новий." + kept) from None
+        except HaToolError as e:
+            raise Unsure(f"Home Assistant не завантажив новий текст, і повернути попередній не вдалося. Зараз там новий.{kept} Причина: {e}") from None
         raise NotLoaded("Home Assistant записав текст, але не завантажив його. Попередній стан повернуто. Причина — у ha_log.")
     return eid
 
 
 def remove(kind: str, cid: str, old: dict) -> str:
     """Видалити, лишивши копію; повертає її версію."""
-    _same(kind, cid, old)
     ver = _save_backup(kind, cid, old)
+    _same(kind, cid, old)
     _api("DELETE", _path(kind, cid))
     return ver
 
@@ -1244,6 +1251,7 @@ def mcp_execute(facade, tool: str, args: dict, actor: str, wait: float = 12) -> 
     except NotLoaded:
         facade.journal.add(actor, "ha.config.save", False, f"{KINDS[kind]} «{_title(cfg)}» не завантажилась; попередній стан повернуто", {"kind": kind, "id": cid})
         raise
-    text = f"Збережено й завантажено: {KINDS[kind]} «{_title(cfg)}» ({eid}, id {cid})." + (" Вона вимкнена, як і була." if off else "")
+    idle = _entity_of(kind, cid)[1]             # вимкнена в реєстрі: Home Assistant її не завантажує зовсім
+    text = f"Збережено{'' if idle else ' й завантажено'}: {KINDS[kind]} «{_title(cfg)}» ({eid}, id {cid})." + (" У Home Assistant її вимкнено, тож вона не працює." if idle else " Вона вимкнена, як і була." if off else "")
     facade.journal.add(actor, "ha.config.save", True, text, {"kind": kind, "id": cid})
     return text

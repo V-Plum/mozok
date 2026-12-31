@@ -28,7 +28,7 @@ import time
 import unicodedata
 import uuid
 
-from . import difftext, paths, snapshot, turn_undo
+from . import agent_roles, difftext, paths, snapshot, turn_undo
 from .agents import DEFAULT_CWD, EFFORTS, MODELS, MODES, AgentError, _claude_exe, _pick
 from . import agent_guard
 from .agents import guard_selftest as _guard_selftest, guard_settings as _guard_settings
@@ -78,6 +78,8 @@ MAX_IMAGE_BYTES = 5 * 2 ** 20   # більше зображення йде аг�
 IMAGE_TYPES = ("image/png", "image/jpeg", "image/gif", "image/webp")
 MAX_CHAT_BYTES = 200 * 2 ** 20  # стеля вкладень на одну розмову (AH-176): тека не росте без меж
 IMAGE_EXT = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
+ROLE_MODES = ("manual", "plan")      # інші режими дозволяють частину змін без питання, а роль обіцяє інше (AH-235)
+ROLE_MODE = "Розмова з роллю працює лише в режимах «питати дозволу» й «план»."
 PLAN_TOOL = "ExitPlanMode"          # агент у режимі плану подає план на затвердження (AH-223): тим самим містком
 MAX_PLAN = 40_000                   # символів плану у стрічці; довший обрізається з позначкою
 PLAN_BACK = "Власник просить доопрацювати план: урахуй зауваження й подай план знову."
@@ -249,7 +251,7 @@ class Chat:
                 "--permission-prompt-tool", "mcp__mozok_ask__ask",
                 # запобіжник: ключі Mozok агентові недоступні; у дорученні — ще й правки лише у своїй теці
                 # і копія файла перед кожною правкою — щоб власник міг скасувати правки ходу (AH-225)
-                "--settings", self.reg.guard_settings((m.get("cwd") or DEFAULT_CWD) if self.errand_run or m.get("errand") else None, m["id"])]
+                "--settings", self.reg.guard_settings((m.get("cwd") or DEFAULT_CWD) if self.errand_run or m.get("errand") else None, m["id"], **({"role": m["role"]} if m.get("role") else {}))]
         # назва — аргумент командного рядка: без знаків, що мають силу в оболонці (CLI може виявитись .cmd)
         argv += ["--resume", m["id"]] if m.get("started") else ["--session-id", m["id"], "--name", m["title"].translate(_ARG_DROP).strip() or "Mozok"]
         for flag, key in (("--model", "model"), ("--effort", "effort"), ("--permission-mode", "mode")):
@@ -257,8 +259,11 @@ class Chat:
                 argv += [flag, m[key]]
         if self.reg.kit is not None:
             argv += self.reg.kit.claude_args()       # сервер MCP уже у файлі містка
-        if self.errand_run or m.get("errand"):
+        if m.get("role"):
+            argv += ["--append-system-prompt", agent_roles.ROLES[m["role"]]["prompt"]]
+        if self.errand_run or m.get("errand") or m.get("role"):
             # Доручення працює без власника: лише сервери з нашого файла (місток дозволів і Mozok, що знає цю розмову).
+            # Розмова з роллю — так само: чужих серверів роль не знає, а Mozok має бачити, чия це розмова.
             # Інакше той самий Mozok, зареєстрований у Claude Code окремо, обійшов би перелік дозволів для доручень.
             argv += ["--strict-mcp-config"]
             if "--allowedTools=mcp__mozok" not in argv:
@@ -836,6 +841,12 @@ class Chat:
 
     def ask(self, tool: str, data, tool_id: str | None) -> dict:
         """Запит дозволу від CLI: показати картку й чекати відповіді власника (викликається з потоку запиту містка)."""
+        role = self.meta.get("role") or ""
+        why = None if tool.startswith(agent_guard.OWN_TOOLS) else agent_roles.cli_refusal(role, tool)      # другий рубіж ролі (AH-235); перший — хук
+        if why:
+            self.emit("note", text=f"Роль «{agent_roles.title(role)}» не має інструмента {tool[:80]}: відмовлено.")
+            return {"allow": False, "message": why}
+        once = agent_roles.asks_always(role)                 # правила «завжди» й «на час» на таку розмову не діють
         if self.is_errand() and tool in FILE_TOOLS:      # доручення править файли лише у своїй теці (AH-244); перший рубіж — хук
             root = self.meta.get("cwd") or DEFAULT_CWD
             path = (data.get("file_path") or data.get("notebook_path")) if isinstance(data, dict) else None
@@ -855,22 +866,22 @@ class Chat:
         shown = {k: v for k, v in data.items() if k != "plan"} if plans and isinstance(data, dict) else data   # план — окремим полем, не двічі
         with self.lock:                       # план субагента — не план розмови: режим розмови від нього не залежить
             sub = plans and any(e.get("kind") == "tool" and e.get("tool_id") == tool_id and e.get("parent") for e in reversed(self.events))
-        if tool and not asks and not plans and tool in (self.meta.get("allow") or []):   # правило власника «завжди дозволяти» для цієї розмови
+        if tool and not once and not asks and not plans and tool in (self.meta.get("allow") or []):   # правило власника «завжди дозволяти» для цієї розмови
             self.emit("auto", tool_id=tool_id, name=tool)
             return {"allow": True, "message": ""}
-        if tool and not asks and not plans and tool in self._temp():                     # тимчасовий дозвіл ще діє (AH-240)
+        if tool and not once and not asks and not plans and tool in self._temp():                     # тимчасовий дозвіл ще діє (AH-240)
             self.emit("auto", tool_id=tool_id, name=tool, temp=True)
             return {"allow": True, "message": ""}
         req = uuid.uuid4().hex[:12]
         diff = self._diff(tool, data)
         short = dict(diff["diff"], lines=diff["diff"]["lines"][:80], more=diff["diff"]["more"] + max(0, len(diff["diff"]["lines"]) - 80)) if diff else None
         p = {"req": req, "done": False, "allow": False, "message": "", "tool": tool, "t": round(self.reg.now(), 1),
-             "input": brief(shown, 600), "raw": data if asks else None, "question": asks, **({"diff": short} if short else {}),
+             "input": brief(shown, 600), "raw": data if asks else None, "question": asks, **({"diff": short} if short else {}), **({"once": True} if once else {}),
              **({"plan": True, "sub": bool(sub), "plan_text": plan.strip()[:240] + ("…" if len(plan.strip()) > 240 else "")} if plans else {})}
         with self.lock:
             began, turn = self.reg.now(), self.turn      # відлік очікування — з миті, коли запит став видимим
             self.pending[req] = p
-        self.emit("ask", req=req, tool_id=tool_id, name=tool, input=brief(shown, 2000), **diff, **({"question": True} if asks else {}),
+        self.emit("ask", req=req, tool_id=tool_id, name=tool, input=brief(shown, 2000), **diff, **({"question": True} if asks else {}), **({"once": True} if once else {}),
                   **({"plan": True, "plan_text": plan[:MAX_PLAN], **({"plan_cut": True} if len(plan) > MAX_PLAN else {})} if plans else {}))
         deadline = time.monotonic() + self.reg.ask_wait
         with self.lock:
@@ -970,6 +981,8 @@ class Chat:
                     self.touch()
                 return None
             tool = p.get("tool") or ""
+            if p.get("once"):                       # старе вікно могло надіслати «завжди»: дозвіл діє лише на цей раз
+                always, minutes = False, None
             minutes = None if always else rule_minutes(minutes)
             rule, until = False, None
             with self.lock:                         # правила читаються й пишуться під одним замком — зняте не воскресне
@@ -1045,7 +1058,7 @@ class Chat:
         with self.lock:
             out = [{"id": f"ask:{cid}:{p['req']}", "kind": "ask", "chat": cid, "req": p["req"], "title": title,
                     "tool": p.get("tool") or "", "input": p.get("input"), "since": p.get("t"),
-                    **({"question": True} if p.get("question") else {}), **({"diff": p["diff"]} if p.get("diff") else {}),
+                    **({"question": True} if p.get("question") else {}), **({"once": True} if p.get("once") else {}), **({"diff": p["diff"]} if p.get("diff") else {}),
                     **({"plan": True, "text": p.get("plan_text") or ""} if p.get("plan") else {})}
                    for p in self.pending.values() if not p["done"]]
             res = self._unread()
@@ -1064,7 +1077,7 @@ class Chat:
         with self.lock:
             return {**{k: self.meta.get(k) for k in ("id", "title", "cwd", "model", "effort", "mode", "created", "last")}, "provider": self.PROVIDER,
                     "alive": self.alive(), "busy": self.busy, "allow": list(self.meta.get("allow") or []),
-                    "allow_until": self._temp(), "budget": dict(self.meta.get("budget") or {}),
+                    "allow_until": self._temp(), "budget": dict(self.meta.get("budget") or {}), "role": self.meta.get("role") or "",
                     **({"budget_blind": True} if blind else {}),
                     "unread": self._unread() is not None,
                     "files_bytes": self.files_bytes() if self.files_dir.exists() else 0,
@@ -1137,10 +1150,10 @@ class ChatRegistry:
             except Exception as e:       # noqa: BLE001 — дозвіл у розмові вже діє; не запам'яталось у дорученні — наступний запуск спитає
                 self.log.warning("розмови: дозвіл %s не записався в доручення: %r", tool, e)
 
-    def guard_settings(self, errand_root: str | None = None, chat_id: str = "") -> str:
+    def guard_settings(self, errand_root: str | None = None, chat_id: str = "", role: str = "") -> str:
         """Файл налаштувань із запобіжником (ключі Mozok агентові недоступні) — для кожного запуску розмови.
         chat_id — розмова зі своєю текою копій перед правками (AH-225)."""
-        return _guard_settings(self.dir, errand_root, str(self.undo_root / chat_id) if chat_id else None, chat_id)
+        return _guard_settings(self.dir, errand_root, str(self.undo_root / chat_id) if chat_id else None, chat_id, **({"role": role} if role else {}))
 
     def branch(self, cid: str, seq) -> Chat:
         """Гілка розмови від повідомлення seq (AH-225): нова розмова з тими самими налаштуваннями, яка з першим
@@ -1149,7 +1162,7 @@ class ChatRegistry:
         src = self.get(cid)
         text = src.digest(seq)
         m = src.meta
-        chat = self.create("Гілка: " + m["title"], m.get("cwd") or "", m.get("model") or "", m.get("effort") or "", m.get("mode") or "", m.get("budget"), provider=src.PROVIDER)
+        chat = self.create("Гілка: " + m["title"], m.get("cwd") or "", m.get("model") or "", m.get("effort") or "", m.get("mode") or "", m.get("budget"), provider=src.PROVIDER, role=m.get("role") or "")
         chat.meta["preface"] = text
         chat.meta["branch_of"] = {"id": m["id"], "title": m["title"], "seq": seq}
         chat.emit("branch", title=m["title"], of=seq)
@@ -1194,9 +1207,10 @@ class ChatRegistry:
         """Файл `--mcp-config` для містка дозволів; ключ у ньому одноразовий, на час життя процесу."""
         p = self.dir / f"{chat.meta['id']}.mcp.json"
         extra = self.kit.servers("Claude Code") if self.kit is not None else {}
-        if chat.errand_run or chat.meta.get("errand"):   # Mozok для доручення — завжди наш місток, і він називає ядру цю розмову
+        errand = chat.errand_run or chat.meta.get("errand")
+        if errand or chat.meta.get("role"):   # Mozok для доручення й розмови з роллю — завжди наш місток, і він називає ядру цю розмову
             from . import skills
-            b = skills.bridge(self.core_url, "Доручення")
+            b = skills.bridge(self.core_url, "Доручення" if errand else "Claude Code")
             b["env"].update(MOZOK_CHAT=chat.meta["id"], MOZOK_CHAT_KEY=chat.key)
             extra = {"mozok": b}
         p.write_text(json.dumps({"mcpServers": {"mozok_ask": {
@@ -1217,7 +1231,7 @@ class ChatRegistry:
         return c if c is not None and c.key and key and secrets.compare_digest(c.key, key) else None
 
     def create(self, title: str = "", cwd: str = "", model: str = "", effort: str = "", mode: str = "", budget=None,
-               snapshot: bool = False, about: str = "", spare: int = 0, provider: str = "") -> Chat:
+               snapshot: bool = False, about: str = "", spare: int = 0, provider: str = "", role: str = "") -> Chat:
         """about — про яку подію розмова (AH-212); spare — скільки місць лишити іншим (дорученням за розкладом)."""
         budget = budget_of(budget)
         if len(self.chats) >= MAX_CHATS - max(0, spare):
@@ -1225,6 +1239,12 @@ class ChatRegistry:
         provider = provider or "claude"
         if provider not in ("claude", "codex"):
             raise ChatError("Невідомий провайдер.")
+        if not agent_roles.known(role):
+            raise ChatError("Такої ролі немає.")
+        if role and provider != "claude":        # роль тримає хук Claude Code; у Codex свої рубежі (хвіст AH-235)
+            raise ChatError("Ролі поки що мають лише розмови з Claude Code.")
+        if role and (_pick(mode, MODES) or "manual") not in ROLE_MODES:
+            raise ChatError(ROLE_MODE)
         if provider == "codex":
             if self.codex is None or not self.codex.exe():
                 raise ChatError("Codex не знайдено на цьому комп'ютері.")
@@ -1239,7 +1259,8 @@ class ChatRegistry:
                 **({"provider": provider} if provider != "claude" else {}),
                 "model": _pick(model, models), "effort": _pick(effort, efforts), "mode": _pick(mode, MODES) or "manual",
                 "created": round(self.now()), "last": None, "started": False, **({"budget": budget} if budget else {}),
-                **({"snapshot": True} if snapshot is True else {}), **({"about": about} if about else {})}
+                **({"role": role} if role else {}),
+                **({"snapshot": True} if snapshot is True and (not role or agent_roles.ROLES[role]["snapshot"]) else {}), **({"about": about} if about else {})}
         chat = self._kind(provider)(self, meta)
         self.chats[meta["id"]] = chat
         self.save()
@@ -1252,6 +1273,8 @@ class ChatRegistry:
         new_budget = budget_of(budget) if budget is not None else None
         if c.busy and any(v is not None for v in (model, effort, mode)):   # назву можна міняти будь-коли
             raise ChatError("Агент зараз працює; змініть після завершення ходу.")
+        if mode is not None and c.meta.get("role") and (_pick(mode, MODES) or "manual") not in ROLE_MODES:
+            raise ChatError(ROLE_MODE)
         changed = []
         if title is not None and title.strip() and title.strip()[:60] != c.meta["title"]:
             c.meta["title"] = title.strip()[:60]
@@ -1296,7 +1319,7 @@ class ChatRegistry:
 
     def describe(self) -> dict:
         return {"chats": [c.public() for c in sorted(self.chats.values(), key=lambda c: c.meta["created"])],
-                "models": list(MODELS), "efforts": list(EFFORTS), "modes": list(MODES), "max": MAX_CHATS, "budget_max": dict(BUDGET),
+                "models": list(MODELS), "efforts": list(EFFORTS), "modes": list(MODES), "roles": agent_roles.describe(), "max": MAX_CHATS, "budget_max": dict(BUDGET),
                 "available": bool(self.exe()), "default_cwd": DEFAULT_CWD, "rate_limit": self.rate_limit,
                 "limits": self._limits(), "max_chat_bytes": MAX_CHAT_BYTES,
                 **({"codex": self.codex.describe()} if self.codex is not None else {})}

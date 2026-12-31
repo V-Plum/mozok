@@ -27,13 +27,19 @@ _ON_OFF = {"on": "увімкнено", "off": "вимкнено"}
 _PLAIN = ("light", "switch", "fan", "input_boolean", "siren", "humidifier", "group", "remote")      # стан — саме on чи off
 _OFF_ONLY = ("climate", "media_player", "water_heater")      # вимкнений — off, а ввімкнений — режим, якого наперед не знаємо
 _STATELESS = ("script", "scene", "button", "input_button", "notify", "tts", "event")      # їхній стан — час останнього разу
-_SLOTS = threading.BoundedSemaphore(3)      # завислий Home Assistant не має збирати потоки: зайнято — без рядків
+# Завислий Home Assistant не має збирати потоки: зайнято — без рядків. Дії реєстру окремо: завислий опис у плагіні не
+# має забрати пояснення в решти.
+_SLOTS = {True: threading.BoundedSemaphore(2), False: threading.BoundedSemaphore(3)}
 
 
 def effects(facade, tool: str, args: dict, wait: float = WAIT) -> list[str]:
     """Рядки про наслідки; порожньо — сказати нічого."""
     fn = _BY_TOOL.get(tool)
-    if fn is None or not _SLOTS.acquire(blocking=False):
+    if fn is None:
+        return []
+    slot = _SLOTS[tool == "action_run"]
+    if not slot.acquire(blocking=False):
+        log.info("наслідки %s не пораховано: попередні ще рахуються", tool)
         return []
     box: list[str] = []
 
@@ -46,7 +52,7 @@ def effects(facade, tool: str, args: dict, wait: float = WAIT) -> list[str]:
             log.info("наслідки %s не пораховано: %r", tool, e)
             return ""
         finally:
-            _SLOTS.release()
+            slot.release()
     return [x for x in (_line(x, 400) for x in box[:MAX_LINES]) if x] if within(run, wait) else []      # не встигло: наполовину зібраного не показуємо
 
 
@@ -55,6 +61,11 @@ def _nm(s: dict | str) -> str:
     if isinstance(s, dict):
         s = (s.get("attributes") or {}).get("friendly_name") or s["entity_id"]
     return _line(re.sub("[«»“”„‟\"]", "'", str(s)).replace("·", "-"), 60)
+
+
+def _state(now: str) -> str:
+    """Стан для рядка: вільний текст (input_text, select) теж чужий."""
+    return _ON_OFF.get(now) or _nm(now)[:40]
 
 
 def _more(rows: list[str], cap: int = MAX_NAMES) -> str:
@@ -120,21 +131,27 @@ def service(srv: str, ids: list[str], data: dict | None = None) -> list[str]:
             elif verb in ("turn_on", "toggle"):
                 scripts.append(eid)
         elif kind not in _STATELESS:
-            want = _want(kind, dom, verb, now, data)
+            want, seen = _want(kind, dom, verb, now, data), _state(now)
+            members = [m for m in (s.get("attributes") or {}).get("entity_id") or [] if isinstance(m, str) and m in rows and rows[m].get("state") != "unavailable"]
+            if members and kind == "group" and verb == "toggle":
+                want = None                      # кожен у групі перемкнеться окремо
+            rest = [m for m in members if want is None or rows[m].get("state") != want]
             if now == "unknown":
                 out.append(f"«{name}»: стан зараз невідомий.")
             elif want is None:
-                out.append(f"«{name}»: зараз {_line(_ON_OFF.get(now, now), 40)}.")
+                out.append(f"«{name}»: зараз {seen}.")
+            elif rest:                           # група «увімкнена», коли ввімкнено хоч одне: дивимось на кожне
+                out.append(f"«{name}»: у групі стане {_ON_OFF[want]}: {len(rest)} з {len(members)}.")
             elif now == want:
                 out.append(f"«{name}»: уже {_ON_OFF[want]}" + ("; зміняться лише параметри." if data and want == "on" else ", нічого не зміниться."))
             else:
-                out.append(f"«{name}»: зараз {_line(_ON_OFF.get(now, now), 40)}, стане {_ON_OFF[want]}.")
-            if now == want or dom == "homeassistant" and not (flip and kind in (*_PLAIN, *_OFF_ONLY, "cover", "vacuum")):
+                out.append(f"«{name}»: зараз {seen}, стане {_ON_OFF[want]}.")
+            if now == want and not rest or dom == "homeassistant" and not (flip and kind in (*_PLAIN, *_OFF_ONLY, "cover", "vacuum")):
                 continue                         # не зміниться або homeassistant.* цьому виду нічого не робить
-            moved[eid] = want
-            for m in (s.get("attributes") or {}).get("entity_id") or []:      # група: зміняться й ті, що в ній
-                if isinstance(m, str) and m in rows and rows[m].get("state") not in (want, "unavailable"):
-                    moved.setdefault(m, want)
+            if now != want:
+                moved[eid] = want
+            for m in rest:
+                moved.setdefault(m, want)
     if len(out) > MAX_ENTITIES:
         out = out[:MAX_ENTITIES] + [f"І ще пристроїв: {len(out) - MAX_ENTITIES}."]
     if scripts:
@@ -207,8 +224,8 @@ def _fits(ht, t: dict, eid: str, reg: dict, old: str, new: str | None) -> bool:
         return new is None or bool(t.get("attribute"))
     if what != "state" or t.get("attribute"):
         return True
-    return ("from" not in t or old in _many(t["from"])) and ("not_from" not in t or old not in _many(t["not_from"])) and (
-        new is None or ("to" not in t or t["to"] is None or new in _many(t["to"])) and ("not_to" not in t or new not in _many(t["not_to"])))
+    return (t.get("from") is None or old in _many(t["from"])) and ("not_from" not in t or old not in _many(t["not_from"])) and (
+        new is None or (t.get("to") is None or new in _many(t["to"])) and ("not_to" not in t or new not in _many(t["not_to"])))
 
 
 def _many(x) -> list[str]:

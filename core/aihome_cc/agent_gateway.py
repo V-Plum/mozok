@@ -28,6 +28,7 @@ from . import foresee
 from . import ha_ops as ops_mod
 from . import ha_tools as ha_mod
 from . import network as net_mod
+from . import agent_roles as roles_mod
 from . import skills as skills_mod
 from . import onboarding as setup_mod
 from . import state as state_mod
@@ -765,7 +766,7 @@ class AgentGateway:
                 "ok": r["ok"], "result": r["result"]}
 
     # ---- вхід від агента ----
-    def call(self, tool: str, args, actor: str, errand: bool = False) -> dict:
+    def call(self, tool: str, args, actor: str, errand: bool = False, role: str = "") -> dict:
         """errand — виклик із розмови доручення (AH-244): власника поруч немає, тому сталий чи тимчасовий дозвіл діє
         лише той, який він окремо позначив для доручень; решта стає запитом, як і без дозволу."""
         if tool not in TOOLS:
@@ -777,8 +778,11 @@ class AgentGateway:
         extra = set(args) - set(TOOLS[tool]["params"])
         if extra:
             raise GatewayError("Зайві параметри: " + ", ".join(sorted(extra)))
+        why = roles_mod.tool_refusal(role, tool, bool(TOOLS[tool].get("read")), args)
+        if why:                              # роль лише звужує (AH-235): сталий дозвіл її не обходить
+            raise GatewayError(why)
         if tool == "dry_run":
-            return {"status": "ok", "result": self._dry(args, errand)}
+            return {"status": "ok", "result": self._dry(args, errand, role)}
         if TOOLS[tool].get("read"):
             return {"status": "ok", "result": self._read(tool, args)}
         clean, risk, title, target, summary = self._plan(tool, args)
@@ -792,7 +796,7 @@ class AgentGateway:
                 raise GatewayError(str(e)) from e
             except Exception as e:       # noqa: BLE001 — текст помилки завдання/хоста має дійти до агента
                 raise GatewayError(str(e) or repr(e)) from e
-        rule = self._rule(tool, clean, title, target)
+        rule = None if roles_mod.asks_always(role) else self._rule(tool, clean, title, target)
         if rule and self.rules.has(rule["key"], errand):  # власник дозволив цю дію: назавжди або на час
             try:
                 result = self._perform(tool, clean, f"{actor} ({'тимчасовий' if self.rules.temporary(rule['key']) else 'сталий'} дозвіл)", title, target)
@@ -815,12 +819,15 @@ class AgentGateway:
             self.log.info("наслідки %s не пораховано: %r", tool, e)
             return []
 
-    def _dry(self, args: dict, errand: bool) -> dict:
+    def _dry(self, args: dict, errand: bool, role: str = "") -> dict:
         """«Що сталося б» (AH-232): ті самі перевірки, що й у справжньому виклику, без виконання й без запиту."""
         tool, inner = _str(args, "tool", 80), args.get("args")
         tool = tool.removeprefix("mozok_")
         if tool not in TOOLS:
             raise GatewayError(f"Інструмента «{tool}» немає.")
+        why = roles_mod.tool_refusal(role, tool, bool(TOOLS[tool].get("read")))
+        if why:
+            raise GatewayError(why)
         if TOOLS[tool].get("read"):
             raise GatewayError(f"«{tool}» лише читає: викличте його, перевіряти наперед нічого.")
         if inner is not None and not isinstance(inner, dict):
@@ -830,7 +837,7 @@ class AgentGateway:
         if extra:
             raise GatewayError("Зайві параметри: " + ", ".join(sorted(extra)))
         clean, risk, title, target, summary = self._plan(tool, inner)
-        rule = self._rule(tool, clean, title, target) if risk == "confirm" else None
+        rule = self._rule(tool, clean, title, target) if risk == "confirm" and not roles_mod.asks_always(role) else None
         would = "refuse" if risk == "dangerous" else "run" if risk == "safe" or rule and self.rules.has(rule["key"], errand) else "ask"
         return {"would": would, "title": title, "target": target, "summary": summary, "effects": [] if risk == "dangerous" else self._effects(tool, clean),
                 "note": "Нічого не виконано." + (" Ця дія агентам недоступна: її виконує лише власник у вікні застосунку." if would == "refuse" else "")}

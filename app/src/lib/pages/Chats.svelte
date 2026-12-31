@@ -28,7 +28,7 @@
   let draft = $state("");
   let sending = $state(false);
   let adding = $state(false);
-  let form = $state({ title: "", cwd: "", model: "", effort: "", mode: "manual", snapshot: prefs.chatSnapshot });
+  let form = $state({ title: "", cwd: "", model: "", effort: "", mode: "manual", role: "", snapshot: prefs.chatSnapshot });
   let open = $state<Record<string, boolean>>({}); // розгорнуті картки інструментів
   let ask = $state<{ def: ActionDef; run: () => void } | null>(null);
   let feed = $state<HTMLDivElement | null>(null);
@@ -79,6 +79,9 @@
   const busy = $derived(view?.chat.busy ?? false);
 
   const MODEL: Record<string, string> = { fable: "Fable", opus: "Opus", sonnet: "Sonnet", haiku: "Haiku" };
+  const roleOf = (id?: string) => info?.roles?.find((r) => r.id === id);
+  // розмова з роллю (AH-235) — лише в режимах, де про зміни питають
+  const modesOf = (role?: string) => (info?.modes ?? []).filter((m) => !role || m === "manual" || m === "plan");
   const modeName = (m: string) => (({
     manual: t("Питати дозволу"), default: t("Питати дозволу"), acceptEdits: t("Правки без запиту"), plan: t("План"), auto: t("Авто"),
   } as Record<string, string>)[m] ?? m);
@@ -582,11 +585,11 @@
   }
   async function create() {
     try {
-      info = await chatNew({ title: form.title, cwd: form.cwd, model: form.model, effort: form.effort, mode: form.mode, snapshot: form.snapshot });
+      info = await chatNew({ title: form.title, cwd: form.cwd, model: form.model, effort: form.effort, mode: form.mode, snapshot: form.snapshot, ...(form.role ? { role: form.role } : {}) });
       prefs.chatSnapshot = form.snapshot;                    // вибір запам'ятовується для наступних розмов
       active = info.opened ?? null;
       adding = false;
-      form = { title: "", cwd: "", model: "", effort: "", mode: "manual", snapshot: prefs.chatSnapshot };
+      form = { title: "", cwd: "", model: "", effort: "", mode: "manual", role: "", snapshot: prefs.chatSnapshot };
       tick().then(() => input?.focus());
     } catch (e) {
       toast(false, why(e, t("Ядро не відповіло.")));
@@ -856,7 +859,7 @@
           <div class="row">
             <Button kind="accent" onclick={() => post({ answer: { req: b.ask?.req, allow: true } })}>{t("Дозволити")}</Button>
             <Button onclick={() => post({ answer: { req: b.ask?.req, allow: false } })}>{t("Відмовити")}</Button>
-            {#if b.ask?.name}
+            {#if b.ask?.name && !b.ask.once}
               <span title={t("Дозволити зараз і більше не питати про цей інструмент у цій розмові. Правило можна зняти в шапці розмови. У розмові доручення дозвіл діє й у наступних його запусках, якщо так вибрано в «Налаштуваннях» → «Безпека».")}>
                 <Button kind="ghost" onclick={() => post({ answer: { req: b.ask?.req, allow: true, always: true } })}>{t("Завжди дозволяти {tool}", { tool: toolName(b.ask.name) })}</Button>
               </span>
@@ -924,12 +927,17 @@
           {#if form.cwd.trim() && !samePath(form.cwd, info.default_cwd)}
             <p class="hint">{t("Увага: правила й хуки, які посилаються на теку проєкту ({v}), працюють лише з робочою текою {dir}. В іншій теці вони можуть блокувати дії агента або не спрацювати.", { v: "$" + "{CLAUDE_PROJECT_DIR}", dir: info.default_cwd })}</p>
           {/if}
+          {#if info.roles?.length}
+            <label><span class="muted">{t("Роль")}</span>
+              <select bind:value={form.role} onchange={() => { if (!modesOf(form.role).includes(form.mode)) form.mode = "manual"; }}><option value="">{t("звичайний агент")}</option>{#each info.roles as r (r.id)}<option value={r.id}>{r.title}</option>{/each}</select></label>
+            {#if form.role}<p class="muted">{roleOf(form.role)?.note ?? ""} {t("Змінити роль потім не можна: відкрийте нову розмову.")}</p>{/if}
+          {/if}
           <label><span class="muted">{t("Модель")}</span>
             <select bind:value={form.model}><option value="">{t("типова")}</option>{#each info.models as m (m)}<option value={m}>{MODEL[m] ?? m}</option>{/each}</select></label>
           <label><span class="muted">{t("Зусилля")}</span>
             <select bind:value={form.effort}><option value="">{t("типове")}</option>{#each info.efforts as e (e)}<option value={e}>{effortName(e)}</option>{/each}</select></label>
           <label><span class="muted">{t("Режим дозволів")}</span>
-            <select bind:value={form.mode}>{#each info.modes as m (m)}<option value={m}>{modeName(m)}</option>{/each}</select></label>
+            <select bind:value={form.mode}>{#each modesOf(form.role) as m (m)}<option value={m}>{modeName(m)}</option>{/each}</select></label>
           <label class="check" title={t("Разом із першим повідомленням агент отримає коротку довідку: що зараз не так, які оновлення чекають, що сталося за добу. Її текст буде видно у стрічці.")}>
             <input type="checkbox" bind:checked={form.snapshot} /> <span>{t("Дати агентові знімок стану дому на початку")}</span></label>
           <div class="row"><Button kind="accent" onclick={create}>{t("Почати")}</Button><Button kind="ghost" onclick={() => (adding = false)}>{t("Скасувати")}</Button></div>
@@ -964,7 +972,7 @@
             {:else}
               <h3>{current.title}</h3>
             {/if}
-            <span class="muted selectable">{current.cwd}{view?.info.model ? " · " + view.info.model : ""}</span>
+            <span class="muted selectable" title={roleOf(current.role)?.note}>{current.role ? t("роль: {r}", { r: roleOf(current.role)?.title ?? current.role }) + " · " : ""}{current.cwd}{view?.info.model ? " · " + view.info.model : ""}</span>
           </div>
           <button class={["icon", { on: finding }]} title={t("Пошук у розмові (Ctrl+F)")} aria-label={t("Пошук у розмові (Ctrl+F)")} onclick={() => find(!finding)}>⌕</button>
           {#if !lock}<button class="icon" disabled={exporting || !events.length} title={t("Зберегти розмову як Markdown; паролі й ключі буде приховано")} aria-label={t("Експорт розмови")} onclick={exportChat}>⇩</button>{/if}
@@ -979,7 +987,7 @@
               <option value="">{t("типове зусилля")}</option>{#each info.efforts as e (e)}<option value={e}>{effortName(e)}</option>{/each}
             </select>
             <select class="opt" value={current.mode || "manual"} disabled={busy} aria-label={t("Режим дозволів")} onchange={(e) => post({ options: { mode: e.currentTarget.value } })}>
-              {#each info.modes as m (m)}<option value={m}>{modeName(m)}</option>{/each}
+              {#each modesOf(current.role) as m (m)}<option value={m}>{modeName(m)}</option>{/each}
             </select>
             <Button kind="ghost" onclick={() => close(current)}>{t("Закрити")}</Button>
           {/if}
@@ -1242,7 +1250,7 @@
         <label><span>{t("Зусилля")}</span><select value={current.effort} disabled={busy} onchange={(e) => post({ options: { effort: e.currentTarget.value } })}>
           <option value="">{t("типове")}</option>{#each info.efforts as e (e)}<option value={e}>{effortName(e)}</option>{/each}</select></label>
         <label><span>{t("Режим дозволів")}</span><select value={current.mode || "manual"} disabled={busy} onchange={(e) => post({ options: { mode: e.currentTarget.value } })}>
-          {#each info.modes as m (m)}<option value={m}>{modeName(m)}</option>{/each}</select></label>
+          {#each modesOf(current.role) as m (m)}<option value={m}>{modeName(m)}</option>{/each}</select></label>
         {#if busy}<p class="muted">{t("Модель, зусилля й режим можна змінити після завершення ходу.")}</p>{/if}
       </div>
     {/if}

@@ -21,7 +21,7 @@
   let busy = $state<string | null>(null);
   let ask = $state<{ def: ActionDef; run: () => void } | null>(null);
   let editing = $state<string | null>(null);      // id доручення у формі; "new" — нове
-  const blank = () => ({ title: "", prompt: "", every: "daily" as "daily" | (typeof DAYS)[number], at: "07:00", cwd: "", model: "", effort: "", minutes: "20" as string | number | null, steps: "60" as string | number | null, limit: "" as string | number | null });
+  const blank = () => ({ title: "", prompt: "", every: "daily" as "daily" | (typeof DAYS)[number], at: "07:00", cwd: "", model: "", effort: "", role: "", minutes: "20" as string | number | null, steps: "60" as string | number | null, limit: "" as string | number | null });
   let form = $state(blank());
   const canAct = $derived(!isWeb || core.web.level === "full"); // розмови й термінал агентів — лише повний рівень (AH-257)
 
@@ -43,7 +43,7 @@
   function edit(e?: Errand) {
     if (!e) { form = blank(); form.minutes = String(info?.default_budget.minutes ?? 20); form.steps = String(info?.default_budget.steps ?? 60); editing = "new"; return; }
     const [day, at] = e.weekly ? e.weekly.split(" ") : ["daily", e.daily ?? "07:00"];
-    form = { title: e.title, prompt: e.prompt, every: day as typeof form.every, at, cwd: e.cwd, model: e.model, effort: e.effort ?? "",
+    form = { title: e.title, prompt: e.prompt, every: day as typeof form.every, at, cwd: e.cwd, model: e.model, effort: e.effort ?? "", role: e.role ?? "",
              minutes: String(e.budget.minutes ?? ""), steps: String(e.budget.steps ?? ""), limit: String(e.budget.limit ?? "") };
     editing = e.id;
   }
@@ -62,7 +62,7 @@
   }
   async function save() {
     const schedule = form.every === "daily" ? { daily: form.at } : { weekly: form.every + " " + form.at };
-    const r = await act("save", { save: { ...(editing !== "new" ? { id: editing } : {}), title: form.title, prompt: form.prompt, ...schedule, cwd: form.cwd, model: form.model, effort: form.effort,
+    const r = await act("save", { save: { ...(editing !== "new" ? { id: editing } : {}), title: form.title, prompt: form.prompt, ...schedule, cwd: form.cwd, model: form.model, effort: form.effort, role: form.role,
                                          budget: { minutes: num(form.minutes), steps: num(form.steps), limit: num(form.limit) } } }, t("Доручення збережено."));
     if (r) editing = null;
   }
@@ -107,6 +107,11 @@
           <label><span class="muted">{t("Зусилля")}</span>
             <select bind:value={form.effort}><option value="">{t("типове")}</option>{#each info.efforts as x (x)}<option value={x}>{x}</option>{/each}</select></label>
         </div>
+        {#if info.roles?.length}
+          <label><span class="muted">{t("Роль")}</span>
+            <select bind:value={form.role}><option value="">{t("звичайний агент")}</option>{#each info.roles as r (r.id)}<option value={r.id}>{r.title}</option>{/each}</select></label>
+          {#if form.role}<p class="muted hint">{info.roles.find((r) => r.id === form.role)?.note ?? ""}</p>{/if}
+        {/if}
         <label><span class="muted">{t("Робоча тека")}</span><input bind:value={form.cwd} spellcheck="false" placeholder={info.default_cwd} /></label>
         <div class="row">
           <label><span class="muted">{t("Не довше, хв")}</span><input type="number" min="0" max={info.budget_max.minutes} step="1" bind:value={form.minutes} placeholder="—" /></label>
@@ -136,7 +141,7 @@
         </div>
         <p class="prompt selectable">{e.prompt}</p>
         <p class="muted meta num">
-          {#if !e.paused && e.next}{t("наступний запуск: {t}", { t: stamp(e.next) })} · {/if}{t("останній: {t}", { t: last(e) })} · {t("бюджет: {b}", { b: budgetText(e.budget) })}{e.model ? " · " + (MODEL[e.model] ?? e.model) : ""}{e.by ? " · " + t("створив: {who}", { who: e.by }) : ""}
+          {#if !e.paused && e.next}{t("наступний запуск: {t}", { t: stamp(e.next) })} · {/if}{t("останній: {t}", { t: last(e) })} · {t("бюджет: {b}", { b: budgetText(e.budget) })}{e.model ? " · " + (MODEL[e.model] ?? e.model) : ""}{e.role ? " · " + (info.roles?.find((r) => r.id === e.role)?.title ?? e.role) : ""}{e.by ? " · " + t("створив: {who}", { who: e.by }) : ""}
         </p>
         {#if e.allow?.length}
           <p class="muted meta allow">{t("Без запиту в кожному запуску:")}

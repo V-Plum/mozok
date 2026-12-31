@@ -33,7 +33,7 @@ import threading
 import time
 import uuid
 
-from . import paths
+from . import agent_roles, paths
 from .agents import DEFAULT_CWD, EFFORTS, MODELS, AgentError, _pick
 from .chats import MAX_CHATS, ChatError, budget_of
 from .jobs import _DAYS, _DAYS_UK, _next_run, _weekly
@@ -94,6 +94,11 @@ def clean(raw: dict, exists=os.path.isdir) -> dict:
     if not exists(cwd):
         raise ErrandError(f"Теки {cwd} немає.")
     out["cwd"] = cwd
+    role = str(raw.get("role") or "")
+    if not agent_roles.known(role):
+        raise ErrandError("Такої ролі немає.")
+    if role:
+        out["role"] = role
     out["model"], out["effort"] = _pick(str(raw.get("model") or ""), MODELS), _pick(str(raw.get("effort") or ""), EFFORTS)
     try:
         budget = budget_of(raw.get("budget")) if raw.get("budget") is not None else dict(DEFAULT_BUDGET)
@@ -124,7 +129,7 @@ def _allow_of(v) -> list[str]:
 def _task(r: dict) -> str:
     """Відбиток завдання й теки: дозвіл із розмови, що виконувала вже змінене завдання, до нового не потрапляє."""
     cwd = os.path.normcase(os.path.normpath(str(r.get("cwd") or "")))
-    return hashlib.sha256(f"{r.get('prompt')}\n{cwd}".encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256((f"{r.get('prompt')}\n{cwd}" + (f"\n{r['role']}" if r.get("role") else "")).encode("utf-8")).hexdigest()[:16]
 
 
 def _same_dir(a, b) -> bool:
@@ -200,7 +205,7 @@ class Errands:
 
     def _allow_payload(self) -> bytes:
         """Що саме запечатано: дозвіл разом із завданням і текою, яким його дали, — підміна підказки теж рахується."""
-        return json.dumps(sorted([r["id"], r.get("prompt"), r.get("cwd"), r["allow"]] for r in self._items if r.get("allow")),
+        return json.dumps(sorted([r["id"], r.get("prompt"), r.get("cwd"), r["allow"], *([r["role"]] if r.get("role") else [])] for r in self._items if r.get("allow")),
                           ensure_ascii=False).encode("utf-8")
 
     def _check_seal(self) -> None:
@@ -422,12 +427,12 @@ class Errands:
             for r in self._items:
                 live = self._chats(r)
                 rows.append({**{k: r.get(k) for k in ("id", "title", "prompt", "daily", "weekly", "cwd", "model", "effort", "budget", "next", "last", "by")},
-                             "paused": bool(r.get("paused")), "allow": list(r.get("allow") or []),
+                             "paused": bool(r.get("paused")), "role": r.get("role") or "", "allow": list(r.get("allow") or []),
                              "running": r["id"] in self._starting or any(c.busy for c in live),
                              "chat": live[-1].meta["id"] if live else None})
         return {"items": rows, "max": MAX_ERRANDS, "models": list(MODELS), "efforts": list(EFFORTS), "default_cwd": DEFAULT_CWD,
                 "budget_max": dict(ERRAND_BUDGET), "default_budget": dict(DEFAULT_BUDGET), "max_prompt": MAX_PROMPT, "keep": KEEP_CHATS,
-                "allow_policy": self.policy()}
+                "allow_policy": self.policy(), "roles": agent_roles.describe()}
 
     def problems(self) -> list[dict]:
         """Доручення, чий останній запуск не відбувся: рядки для стану системи (звідти — у «Вхідні»). Не довше доби."""
@@ -447,10 +452,10 @@ class Errands:
                 if (r.get("daily"), r.get("weekly")) != (new.get("daily"), new.get("weekly")):
                     r.pop("next", None)
                 # Дозвіл давали цій задачі в цій теці: інша підказка чи тека — інша задача, і дозволи починаються заново.
-                reset = bool(r.get("allow")) and (r.get("prompt") != new.get("prompt") or not _same_dir(r.get("cwd"), new.get("cwd")))
+                reset = bool(r.get("allow")) and (r.get("prompt") != new.get("prompt") or not _same_dir(r.get("cwd"), new.get("cwd")) or (r.get("role") or "") != (new.get("role") or ""))
                 if reset:
                     r.pop("allow", None)
-                r.pop("daily", None); r.pop("weekly", None)
+                r.pop("daily", None); r.pop("weekly", None); r.pop("role", None)
                 r.update(new, edited_by=by)
             else:
                 if len(self._items) >= MAX_ERRANDS:
@@ -652,7 +657,7 @@ class Errands:
                 else:
                     reserved = True
                     chat = reg.create(f"{r['title']} · {time.strftime('%d.%m %H:%M', time.localtime(self._now()))}"[:60], r.get("cwd") or "",
-                                      r.get("model") or "", r.get("effort") or "", "manual", r.get("budget"), True)
+                                      r.get("model") or "", r.get("effort") or "", "manual", r.get("budget"), True, **({"role": r["role"]} if r.get("role") else {}))
                     chat.meta["errand"], chat.meta["errand_task"] = eid, _task(r)
                     with self._lock:           # розмову записано до першого повідомлення: перезапуск посередині її не загубить
                         if r in self._items:

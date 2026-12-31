@@ -32,7 +32,7 @@ import urllib.request
 import uuid
 
 from . import OWNER_KEY, owner as owner_mod, paths
-from . import agent_guard, agent_status, ptyhost
+from . import agent_guard, agent_roles, agent_status, ptyhost
 
 _TABS = paths.STATE / "agent_tabs.json"
 _JARVIS_STATE = paths.STATE / "agent_jarvis.json"
@@ -85,7 +85,7 @@ def _py() -> str:
     return str(exe if exe.exists() else sys.executable)
 
 
-def guard_hook(errand_root: str | None = None, undo_dir: str | None = None) -> dict:
+def guard_hook(errand_root: str | None = None, undo_dir: str | None = None, role: str = "") -> dict:
     """Хук PreToolUse: агент не читає й не пише файли з ключами Mozok (agent_guard.py). Діє в усіх режимах дозволів.
     errand_root — тека доручення (AH-244): хук ще й не дає правити файли поза нею."""
     command = f'"{_py()}" "{pathlib.Path(agent_guard.__file__).resolve()}" "{paths.STATE}"'
@@ -93,7 +93,9 @@ def guard_hook(errand_root: str | None = None, undo_dir: str | None = None) -> d
         command += " --errand " + base64.urlsafe_b64encode(str(errand_root).encode("utf-8")).decode("ascii")
     if undo_dir:                        # AH-225: куди класти копії файлів перед правками
         command += " --undo " + base64.urlsafe_b64encode(str(undo_dir).encode("utf-8")).decode("ascii")
-    return {"matcher": "*", "hooks": [{"type": "command", "timeout": 30 if errand_root else 5, "command": command}]}      # не встиг — CLI вважає це згодою: дорученню часу більше
+    if role:                            # AH-235: чого роль не має, хук не пропускає
+        command += " --role " + role
+    return {"matcher": "*", "hooks": [{"type": "command", "timeout": 30 if errand_root or role else 5, "command": command}]}      # не встиг — CLI вважає це згодою: дорученню часу більше
 
 
 def guard_selftest() -> str | None:
@@ -114,7 +116,7 @@ def guard_selftest() -> str | None:
 ERRAND_ASK = ("Bash", "PowerShell", "Monitor", "WebFetch", "WebSearch")      # другий рубіж на випадок, коли хук не встиг; перший — хук: він питає про все, крім agent_guard.ERRAND_SAFE
 
 
-def guard_settings(directory: pathlib.Path | None = None, errand_root: str | None = None, undo_dir: str | None = None, chat: str = "") -> str:
+def guard_settings(directory: pathlib.Path | None = None, errand_root: str | None = None, undo_dir: str | None = None, chat: str = "", role: str = "") -> str:
     """Файл `--settings` лише із запобіжником — для розмов, яким рядок стану не потрібен.
     Доручення має свій файл (за текою): його хук знає, де дорученню можна правити. Розмова з копіями перед правками
     (AH-225) — свій файл на розмову, окремий для звичайного ходу й для доручення: CLI може перечитати налаштування
@@ -126,13 +128,16 @@ def guard_settings(directory: pathlib.Path | None = None, errand_root: str | Non
     else:
         name = "guard.errand." + hashlib.sha256(os.path.normcase(str(errand_root)).encode("utf-8")).hexdigest()[:12] if errand_root else "guard"
     path = directory / f"{name}.settings.json"
-    hooks = {"PreToolUse": [guard_hook(errand_root, undo_dir)]}
+    hooks = {"PreToolUse": [guard_hook(errand_root, undo_dir, role)]}
     if undo_dir:                        # після правки, що відбулась, — відбиток того, що агент лишив (AH-225)
         after = f'"{_py()}" "{pathlib.Path(agent_guard.__file__).resolve()}" "{paths.STATE}" --undo-after ' + base64.urlsafe_b64encode(str(undo_dir).encode("utf-8")).decode("ascii")
         hooks["PostToolUse"] = [{"matcher": "|".join(sorted(agent_guard.WRITERS)), "hooks": [{"type": "command", "timeout": 5, "command": after}]}]
     cfg: dict = {"hooks": hooks}
     if errand_root:                     # AH-276: кожна команда оболонки в дорученні йде на запит дозволу, навіть якщо
         cfg["permissions"] = {"ask": list(ERRAND_ASK)}      # користувач у власних налаштуваннях Claude Code дозволив її наперед
+    if role:
+        extra = agent_roles.permissions(role)
+        cfg["permissions"] = {k: list(dict.fromkeys([*(cfg.get("permissions") or {}).get(k, []), *extra.get(k, [])])) for k in {*(cfg.get("permissions") or {}), *extra}}
     text = json.dumps(cfg, ensure_ascii=False)
     with _GUARD_LOCK:                   # кілька розмов стартують разом: CLI не має побачити файл наполовину записаним
         try:
@@ -145,7 +150,7 @@ def guard_settings(directory: pathlib.Path | None = None, errand_root: str | Non
                 tmp.write_text(text, encoding="utf-8")
                 tmp.replace(path)
             except OSError:             # файл саме читає запущений CLI: лишаємо попередній, старт розмови не зриваємо
-                if not path.exists():
+                if not path.exists() or role:      # розмова з роллю не стартує з файлом, де ролі може не бути
                     raise
                 if errand_root:         # ...але доручення не стартує з файлом без свого правила «питати» (лишився від старішої версії)
                     try:
