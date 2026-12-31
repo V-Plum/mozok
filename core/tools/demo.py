@@ -187,6 +187,8 @@ def run_core() -> None:
     end_with_launcher()
     memory_keyring()
     sys.path.insert(0, str(CORE))
+    import demo_data
+    demo_data.install(pathlib.Path(os.environ["MOZOK_DATA"]))
     if os.environ.get("MOZOK_DEMO_AGENT"):
         stand_in_agent(pathlib.Path(os.environ["MOZOK_DATA"]))
     made_up_machine(bool(os.environ.get("MOZOK_DEMO_AGENT")))
@@ -217,7 +219,7 @@ engines:
     interval_sec: 120
     notify: false
   collector:
-    enabled: false
+    enabled: true
 mqtt:
   enabled: false
 network:
@@ -233,9 +235,10 @@ vitals:
 
 
 def child_env(data: pathlib.Path, home_port: int, lang: str = "uk", agent: bool = False) -> dict:
+    import demo_data
     import demo_home
     env = {k: v for k, v in os.environ.items() if not k.startswith(("MOZOK_", "CC_", "HA_", "CLAUDE")) and k != "AIHOME_HA_CREDENTIALS"}
-    env.update(MOZOK_DATA=str(data), MOZOK_HOUSE="", MOZOK_VAULT="keyring", MOZOK_OWNER="none", MOZOK_DEMO="1", HA_URL=f"http://127.0.0.1:{home_port}", HA_TOKEN=demo_home.TOKEN, PYTHONUTF8="1", MOZOK_DEMO_LANG=lang,
+    env.update(MOZOK_DATA=str(data), MOZOK_HOUSE=str(data / demo_data.HOUSE), MOZOK_VAULT="keyring", MOZOK_OWNER="none", MOZOK_DEMO="1", HA_URL=f"http://127.0.0.1:{home_port}", HA_TOKEN=demo_home.TOKEN, PYTHONUTF8="1", MOZOK_DEMO_LANG=lang,
                CLAUDE_CONFIG_DIR=str(data / "no-claude"))      # налаштувань справжнього Claude Code демо не бачить: там бувають секрети серверів MCP
     if agent:
         env["MOZOK_DEMO_AGENT"] = "1"
@@ -267,6 +270,7 @@ def busy(port: int) -> bool:
 
 def start(port: int = 8797, lang: str = "uk", data: pathlib.Path | None = None, seed=None, agent: bool = False):
     """Запускає заступника й ядро. agent — разом із вигаданим агентом: розмови й доручення працюють. Повертає (процес ядра, функція зупинки, тека даних, токен)."""
+    import demo_data
     import demo_home
     home_port = port + 1
     if not 1024 < port < 65530 or set(range(port, port + 3)) & set(range(8787, 8792)):
@@ -281,6 +285,7 @@ def start(port: int = 8797, lang: str = "uk", data: pathlib.Path | None = None, 
     (data / "state").mkdir(parents=True, exist_ok=True)
     (data / MARK).write_text("Mozok demo data: safe to delete.\n", encoding="utf-8")
     (data / "config.yaml").write_text(config_text(port, lang), encoding="utf-8")
+    demo_data.seed(data, lang)
     if seed:
         seed(data, lang)
     server = demo_home.serve(home_port, lang)

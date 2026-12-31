@@ -169,9 +169,9 @@ check("connecting the demo router again reaches no real address", made.get("type
 
 # ---- демо нічого справжнього не чіпає ----
 cfg = yaml.safe_load(demo.config_text(8797))
-check("the demo core: its own port, loopback only, no agents, no MQTT, no collector, no notifications",
+check("the demo core: its own port, loopback only, no agents, no MQTT, no notifications",
       cfg["http"] == {"enabled": True, "host": "127.0.0.1", "port": 8797} and cfg["agents"] == {"enabled": False, "host_port": 8799} and cfg["mqtt"]["enabled"] is False
-      and cfg["engines"]["collector"]["enabled"] is False and cfg["engines"]["watchdog"]["notify"] is False)
+      and cfg["engines"]["watchdog"]["notify"] is False)
 os.environ.update(MOZOK_OWNER_KEY="k", MOZOK_SHELL_PID="1", CC_CORE_URL="x", HA_URL="http://real", HA_TOKEN="real", AIHOME_HA_CREDENTIALS="c")
 try:
     os.environ["CLAUDE_CODE_TEST"] = "x"
@@ -181,7 +181,7 @@ try:
 finally:
     for k in ("MOZOK_OWNER_KEY", "MOZOK_SHELL_PID", "CC_CORE_URL", "HA_URL", "HA_TOKEN", "AIHOME_HA_CREDENTIALS"): os.environ.pop(k, None)
 check("the demo core's environment: its own data and home, nothing inherited from a real Mozok", env["MOZOK_DATA"] == str(pathlib.Path("D:/demo")) and env["HA_URL"] == "http://127.0.0.1:8798"
-      and env["HA_TOKEN"] == demo_home.TOKEN and env["MOZOK_HOUSE"] == "" and not {"MOZOK_OWNER_KEY", "MOZOK_SHELL_PID", "CC_CORE_URL", "AIHOME_HA_CREDENTIALS"} & set(env))
+      and env["HA_TOKEN"] == demo_home.TOKEN and env["MOZOK_HOUSE"] == str(pathlib.Path("D:/demo/demo-house")) and not {"MOZOK_OWNER_KEY", "MOZOK_SHELL_PID", "CC_CORE_URL", "AIHOME_HA_CREDENTIALS"} & set(env))
 code = ("import sys; sys.path[:0] = [r'%s', r'%s']; import demo; demo.memory_keyring(); import keyring; from aihome_cc import seal, telegram, network, home, assistant\n"
         "keyring.set_password('MozokDemoSelfTest', 'probe', 'v')\n"
         "import aihome_cc.voice, aihome_cc.speech\n"
@@ -247,6 +247,8 @@ try:
     check("the demo core sees the made-up home and says it has no agents", st == 200 and homeinfo["name"] == "Demo home" and homeinfo["features"]["agents"] is False)
     st, lan = api("GET", "/api/v1/network")
     check("the network page shows the made-up router, and no real kind of router can be connected", st == 200 and len(lan["routers"][0]["devices"]) == 4 and [x["id"] for x in lan["types"]] == ["demo"] and homeinfo["features"]["network"] is True)
+    m_, c_ = api("GET", "/api/v1/data/model")[1], api("GET", "/api/v1/data/collector")[1]
+    check("the data page has a model of the made-up home and a collector that is not a process", m_["available"] and pathlib.Path(m_["root"]).is_relative_to(data) and c_["enabled"] and not (data / "state" / "collector_proc.json").exists())
     a_, b_, c_ = api("GET", "/api/v1/home/login"), api("POST", "/api/v1/home/login", {"url": "http://127.0.0.1:1"}), api("POST", "/api/v1/home/login", {"cancel": True})
     check("browser sign-in route: state, a clear refusal where the address comes from the environment, cancel", a_ == (200, {"state": "none", "error": ""}) and b_[0] == 400 and "HA_URL" in b_[1]["error"] and c_ == a_)
     a_, b_ = api("POST", "/api/v1/profile/export", {"password": "short"}), api("POST", "/api/v1/profile/export", {"password": "a long password"})
