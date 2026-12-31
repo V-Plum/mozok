@@ -55,6 +55,7 @@ class FakeMozok:
     def __init__(self, folder: pathlib.Path) -> None:
         self.ca, self.tls = make_certificates(folder)
         self.uid, self.level, self.elsewhere, self.voice, self.api = "a1b2c3d4e5f60718", "full", False, True, 1
+        self.extra: dict = {"ask_level": True}  # what an older Mozok does not say
         self.cookies: list[str | None] = []  # what every request brought along
         self.keys: set[str] = set()
         self.sockets: list[web.WebSocketResponse] = []
@@ -68,7 +69,7 @@ class FakeMozok:
     def state(self) -> dict:
         return {
             "type": "state", "state": "warn", "problems": len(self.problems), "titles": self.problems, "waiting": 1,
-            "mute": {"active": self.muted, "until": None}, "level": self.level, "version": "0.3.0", "state_elsewhere": self.elsewhere, "voice": self.voice,
+            "mute": {"active": self.muted, "until": None}, "level": self.level, "version": "0.3.0", "state_elsewhere": self.elsewhere, "voice": self.voice, **self.extra,
         }
 
     async def start(self, port: int = 0) -> None:

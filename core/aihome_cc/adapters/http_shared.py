@@ -12,7 +12,7 @@ import time
 from .. import OWNER_KEY, i18n, owner as owner_mod, state as state_mod
 from ..facade import ServiceFacade
 from ..home import link
-from .http_base import (COOKIE, COOKIE_AGE, COOKIE_TLS, LOCAL_ONLY, NO_AGENTS, OPEN_READ_DAYS, OWNER_ONLY, VIEW_ONLY, _Json, agents_off,
+from .http_base import (ASK_ONLY, COOKIE, COOKIE_AGE, COOKIE_TLS, LOCAL_ONLY, NO_AGENTS, OPEN_READ_DAYS, OWNER_ONLY, VIEW_ONLY, _Json, agents_off,
                         agent_path)
 
 
@@ -80,6 +80,8 @@ def shared(facade: ServiceFacade, token: str, lan: bool, static_dir: pathlib.Pat
         """need: read — будь-який під'єднаний; act — пристрій із дозволом на дії;
         agents — пристрій із повним рівнем: розмови, доручення й термінал агентів (AH-257); agents-read — те саме для
         читання (чужі розмови «перегляду» не показуємо; для вікна це звичайне читання);
+        ask — запитання до агента: повний рівень і рівень «запитання» (AH-325). Останньому закрито все інше, і читання теж:
+        новий маршрут без цієї позначки він не отримає;
         local — лише вікно застосунку на самому комп'ютері. unsigned — обробник сам вирішує, коли потрібен
         підпис власника (лише перезапуск ядра)."""
         async def wrapped(request):
@@ -90,12 +92,16 @@ def shared(facade: ServiceFacade, token: str, lan: bool, static_dir: pathlib.Pat
                 lang = lang_of(request)
                 if need == "local":
                     return deny(i18n.tr(LOCAL_ONLY, lang), "local_only")
-                if need in ("act", "agents") and not sess["can_act"]:
+                if sess["level"] == "ask" and need != "ask":
+                    return deny(i18n.tr(ASK_ONLY, lang), "ask_only")
+                need_now = "agents" if need == "ask" and sess["level"] != "ask" else need
+                if need_now in ("act", "agents") and not sess["can_act"]:
                     return deny(i18n.tr(VIEW_ONLY, lang), "view_only")
-                if need in ("agents", "agents-read") and not sess["agents"]:
+                if need_now in ("agents", "agents-read") and not sess["agents"]:
                     return deny(i18n.tr(NO_AGENTS, lang), "no_agents")
                 request.state.actor = "web:" + sess["name"]
                 request.state.level = sess["level"]
+                request.state.session = sess["id"]
             else:
                 if not authed(request):
                     return _Json({"error": "unauthorized"}, status_code=401)

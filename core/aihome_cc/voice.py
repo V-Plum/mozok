@@ -14,7 +14,7 @@ import secrets
 import threading
 import time
 
-from . import i18n, paths, speech
+from . import i18n, paths, speech, voice_ask
 from .agents import JARVIS_ID, AgentError
 from .speech import SpeechError
 
@@ -67,7 +67,8 @@ def spoken(text: str, cap: int) -> str:
 
 
 class Turn:
-    def __init__(self, device: str, actor: str, speak: bool):
+    def __init__(self, device: str, actor: str, speak: bool, guest: str = ""):
+        self.guest = guest                       # сеанс пристрою з рівнем «запитання» (AH-325); "" — власник або повний рівень
         self.id, self.device, self.actor, self.speak = "vt_" + secrets.token_hex(6), device, actor, speak
         self.state, self.heard, self.reply, self.error, self.cut = "hearing", "", "", "", False
         self.audio: tuple[bytes, str] | None = None
@@ -84,6 +85,7 @@ class Voice:
         self._cv = threading.Condition()
         self._turns: dict[str, Turn] = {}
         self._line: list[str] = []               # черга звернень (AH-241): агентові — по одному, у порядку надходження
+        self._guests: list[str] = []             # окрема черга рівня «запитання»: чужий ключ не має зайняти чергу власника
 
     # ---- налаштування ----
     def conf(self) -> dict:
@@ -186,7 +188,7 @@ class Voice:
             fresh = pid != c[side]["provider"]
             c[side] = {"provider": pid, "engine": str(s.get("engine", "" if fresh else c[side]["engine"]))[:120],
                        **({"voice": str(s.get("voice", "" if fresh or "engine" in s else c[side].get("voice", "")))[:80]} if side == "tts" else {})}
-        self.facade.config.set("voice", {k: c[k] for k in DEFAULT})
+        self.facade.config.set("voice", {k: c[k] for k in (*DEFAULT, "chat", "ask_chat") if k in c})      # розмови лишаються ті самі
         return self.describe()
 
     def hints(self, c: dict | None = None) -> list[str]:
@@ -203,8 +205,9 @@ class Voice:
         return list(dict.fromkeys(w[:60] for w in out))[:200]
 
     # ---- звернення ----
-    def submit(self, device: str, actor: str, audio: bytes | None = None, text: str | None = None, say: str | None = None, speak: bool = True) -> Turn:
-        """Почати звернення; відповідь забирають через `turn`. say — лише озвучити текст (перевірка голосу)."""
+    def submit(self, device: str, actor: str, audio: bytes | None = None, text: str | None = None, say: str | None = None, speak: bool = True, guest: str = "") -> Turn:
+        """Почати звернення; відповідь забирають через `turn`. say — лише озвучити текст (перевірка голосу).
+        guest — сеанс пристрою з рівнем «запитання»: своя розмова без команд (voice_ask.py) і своя черга."""
         c = self.conf()
         if not c["enabled"]:
             raise VoiceError("Голосові звернення вимкнено в налаштуваннях.")
@@ -221,14 +224,16 @@ class Voice:
             text = " ".join(str(text or "").split())
             if not text or len(text) > 2000:
                 raise VoiceError("Порожнє або задовге звернення.")
-        t = Turn(device, actor, speak and c["tts"]["provider"] != "none")
+        t = Turn(device, actor, speak and c["tts"]["provider"] != "none", guest)
         with self._cv:
             if say is None:                      # перевірка голосу агента не стосується й черги не займає
-                if len(self._line) >= MAX_LINE:
+                line = self._line_of(t)
+                if len(line) >= MAX_LINE:
                     raise VoiceError("Забагато звернень у черзі: зачекайте на відповідь.")
-                self._line.append(t.id)
+                line.append(t.id)
             now = self._now()
-            for k in [k for k, v in self._turns.items() if now - v.at > KEEP_SEC] + list(self._turns)[:-KEEP]:
+            same = [k for k, v in self._turns.items() if bool(v.guest) == bool(guest)]      # чужий ключ не витісняє звернень власника
+            for k in [k for k, v in self._turns.items() if now - v.at > KEEP_SEC] + same[:-KEEP]:
                 self._turns.pop(k, None)
             self._turns[t.id] = t
         threading.Thread(target=self._run, args=(t, c, audio, text, say), name="voice-turn", daemon=True).start()
@@ -252,7 +257,7 @@ class Voice:
                     if not text:
                         raise VoiceError("Не розчув. Спробуйте ще раз.")
                 self._set(t, heard=text, state="thinking")
-                target = c["target"] if c["target"] == "chat" or self.facade.agents.helper_name() else "chat"
+                target = "chat" if t.guest else c["target"] if c["target"] == "chat" or self.facade.agents.helper_name() else "chat"
                 until = time.monotonic() + min(c["timeout"], WAIT_SEC)
                 mine = self._my_turn(t, until)
                 if target == "helper" and not mine:
@@ -278,16 +283,20 @@ class Voice:
         finally:
             self._leave(t)
 
+    def _line_of(self, t: Turn) -> list[str]:
+        return self._guests if t.guest else self._line
+
     def _leave(self, t: Turn) -> None:
         with self._cv:
-            if t.id in self._line:
-                self._line.remove(t.id)
+            line = self._line_of(t)
+            if t.id in line:
+                line.remove(t.id)
             self._cv.notify_all()
 
     def _my_turn(self, t: Turn, end: float) -> bool:
         """Дочекатися кінця попередніх звернень. False — до миті end черга не дійшла."""
         with self._cv:
-            while self._line[0] != t.id:
+            while self._line_of(t)[0] != t.id:
                 if t.state != "queued":
                     t.state = "queued"
                     self._cv.notify_all()
@@ -375,15 +384,19 @@ class Voice:
         finally:
             mark.unlink(missing_ok=True)
 
+    def _own_chat(self):
+        """Розмова «Голос» власника."""
+        cid = (self.facade.config.get("voice", {}) or {}).get("chat")
+        chat = self.facade.chats.chats.get(cid) if cid else None
+        if chat is None:
+            chat = self.facade.chats.create(CHAT_TITLE)
+            self.facade.config.set("voice.chat", chat.meta["id"])
+        return chat
+
     def _ask_chat(self, t: Turn, text: str, timeout: float, until: float) -> str:
         """Відповідь розмови «Голос». Агент у ході — звернення стає в чергу самої розмови, як набраний текст (AH-200).
         QUEUED чи ASKING — до миті until агент його не взяв: воно лишається в черзі, відповідь буде в розмові."""
-        reg = self.facade.chats
-        cid = (self.facade.config.get("voice", {}) or {}).get("chat")
-        chat = reg.chats.get(cid) if cid else None
-        if chat is None:
-            chat = reg.create(CHAT_TITLE)
-            self.facade.config.set("voice.chat", chat.meta["id"])
+        chat = voice_ask.conversation(self.facade) if t.guest else self._own_chat()
         with chat.lock:
             start = chat.seq
             if len(chat.owed) >= MAX_LINE:       # агент стоїть (скажімо, чекає дозволу): не накопичувати того, що він виконає разом
@@ -459,12 +472,12 @@ class Voice:
                 return e["seq"]
         return None
 
-    def turn(self, tid: str, state: str | None = None, wait: float = 0) -> dict:
-        """Стан звернення; з wait — чекати, доки він зміниться з `state`."""
+    def turn(self, tid: str, state: str | None = None, wait: float = 0, guest: str = "") -> dict:
+        """Стан звернення; з wait — чекати, доки він зміниться з `state`. guest — пристрій «запитань» бачить лише свої."""
         end = time.monotonic() + wait
         with self._cv:
             t = self._turns.get(tid)
-            if t is None:
+            if t is None or guest and t.guest != guest:
                 raise VoiceError("Такого звернення вже немає.")
             while wait and t.state == state and time.monotonic() < end:
                 self._cv.wait(timeout=max(0.05, end - time.monotonic()))

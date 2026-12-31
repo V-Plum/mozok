@@ -18,7 +18,9 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 
 from .client import CannotConnect, Client, NotPaired, WrongServer
-from .const import CONF_CA, CONF_ELSEWHERE, CONF_LEVEL, CONF_VOICE, DOMAIN, GONE_AFTER, ISSUE_GONE, LOST, LOST_AFTER, ON_PURPOSE, RESTARTING, RUNNING
+from .const import (
+    CONF_ASK_LEVEL, CONF_CA, CONF_ELSEWHERE, CONF_LEVEL, CONF_VOICE, DOMAIN, GONE_AFTER, ISSUE_FULL, ISSUE_GONE, LOST, LOST_AFTER, ON_PURPOSE, RESTARTING, RUNNING,
+)
 from .session import session_of
 
 _LOGGER = logging.getLogger(__name__)
@@ -56,6 +58,11 @@ class MozokLink:
     def issue_id(self) -> str:
         """The id of the repair issue."""
         return f"{ISSUE_GONE}_{self.entry.entry_id}"
+
+    @property
+    def full_id(self) -> str:
+        """The id of the offer to give this Home Assistant less than the command line of that computer."""
+        return f"{ISSUE_FULL}_{self.entry.entry_id}"
 
     async def restore(self) -> None:
         """Mozok switched off on purpose before Home Assistant restarted is still switched off on purpose."""
@@ -178,9 +185,21 @@ class MozokLink:
         ir.async_delete_issue(self.hass, DOMAIN, self.issue_id)
         if kind == "state":
             self.data = message
+            self._offer(message)
             self._follow(message)
         if fresh:
             self._tell()
+
+    @callback
+    def _offer(self, message: dict[str, Any]) -> None:
+        """The agent does not need the full level any more. Only an offer: the level is changed in Mozok, and it can be ignored here."""
+        if message.get(CONF_LEVEL) == "full" and message.get(CONF_ASK_LEVEL) is True:
+            ir.async_create_issue(
+                self.hass, DOMAIN, self.full_id, is_fixable=False, severity=ir.IssueSeverity.WARNING, translation_key=ISSUE_FULL,
+                translation_placeholders={"name": self.entry.title},
+            )
+        else:
+            ir.async_delete_issue(self.hass, DOMAIN, self.full_id)
 
     @callback
     def _follow(self, message: dict[str, Any]) -> None:

@@ -307,8 +307,8 @@ export interface WebSession {
   /** Сповіщення на пристрій увімкнено (AH-210). */
   push?: boolean;
   can_act: boolean;
-  /** AH-257: view — перегляд; act — ще й дії; full — ще й розмови та термінал агентів. Старіше ядро поля не віддає. */
-  level?: "view" | "act" | "full";
+  /** AH-257: view — перегляд; act — ще й дії; full — ще й розмови та термінал агентів; ask — лише стан і запитання до агента (AH-325). Старіше ядро поля не віддає. */
+  level?: "view" | "act" | "full" | "ask";
   /** Чи востаннє пристрій прийшов шифрованим каналом; null — після запуску ядра ще не приходив. */
   secure?: boolean | null;
 }
@@ -322,7 +322,7 @@ export interface WebAccessInfo {
   named_url?: string;
   /** Шифрування порту (AH-187): key — короткий ключ сервера, plain — чи приймати HTTP. */
   tls?: { on: boolean; plain: boolean; error: string; changed: boolean; key: string; named: boolean } | null;
-  code: { code: string; until: number; level?: "view" | "act" | "full" } | null;
+  code: { code: string; until: number; level?: WebSession["level"] } | null;
   /** Рівень, який вікно пропонує для нового пристрою (AH-257). */
   default_level?: "view" | "act" | "full";
   /** Що з файлів доступу змінено не через Mozok і тому не діє (AH-287). */
@@ -719,7 +719,7 @@ export function questionsOf(input: unknown): AgentQuestion[] {
 }
 /** Доручення агентові за розкладом (AH-203). */
 /** Роль агента (AH-235): що розмові можна взагалі, незалежно від дозволів. */
-export interface AgentRole { id: string; title: string; note: string }
+export interface AgentRole { id: string; title: string; note: string; hidden?: boolean }
 export interface Errand {
   role?: string;
   id: string; title: string; prompt: string; daily?: string | null; weekly?: string | null; cwd: string; model: string; effort: string;

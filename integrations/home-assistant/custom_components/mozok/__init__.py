@@ -8,7 +8,7 @@ from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.helpers.storage import Store
 
 from .client import Client, MozokError
-from .const import AGENT_OFF, CONF_AGENT, CONF_CA, CONF_ELSEWHERE, CONF_LEVEL, CONF_VOICE, DOMAIN
+from .const import AGENT_OFF, CONF_AGENT, CONF_CA, CONF_ELSEWHERE, CONF_LEVEL, CONF_VOICE, DOMAIN, ISSUE_FULL
 from .coordinator import MozokConfigEntry, MozokLink
 from .session import session_of
 
@@ -29,7 +29,7 @@ def unwanted(entry: MozokConfigEntry) -> set[str]:
         out.add(f"{uid}_state")
     if level not in ("act", "full"):
         out.add(f"{uid}_quiet")
-    if level != "full" or not entry.data.get(CONF_VOICE) or entry.options.get(CONF_AGENT, AGENT_OFF) == AGENT_OFF:
+    if level not in ("ask", "full") or not entry.data.get(CONF_VOICE) or entry.options.get(CONF_AGENT, AGENT_OFF) == AGENT_OFF:
         out.add(f"{uid}_agent")
     return out
 
@@ -56,12 +56,15 @@ async def _changed(hass: HomeAssistant, entry: MozokConfigEntry) -> None:
 async def async_unload_entry(hass: HomeAssistant, entry: MozokConfigEntry) -> bool:
     """Disconnect."""
     ir.async_delete_issue(hass, DOMAIN, entry.runtime_data.issue_id)
+    if entry.disabled_by:  # on a mere reload it stays: deleting it would forget that the person chose to ignore it
+        ir.async_delete_issue(hass, DOMAIN, entry.runtime_data.full_id)
     await entry.runtime_data.save()
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: MozokConfigEntry) -> None:
     """Removed here: forget the key there too, if Mozok answers."""
+    ir.async_delete_issue(hass, DOMAIN, f"{ISSUE_FULL}_{entry.entry_id}")
     await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}").async_remove()
     try:
         await client_of(hass, entry).leave()

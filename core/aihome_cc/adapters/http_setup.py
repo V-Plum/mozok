@@ -36,6 +36,10 @@ def routes(facade: ServiceFacade, g) -> list:
         except VoiceError as e:
             return _Json({"error": str(e)}, status_code=400)
 
+    def _guest(r) -> str:
+        """Сеанс пристрою з рівнем «запитання» (AH-325) або "": його звернення йдуть в окрему розмову (voice_ask.py)."""
+        return r.state.session if level_of(r) == "ask" else ""
+
     async def voice_get(_r):
         return await _voice(facade.voice.describe)
 
@@ -45,6 +49,9 @@ def routes(facade: ServiceFacade, g) -> list:
     async def voice_turn_new(r):
         """Нове звернення: тіло audio/wav (запис) або JSON {text} чи {say}. Параметр device — назва комп'ютера."""
         device = r.query_params.get("device", "")
+        if guest := _guest(r):                   # лише текст: розпізнавання й озвучення коштують, а цьому рівню вони не обіцяні
+            b = await _body(r)
+            return await _voice(lambda: facade.voice.submit(str(b.get("device") or device), r.state.actor, text=str(b.get("text") or ""), speak=False, guest=guest).public())
         if r.headers.get("content-type", "").startswith("audio/"):
             if int(r.headers.get("content-length") or 0) > 4 * 2**20 + 1024:
                 return _Json({"error": "Запис задовгий."}, status_code=413)
@@ -56,7 +63,7 @@ def routes(facade: ServiceFacade, g) -> list:
 
     async def voice_turn(r):
         wait = min(25.0, max(0.0, float(_num(r.query_params.get("wait"), 0))))
-        return await _voice(facade.voice.turn, r.path_params["turn_id"], r.query_params.get("state"), wait)
+        return await _voice(facade.voice.turn, r.path_params["turn_id"], r.query_params.get("state"), wait, _guest(r))
 
     async def voice_audio(r):
         from ..voice import VoiceError
@@ -132,8 +139,8 @@ def routes(facade: ServiceFacade, g) -> list:
         Route("/api/v1/setup", v1(setup_post, "local"), methods=["POST"]),
         Route("/api/v1/voice", v1(voice_get), methods=["GET"]),
         Route("/api/v1/voice", v1(voice_set, "act"), methods=["POST"]),
-        Route("/api/v1/voice/turn", v1(voice_turn_new, "agents"), methods=["POST"]),      # звернення голосом — це хід агента
-        Route("/api/v1/voice/turn/{turn_id}", v1(voice_turn, "agents"), methods=["GET"]),
+        Route("/api/v1/voice/turn", v1(voice_turn_new, "ask"), methods=["POST"]),      # звернення голосом — це хід агента
+        Route("/api/v1/voice/turn/{turn_id}", v1(voice_turn, "ask"), methods=["GET"]),
         Route("/api/v1/voice/turn/{turn_id}/audio", v1(voice_audio, "agents"), methods=["GET"]),
         Route("/api/v1/plugins", v1(plugins_get), methods=["GET"]),
         Route("/api/v1/plugins", v1(plugins_reset, "local"), methods=["POST"]),

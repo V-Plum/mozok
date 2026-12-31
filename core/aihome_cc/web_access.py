@@ -52,7 +52,8 @@ IP_WINDOW = 600
 MAX_SESSIONS = 20
 IDLE_DAYS = 90            # сеанс, яким не користувались 90 діб, зникає сам
 SEEN_SAVE_SEC = 300       # як часто писати «останній раз бачили» на диск
-LEVELS = ("view", "act", "full")
+LEVELS = ("view", "act", "full", "ask")      # ask (AH-325) — не «вище» чи «нижче»: лише короткий стан і запитання до агента, без сторінок
+OFFERED = ("view", "act", "full")             # що вікно пропонує для наступного пристрою: ask видають на вимогу, для Home Assistant
 
 
 def level_of(s: dict) -> str:
@@ -200,7 +201,7 @@ class WebAccess:
                 x["can_act"] = False
         # Рівень, який вікно пропонує для нового пристрою. Установка, де вже є під'єднані пристрої з часів двох рівнів,
         # лишається з «повним» (рішення власника); решта починає з перегляду. Зі зміненого файла — завжди перегляд.
-        self._default = s.get("default_level") if s.get("default_level") in LEVELS else ("full" if self._sessions and st_set != "bad" else "view")
+        self._default = s.get("default_level") if s.get("default_level") in OFFERED else ("full" if self._sessions and st_set != "bad" else "view")
         self._code: dict | None = None            # {"code", "until", "tries"}
         self._fails: dict[str, list[float]] = {}  # адреса → часи хибних спроб
         self._dirty_at = 0.0
@@ -335,9 +336,9 @@ class WebAccess:
             if not self._enabled:
                 raise WebAccessError("Спершу ввімкніть доступ із мережі.")
             if level is not None and level not in LEVELS:
-                raise WebAccessError("Рівень пристрою: view, act або full.")
+                raise WebAccessError("Рівень пристрою: view, act, full або ask.")
             level = level or self._default
-            if level != self._default:
+            if level != self._default and level in OFFERED:
                 was = self._default
                 self._default = level
                 try:
@@ -485,7 +486,7 @@ class WebAccess:
 
     def set_level(self, sid: str, level: str) -> str:
         if level not in LEVELS:
-            raise WebAccessError("Рівень пристрою: view, act або full.")
+            raise WebAccessError("Рівень пристрою: view, act, full або ask.")
         with self._lock:
             for s in self._sessions:
                 if s["id"] == sid:
@@ -501,7 +502,7 @@ class WebAccess:
     def _public(self, s: dict) -> dict:
         lv = level_of(s)
         return {**{k: s.get(k) for k in ("id", "name", "created", "seen", "ip", "agent")}, "level": lv,
-                "can_act": lv != "view", "agents": lv == "full", "secure": self._ways.get(s["id"])}
+                "can_act": lv in ("act", "full"), "agents": lv == "full", "secure": self._ways.get(s["id"])}
 
     def bases(self) -> list[str]:
         """Адреси мережевого порту: за IP і, останньою, за ім'ям комп'ютера."""

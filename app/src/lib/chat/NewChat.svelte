@@ -26,7 +26,7 @@
   {/if}
   {#if info.roles?.length && fresh !== "codex"}
     <label><span class="muted">{t("Роль")}</span>
-      <select bind:value={form.role} onchange={() => { if (!modesOf(form.role).includes(form.mode)) form.mode = "manual"; }}><option value="">{t("звичайний агент")}</option>{#each info.roles as r (r.id)}<option value={r.id}>{r.title}</option>{/each}</select></label>
+      <select bind:value={form.role} onchange={() => { if (!modesOf(form.role).includes(form.mode)) form.mode = "manual"; }}><option value="">{t("звичайний агент")}</option>{#each info.roles.filter((r) => !r.hidden) as r (r.id)}<option value={r.id}>{r.title}</option>{/each}</select></label>
     {#if form.role}<p class="muted">{roleOf(form.role)?.note ?? ""} {t("Змінити роль потім не можна: відкрийте нову розмову.")}</p>{/if}
   {/if}
   <label><span class="muted">{t("Модель")}</span>
