@@ -40,6 +40,14 @@ def _arg(args: dict, key: str, optional: bool = False) -> str:
     return v.strip()
 
 
+def _brief(run: dict | None) -> dict | None:
+    """Прогін для агента: сутності вже є в newly_unavailable, тож у групах досить їхньої кількості."""
+    rep = (run or {}).get("report")
+    if not rep or not rep.get("groups"):
+        return run
+    return dict(run, report=dict(rep, groups=[{**{k: v for k, v in g.items() if k != "entities"}, "n": len(g["entities"])} for g in rep["groups"]]))
+
+
 def mcp_read(facade, tool: str, args: dict):
     if tool == "updates_list":
         if not isinstance(args.get("refresh", False), bool):
@@ -56,7 +64,7 @@ def mcp_read(facade, tool: str, args: dict):
         if isinstance(limit, bool) or not isinstance(limit, int):
             raise OpsError("Параметр «limit»: ціле число.")
         d = facade.ops.describe()
-        return {"current": d["current"], "runs": d["runs"][:max(1, min(limit, KEEP_RUNS))]}
+        return {"current": _brief(d["current"]), "runs": [_brief(r) for r in d["runs"][:max(1, min(limit, KEEP_RUNS))]]}
     if tool == "restart_targets":
         return facade.ops.targets()
     raise OpsError(f"Інструмента «{tool}» немає.")

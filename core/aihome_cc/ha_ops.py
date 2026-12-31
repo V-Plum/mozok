@@ -53,6 +53,16 @@ class Ha:
     def post(self, path: str, body=None, timeout: float = 30):
         return self._req("POST", path, body or {}, timeout)
 
+    def registry(self, timeout: float = 30) -> list[dict]:
+        """Реєстр сутностей: чия кожна (ha_groups.py)."""
+        try:
+            res = link.ws({"type": "config/entity_registry/list"}, timeout=timeout)[0]
+        except HomeError as e:
+            raise OpsError(str(e)) from None
+        if res is None:
+            raise OpsError("Home Assistant не віддав перелік сутностей.")
+        return res
+
     def sup(self, endpoint: str, timeout: float = 30):
         """Supervisor (лише читання) через WebSocket `supervisor/api`."""
         try:
@@ -122,6 +132,7 @@ class HaOps(Watch, Settle):
                                  for k, d in raw.items() if isinstance(d, dict)}
         except (OSError, ValueError, TypeError, AttributeError):
             self._times = {}
+        self._owner: dict = {}               # сутність → чия вона (ha_groups.py); перечитується щопрогону
         self._targets: tuple[float, dict] | None = None
         try:
             self.runs: list[dict] = json.loads((directory / "runs.json").read_text(encoding="utf-8"))
@@ -380,6 +391,8 @@ class HaOps(Watch, Settle):
         after = snapshot(self.ha)
         (self.dir / f"{run['id']}-after.json").write_text(json.dumps(after, ensure_ascii=False), encoding="utf-8")
         rep = diff(before, after)
+        if rep["newly_unavailable"]:
+            rep["groups"] = self._groups(rep["newly_unavailable"], kind, after["entries"])
         with self._lock:
             run["report"] = rep
         self._step(run, cur[0], "done", "Без погіршень" if not rep["worse"] else f"Варто глянути: {rep['worse']}")

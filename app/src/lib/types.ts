@@ -424,7 +424,7 @@ export interface OpStep {
   at: number | null;
 }
 export interface OpChange {
-  name: string;
+  id?: string; name: string;
   was: string;
   now: string;
 }
@@ -433,6 +433,8 @@ export interface OpReport {
   os: [string | null, string | null];
   states: [number, number];
   newly_unavailable: string[];
+  /** AH-293: ті самі сутності за інтеграціями; stuck — інтеграції, що так і не завантажились, коли стеження скінчилось. */
+  groups?: { id: string | null; name: string; entities: string[]; typical: number | null; slow: boolean }[]; stuck?: string[];
   came_back: number;
   entries: OpChange[];
   automations: OpChange[];

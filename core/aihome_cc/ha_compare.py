@@ -1,6 +1,8 @@
 """Порівняння «до» й «після» прогону: знімок стану дому, різниця і її стислий вигляд."""
 from __future__ import annotations
 
+from .ha_groups import narrow
+
 
 def snapshot(ha, live: bool = False) -> dict:
     """live=True — ще й те, що потрібне стеженню після прогону (у файл знімка не йде): чи HA вже повністю запустився
@@ -68,6 +70,8 @@ def shrink(rep: dict, now: dict) -> dict:
                entries=[x for x in rep.get("entries") or [] if not fine(x, entries, "loaded")],
                automations=[x for x in rep.get("automations") or [] if autos.get(x["name"]) != "on"],
                addons=[x for x in rep.get("addons") or [] if not fine(x, addons, "started")])
+    if rep.get("groups"):
+        out["groups"] = narrow(rep["groups"], out["newly_unavailable"])
     out["worse"] = len(out["newly_unavailable"]) + len(out["entries"]) + len(out["automations"]) + len(out["addons"])
     out["recovered"] = int(rep.get("recovered") or 0) + int(rep.get("worse") or 0) - out["worse"]
     return out
