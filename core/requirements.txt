@@ -10,3 +10,4 @@ pywinpty
 duckdb
 zeroconf
 pywhispercpp
+cryptography

@@ -34,8 +34,8 @@ The screenshots show a made-up home from the demo mode (see [Try it without Home
   monthly check that files really come back from each copy.
 - **Scheduled jobs.** A replacement for a pile of Task Scheduler entries: schedule, pause, log, catch-up after the
   PC was off, no flashing console windows.
-- **Network.** Routers, access points and clients (UniFi; Asus read-only and experimental, not yet tried on a
-  real router; others can be added as plugins), devices that keep
+- **Network.** Routers, access points and clients (UniFi; Asus and TP-Link Archer, Deco and Omada read-only and
+  experimental, not yet tried on real routers; others can be added as plugins), devices that keep
   dropping off.
 - **Agents.** Chats and terminals for AI agents inside the app, running through the official Claude Code CLI under
   your own subscription — agents need no API key. Agents get tools over MCP: read the state, the journal and

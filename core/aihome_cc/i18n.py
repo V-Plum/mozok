@@ -778,6 +778,26 @@ EN = {
         "The router is not accepting sign-ins for now: too many attempts. Mozok will try again in a few minutes.",
     "Роутер не віддав перелік клієнтів.": "The router did not return the client list.",
     "Роутер не назвав своєї адреси MAC.": "The router did not give its MAC address.",
+    # AH-194
+    "Це не схоже на роутер TP-Link цього виду або його прошивка має інший вхід.": "This does not look like this kind of TP-Link router, or its firmware signs in differently.",
+    "Роутер відкривається лише через https: введіть адресу з https://.": "The router opens only over https: enter the address with https://.",
+    "Роутер замкнув вхід після кількох невдалих спроб. Mozok спробує знову за годину.": "The router locked sign-in after several failed attempts. Mozok will try again in an hour.",
+    "Роутер не прийняв пароль.": "The router did not accept the password.",
+    "Ця прошивка роутера такого не показує.": "This router firmware does not show that.",
+    "Роутер не віддав перелік своїх точок.": "The router did not return the list of its access points.",
+    "Локальний пароль зі сторінки роутера, а не від TP-Link ID. Роутер пускає лише одного: поки ви на його сторінці, Mozok чекає. Моделі 4G (MR) і DSL (VR) не підтримуються.":
+        "The local password from the router page, not your TP-Link ID. The router lets in one person at a time: while you are on its page, Mozok waits. 4G (MR) and DSL (VR) models are not supported.",
+    "Спершу в застосунку Deco додайте себе менеджером і заходьте в нього так: кожен вхід власника закриває всі інші, а Mozok входить раз на 10 хвилин. Тут потрібен саме пароль власника, менеджерський не підходить.":
+        "First add yourself as a manager in the Deco app and use it that way: every owner sign-in closes all the others, and Mozok signs in every 10 minutes. The owner password is needed here; a manager's does not work.",
+    "Потрібен ключ Open API: у контролері Omada відкрийте Global View → Settings → Platform Integration → Open API, режим Client Credentials. Вистачить прав на перегляд. Якщо такого розділу немає, оновіть контролер.":
+        "An Open API key is needed: in the Omada controller open Global View → Settings → Platform Integration → Open API and use the Client Credentials mode. View-only rights are enough. If there is no such section, update the controller.",
+    "Цей ключ Open API створено в іншому режимі: у контролері Omada оберіть Client Credentials.": "This Open API key was created in another mode: choose Client Credentials in the Omada controller.",
+    "Контролер Omada зараз не видає доступу. Mozok спробує знову.": "The Omada controller is not granting access right now. Mozok will try again.",
+    "У роутер зараз увійшов хтось інший. Вийдіть з його сторінки й натисніть «Перевірити й під'єднати» ще раз.": "Someone is signed in to the router right now. Sign out of its page and press “Check and connect” again.",
+    "Це не схоже на контролер Omada. Адреса — та сама, за якою відкривається його сторінка, разом із портом.": "This does not look like an Omada controller. Use the address that opens its page, including the port.",
+    "Цей контролер Omada не має Open API: оновіть його.": "This Omada controller has no Open API: update it.",
+    "Контролер Omada не прийняв ключ Open API: перевірте Client ID і Client Secret.": "The Omada controller did not accept the Open API key: check the Client ID and Client Secret.",
+    "Ключу Open API бракує прав на перегляд мережі.": "The Open API key is not allowed to view the network.",
     # AH-196
     "Запис має бути у форматі WAV, 16 біт.": "The recording must be 16-bit WAV.",
     "Запис не читається: потрібен WAV.": "The recording cannot be read: WAV is required.",
@@ -855,6 +875,7 @@ _PATTERNS = [
     (re.compile('^Безпека: пристрої позначено знайомими — (.+)$', re.S), 'Security: devices marked as known — {0}', ()),
     (re.compile(r"^Скасування зірвалось: (\w+)\. Версії файлів до скасування, якщо їх уже відкладено, — у (.+)\.$", re.S), 'The undo failed: {0}. The versions from before it, if already set aside, are in {1}.', ()),
     (re.compile("^У Windows зареєстровано: (.+)\\. Захист у реальному часі вимкнено\\. Якщо\\ антивірус\\ блокує\\ Mozok\\ чи\\ Claude\\ Code,\\ додайте\\ теку\\ програми\\ у\\ винятки\\ самі:\\ Mozok\\ цього\\ не\\ робить,\\ бо\\ виняток\\ послаблює\\ захист\\ комп'ютера\\.$"), "Registered in Windows: {0}. Real-time protection is off. If the antivirus blocks Mozok or Claude Code, add the program folder to the exclusions yourself: Mozok does not do it, because an exclusion weakens the computer's protection.", ()),
+    (re.compile(r'^Контролер Omada відхилив запит \(код (\S+)\)\.$'), 'The Omada controller refused the request (code {0}).', ()),
     (re.compile('^Усі збої в одному розділі: «(.+)»$'), 'All failures are in one section: “{0}”', (0,)),
     (re.compile('^Збої одразу в кількох розділах \\(«([^»]+)», «([^»]+)»\\): схоже на спільну причину — живлення або мережу$'), 'Failures in several sections at once (“{0}”, “{1}”): looks like a common cause — power or the network', (0, 1)),
     (re.compile('^Збої одразу в кількох розділах \\(«([^»]+)», «([^»]+)», «([^»]+)»\\): схоже на спільну причину — живлення або мережу$'), 'Failures in several sections at once (“{0}”, “{1}”, “{2}”): looks like a common cause — power or the network', (0, 1, 2)),
@@ -954,6 +975,7 @@ _PATTERNS = [
     (re.compile(r"^Мережа «(.+)» працює$"), "Network “{0}” is up", ()),
     (re.compile(r"^пристроїв на зв'язку: (\d+) з (\d+), клієнтів: (\d+)$"), "devices online: {0} of {1}, clients: {2}", ()),
     (re.compile(r"^Роутер «(.+)» не відповідає$"), "Router “{0}” does not respond", ()),
+    (re.compile(r"^Роутер «(.+)»: у ньому пів дня хтось не виходить, тому Mozok не бачить мережі$"), "Router “{0}”: someone has stayed signed in for half a day, so Mozok cannot see the network", ()),
     (re.compile(r"^Роутер «(.+?)»: (.+)$"), "Router “{0}”: {1}", (1,)),
     (re.compile(r"^Роутер «(.+)» від'єднано$"), "Router “{0}” disconnected", ()),
     (re.compile(r"^Під'єднано роутер «(.+)»$"), "Router “{0}” connected", ()),

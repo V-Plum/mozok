@@ -6,7 +6,6 @@
   import type { ActionDef, NetInfo, NetRouter } from "$lib/types";
   import Button from "$lib/ui/Button.svelte";
   import Dialog from "$lib/ui/Dialog.svelte";
-  import Seg from "$lib/ui/Seg.svelte";
 
   let { toast }: { toast: (ok: boolean, text: string) => void } = $props();
 
@@ -110,7 +109,8 @@
     {:else}
       <form onsubmit={save}>
         {#if info.types.length > 1}
-          <div class="field"><span>{t("Роутер")}</span><Seg bind:value={type} label={t("Роутер")} options={info.types.map((x) => [x.id, x.title] as const)} /></div>
+          <label class="field"><span>{t("Роутер")}</span>
+            <select bind:value={type}>{#each info.types as x (x.id)}<option value={x.id}>{x.title}</option>{/each}</select></label>
         {:else}
           <div class="field"><span>{t("Роутер")}</span><span>{kind?.title}</span></div>
         {/if}
@@ -125,9 +125,9 @@
           </span>
         </div>
         {#if kind?.fields.includes("user")}
-          <label class="field"><span>{t("Користувач")}</span><input type="text" bind:value={user} autocomplete="off" spellcheck="false" /></label>
+          <label class="field"><span>{kind.labels?.user ?? t("Користувач")}</span><input type="text" bind:value={user} autocomplete="off" spellcheck="false" /></label>
         {/if}
-        <label class="field"><span>{t("Пароль")}</span>
+        <label class="field"><span>{kind?.labels?.password ?? t("Пароль")}</span>
           <input type="password" bind:value={password} autocomplete="off" spellcheck="false" placeholder={editing === "new" ? "" : t("без змін")} />
         </label>
         {#if kind?.hint}<p class="muted">{kind.hint}</p>{/if}

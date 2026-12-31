@@ -97,7 +97,7 @@ class Http:
         data = None
         if body is not None:
             data = (urllib.parse.urlencode(body) if form else json.dumps(body)).encode()
-            h["Content-Type"] = "application/x-www-form-urlencoded" if form else "application/json"
+            h.setdefault("Content-Type", "application/x-www-form-urlencoded" if form else "application/json")
         if self.cookies:
             h["Cookie"] = "; ".join(f"{k}={v}" for k, v in self.cookies.items())
         c = self._connect(self.pin == "ca")

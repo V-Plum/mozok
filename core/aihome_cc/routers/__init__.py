@@ -1,11 +1,13 @@
-"""Роутери (AH-181): договір — base.Router, готові — UniFi й Asus; інші додають сюди або плагіном (docs/ROUTERS.md)."""
+"""Роутери (AH-181): договір — base.Router, готові — UniFi, Asus, TP-Link (Archer, Deco, Omada); інші додають сюди або плагіном (docs/ROUTERS.md)."""
 from __future__ import annotations
 
 from .asus import Asus
 from .base import CAPS, Http, Router, RouterAuth, RouterBusy, RouterCert, RouterError  # noqa: F401
+from .omada import Omada
+from .tplink import Archer, Deco
 from .unifi import UniFi
 
-TYPES: dict[str, type[Router]] = {c.id: c for c in (UniFi, Asus)}
+TYPES: dict[str, type[Router]] = {c.id: c for c in (UniFi, Asus, Archer, Deco, Omada)}
 
 
 def register(cls: type[Router]) -> None:
