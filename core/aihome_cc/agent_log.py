@@ -47,6 +47,13 @@ def _from_journal(rows: list[dict], since: float) -> list[dict]:
             continue
         p = r.get("params") if isinstance(r.get("params"), dict) else {}
         link = {k: p[k] for k in ("chat", "approval") if isinstance(p.get(k), str)}
+        if action.startswith("ops.") and text.startswith("Розпочато: "):
+            long.pop((action, text[len("Розпочато: "):]), None)      # хтось почав те саме знову: дальші підсумки — вже не про давню дію агента
+        if actor == "ядро" and text.startswith("Помічено: "):
+            seen = text[len("Помічено: "):]
+            for k in [k for k in long if k[0] == action and seen.startswith(k[1])]:
+                del long[k]
+            continue
         if actor == "ядро" and action.startswith("ops."):
             # підсумок, а згодом, буває, і «все повернулось»: діє останнє слово про ту саму дію
             it = next((it for (a, name), it in long.items() if a == action and text.startswith(name + ":")), None)
@@ -55,8 +62,8 @@ def _from_journal(rows: list[dict], since: float) -> list[dict]:
                 it.update(_parts(name), ok=r.get("ok"), result=text[len(name) + 1:].strip())
             continue
         if actor == "ядро" and action == "mcp.interrupted":
-            m = re.match(r"^Запит mcp:(.*?): (.*)$", text, re.S)
-            out.append({"t": ts, "kind": "other", "ok": r.get("ok"), "who": m.group(1) if m else "", **_parts(m.group(2) if m else text), **link})
+            m = re.match(r"^Запит mcp:(.*?): (.*?)(?:\. (Ядро .*))?$", text, re.S)
+            out.append({"t": ts, "kind": "other", "ok": r.get("ok"), "who": m.group(1) if m else "", **_parts(m.group(2) if m else text), **({"result": m.group(3)} if m and m.group(3) else {}), **link})
             continue
         if action == "mcp.deny":
             m = re.match(r"^Відхилено запит mcp:(.*?): (.*)$", text, re.S)

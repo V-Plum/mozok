@@ -19,7 +19,7 @@ J = sorted([
     row(0.9 * H, "mcp:Claude Code", "ha.config.save", True, "Автоматизація «Вечір» збережена ще раз", kind="automation", id="1"),
     row(0.8 * H, "mcp:Claude Code (дозволив ui)", "failed.ha_call", False, "Увімкнути — Лампа: 500", approval="ap_gone", title="Увімкнути", target="Лампа", error="500"),
     row(1.8 * H, "ядро", "ops.restart", True, "Перезапустити — Plex: повернулось усе"),
-    row(0.7 * H, "ядро", "mcp.interrupted", None, "Запит mcp:Codex: Оновити — Аддон. Невідомо"),
+    row(0.7 * H, "ядро", "mcp.interrupted", None, "Запит mcp:Codex: Оновити — Аддон. Ядро зупинилось: невідомо"),
     row(1.1 * H, "mcp:Claude Code (дозволив ui)", "ha.config.save", False, "Автоматизація «Ранок» не завантажилась", kind="automation", id="2"),
     row(2 * H, "mcp:Jarvis (сталий дозвіл)", "ops.restart", True, "Розпочато: Перезапустити — Plex"),
     row(1.9 * H, "ядро", "ops.restart", True, "Перезапустити — Plex: повернувся за 40 с"),
@@ -53,7 +53,7 @@ check("ten edits of one file are one file", (d0["files"]["n"], d0["files"]["fail
 check("nobody answered: neither run nor refused", "rm x" not in str(r))
 check("the errand guard's refusal is a refusal", any("guarded.yaml" in (x.get("text") or "") for x in d0["denied"]["items"]))
 check("the command itself is shown, the agent's words are a note", any(x["text"] == "format e:" and x["note"] == "Перевірити вільне місце" for x in d0["commands"]["items"]))
-check("an approved action that failed, and one cut by a restart", d0["devices"]["failed"] == 1 and d0["devices"]["n"] == 0 and any("Невідомо" in x["target"] for x in d0["other"]["items"]))
+check("an approved action that failed, and one cut by a restart", d0["devices"]["failed"] == 1 and d0["devices"]["n"] == 0 and any((x["target"], "невідомо" in x["result"]) == ("Аддон", True) for x in d0["other"]["items"]))
 check("a refused command is not counted as run", d0["commands"]["n"] == 2 and d0["commands"]["failed"] == 1)
 check("a secret in a command is hidden", "hunter2x" not in str(r))
 check("the owner's own actions and requests are not here", "власник" not in str(r) and "Запит на схвалення" not in str(r) and "Помічено" not in str(r))
@@ -64,6 +64,10 @@ check("a link to the conversation and the request only when the journal knows th
 check("refusals come first", r["days"][0]["groups"][0]["kind"] == "denied")
 check("other servers", d0["mcp"]["n"] == 1 and d0["mcp"]["items"][0]["text"] == "github · get_issue")
 check("an edit that still waits for permission is not done yet", "чекає дозволу" not in str(r))
+again = [row(9 * H, "mcp:Jarvis", "ops.restart", True, "Розпочато: Перезапустити — Plex"), row(8.9 * H, "ядро", "ops.restart", True, "Перезапустити — Plex: повернувся"),
+         row(2 * H, "ui", "ops.restart", True, "Розпочато: Перезапустити — Plex"), row(1.9 * H, "ядро", "ops.restart", False, "Перезапустити — Plex: не піднявся")]
+got = al.build(again, [], NOW)["week"][0]
+check("the owner's later restart does not rewrite the agent's result", (got["n"], got["failed"], got["items"][0]["result"]) == (1, 0, "повернувся"))
 check("nothing yet", all(not x["groups"] for x in al.build([], [], NOW)["days"]))
 print(f"{ok} ok, {fail} fail")
 sys.exit(1 if fail else 0)

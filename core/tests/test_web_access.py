@@ -383,6 +383,14 @@ for lv in ("view", "act"):
     check(f"{lv}: what is busy is visible, the names of conversations and sessions are not", [b["kind"] for b in a.json()["busy"]] == ["chat", "terminal", "job"] and "Таємна" not in a.text
           and a.json()["busy"][2]["title"] == "Копія на NAS")
 w.set_level(sid, "view")
+from aihome_cc.actions import Journal as _J1
+old_j = f.journal; f.journal = _J1(pathlib.Path(tempfile.mkdtemp()) / "journal.jsonl")
+f.journal.add("ядро", "failed.ha_call", False, "Увімкнути — Лампа: таємна причина", {"title": "Увімкнути", "target": "Лампа", "error": "таємна причина", "chat": "c1", "approval": "ap_1"})
+f.journal.add("mcp:Codex", "failed.agent_send", False, "Написати — Таємна сесія: ні")
+got_ = c.get("/api/v1/journal").json()["entries"]
+check("view: a failure without its reason, no conversation or request ids, nothing about agents' sessions",
+      [(e["action"], e["result"], e["params"]) for e in got_] == [("failed.ha_call", "Увімкнути — Лампа", {"title": "Увімкнути", "target": "Лампа"})])
+f.journal = old_j
 check("view: approvals are a title and a target, nothing to read", all("args" not in x and "summary" not in x for x in c.get("/api/v1/approvals").json()["pending"]))
 w.set_level(sid, "full")
 check("full: the journal, the activity and the approvals come whole", len(c.get("/api/v1/journal?limit=500").json()["entries"]) == 306 and c.get("/api/v1/journal").json()["entries"][0]["text"] == "рядок 299" and "Таємна" in c.get("/api/v1/activity").text
@@ -697,10 +705,12 @@ rows_ = f.journal.tail(10)[::-1]
 check("journal: the row knows its conversation, a call from outside has none, a wrong key is refused", codes_ == [200, 200, 200, 401] and [x["params"].get("chat") for x in rows_] == ["c1", "c1", None])
 check("journal: an approved action that failed leaves a row with the conversation and the request", shut.post("/api/v1/approvals/ap_1", headers=H, json={"approve": True}).status_code == 200
       and (lambda x: (x["action"], x["ok"], x["params"]["chat"], x["params"]["approval"], x["params"]["error"]))(f.journal.tail(1)[0]) == ("failed.ha_call", False, "c1", "ap_1", "500"))
+f.journal.add("mcp:Codex", "jobs.run", True, "підробка", {"chat": "victim", "approval": "ap_other", "x": 1})
+check("journal: an agent cannot name a conversation or a request itself", f.journal.tail(1)[0]["params"] == {"x": 1})
 f.journal.add("ui", "jobs.run", True, "власник")
 check("journal: the owner's later rows carry nothing of it", f.journal.tail(1)[0]["params"] == {})
 g_ = {g["kind"]: g for g in shut.get("/api/v1/agents/log", headers=H).json()["week"]}
-check("the log shows it with the request", g_["devices"]["failed"] == 1 and g_["devices"]["items"][0]["request"]["summary"] == "світло" and g_["jobs"]["n"] == 2)
+check("the log shows it with the request", g_["devices"]["failed"] == 1 and g_["devices"]["items"][0]["request"]["summary"] == "світло" and g_["jobs"]["n"] == 3)
 f.gateway, f.journal, f.chats = keep_
 check("read routes: no token → 401 with a hint, on every one of them", all(shut.get(p).status_code == 401 and "agent_token" in shut.get(p).json()["hint"] for p in V0))
 check("read routes: a wrong or empty token is refused too", all(shut.get("/status", headers={"Authorization": h}).status_code == 401 for h in ("Bearer x", "Bearer ", "Basic abc", ""))

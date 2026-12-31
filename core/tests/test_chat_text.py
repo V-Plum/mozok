@@ -80,7 +80,8 @@ many = chat("m", "x", 5, *({"kind": "user", "text": "світло"} for _ in ran
 check("a chatty conversation does not flood the list", len(ct.search([many], "світло")[0]["hits"]) == ct.PER_CHAT and ct.search([many], "світло")[0]["more"] == 9 - ct.PER_CHAT)
 
 for s, gone in (("пароль 4821", "4821"), ("пароль від роутера 48213344", "4821"), ("Пароль до сейфа 4821.", "4821"), ("пароль від вайфаю sunflower", "sunflower"), ("пароль на гостьову мережу sunflower, якщо що", "sunflower"),
-                ("wifi pass is sunflower", "sunflower"), ("my password's hunter", "hunter")):
+                ("wifi pass is sunflower", "sunflower"), ("my password's hunter", "hunter"), ("пароль від вайфаю sunflower і логін admin", "sunflower"),
+                ("пароль від вайфаю Sunflower", "Sunflower"), ("пароль від Wi-Fi sunflower", "sunflower"), ("пароль вайфаю sunflower", "sunflower"), ("The password for wifi is sunflower", "sunflower")):
     check(f"mask: {s}", gone not in ct.mask(s) and ct.HIDDEN in ct.mask(s))
 for s in ("пароль від Home Assistant", "пароль для роутера змінено", "tests pass, 12 of 12", "пароль від камери у файлі secrets.yaml"):
     check(f"mask leaves: {s}", ct.mask(s) == s)

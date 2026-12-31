@@ -98,7 +98,7 @@ class _FromChat:
 
 FULL_ONLY = "Для цього потрібен повний рівень пристрою. Дати його можна у вікні застосунку на самому комп'ютері."
 # Рядки журналу з назвами розмов, доручень і сесій агентів: пристрій без повного рівня їх не бачить (AH-257).
-AGENT_ROWS = ("chats.", "memory.", "errand.", "errands.", "agents.", "updates.review")
+AGENT_ROWS = ("failed.agent_send", "chats.", "memory.", "errand.", "errands.", "agents.", "updates.review")
 LEVEL_TEXT = {"view": "лише перегляд", "act": "перегляд і дії", "full": "повний контроль, з розмовами й терміналом агентів"}
 DISK_FAILED = "Зміну не вдалося записати. Спробуйте ще раз."
 OWNER_ONLY = "Зміни приймаються лише з вікна Mozok: токена з файлу для цього не досить."
@@ -530,7 +530,12 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         if level_of(r) == "full":
             return _Json({"entries": await run_in_threadpool(facade.journal.tail, limit)})
         rows = await run_in_threadpool(facade.journal.tail, 500)      # без рядків про розмови, доручення й сесії агентів
-        return _Json({"entries": [e for e in rows if not str(e.get("action", "")).startswith(AGENT_ROWS)][:limit]})      # tail віддає найновіше першим
+        def slim(e):                                                  # з якої розмови й запиту — не для цього пристрою; причину невдачі «лише перегляд» не бачить і в запитах
+            p = {k: v for k, v in (e.get("params") or {}).items() if k not in ("chat", "approval")}
+            if str(e.get("action", "")).startswith("failed.") and level_of(r) == "view":
+                return dict(e, params={k: v for k, v in p.items() if k != "error"}, result=f"{p.get('title', '')} — {p.get('target', '')}")
+            return dict(e, params=p)
+        return _Json({"entries": [slim(e) for e in rows if not str(e.get("action", "")).startswith(AGENT_ROWS)][:limit]})      # tail віддає найновіше першим
 
     async def incidents_get(r):
         """Інциденти (AH-202): найновіші перші, з хронологією. Тексти — ті самі, що в перевірках огляду."""

@@ -73,9 +73,13 @@ class Journal:
     def add(self, actor: str, action: str, ok: bool | None, result: str, params: dict | None = None):
         """ok: True — виконано, False — не вдалося, None — невідомо (ядро зупинилось посеред дії)."""
         params, origin = dict(params or {}), ORIGIN.get()
-        if origin is not None and (actor.startswith("mcp:") or action.startswith("mcp.")):
-            params.update({k: origin[k] for k in ("chat", "approval") if origin.get(k)})
-            origin.setdefault("rows", []).append((action, ok))
+        if actor.startswith("mcp:") or action.startswith("mcp."):
+            for k in ("chat", "approval"):       # параметри дії обирає агент: свою розмову чи чужий запит він собі не припише
+                params.pop(k, None)
+                if origin and origin.get(k):
+                    params[k] = origin[k]
+            if origin is not None:
+                origin.setdefault("rows", []).append((action, ok))
         rec = {"ts": time.time(), "actor": actor, "action": action, "ok": ok,
                "result": result, "params": params}
         with self._lock:

@@ -1755,4 +1755,5 @@ export const EN: Record<string, string> = {
   "Колектор вимкнено": "The collector is off",
   "Він записує зміни станів у домі, щоб бачити звички: коли встають, де буває світло без людей. Увімкнути: у config.yaml ядра engines → collector → enabled: true, далі перезапустити ядро.": "It records state changes in the home to see habits: when people get up, where the light is on with nobody there. To turn it on, set engines → collector → enabled: true in the core’s config.yaml, then restart the core.",
   "Сюди колектор складає зміни станів, по файлу на день. Перші дані з'являться за кілька хвилин після його запуску.": "The collector stores state changes here, one file a day. The first data appears a few minutes after it starts.",
+  "Назва, рядок, опис і текст ті самі: змінились лише службові поля.": "The title, line, description and text are the same: only service fields changed.",
 };

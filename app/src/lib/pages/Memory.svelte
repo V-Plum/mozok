@@ -36,7 +36,7 @@
   const stamp = (ts: number) => new Date(ts * 1000).toLocaleDateString(locale(), { day: "numeric", month: "short", year: new Date(ts * 1000).getFullYear() === new Date().getFullYear() ? undefined : "numeric" });
 
   let gen = 0;
-  async function load(place = info?.place ?? undefined) {
+  async function load(place = info?.place ?? kept?.place ?? undefined) {
     const mine = ++gen;
     try { const r = await memoryGet(place); if (mine === gen) { info = r; trouble = ""; } }
     catch (e) { if (mine === gen) trouble = why(e, t("Ядро не відповіло.")); }
@@ -170,6 +170,7 @@
                     {#each FIELDS as [key, label] (key)}
                       {#if theirs[key].trim() !== open[key].trim()}<p class="selectable"><span class="muted">{label()}:</span> {theirs[key].trim() || "—"}</p>{/if}
                     {/each}
+                    {#if FIELDS.every(([k]) => theirs?.[k].trim() === open?.[k].trim()) && theirs.body.trim() === open.body.trim()}<p class="muted">{t("Назва, рядок, опис і текст ті самі: змінились лише службові поля.")}</p>{/if}
                     {#if theirs.body.trim() !== open.body.trim()}<div class="text selectable">{theirs.body.trim()}</div>{/if}
                     <div class="row">
                       <Button kind="accent" disabled={!!busy} onclick={() => resolve(true)}>{t("Записати мій варіант")}</Button>
@@ -191,8 +192,8 @@
               <div class="text selectable">{open.body.trim()}</div>
               <div class="row">
                 {#if canAct}
-                  <Button disabled={!!busy} onclick={edit}>{t("Змінити")}</Button>
-                  {#if open.previous}<Button kind="ghost" disabled={!!busy} onclick={() => { const old = open?.previous; edit(); if (old) form = { title: old.title ?? form.title, hook: old.hook ?? form.hook, description: old.description, body: old.body.trim() }; }}>{t("Попередня версія")}</Button>{/if}
+                  <Button disabled={!!busy || !!kept} onclick={edit}>{t("Змінити")}</Button>
+                  {#if open.previous}<Button kind="ghost" disabled={!!busy || !!kept} onclick={() => { const old = open?.previous; edit(); if (old) form = { title: old.title ?? form.title, hook: old.hook ?? form.hook, description: old.description, body: old.body.trim() }; }}>{t("Попередня версія")}</Button>{/if}
                   <Button kind="ghost" busy={busy === "act"} disabled={!!busy} onclick={remove}>{t("Видалити")}</Button>
                 {/if}
                 <span class="muted path selectable">{open.path}</span>

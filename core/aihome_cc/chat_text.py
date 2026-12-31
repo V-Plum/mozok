@@ -55,8 +55,8 @@ _RULES = [
     (re.compile(r"(?i)(?<![\w.\-/])(парол(?:ь|я|ю|ем)[ \t]+)(?!wi-?fi|home|nas|mqtt|api|ssh|root|ha\b)[a-z][a-z0-9]{3,40}(?![\w])"), r"\1" + HIDDEN),
     # «пароль від роутера 48213344», «пароль від вайфаю sunflower»
     (re.compile(r"(?i)(?<![\w.\-/])(" + _HUMAN + r"(?:[ \t]+[\w\-'’]{1,24}){0,3}[ \t]+)(?<![\d\-])\d(?:[ \-]?\d){3,31}(?![\w])"), r"\1" + HIDDEN),
-    (re.compile(r"(?im)(?<![\w.\-/])(парол(?:ь|я|ю|ем)[ \t]+(?:від|до|на|для)(?:[ \t]+[а-яіїєґ'’\-]{1,24}){1,3}[ \t]+)(?-i:[a-z][a-z0-9]{3,40})(?=[ \t]*(?:[,.;!?)](?:\s|$)|$))"), r"\1" + HIDDEN),
-    (re.compile(r"(?i)(?<![\w.\-/])((?:password|passphrase|passcode|pass)(?:['’]s|[ \t]+(?:is|was))[ \t]+)(?!(?:not|the|a|an|too|now|in|on|at|for|only|set|empty|required|missing|wrong|correct|incorrect|invalid|valid|stored|hidden|never|always|also|still|kept|saved|changed)\b|•••)[^\s,;•]+"), r"\1" + HIDDEN),
+    (re.compile(r"(?im)(?<![\w.\-/])(парол(?:ь|я|ю|ем)[ \t]+(?:(?:від|до|на|для)(?:[ \t]+(?:[а-яіїєґ'’\-]{1,24}|wi-?fi)){1,3}|вай-?фа\w{0,2}|wi-?fi|роутера|мережі|сейфа|камери)[ \t]+)(?!wi-?fi)[a-z][a-z0-9]{3,40}(?=[ \t]*(?:[,.;!?)](?:\s|$)|$)|[ \t]+(?:і|й|та|а|але|and)[ \t])"), r"\1" + HIDDEN),
+    (re.compile(r"(?i)(?<![\w.\-/])((?:password|passphrase|passcode|pass)(?:['’]s|(?:[ \t]+(?:for|of|to)(?:[ \t]+[\w\-'’]{1,24}){1,3})?[ \t]+(?:is|was))[ \t]+)(?!(?:not|the|a|an|too|now|in|on|at|for|only|set|empty|required|missing|wrong|correct|incorrect|invalid|valid|stored|hidden|never|always|also|still|kept|saved|changed)\b|•••)[^\s,;•]+"), r"\1" + HIDDEN),
     (re.compile(r"(?<![\d\-])\d{3}-\d{2}-\d{3}(?![\d\-])"), HIDDEN),                             # код HomeKit
     (re.compile(r"(?im)\b((?:proxy-)?authorization|(?:set-)?cookie)([\"'`]*[ \t]*[:=][ \t]*+[\"']?+)(?!•••)[^\n\"']+"), r"\1\2" + HIDDEN),
     (re.compile(r"(?i)\b(bearer|basic)[ \t]+" + _SKIP + r"(?=[a-z._~+/\-]*[\d=]|(?-i:[a-z]*[A-Z]+[a-z]+[A-Z]))[A-Za-z0-9._~+/=\-]{8,}"), r"\1 " + HIDDEN),
