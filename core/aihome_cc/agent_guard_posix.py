@@ -10,6 +10,7 @@ import re
 
 _PROC = re.compile(r"^(?:/proc/[^/]+/(?:task/[^/]+/)?root(?=/|$))+", re.I)
 _PROC_CWD = re.compile(r"^/proc/(?:self|thread-self)/cwd(?=/|$)", re.I)
+_GLUED = re.compile(r"^$|^-\w+$|[@:\[\-]$|^\w+://$")      # початок слова, «-f/x», «@/x», «x:/y», «file:///x»
 _ENDS = r"\s`;|&()<>=,"
 
 
@@ -25,7 +26,7 @@ def command(text: str) -> str:
     text = re.sub(r"\$(?:HOME\b|\{HOME\})", lambda _: home, text)
     text = re.sub(r"\$\{PWD\}", "$PWD", text)
     text = re.sub(r"[\"']", "", text)
-    text = re.sub(r"((?:^|[;&|\n(])[ \t]*cd)[ \t]*(?=[;&|\n)]|$)", lambda m: f"{m[1]} {home} ", text)
+    text = re.sub(r"((?:^|[;&|\n(])[ \t]*cd)(?:[ \t]+-[\w-]+)*[ \t]*(?=[;&|\n)]|$)", lambda m: f"{m[1]} {home} ", text)
     return re.sub(rf"(?<![^{_ENDS}:])~(?=/|$|[\s;|&)])", lambda _: home, text)
 
 
@@ -60,4 +61,9 @@ def written(command_text: str, folder: str) -> list[str]:
     """Усі місця, де теку названо дослівно, — зокрема з пробілом у назві чи приклеєну до іншого слова («-f/x», «@/x», «file:///x»)."""
     if not folder or folder == "/":
         return []
-    return [m.group() for m in re.finditer(re.escape(folder) + rf"(?:/[^{_ENDS}]*)?(?=[{_ENDS}:]|$)", command_text.lower())]
+    low, out = command_text.lower(), []
+    for m in re.finditer(re.escape(folder) + rf"(?:/[^{_ENDS}:\]}}]*)?(?=[{_ENDS}:\]}}]|$)", low):
+        before = re.search(rf"[^{_ENDS}]*$", low[max(0, m.start() - 200):m.start()])[0]
+        if _GLUED.search(before):          # інакше це середина довшого шляху: «проєкт/data/state»
+            out.append(m.group())
+    return out
