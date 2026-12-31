@@ -17,6 +17,12 @@ replace Home Assistant or its dashboards: it sits beside it and takes care of th
 
 ![Updates: what is waiting and release notes](docs/screens/updates-dark-en.png)
 
+![Agents: a conversation, and requests that wait for the owner's permission](docs/screens/agents-dark-en.png)
+
+![Backups: how fresh each copy is](docs/screens/backups-dark-en.png)
+
+![Setup: the first-run wizard](docs/screens/setup-dark-en.png)
+
 The screenshots show a made-up home from the demo mode (see [Try it without Home Assistant](#try-it-without-home-assistant)).
 
 ## What it does
@@ -165,9 +171,10 @@ Releases are built by GitHub Actions when a `vX.Y.Z` tag is pushed (the version 
 `python core/tools/demo.py` starts a real core on a made-up home: a stand-in that answers like Home Assistant
 (rooms, devices, updates, add-ons), separate ports (8797–8799) and a throwaway data folder. It keeps away from
 the data and ports of a Mozok installed on the machine and from the Windows password store, talks to no real
-Home Assistant, and has agents switched off (the core refuses anything that would start Claude Code). It is
-still a real core on your computer: it checks the internet connection and disk space, and its backups page
-copies wherever you tell it to. Add `--lang en` for English names. Open the development window on it with the address the script prints
+Home Assistant, and never starts Claude Code: conversations and errands work with a made-up agent that has a few
+prepared answers, with no model and no subscription (`--no-agent` turns it off). The first-run wizard sees a made-up
+computer. It is still a real core on your computer: it checks the internet connection and disk space, and its
+backups page copies wherever you tell it to. Add `--lang en` for English names. Open the development window on it with the address the script prints
 (`bun run dev` in `app`, then `http://localhost:1420/?core=…&token=…`).
 
 `python core/tools/demo_shots.py` takes the screenshots above from that demo (it needs Edge or Chrome).

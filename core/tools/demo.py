@@ -129,6 +129,7 @@ def made_up_machine(agent: bool) -> None:
         def __init__(self, facade, log, vm=None, run=None, path=onboarding.STATE):
             super().__init__(facade, log, vm=NoVmware(), run=self._nothing, path=path)
             self._disk = lambda _p: types.SimpleNamespace(free=int(212.4 * (1 << 30)))
+            self._open = None             # «Сховище» й «Безпека Windows» справжнього комп'ютера не відкриваються
             self._with_windows = False
 
         @staticmethod
@@ -156,11 +157,16 @@ def made_up_machine(agent: bool) -> None:
 
 def end_with_launcher() -> None:
     """Запускач тримає наш stdin: щойно він зник (навіть якщо його вбили), демо-ядро теж завершується."""
+    pipe = os.dup(0)                      # собі — копія, а stdin процесу порожній: дочірні програми не чекають на наш канал
+    null = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(null, 0)
+    os.close(null)
+
     def wait():
         try:
-            while sys.stdin.buffer.read(1024):
+            while os.read(pipe, 1024):
                 pass
-        except (OSError, ValueError):
+        except OSError:
             pass
         os._exit(0)
     threading.Thread(target=wait, daemon=True).start()

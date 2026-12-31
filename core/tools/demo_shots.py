@@ -162,7 +162,7 @@ def main() -> None:
                 bad = demo_seed.warm(CORE_PORT, token, data, lang)
                 if bad:
                     print("seed problems:", bad)
-                time.sleep(75)            # сторінка копій тримає стан пів хвилини; вартовий і другий замір процесора встигають
+                time.sleep(75 if {"overview", "updates", "backups"} & set(args.pages) else 5)            # сторінка копій тримає стан пів хвилини; вартовий і другий замір процесора встигають
                 browser = Browser(width, height)
                 # Розмови — останніми: запит дозволу від вигаданого агента інакше закривав би решту сторінок.
                 # Майстер — перед ними: відкритий, він додає пункт у меню кожної сторінки.
