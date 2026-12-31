@@ -135,7 +135,7 @@ a1.close(); c1.close(); s1.close(); check("a port with connections just closed b
 # ---- служба чи лише згадка про неї ----
 from aihome_cc.services import _runs
 check("a service is a process that runs its script", all(_runs(c, "load_monitor.py", ["pythonw"]) for c in ('"C:\\Py\\pythonw.exe" C:\\w\\load_monitor.py', '/usr/bin/python3.13 -u /srv/load_monitor.py --x', '"C:\\Program Files\\py\\python.exe" "C:\\my dir\\load_monitor.py"', "/bin/sh /srv/load_monitor.py", 'cmd.exe /c "C:\\my dir\\load_monitor.py"')))
-check("...also when it is a program of its own, or named without an ending", _runs("C:\\t\\frpc.exe -c x.toml", "frpc", ["frpc.exe"]) and _runs('pythonw "C:\\my dir\\load_monitor.py"', "load_monitor", ["pythonw"]) and _runs("/usr/bin/node /srv/index.js", "index.js", ["/srv/index.js"]))
+check("...also when it is a program of its own, or named without an ending", _runs("C:\\t\\frpc.exe -c x.toml", "frpc.exe", ["frpc.exe"]) and _runs('pythonw "C:\\my dir\\load_monitor.py"', "load_monitor", ["pythonw"]) and _runs("/usr/bin/node /srv/index.js", "index.js", ["/srv/index.js"]))
 check("...not an editor, a shell or an agent that mentions it", not any(_runs(c, "load_monitor.py", ["pythonw"]) for c in ("notepad.exe C:\\w\\load_monitor.py", 'claude.exe -p "fix load_monitor.py please"', "bash -c 'tail load_monitor.py'", 'python.exe -c "print(1) # load_monitor.py is fine"', "")))
 
 # ---- копії ----

@@ -84,7 +84,7 @@ def _copy(src: str, dst: str) -> None:
     try:
         os.close(os.open(part, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600))
         shutil.copyfile(src, part)
-        _mode(part, st.st_mode)
+        set_mode(part, st.st_mode)
         os.utime(part, ns=(st.st_atime_ns, st.st_mtime_ns))
         os.replace(part, dst)                                  # обірване копіювання не псує попереднього файла
     finally:
@@ -92,7 +92,7 @@ def _copy(src: str, dst: str) -> None:
             os.unlink(part)
 
 
-def _mode(path: str, mode: int) -> None:
+def set_mode(path: str, mode: int) -> None:
     try:
         os.chmod(path, stat.S_IMODE(mode))
     except OSError:                                            # мережева тека може прав не мати — це не привід лишитись без копії
@@ -127,7 +127,7 @@ def apply(source: str, target: str, ex, p: Plan) -> list[str]:
         bad.append("не прочитано: .")
     for rel in [*reversed(p.dirs), ""]:
         try:                                                   # собі запис лишаємо: інакше наступна копія в теку не ввійде
-            _mode(os.path.join(target, rel), os.stat(os.path.join(source, rel)).st_mode | stat.S_IRWXU)
+            set_mode(os.path.join(target, rel), os.stat(os.path.join(source, rel)).st_mode | stat.S_IRWXU)
         except OSError:
             pass
     return bad
