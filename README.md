@@ -51,7 +51,8 @@ The screenshots show a made-up home from the demo mode (see [Try it without Home
   notifications) run without asking. Locks, gates, valves and alarms are closed to agents entirely, and so is
   everything you mark as dangerous. Every action lands in a journal: who, what, with what result.
 - **From other devices at home.** Optional access from a phone or another PC on your home network, paired with a
-  one-time code; agents on other computers can connect over MCP with a token.
+  one-time code; agents on other computers can connect over MCP with a token. On a phone Mozok can sit on the home
+  screen and send notifications without Telegram (needs the Mozok certificate added to the phone).
 - **Plugins.** Your own checks, actions and jobs in a few lines of YAML or Python — see [docs/PLUGINS.md](docs/PLUGINS.md)
   (in Ukrainian).
 
@@ -120,7 +121,8 @@ really stand.
 
 - **Local by default.** The core listens on `127.0.0.1` only and requires a token that the window reads from your
   user profile. There is no cloud service of ours and no telemetry. The app contacts the internet only for: GitHub
-  (its own updates), Telegram (if you set it up), your agent's provider (Claude Code), a speech service if you
+  (its own updates), Telegram (if you set it up), the notification service of the phone's browser (Google, Apple, Mozilla or Microsoft, if
+  you turn notifications on there; the text is encrypted), your agent's provider (Claude Code), a speech service if you
   choose a cloud one for voice (Google or OpenAI — the recording goes there), and one-time downloads you start
   yourself (the Home Assistant OS image, the Whisper model, the Claude Code and Bun installers).
 - **Home network access is off by default.** When you turn it on, the app opens a second port for devices on your

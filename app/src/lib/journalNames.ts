@@ -77,6 +77,7 @@ const NAMES: Record<string, () => string> = {
   "setup.assistant": () => t("Майстер: помічник"),
   "setup.vm_create": () => t("Майстер: віртуальна машина"),
   "web.access": () => t("Доступ із мережі"),
+  "web.push": () => t("Сповіщення на пристрій"),
   "web.session": () => t("Пристрій у мережі"),
 };
 

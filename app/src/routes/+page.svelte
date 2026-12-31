@@ -37,6 +37,8 @@
   import Plugins from "$lib/pages/Plugins.svelte";
   import Profile from "$lib/pages/Profile.svelte";
   import NetAccess from "$lib/pages/NetAccess.svelte";
+  import PushCard from "$lib/pages/PushCard.svelte";
+  import { push, pushListen, pushSync } from "$lib/push.svelte";
   import Pair from "$lib/pages/Pair.svelte";
   import Updates from "$lib/pages/Updates.svelte";
   import Data from "$lib/pages/Data.svelte";
@@ -278,7 +280,7 @@
     const ids = new Set(list.map((i) => i.id));
     const fresh = known === null ? [] : list.filter((i) => !known!.has(i.id) && i.kind !== "alert");
     known = ids;
-    if (prefs.osNotify === "off" || (document.hasFocus() && document.visibilityState === "visible")) return;
+    if (push.on || prefs.osNotify === "off" || (document.hasFocus() && document.visibilityState === "visible")) return;
     for (const i of fresh) {
       if (i.kind === "approval") {
         const a = st?.approvals?.find((x) => x.id === i.approval);
@@ -290,6 +292,7 @@
         osNotify(i.kind === "failed" ? t("Хід агента завершився з помилкою") : t("Агент закінчив"), `${i.name}${i.body ? ": " + i.body.slice(0, 160) : ""}`);
     }
   });
+  $effect(() => { void [core.online, core.web.paired]; untrack(pushSync); });      // підписку поновлює кожне відкриття сторінки
   let webNotify = $state(typeof Notification !== "undefined" && isSecureContext ? Notification.permission : "denied");
   $effect(() => {
     if (!inShell) document.title = (needs + unread ? `(${needs + unread}) ` : "") + "Mozok";
@@ -526,6 +529,7 @@
   onMount(() => {
     const stop = connect();
     const stopUpdates = initUpdates();
+    const stopPush = pushListen((p) => go(p));
     let unlisten = () => {};
     (async () => {
       if (!inShell) {
@@ -564,7 +568,7 @@
         setTimeout(() => clearInterval(wait), 10000);
       }
     })();
-    return () => { stop(); stopUpdates(); unlisten(); };
+    return () => { stop(); stopUpdates(); stopPush(); unlisten(); };
   });
 </script>
 
@@ -844,7 +848,7 @@
             </article>
             <Profile {toast} />
           {/if}
-          {#if isWeb}<NetAccess {toast} />{/if}
+          {#if isWeb}<NetAccess {toast} />{#if !inShell}<PushCard {toast} />{/if}{/if}
           <AgentRules {toast} />
           <Skills {toast} />
           {#if !isWeb}<AgentLinks {toast} />{/if}

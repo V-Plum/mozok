@@ -48,7 +48,7 @@ from .. import agent_log, agent_memory, agent_roles, chat_text, chats as chats_m
 from .. import state as state_mod
 from ..actions import ORIGIN, ActionError
 from ..facade import ServiceFacade
-from .. import web_tls
+from .. import web_push, web_tls
 from ..web_access import WebAccessError, is_private
 
 TOKEN_FILE = paths.STATE / "api_token"
@@ -187,7 +187,7 @@ def page_csp(index: pathlib.Path, host: str = "") -> str:
         "media-src 'self' blob:",
         "font-src 'self'",
         "connect-src 'self' ipc: http://ipc.localhost" + sockets,      # ipc — вікно клієнта Mozok, що показує цю сторінку
-        "worker-src 'none'",
+        "worker-src 'self'",      # static/sw.js: сповіщення на телефон (AH-210)
         "object-src 'none'", "base-uri 'self'", "form-action 'none'", "frame-src 'none'", "frame-ancestors 'none'",
     ))
 
@@ -2378,6 +2378,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             Route(web_tls.CA_PATH, web_ca, methods=["GET"]),
             Route("/api/v1/web/me", web_me),
             Route("/api/v1/web/logout", web_logout, methods=["POST"]),
+            *web_push.routes(facade, session_of, lang_of),
             Route("/mcp", mcp_http, methods=["GET", "POST", "DELETE"]),
             *api,
             Mount("/", StaticFiles(directory=static_dir, html=True))

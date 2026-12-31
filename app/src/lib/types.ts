@@ -291,6 +291,8 @@ export interface WebSession {
   seen: number;
   ip: string;
   agent: string;
+  /** Сповіщення на пристрій увімкнено (AH-210). */
+  push?: boolean;
   can_act: boolean;
   /** AH-257: view — перегляд; act — ще й дії; full — ще й розмови та термінал агентів. Старіше ядро поля не віддає. */
   level?: "view" | "act" | "full";

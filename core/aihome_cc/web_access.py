@@ -156,6 +156,7 @@ class WebAccess:
     def __init__(self, log, settings_path: pathlib.Path = _SETTINGS,
                  sessions_path: pathlib.Path = _SESSIONS, clock=time.time, seal=None, tls=None):
         self.log = log
+        self.push_ids = set                       # web_push.WebPush.on_ids: кому йдуть сповіщення (AH-210)
         self.tls = tls                            # web_tls.Tls або None: тоді порт говорить лише HTTP (тести)
         self._ways: dict[str, bool] = {}          # сеанс → чи востаннє він прийшов шифрованим каналом (лише в пам'яті)
         self._new: dict[str, tuple[str, str]] = {}      # сеанс → (новий ключ, його відбиток), виданий і ще не вжитий: див. rotate()
@@ -504,8 +505,14 @@ class WebAccess:
         scheme = "https" if self.tls is not None and self.tls.context is not None else "http"
         return [f"{scheme}://{h}:{self._port}" for h in [*lan_addresses(), socket.gethostname().lower()]]
 
+    def level(self, sid: str) -> str | None:
+        """Рівень сеансу для сповіщень (AH-210): "" — доступ вимкнено зовсім, None — такого пристрою (вже) немає."""
+        with self._lock:
+            s = next((s for s in self._pruned() if s["id"] == sid), None)
+            return None if s is None else level_of(s) if self._enabled else ""
+
     def describe(self) -> dict:
-        bases, tls = self.bases(), self.tls.describe() if self.tls is not None else None
+        bases, tls, pushed = self.bases(), self.tls.describe() if self.tls is not None else None, self.push_ids()
         with self._lock:
             self._prune()
             code = self._code if self._code and self._now() <= self._code["until"] else None
@@ -518,6 +525,6 @@ class WebAccess:
                 "code": {"code": code["code"], "until": code["until"], "level": code.get("level", "view")} if code else None,
                 "default_level": self._default,
                 "changed": list(self.changed),       # що змінено не через Mozok і тому не діє: вікно каже про це
-                "sessions": sorted((self._public(s) for s in self._sessions),
+                "sessions": sorted(({**self._public(s), "push": s["id"] in pushed} for s in self._sessions),
                                    key=lambda x: -x["seen"]),
             }

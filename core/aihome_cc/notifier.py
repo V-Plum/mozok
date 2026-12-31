@@ -34,6 +34,7 @@ class Notifier:
         self.config = config          # читаємо прапор ЖИВЦЕМ (switch «Notifications»)
         self._mute_until = mute_until or (lambda: None)   # Mute із застосунку
         self._tg = telegram           # TelegramSettings | None
+        self.also = None              # AH-210: also(текст, критичне) — те саме на під'єднані телефони, навіть коли Telegram вимкнено
         self._wd = None
         self._buf: list[Alert] = []
         self._timer: threading.Timer | None = None
@@ -88,6 +89,11 @@ class Notifier:
             self._send("ha_notify", ("✅ Відновлено: " + join(res), False))
 
     def _send(self, channel, args):
+        if self.also is not None:
+            try:
+                self.also(args[0], channel == "telegram_direct" or bool(args[1:] and args[1]))
+            except Exception as e:               # noqa: BLE001 — телефон не має зірвати основного сповіщення
+                self.log.warning("notify помилка (web push): %r", e)
         if not self.enabled:
             self.log.info("[notify DRY] %s%r", channel, args)
             return

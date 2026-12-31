@@ -30,6 +30,7 @@ from .jobs import JobRegistry
 from .services import ServiceSupervisor
 from .lifecycle import Lifecycle
 from .web_access import WebAccess, lan_addresses
+from .web_push import WebPush
 from .web_tls import Tls
 from .agents import AgentRegistry
 from .mcp_servers import McpRegistry
@@ -174,6 +175,8 @@ class AppCore:
         else:
             self.bus.subscribe(self.notifier.on_alert)
 
+        self.facade.push = WebPush(self.facade, self.log, seal=self.seal)      # AH-210: ті самі сповіщення — на під'єднані телефони
+        self.notifier.also, web.push_ids = self.facade.push.alert, self.facade.push.on_ids
         self.engines = [JobsEngine(self.facade, self.log)]
         if self.config.get("agents.enabled", True):
             self.engines.append(AgentsEngine(self.facade, self.log))
@@ -278,6 +281,7 @@ class AppCore:
         self.mqtt.start()
         self.mcp.start()
         self.facade.beat.start()
+        self.facade.push.start()
         threading.Thread(target=self._learn_home, daemon=True).start()
 
         stop = self._stop = asyncio.Event()
@@ -299,6 +303,7 @@ class AppCore:
             for t in tasks:
                 t.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+            self.facade.push.stop()
             self.facade.services.stop_all()
             self.mqtt.stop()
             self.mcp.stop()

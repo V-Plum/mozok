@@ -5,6 +5,7 @@
   import { slide } from "svelte/transition";
   import { core, isWeb, logout, setWebAccess, webAccess, webCode, webSession, why } from "$lib/core.svelte";
   import { locale, t } from "$lib/i18n.svelte";
+  import { push, pushOff } from "$lib/push.svelte";
   import { prefs } from "$lib/prefs.svelte";
   import type { ActionDef, WebAccessInfo, WebSession } from "$lib/types";
   import Button from "$lib/ui/Button.svelte";
@@ -112,6 +113,11 @@
       run: () => act(() => setWebAccess({ renew_tls: true }), t("Створено новий сертифікат.")),
     };
   }
+  /** Від'єднатись самому: спершу прибрати й підписку на сповіщення з браузера. */
+  async function leave() {
+    if (push.on) await pushOff().catch(() => {});
+    await logout();
+  }
   const RANK: Record<Level, number> = { view: 0, act: 1, full: 2 };
   function allow(s: WebSession, to: Level) {
     const was = levelOf(s);
@@ -145,7 +151,7 @@
       <span>{core.web.name}
         <span class="muted">· {core.web.level === "full" ? t("повний рівень") : core.web.can_act ? t("перегляд і дії") : t("лише перегляд")}</span>
       </span>
-      <Button onclick={logout}>{t("Від'єднати")}</Button>
+      <Button onclick={leave}>{t("Від'єднати")}</Button>
     </div>
     <p class="muted">
       {core.web.level === "full"
@@ -217,7 +223,7 @@
                 <Dot state={now - s.seen < 60 ? "ok" : "unknown"} size="s" />
                 <div class="it">
                   <span class="selectable">{s.name}</span>
-                  <span class="muted num">{s.ip} · {t("востаннє {t}", { t: when(s.seen) })}{s.secure === false ? " · " + t("без шифрування") : ""}</span>
+                  <span class="muted num">{s.ip} · {t("востаннє {t}", { t: when(s.seen) })}{s.secure === false ? " · " + t("без шифрування") : ""}{s.push ? " · " + t("отримує сповіщення") : ""}</span>
                 </div>
                 <Seg value={levelOf(s)} label={t("Права пристрою")} options={LEVELS} onchange={(v: Level) => allow(s, v)} />
                 <Button kind="ghost" onclick={() => revoke(s)}>{t("Відкликати")}</Button>

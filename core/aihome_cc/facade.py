@@ -37,6 +37,7 @@ class ServiceFacade:
         self.checks = None                    # CheckRegistry — ставить ядро
         self.jobs = None                      # JobRegistry — ставить ядро
         self.web = None                       # WebAccess — ставить ядро
+        self.push = None                      # web_push.WebPush — сповіщення на під'єднані телефони (AH-210)
         self.agents = None                    # AgentRegistry — ставить ядро
         self.mcp = None                       # McpRegistry — ставить ядро
         self.gateway = None                   # AgentGateway — ставить ядро

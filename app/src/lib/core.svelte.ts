@@ -140,7 +140,7 @@ function refusal(r: Response, data: { error?: unknown; code?: string }): string 
 }
 
 /** `ms` — скільки чекати: без межі запит, що пішов у мертве з'єднання (телефон змінив мережу), висить хвилинами. */
-async function call<T>(path: string, body?: unknown, ms = 0): Promise<T> {
+export async function call<T>(path: string, body?: unknown, ms = 0): Promise<T> {
   const r = await send(path, { body: body === undefined ? undefined : JSON.stringify(body), signal: ms ? AbortSignal.timeout(ms) : undefined });
   if (!r.ok) {
     const data = await r.json().catch(() => ({}));
