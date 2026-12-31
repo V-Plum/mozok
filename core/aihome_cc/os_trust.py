@@ -127,4 +127,7 @@ def refusal(places, defs=()) -> str:
             check(path, seen)
     except Doubt as e:
         return str(e)
+    except Exception as e:                    # noqa: BLE001 — чого не зрозуміли, тому не віримо; ядро від цього не падає
+        what = ", ".join(str(d.get("id") or "?") for d in defs if isinstance(d, dict)) or "?"
+        return f"Mozok не може перевірити, хто змінює код, який він запускає: не читається {what} ({type(e).__name__})."
     return ""

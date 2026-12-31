@@ -17,12 +17,14 @@ KINDS = [(re.compile(name), frozenset(takes.split()), re.compile(inline)) for na
     (r"(ba|da|z|k)?sh", "-O +O -o +o --rcfile --init-file", r"-[a-zA-Z]*c[a-zA-Z]*"),
     (r"python[\d.]*", "-X -W --check-hash-based-pycs", r"-[a-zA-Z]*[cm]"),
     (r"node|bun|deno", "-r --require --import --loader --experimental-loader --preload -C --conditions --config", r"-e|-p|-pe|--eval|--print"),
-    (r"perl|ruby", "-I -r", r"-[a-zA-Z]*e"),
+    (r"perl|ruby", "-I -r", r"-(?![MmIr])[a-zA-Z]*[eE]"),
     (r"php", "-c -d", r"-r"),
     (r"pwsh", "-ExecutionPolicy -ep -WorkingDirectory -wd", r"(?i:-command|-c|-encodedcommand|-e|-ec)"),
 )]
 AROUND = {"env": 0, "nice": 0, "ionice": 0, "timeout": 0, "nohup": 0, "setsid": 0, "stdbuf": 0, "taskset": 0, "chrt": 0, "time": 0, "sudo": 0,
           "flock": 1}                         # запускають іншу програму; число — скільки шляхів перед нею ще не код (файл замка)
+NUMBER = re.compile(r"0x[\da-f]+|[\d.,:-]+[smhd]?")
+OF_AROUND = ("-C", "--chdir", "-o", "--output", "-u", "-g")     # їхні параметри, за якими йде не програма
 
 
 def _kind(word: str):
@@ -31,23 +33,31 @@ def _kind(word: str):
 
 
 def named(words: list[str]) -> tuple[set[int], set[int]]:
-    """Номери слів, що є кодом, хоч би як звались, і номери слів, що є текстом програми, а не шляхом."""
+    """Номери слів, що є кодом, хоч би як звались, і номери слів, що є текстом програми, а не шляхом.
+
+    Слово без «/» і без знайомого закінчення сценарієм не вважаємо й шукаємо далі: `-euo pipefail /srv/job`. Помилитись
+    краще в бік перевірки: зайве слово скаже власникові про права, пропущене — віддасть ядро."""
     code, text = set(), set()
-    if not words:
-        return code, text
-    kind, k, skip = _kind(words[0]), 1, AROUND.get(os.path.basename(words[0]), -1)
+    kind, k, skip = (_kind(words[0]), 1, AROUND.get(os.path.basename(words[0]), -1)) if words else (None, 0, -1)
     while kind is None and skip >= 0 and k < len(words):      # env NAME=… python3 …: шукаємо, що він запускає
-        w = words[k]
-        if "/" in w and "=" not in w and not w.startswith("-"):
-            skip -= 1
-            if skip < 0:
-                code.add(k)
-                kind = _kind(w)
-        elif os.path.basename(w) in AROUND:
-            skip = AROUND[w]
-        else:
-            kind = _kind(w)
+        w, name = words[k], os.path.basename(words[k])
         k += 1
+        if w.startswith("-") or "=" in w or words[k - 2] in OF_AROUND:
+            continue
+        if name in AROUND:
+            code.add(k - 1)
+            skip = AROUND[name]
+        elif NUMBER.fullmatch(w):             # nice -n 5, timeout 30s, taskset 0x3
+            continue
+        elif skip > 0:
+            skip -= 1
+        elif "/" in w or _kind(w):
+            code.add(k - 1)
+            kind = _kind(w)
+            if kind is None:                  # програма не інтерпретатор: далі — її дані
+                break
+        elif not words[k - 2].startswith("-"):      # nice cp /a /b; слово після незнайомого параметра — може, його значення
+            break
     if kind is None:
         return code, text
     _, takes, inline = kind
@@ -56,13 +66,13 @@ def named(words: list[str]) -> tuple[set[int], set[int]]:
         if w in takes:                        # node -r /srv/x: і це код, а сценарій ще попереду
             code.add(k + 1)
             k += 1
+        elif w.split("=")[0] in takes:        # --require=/srv/x
+            code.add(k)
         elif inline.fullmatch(w):
             text.add(k + 1)
             break
-        elif w == "run" and kind is KINDS[2]:
-            pass
-        elif w == "--" or not w.startswith(("-", "+")):
-            code.add(k + 1 if w == "--" else k)
+        elif not w.startswith(("-", "+")) and ("/" in w or w.endswith(CODE)):
+            code.add(k)
             break
         k += 1
     return code, text

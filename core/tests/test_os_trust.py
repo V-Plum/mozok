@@ -52,6 +52,7 @@ plain = data / "job"; plain.write_text("x")
 for cmd in (["/bin/bash", str(plain)], ["/usr/bin/env", "python3", "-X", "utf8", str(plain)], ["/usr/bin/env", "node", "-r", str(plain), "/bin/true"], ["/bin/bash", "-e", str(plain)], ["/bin/echo", "/dev/shm/later.py"], ["/bin/sh", "/dev/shm/later"]): check(f"code by any name: {cmd[1:]}", job_why(*cmd) != "")
 check("data of a script is still data", job_why("/usr/bin/env", "python3", "-O", str(f), str(plain)) == "" and job_why("/usr/bin/env", "python3", str(f), str(plain)) == "" and job_why("/usr/bin/env", "python3", "-m", "json.tool", str(plain)) == "", job_why("/usr/bin/env", "python3", str(f), str(plain)))
 if os.getuid(): data.chmod(0); check("a script the core cannot see is not trusted", job_why("/usr/bin/env", "python3", str(data / "x.py")) != "" and job_why("/bin/echo", str(data / "x")) != ""); data.chmod(0o777)
+said = why(None, defs=[{"id": "odd", "command": ["/bin/cp", "/ok/a\0b"]}]); check("what cannot be understood is refused, not a crash", "odd (ValueError)" in said and "cannot be read" in i18n.tr(said, "en"), said)
 check("odd jobs do no harm", why(None, defs=[{"command": None}, {"native": None}, {"command": [], "cwd": 5}, {"command": "/bin/sh"}]) == "")
 # ---- нові завдання на ходу ----
 import logging
