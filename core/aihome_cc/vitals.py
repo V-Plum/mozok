@@ -100,7 +100,7 @@ class Vitals:
     def __init__(self, facade, log, ha=None, config: dict | None = None, now=time.time, sampler=machine_sample,
                  health_file: pathlib.Path | None = None, thread: bool = True):
         self.facade, self.log, self._ha, self._now, self._sampler = facade, log, ha, now, sampler
-        self.cfg = config if config is not None else (facade.config.get("vitals", {}) or {})
+        self.base = config if config is not None else (facade.config.get("vitals", {}) or {})
         self.file = health_file or STATE / "health_history.json"
         self._lock = threading.Lock()
         self._states: tuple[float, dict] | None = None
@@ -119,6 +119,12 @@ class Vitals:
             self._health = []
         if thread:
             threading.Thread(target=self._loop, daemon=True, name="vitals").start()
+
+    @property
+    def cfg(self) -> dict:
+        """Стандартні показники з config.yaml і поверх них — адаптація цього дому (AH-197)."""
+        layer = getattr(self.facade, "adapt", None)
+        return layer.vitals(self.base) if layer is not None else self.base
 
     @property
     def ha(self):

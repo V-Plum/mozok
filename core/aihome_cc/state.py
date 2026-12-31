@@ -212,6 +212,7 @@ def build(facade) -> dict:
         "inbox": box,
         "hold": hold,                                                   # AH-290: «Home Assistant перезапускається» — заголовок огляду
         "incident": _incident(facade),                                  # AH-202: відкритий інцидент, якщо є
+        "adapt": facade.adapt.section("overview") if getattr(facade, "adapt", None) is not None else None,      # AH-197: порядок карток, спільний для всіх вікон
         "badges": badges(facade, groups, box, wants, bool(reach)),      # AH-273: що варто побачити в кожному розділі
         "at": time.time(),
     }

@@ -31,6 +31,7 @@ from . import network as net_mod
 from . import agent_roles as roles_mod
 from . import skills as skills_mod
 from . import onboarding as setup_mod
+from . import adapt as adapt_mod
 from . import state as state_mod
 from .actions import ORIGIN, ActionError, when as _when
 
@@ -217,8 +218,8 @@ class Approvals:
         raise KeyError(rid)
 
 
-MAX_FAIL = 500                 # стільки тексту помилки йде в журнал
 DECIDE_FAILED = "Рішення не записалось на диск, запит ще чекає. Спробуйте ще раз."
+MAX_FAIL = 500                 # стільки тексту помилки йде в журнал
 FAIL_AGAIN = 600
 MAX_RULE_MINUTES = 24 * 60     # довший «тимчасовий» дозвіл — це вже сталий: його дають свідомо
 SEAL_RULES = "approval_rules"
@@ -453,6 +454,7 @@ TOOLS["dry_run"] = {"read": True, "description": "Що сталося б: пер
 TOOLS.update(ha_mod.MCP_TOOLS)            # AH-184: стани, історія, автоматизації — логіка й межі в ha_tools.py
 TOOLS.update(net_mod.TOOLS)              # AH-181: мережа дому — логіка й межі в network.py
 TOOLS.update(setup_mod.MCP_TOOLS)         # AH-183: майстер першого запуску — onboarding.py
+TOOLS.update(adapt_mod.MCP_TOOLS)         # AH-197: шар адаптації — межі в adapt.py
 TOOLS.update(ops_mod.MCP_TOOLS)           # AH-171: оновлення й перезапуски під наглядом — каталог і логіка в ha_ops.py
 
 
@@ -492,6 +494,13 @@ def _setup_call(fn, *a):
     try:
         return fn(*a)
     except setup_mod.ERRORS as e:
+        raise GatewayError(str(e)) from None
+
+
+def _adapt_call(fn, *a):
+    try:
+        return fn(*a)
+    except (adapt_mod.AdaptError, ha_mod.HaToolError) as e:
         raise GatewayError(str(e)) from None
 
 
@@ -617,6 +626,8 @@ class AgentGateway:
             return _net_call(self.facade.network.plan, tool, args)
         if tool in setup_mod.MCP_TOOLS:
             return _setup_call(setup_mod.mcp_plan, self.facade, tool, args)
+        if tool in adapt_mod.MCP_TOOLS:
+            return _adapt_call(adapt_mod.mcp_plan, self.facade, tool, args)
         raise GatewayError(f"Інструмента «{tool}» немає.")
 
     # ---- виконання ----
@@ -712,6 +723,8 @@ class AgentGateway:
             return _net_call(f.network.execute, tool, args, actor)
         if tool in setup_mod.MCP_TOOLS:
             return _setup_call(setup_mod.mcp_execute, f, tool, args, actor)
+        if tool in adapt_mod.MCP_TOOLS:
+            return _adapt_call(adapt_mod.mcp_execute, f, tool, args, actor)
         raise GatewayError(f"Інструмента «{tool}» немає.")
 
     def _read(self, tool: str, args: dict):
@@ -761,6 +774,8 @@ class AgentGateway:
             return _net_call(f.network.read, tool, args)
         if tool in setup_mod.MCP_TOOLS:
             return _setup_call(setup_mod.mcp_read, f, tool, args)
+        if tool in adapt_mod.MCP_TOOLS:
+            return _adapt_call(adapt_mod.mcp_read, f, tool, args)
         if tool == "guide":
             try:
                 return skills_mod.guide(_str(args, "topic", 64) if args.get("topic") else None)

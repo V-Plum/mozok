@@ -41,6 +41,7 @@ export interface SystemState {
   core: { uptime_sec: number };
   mute: { active: boolean; until: number | null };
   approvals?: Approval[];
+  adapt?: { order?: string[]; hidden?: string[] } | null; // AH-197: порядок карток, спільний для всіх вікон
   inbox?: InboxItem[]; // AH-209: усе, що чекає на людину
   /** AH-273: що варто побачити в розділі — скільки подій і найважча з них. Розділів без подій тут немає. */
   badges?: Record<string, { n: number; level: "info" | "warn" | "crit" }>;
@@ -238,6 +239,12 @@ export interface ActionDef {
   running: boolean;
 }
 /** Схвалення з Telegram (AH-170); порожній об'єкт — агентів вимкнено. */
+/** AH-197: чим цей Mozok відрізняється від стандартного. */
+export interface AdaptInfo {
+  standard: boolean; forced: boolean; changed: boolean; note: string;
+  sections: { id: string; title: string; diff: { title: string }[]; by?: string; at?: number; why?: string }[];
+  snaps: { id: string; at: number; by: string; title: string }[];
+}
 export interface TgApproveInfo {
   configured?: boolean; enabled?: boolean; bot?: string | null; owner?: string | null; delay?: number; error?: string;
   pair?: { bot: string; code: string; found: string | null } | null;

@@ -35,6 +35,24 @@ EN = {
     "Бота для схвалень ще не під'єднано.": "No bot is connected for approvals yet.",
     "Агент просить дозволу": "An agent asks for permission",
     "Якщо дозволити": "If you allow it",
+    "Власні перевірки": "Own checks", "Власні перевірки: усе гаразд": "Own checks: all is well", "сутності більше немає": "the entity is gone",
+    "Умови, додані саме для цього дому, поверх стандартних перевірок. Перевіряються з кожним обходом вартового.": "Conditions added for this home on top of the standard checks. They run with every pass of the watchdog.",
+    "Показники на «Огляді»": "Figures on the Overview", "Порядок карток": "Order of the cards",
+    "споживання": "consumption", "мережа": "grid", "сонце": "solar", "батарея дому, рівень": "home battery, level", "батарея дому, потужність": "home battery, power",
+    "авто, рівень": "car, level", "авто, заряджання": "car, charging", "авто, назва": "car, name", "погода": "weather",
+    "порядок": "order", "сховано, доки немає проблем": "hidden while there are no problems", "стандартний": "standard", "нічого": "nothing", "немає": "none",
+    "Адаптувати Mozok": "Adapt Mozok", "Повернути адаптацію Mozok": "Roll back Mozok's adaptation",
+    "Адаптація: усе повернуто до стандарту": "Adaptation: everything is back to the standard",
+    "Адаптацію, змінену не через Mozok, відкинуто: Mozok стандартний": "The adaptation changed outside Mozok was dropped: Mozok is standard",
+    "Стандартний режим увімкнено: адаптація не діє": "Standard mode is on: the adaptation has no effect",
+    "Стандартний режим вимкнено: адаптація знову діє": "Standard mode is off: the adaptation is in effect again",
+    "Адаптацію вимкнено: ядро кілька разів поспіль не втрималось після старту": "The adaptation was switched off: the core failed several times in a row soon after starting",
+    "Адаптацію змінено не через Mozok: вона не діє, Mozok працює стандартно.": "The adaptation was changed outside Mozok: it has no effect, Mozok runs as standard.",
+    "Ядро кілька разів поспіль не втрималось після старту, тому адаптацію вимкнено. Увімкніть її знову, коли перевірите причину.": "The core failed several times in a row soon after starting, so the adaptation was switched off. Switch it on again once you have checked the cause.",
+    "Відколи запит створено, адаптацію вже змінено. Прочитайте adapt_state і попросіть ще раз.": "The adaptation has changed since the request was made. Read adapt_state and ask again.",
+    "Пробне завантаження не вдалося, нічого не змінено.": "The trial load failed, nothing was changed.",
+    "Зміну не записано на диск. Спробуйте ще раз.": "The change was not written to disk. Try again.",
+    "Такого знімка вже немає.": "That snapshot no longer exists.", "Нічого міняти.": "Nothing to change.",
     "стан на": "as of",
     "Сховище облікових даних Windows недоступне: схвалення в Telegram поки не діють.": "Windows Credential Manager is not available: approvals in Telegram do not work for now.",
     "Telegram не прийняв одне з повідомлень. Цей запит можна вирішити лише у вікні Mozok.": "Telegram refused one of the messages. That request can only be decided in the Mozok window.",
@@ -1055,7 +1073,40 @@ def _listed(x: str) -> str:
     return re.sub(r" і ще (\d+)$", r" and \1 more", x).replace("«", "“").replace("»", "”")
 
 
+_ADAPT_WHEN = {"вище за": "above", "нижче за": "below", "дорівнює": "is", "недоступно": "is unavailable"}
+_ADAPT_RULE = re.compile(r"^([+-] )?(?:«(.*)»: )?([a-z_]+\.[a-z0-9_]+) (вище за|нижче за|дорівнює|недоступно)(?: (.*?))?(?: понад (\d+) хв)?$")
+
+
+def _adapt_line(x: str) -> str:
+    """Рядок «було → стане» адаптації (AH-197). Назви перевірок і слова агента — чужий текст, він лишається як є."""
+    m = _ADAPT_RULE.match(x)
+    if m:
+        return (m[1] or "") + (f"“{m[2]}”: " if m[2] else "") + f"{m[3]} {_ADAPT_WHEN[m[4]]}" + (f" {m[5]}" if m[5] else "") + (f" for more than {m[6]} min" if m[6] else "")
+    m = re.match(r"^\[(.+)\]$", x)
+    if m:
+        return f"[{tr(m[1], 'en')}]"
+    m = re.match(r"^([^:]+): (.*) → (.*)$", x)
+    if m and m[1] in EN:
+        many = lambda v: ", ".join(EN.get(p, p) for p in v.split(", "))      # noqa: E731
+        return f"{EN[m[1]]}: " + (" → ".join("none" if v == "немає" else v for v in (m[2], m[3])) if m[1] == "авто, назва" else f"{many(m[2])} → {many(m[3])}")
+    return EN.get(x, x)
+
+
+def _adapt_text(body: str) -> str:
+    body, sep, why = body.partition("\n\nНавіщо (слова агента): ")
+    late = "\nЗараз увімкнено стандартний режим: зміна подіє, коли його вимкнуть."
+    tail = "\nThe standard mode is on now: the change takes effect once it is switched off." if why.endswith(late) else ""
+    return "Before → after:\n" + "\n".join(_adapt_line(x) for x in body.split("\n")) + (f"\n\nWhy (the agent's words): {why.removesuffix(late)}{tail}" if sep else "")
+
+
 _PATTERNS = [
+    (re.compile(r"^Було → стане:\n(.*)$", re.S), _adapt_text, ()),
+    (re.compile(r"^((?:[+-] )?(?:«.*»: )?[a-z_]+\.[a-z0-9_]+ (?:вище за|нижче за|дорівнює|недоступно).*|(?:споживання|мережа|сонце|батарея дому, рівень|батарея дому, потужність|авто, рівень|авто, заряджання|авто, назва|погода|порядок|сховано, доки немає проблем): .* → .*)$"), _adapt_line, ()),
+    (re.compile(r"^Адаптація: «(Показники на «Огляді»|Порядок карток|Власні перевірки)» повернуто до стандарту$"), "Adaptation: “{0}” is back to the standard", (0,)),
+    (re.compile(r"^Адаптація: змінено «(Показники на «Огляді»|Порядок карток|Власні перевірки)»$"), "Adaptation: “{0}” changed", (0,)),
+    (re.compile(r"^Адаптація: повернуто стан до зміни (.+)$"), "Adaptation: back to the state before the change of {0}", ()),
+    (re.compile(r"^Власна перевірка «(.*)»: сутності (\S+) більше немає$"), "Own check “{0}”: the entity {1} is gone", ()),
+    (re.compile(r"^(.*): немає відповіді$"), "{0}: no answer", ()),
     (re.compile(r"^Схвалення агентів у Telegram під'єднано: (@?\w+), «(.*)»$", re.S), "Agent approvals in Telegram connected: {0}, “{1}”", ()),
     (re.compile(r"^Схвалення агентів у Telegram: якщо не вирішено у вікні за (\d+) хв$"), "Agent approvals in Telegram: if undecided in the window for {0} min", ()),
     (re.compile(r"^Запобіжник Mozok не дав виконати дію агента\. (.+)$", re.S), "The Mozok guard did not let the agent do this. {0}", ()),

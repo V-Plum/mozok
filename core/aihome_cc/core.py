@@ -142,6 +142,9 @@ class AppCore:
         ha_ops_mod.jobs_registry = self.facade.jobs      # AH-177: плановий перезапуск ПК — завдання ядра після міграції
         self.facade.model = HouseModel(self.facade, self.log)
         self.facade.behavior = BehaviorData(self.facade, self.log)
+        from . import adapt as adapt_mod                                         # AH-197: до пульсу дому — він читає шар
+        self.facade.adapt = adapt_mod.Adapt(self.facade, self.log, seal=self.seal)
+        adapt_mod.register(self.facade.checks, self.facade.adapt)
         self.facade.vitals = Vitals(self.facade, self.log)
         self.facade.chats = ChatRegistry(self.log, f"http://127.0.0.1:{self.config.get('http.port', 8787)}", codex=CodexCli(self.log))   # AH-237
         self.facade.errands = Errands(self.facade, self.log, seal=self.seal)         # AH-203

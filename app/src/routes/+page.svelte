@@ -24,6 +24,7 @@
   import Agents from "$lib/pages/Agents.svelte";
   import AgentLinks from "$lib/pages/AgentLinks.svelte";
   import AgentRules from "$lib/pages/AgentRules.svelte";
+  import AdaptCard from "$lib/pages/Adapt.svelte";
   import TgApprove from "$lib/pages/TgApprove.svelte";
   import Skills from "$lib/pages/Skills.svelte";
   import Approvals from "$lib/pages/Approvals.svelte";
@@ -95,21 +96,30 @@
   let onlyProblems = $state(false);
   let arrange = $state(false); // режим «Налаштувати картки»: порядок і видимість
   const isAlert = (g: { state: string }) => g.state === "warn" || g.state === "crit";
+  // Свій порядок цього вікна головніший; доки його немає, діє спільний з адаптації (AH-197).
+  const st = $derived(core.state);
+  const ownCards = $derived(prefs.groupOrder.length > 0 || prefs.groupHidden.length > 0);
+  const cardOrder = $derived(ownCards ? prefs.groupOrder : (st?.adapt?.order ?? []));
+  const cardHidden = $derived(ownCards ? prefs.groupHidden : (st?.adapt?.hidden ?? []));
   const ordered = $derived.by(() => {
-    const rank = (id: string) => { const i = prefs.groupOrder.indexOf(id); return i < 0 ? 1e6 : i; };
+    const rank = (id: string) => { const i = cardOrder.indexOf(id); return i < 0 ? 1e6 : i; };
     return (st?.groups ?? []).map((g, i) => ({ g, i })).sort((a, b) => rank(a.g.id) - rank(b.g.id) || a.i - b.i).map((x) => x.g);
   });
   // Схована картка повертається сама, щойно в ній проблема: сховати можна вигляд, а не тривогу.
-  const shown = $derived(ordered.filter((g) => arrange || (isAlert(g) || !prefs.groupHidden.includes(g.id)) && (!onlyProblems || g.state !== "ok")));
+  const shown = $derived(ordered.filter((g) => arrange || (isAlert(g) || !cardHidden.includes(g.id)) && (!onlyProblems || g.state !== "ok")));
   function moveGroup(id: string, by: number) {
     const ids = ordered.map((g) => g.id);
     const i = ids.indexOf(id), j = i + by;
     if (i < 0 || j < 0 || j >= ids.length) return;
     [ids[i], ids[j]] = [ids[j], ids[i]];
-    prefs.groupOrder = ids;
+    own(ids, cardHidden);
+  }
+  function own(order: string[], hidden: string[]) {
+    prefs.groupHidden = [...hidden];
+    prefs.groupOrder = [...order];
   }
   function toggleGroup(id: string) {
-    prefs.groupHidden = prefs.groupHidden.includes(id) ? prefs.groupHidden.filter((x) => x !== id) : [...prefs.groupHidden, id];
+    own(ordered.map((g) => g.id), cardHidden.includes(id) ? cardHidden.filter((x) => x !== id) : [...cardHidden, id]);
   }
   let tg = $state<TelegramInfo | null>(null);
   let tgToken = $state("");
@@ -117,7 +127,6 @@
   let tgBusy = $state(false);
   let autostart = $state<boolean | null>(null); // null — поза оболонкою або ще невідомо
 
-  const st = $derived(core.state);
   let slim = $state(localStorage.getItem("cc.slim") === "1"); // бічну панель згорнуто до значків
   $effect(() => localStorage.setItem("cc.slim", slim ? "1" : "0"));
   let dataTab = $state<"model" | "collector" | "store">("model");
@@ -691,7 +700,7 @@
               {t("Лише проблеми")}{st?.problems ? ` · ${st.problems}` : ""}
             </button>
             <span class="grow"></span>
-            {#if arrange && (prefs.groupOrder.length || prefs.groupHidden.length)}
+            {#if arrange && ownCards}
               <button class="chip" onclick={() => { prefs.groupOrder = []; prefs.groupHidden = []; }}>{t("Скинути")}</button>
             {/if}
             <button class={["chip", { on: arrange }]} onclick={() => (arrange = !arrange)}>{arrange ? t("Готово") : t("Налаштувати картки")}</button>
@@ -701,15 +710,15 @@
           {/if}
           <div class="grid">
             {#each shown as g, i (g.id)}
-              <article class={["card", "glass-2", "rise", { off: arrange && prefs.groupHidden.includes(g.id) }]} style:--i={i + 1}>
+              <article class={["card", "glass-2", "rise", { off: arrange && cardHidden.includes(g.id) }]} style:--i={i + 1}>
                 {#if arrange}
                   <div class="card-head arr">
                     <Dot state={g.state} />
                     <h3>{g.title}</h3>
-                    {#if prefs.groupHidden.includes(g.id)}<span class="muted hid">{t("сховано")}</span>{/if}
+                    {#if cardHidden.includes(g.id)}<span class="muted hid">{t("сховано")}</span>{/if}
                     <button class="arr-btn" disabled={i === 0} aria-label={t("Вище")} title={t("Вище")} onclick={() => moveGroup(g.id, -1)}>↑</button>
                     <button class="arr-btn" disabled={i === shown.length - 1} aria-label={t("Нижче")} title={t("Нижче")} onclick={() => moveGroup(g.id, 1)}>↓</button>
-                    <button class="arr-btn wide" onclick={() => toggleGroup(g.id)}>{prefs.groupHidden.includes(g.id) ? t("Показати") : t("Сховати")}</button>
+                    <button class="arr-btn wide" onclick={() => toggleGroup(g.id)}>{cardHidden.includes(g.id) ? t("Показати") : t("Сховати")}</button>
                   </div>
                 {:else}
                 <button class="card-head" aria-expanded={!!open[g.id]} onclick={() => { open[g.id] = !open[g.id]; delete autoOpen[g.id]; }}>
@@ -869,7 +878,7 @@
             <p class="muted">{t("Дозволи на дії самого Mozok — у розділі «Агенти» → «Дозволи».")}</p>
           </article>
           {/if}
-          {#if !isWeb}<TgApprove {toast} />{/if}
+          {#if !isWeb}<TgApprove {toast} /><AdaptCard {toast} />{/if}
           {#if !isWeb || isClient}
           <article class="card glass-2 rise form" style:--i={1}>
             <h3>{t("Запуск і вікно")}</h3>

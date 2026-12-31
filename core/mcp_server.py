@@ -180,6 +180,7 @@ def _wait(id: str, timeout_sec: int | None = None) -> dict:
 
 def _register() -> None:
     import inspect
+    from typing import Any
     from aihome_cc.mcp_http import tool_list
     kinds = {"string": str, "integer": int, "number": float, "boolean": bool, "object": dict, "null": None}
     for t in tool_list():
@@ -189,12 +190,12 @@ def _register() -> None:
             continue
 
         def run(_tool=name, **args) -> dict:
-            return _call(_tool, {k: v for k, v in args.items() if v is not None or _tool == "notifications_mute"})
+            return _call(_tool, {k: v for k, v in args.items() if v is not None or _tool in ("notifications_mute", "adapt_set")})
         schema, sig, notes = t["inputSchema"], [], {"return": dict}
         for p, spec in sorted(schema["properties"].items(), key=lambda x: x[0] not in schema["required"]):
-            kind = kinds[spec["type"]] if "type" in spec else kinds[spec["anyOf"][0]["type"]] | None
+            kind = Any if not spec else kinds[spec["type"]] if "type" in spec else kinds[spec["anyOf"][0]["type"]] | None
             need = p in schema["required"]
-            notes[p] = kind if need else kind | None
+            notes[p] = kind if need or kind is Any else kind | None
             sig.append(inspect.Parameter(p, inspect.Parameter.KEYWORD_ONLY, default=inspect.Parameter.empty if need else None, annotation=notes[p]))
         run.__name__, run.__signature__, run.__annotations__ = t["name"], inspect.Signature(sig, return_annotation=dict), notes
         mcp.tool(name=t["name"], description=t["description"])(run)

@@ -1501,6 +1501,21 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             return _Json({"error": str(e)}, status_code=409)
         return _Json(await run_in_threadpool(approvals_for, r, rec))
 
+    async def adapt_get(_r):
+        return _Json(await run_in_threadpool(facade.adapt.describe))
+
+    async def adapt_set(r):
+        """{"reset": розділ|"all"} | {"rollback": id} | {"standard": bool} | {"accept": true}. Нове значення дає лише запит агента."""
+        from ..adapt import AdaptError
+        try:
+            body = await r.json()
+        except ValueError:
+            body = {}
+        try:
+            return _Json(await run_in_threadpool(facade.adapt.change, body if isinstance(body, dict) else {}, r.state.actor))
+        except AdaptError as e:
+            return _Json({"error": str(e)}, status_code=400)
+
     async def approval_tg_get(_r):
         tg = getattr(facade, "tg_approve", None)
         return _Json(await run_in_threadpool(tg.describe) if tg is not None else {})
@@ -2297,6 +2312,8 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         WebSocketRoute("/api/v1/agents/{session_id}/io", agent_io),
         Route("/api/v1/approvals", v1(approvals_get), methods=["GET"]),
         Route("/api/v1/approvals/rules", v1(approval_rule_post, "agents"), methods=["POST"]),      # сталий дозвіл агентам — це вже про агентів
+        Route("/api/v1/adapt", v1(adapt_get), methods=["GET"]),
+        Route("/api/v1/adapt", v1(adapt_set, "local"), methods=["POST"]),
         Route("/api/v1/approvals/telegram", v1(approval_tg_get, "local"), methods=["GET"]),
         Route("/api/v1/approvals/telegram", v1(approval_tg_set, "local"), methods=["POST"]),
         Route("/api/v1/approvals/{approval_id}", v1(approval_post, "act"), methods=["POST"]),

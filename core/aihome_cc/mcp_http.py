@@ -98,7 +98,7 @@ class Links:
 
 # ---- каталог інструментів у вигляді MCP ----
 _TYPES = {"string": {"type": "string"}, "integer": {"type": "integer"}, "number": {"type": "number"},
-          "boolean": {"type": "boolean"}, "object": {"type": "object"}, "null": {"type": "null"}}
+          "boolean": {"type": "boolean"}, "object": {"type": "object"}, "null": {"type": "null"}, "any": {}}
 
 
 def _schema(params: dict) -> dict:

@@ -44,6 +44,8 @@ const NAMES: Record<string, () => string> = {
   "mcp.rule": () => t("Правило для агентів"),
   "notifications.mute": () => t("Сповіщення вимкнено чи ввімкнено"),
   "notifications.telegram": () => t("Налаштування Telegram"),
+  "adapt.change": () => t("Адаптація Mozok"),
+  "adapt.standard": () => t("Стандартний режим"),
   "approvals.telegram": () => t("Схвалення в Telegram"),
   "voice.turn": () => t("Голосове звернення"),
   "net.connect": () => t("Роутер"),

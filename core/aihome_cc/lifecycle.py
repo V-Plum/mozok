@@ -136,7 +136,8 @@ class Lifecycle:
     def _close(self) -> None:
         time.sleep(0.3)                 # дати відповіді HTTP піти до оболонки
         f = self.facade
-        steps = (("MQTT", lambda: self.publish_state and self.publish_state(self.closing)),
+        steps = (("лічильник стартів", lambda: f.adapt.steady() if getattr(f, "adapt", None) else None),      # AH-197: зупинка за командою — не збій
+                 ("MQTT", lambda: self.publish_state and self.publish_state(self.closing)),
                  ("розмови", lambda: f.chats.shutdown() if getattr(f, "chats", None) else None),
                  ("служби", lambda: f.services.stop_all() if getattr(f, "services", None) else None),
                  ("завдання", lambda: f.jobs.flush() if getattr(f, "jobs", None) else None),

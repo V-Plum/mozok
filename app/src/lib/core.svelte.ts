@@ -642,6 +642,11 @@ export async function telegram(): Promise<TelegramInfo> {
 }
 
 /** Схвалення запитів агентів у приватному чаті Telegram (AH-170). Порожнє тіло — перевірити, чи прийшов код. */
+/** AH-197: шар адаптації. Нове значення дає лише запит агента; звідси — повернути, вимкнути, відкинути. */
+export async function adapt(body?: { reset?: string; rollback?: string; standard?: boolean; accept?: boolean }): Promise<import("./types").AdaptInfo> {
+  return call("/api/v1/adapt", body);
+}
+
 export async function tgApprove(body?: { token?: string; save?: boolean; cancel?: boolean; remove?: boolean; test?: boolean; enabled?: boolean; delay?: number }): Promise<import("./types").TgApproveInfo> {
   return call("/api/v1/approvals/telegram", body);
 }
