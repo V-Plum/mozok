@@ -20,6 +20,11 @@ for k in ("HA_URL", "HA_TOKEN", "AIHOME_HA_CREDENTIALS"):
 sys.path.insert(0, str(CORE))
 
 
+def local(path: str) -> str:
+    """Шлях Windows — таким, яким він був би на цій системі: D:\\Copy → /D/Copy."""
+    return path if os.name == "nt" else "/" + path.replace("\\", "/").replace(":", "").strip("/")
+
+
 class _Vault:
     """Сховище паролів у пам'яті: справжнє сховище власника тестам недосяжне, навіть якщо тест забув передати своє."""
     _d: dict = {}

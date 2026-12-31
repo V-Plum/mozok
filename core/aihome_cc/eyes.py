@@ -4,7 +4,7 @@
 на час або назавжди для цієї ж камери, дашборда чи вікна. Знімок робиться в мить дозволу.
 
   camera_look     кадр камери через Home Assistant (`/api/camera_proxy`), зменшений;
-  dashboard_look  сторінка дашборда в окремому невидимому Edge: профіль тимчасовий, сховище сторінок — у пам'яті, вхід — токен Mozok,
+  dashboard_look  сторінка дашборда в окремому невидимому браузері (Edge; у Linux — Chromium чи Chrome): профіль тимчасовий, сховище сторінок — у пам'яті, вхід — токен Mozok,
                   який живе лише в пам'яті цього браузера. Керування — трубою, а не портом: інші програми до нього не дістануться;
   window_look     вікно Mozok на цьому комп'ютері, навіть перекрите іншими (PrintWindow). Для чужих вікон є Znimok зі своїм дозволом.
 
@@ -16,16 +16,11 @@ from __future__ import annotations
 import base64
 import ctypes
 import json
-import os
-import pathlib
 import queue
 import re
 import secrets
-import shutil
 import struct
-import subprocess
 import sys
-import tempfile
 import threading
 import time
 import urllib.error
@@ -35,6 +30,7 @@ import zlib
 
 from . import home
 from .actions import ORIGIN
+from .eyes_browser import Browser, find_browser
 from .home import HomeError, link
 
 TTL, KEEP, MAX_BYTES = 600, 8, 4_000_000
@@ -42,6 +38,7 @@ GRAB = 8                       # с на знімок вікна: завислу
 WIDTHS = {"wide": 1280, "phone": 412}
 MAX_HEIGHT = 2600
 WAIT_PAGE, SETTLE = 30.0, 2.5
+NO_WINDOW_HERE = "Знімок вікна працює лише у Windows."
 SENT = "Зображення отримає агент, а з ним — і сервіс його моделі. Mozok його не зберігає."
 SENT_BOARD = "Якщо на дашборді є камери, їх теж буде видно. " + SENT
 SENT_WINDOW = "Видно буде все, що відкрито у вікні: розмови з іншими агентами, термінали, коди. " + SENT
@@ -192,6 +189,8 @@ def mcp_plan(_facade, tool: str, args: dict) -> tuple[dict, str, str, str, str]:
         return ({"dashboard": path, "view": view, "size": size}, "confirm", "Показати агентові дашборд Home Assistant",
                 f"{panels[path]} (/{path}{'/' + view if view else ''})", SENT_BOARD)
     if tool == "window_look":
+        if sys.platform != "win32":           # не питати власника про те, чого не буде
+            _no(NO_WINDOW_HERE)
         return {}, "confirm", "Показати агентові вікно Mozok", "вікно на цьому комп'ютері, яким воно буде в мить дозволу", SENT_WINDOW
     _no(f"Інструмента «{tool}» немає.")
 
@@ -248,135 +247,18 @@ def camera(eid: str) -> tuple[bytes, str]:
 
 
 # ---- дашборд ----
-def edge() -> str | None:
-    if sys.platform != "win32":
-        return None
-    import winreg
-    for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
-        try:
-            p = winreg.QueryValue(root, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe")
-            if p and pathlib.Path(p).is_file():
-                return p
-        except OSError:
-            pass
-    return None
-
-
-class Browser:
-    """Невидимий Edge, яким керує лише цей процес: команди йдуть успадкованою трубою, порту немає."""
-
-    def __init__(self, exe: str, width: int):
-        import msvcrt
-        _sweep_dirs()
-        self.dir = tempfile.mkdtemp(prefix=_DIR)
-        self.proc, self._n, self._q, self._ends = None, 0, queue.Queue(), []
-        in_r, in_w = os.pipe()
-        out_r, out_w = os.pipe()
-        try:
-            handles = [msvcrt.get_osfhandle(in_r), msvcrt.get_osfhandle(out_w)]
-            for h in handles:
-                os.set_handle_inheritable(h, True)
-            si = subprocess.STARTUPINFO()
-            si.lpAttributeList = {"handle_list": handles}
-            self.proc = subprocess.Popen(
-                [exe, "--headless=new", "--remote-debugging-pipe", f"--remote-debugging-io-pipes={handles[0]},{handles[1]}",
-                 f"--user-data-dir={self.dir}", f"--window-size={width},900", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
-                 "--disable-sync", "--disable-background-networking", "--mute-audio", "--hide-scrollbars", "about:blank"],
-                startupinfo=si, close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except BaseException:
-            os.close(in_w), os.close(out_r)
-            shutil.rmtree(self.dir, ignore_errors=True)
-            raise
-        finally:
-            os.close(in_r), os.close(out_w)
-        self._in, self._out = in_w, out_r
-        threading.Thread(target=self._read, name="eyes-pipe", daemon=True).start()
-
-    def _read(self) -> None:
-        buf = b""
-        try:
-            while chunk := os.read(self._out, 1 << 16):
-                buf += chunk
-                *done, buf = buf.split(b"\0") if b"\0" in chunk else (buf,)
-                for d in done:
-                    self._q.put(json.loads(d))
-        except (OSError, ValueError):
-            pass
-        finally:
-            os.close(self._out)
-            self._q.put(None)
-
-    def cmd(self, method: str, session: str | None = None, timeout: float = 20, **params) -> dict:
-        self._n += 1
-        n, end = self._n, time.monotonic() + timeout
-        raw = json.dumps({"id": n, "method": method, "params": params, **({"sessionId": session} if session else {})}).encode() + b"\0"
-        try:
-            while raw:
-                raw = raw[os.write(self._in, raw):]
-            while True:
-                if time.monotonic() > end:              # сторінка сипле віконцями без кінця — черга порожньою не буде
-                    raise queue.Empty
-                m = self._q.get(timeout=max(0.05, end - time.monotonic()))
-                if m is None:
-                    raise OSError("browser closed")
-                if m.get("method") == "Page.javascriptDialogOpening":      # віконце alert() зупиняє сторінку, доки його не закриють
-                    self._n += 1
-                    os.write(self._in, json.dumps({"id": self._n, "method": "Page.handleJavaScriptDialog", "params": {"accept": False},
-                                                   "sessionId": m.get("sessionId")}).encode() + b"\0")
-                if m.get("id") == n:
-                    if "error" in m:
-                        raise OSError(method)      # без тексту: у ньому може бути адреса чи наш сценарій із токеном
-                    return m.get("result") or {}
-        except queue.Empty:
-            raise TimeoutError(method) from None
-
-    def close(self) -> None:
-        try:
-            self.cmd("Browser.close", timeout=3)
-            self.proc.wait(3)
-        except Exception:                   # noqa: BLE001
-            self.proc.kill()
-            try:
-                self.proc.wait(5)
-            except subprocess.TimeoutExpired:
-                pass
-        try:
-            os.close(self._in)
-        except OSError:
-            pass
-        threading.Thread(target=_remove, args=(self.dir,), name="eyes-tidy", daemon=True).start()
-
-
-def _remove(folder: str, tries: int = 60) -> None:
-    """Дочірні процеси Edge відпускають файли не одразу, тож прибираємо без поспіху й не затримуючи відповідь."""
-    for _ in range(tries):
-        shutil.rmtree(folder, ignore_errors=True)
-        if not os.path.exists(folder):
-            return
-        time.sleep(1)
-
-
-def _sweep_dirs(age: float = 600) -> None:
-    """Теки, що лишились після збою чи вимкнення ядра посеред знімка."""
-    for d in pathlib.Path(tempfile.gettempdir()).glob(_DIR + "*"):
-        try:
-            if d.is_dir() and time.time() - d.stat().st_mtime > age:
-                shutil.rmtree(d, ignore_errors=True)
-        except OSError:
-            pass
-
-
 # Дашборд намальовано: оболонка HA є, завантажувача немає, вкладка має вміст. Форма входу — токен не прийнято.
 _READY = """(()=>{const walk=(r,f)=>{for(const e of r.querySelectorAll('*')){const t=f(e);if(t)return t;if(e.shadowRoot){const x=walk(e.shadowRoot,f);if(x)return x}}};
 if(document.querySelector('ha-authorize')||location.pathname.startsWith('/auth/'))return 'login';
 return walk(document,e=>['HUI-VIEW','HUI-SECTIONS-VIEW','HUI-MASONRY-VIEW','HUI-PANEL-VIEW','HUI-ERROR-CARD','HA-PANEL-ENERGY','HUI-CARD'].includes(e.tagName)&&e.getBoundingClientRect().height>40?'ready':'')||'wait'})()"""
 _HEIGHT = """(()=>{let h=document.documentElement.scrollHeight;const walk=r=>{for(const e of r.querySelectorAll('*')){if(e.scrollHeight>h&&e.clientHeight>300)h=e.scrollHeight;if(e.shadowRoot)walk(e.shadowRoot)}};walk(document);return h})()"""
 _one = threading.Lock()
-_DIR = "mozok-eyes-"
 
 
 def dashboard(path: str, view: str, size: str) -> tuple[bytes, str]:
-    exe = edge()
+    exe = find_browser()
+    if exe is None and sys.platform != "win32":
+        _no("Для знімка дашборда потрібен Chromium або Google Chrome, а їх на цьому комп'ютері немає.")
     if exe is None:
         _no("Для знімка дашборда потрібен Microsoft Edge, а його на цьому комп'ютері немає.")
     if not _one.acquire(timeout=10):
@@ -406,7 +288,7 @@ def dashboard(path: str, view: str, size: str) -> tuple[bytes, str]:
 def _shoot(exe: str, url: str, tok: str, path: str, view: str, width: int) -> tuple[bytes, str]:
     origin = "{0.scheme}://{0.netloc}".format(urllib.parse.urlsplit(url))
     b = Browser(exe, width)
-    guard = threading.Timer(WAIT_PAGE + 60, b.proc.kill)      # остання межа: Edge, що не читає труби, тримав би нас вічно
+    guard = threading.Timer(WAIT_PAGE + 60, b.kill)      # остання межа: браузер, що не читає труби, тримав би нас вічно
     guard.daemon = True
     guard.start()
     try:
@@ -490,7 +372,7 @@ def _find(exe: str = "mozok.exe") -> int | None:
 def window(exe: str = "mozok.exe") -> tuple[bytes, str]:
     """Знімок в окремому потоці: завислу програму PrintWindow чекає без межі, а чекати мав би потік власника."""
     if sys.platform != "win32":
-        _no("Знімок вікна працює лише у Windows.")
+        _no(NO_WINDOW_HERE)
     got: queue.Queue = queue.Queue()
 
     def work():

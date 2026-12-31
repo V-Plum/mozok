@@ -21,30 +21,14 @@ import threading
 import time
 
 from . import paths
+from .os_process import NO_WINDOW, list_processes
 
 _STATE = paths.STATE / "services.json"
 _LOGS = paths.LOGS / "jobs"
-_NO_WINDOW = 0x08000000
 _LOG_KEEP = 256 * 1024
 BACKOFF = (5, 10, 20, 40, 80, 160, 300)      # с між спробами після падіння
 STABLE_SEC = 60                               # стільки пропрацювала — лічильник падінь скидається
 EXTERNAL_RECHECK = 60                         # с між перевірками, чи чужа копія ще працює
-
-_PS_PROCS = ("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine } | "
-             "ForEach-Object { '{0}`t{1}' -f $_.ProcessId, $_.CommandLine }")
-
-
-def list_processes() -> list[tuple[int, str]]:
-    """(pid, командний рядок) усіх процесів — одним прихованим запитом."""
-    r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", _PS_PROCS],
-                       capture_output=True, timeout=30, creationflags=_NO_WINDOW)
-    out = []
-    for line in r.stdout.decode("utf-8", errors="replace").splitlines():
-        pid, _, cmd = line.partition("\t")
-        if pid.strip().isdigit():
-            out.append((int(pid), cmd))
-    return out
-
 
 def _kill(pid: int) -> None:
     try:
@@ -128,7 +112,7 @@ class ServiceSupervisor:
             out.write(f"--- {time.strftime('%Y-%m-%d %H:%M:%S')} · старт служби\n".encode("utf-8"))
             out.flush()
             # Без DETACHED і без BREAKAWAY: служба лишається у зв'язці оболонки й закривається разом із Mozok.
-            p = subprocess.Popen(self._argv(d), cwd=d.get("cwd") or None, creationflags=_NO_WINDOW,
+            p = subprocess.Popen(self._argv(d), cwd=d.get("cwd") or None, creationflags=NO_WINDOW,
                                  stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                                  env=dict(os.environ, PYTHONIOENCODING="utf-8"))
             out.close()

@@ -24,13 +24,13 @@ import time
 import uuid
 
 from . import backup_records as br
-from . import backup_run as run
+from . import backup_run as run, mirror_copy
 from . import paths
+from .os_process import NO_WINDOW
 
 CHECK_FILE = paths.STATE / "restic_check.json"     # останній `restic check`: пише і ядро, і завдання за розкладом
 CHECK_TIMEOUT = 2 * 3600
 CHECK_ACTION = "backups.restic_check"
-NO_WINDOW = 0x08000000
 WARN_H, CRIT_H = 26, 50                 # добовий розклад: >26 год — пропущено запуск; >50 — як у вартового
 _TS = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\s+(.*)$")
 
@@ -124,7 +124,7 @@ class Backups:
         self.targets: list[dict] = []
         self._edit = threading.Lock()
         self.reload(conf)
-        self.source = pathlib.PureWindowsPath(conf.get("source") or paths.HOUSE or paths.DATA)      # що копіюється
+        self.source = pathlib.PurePath(conf.get("source") or paths.HOUSE or paths.DATA)      # що копіюється
         self.restore_root = restore_root or pathlib.Path(conf.get("restore_root") or paths.DATA / "restore")
         self._run = runner or self._restic
         self._lock = threading.Lock()
@@ -507,10 +507,10 @@ class Backups:
             raise BackupError("Шлях має бути відносним до теки, що копіюється: наприклад «docs» або «repo/scripts».")
         return path
 
-    def _split(self, t: dict, path: str) -> tuple[pathlib.PureWindowsPath, str]:
+    def _split(self, t: dict, path: str) -> tuple[pathlib.PurePath, str]:
         """(тека, що копіюється; шлях у ній). Копіюється кілька тек — шлях починається з назви однієї з них."""
         rel = self._rel(path)
-        src = [pathlib.PureWindowsPath(s) for s in t["rec"]["sources"]] if "rec" in t else [self.source]
+        src = [pathlib.PurePath(s) for s in t["rec"]["sources"]] if "rec" in t else [self.source]
         if len(src) == 1:
             return src[0], rel
         head, _, rest = rel.partition("/")
@@ -562,7 +562,7 @@ class Backups:
 
     def _from_restic(self, t: dict, sid: str, path: str | None, target: pathlib.Path) -> str:
         """Береться підтека знімка (`знімок:/C/House`): з повним шляхом restic спотикається об права на C:\\Users."""
-        src = [(pathlib.PureWindowsPath(s), "") for s in t["rec"]["sources"]] if "rec" in t and not path else [self._split(t, path or "")]
+        src = [(pathlib.PurePath(s), "") for s in t["rec"]["sources"]] if "rec" in t and not path else [self._split(t, path or "")]
         tail = ""
         for source, rel in src:
             inner = "/" + "/".join(p for p in (source.drive.strip("\\:").replace("\\", "/"), *source.parts[1:]) if p)
@@ -614,12 +614,17 @@ class Backups:
         return f"Відновлено файлів: {files}, {size / 2**30:.2f} ГБ" if files else ""
 
     def _from_mirror(self, t: dict, _sid: str, path: str | None, target: pathlib.Path) -> str:
-        jobs = [(pathlib.PureWindowsPath(s), "") for s in t["rec"]["sources"]] if not path else [self._split(t, path)]
+        jobs = [(pathlib.PurePath(s), "") for s in t["rec"]["sources"]] if not path else [self._split(t, path)]
         for source, rel in jobs:
             src, dst = t["mirror"] / source.name / rel, target / source.name / rel
             one = src.is_file()
             if not one and not src.is_dir():
                 return ""
+            if os.name != "nt":
+                bad = mirror_copy.back(str(src), str(dst))
+                if bad:
+                    raise BackupError(f"Частину файлів не скопійовано: {bad[0][:200]}")
+                continue
             cmd = ["robocopy", str(src.parent if one else src), str(dst.parent if one else dst), *([src.name] if one else ["/E"]),
                    "/XJ", "/R:1", "/W:1", "/COPY:DAT", "/DCOPY:DAT", "/NFL", "/NDL", "/NP", "/NJH", "/NJS"]
             r = subprocess.run(cmd, capture_output=True, creationflags=NO_WINDOW, timeout=6 * 3600, stdin=subprocess.DEVNULL)

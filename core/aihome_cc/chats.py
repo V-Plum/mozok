@@ -35,6 +35,7 @@ from .chat_base import (BRANCH_CHARS, BRANCH_CLOSE, BRANCH_OPEN, BUDGET, ChatErr
 from .chat_process import ChatProcess
 from .chat_send import ChatSend
 from .chat_stream import ChatStream
+from .os_process import NO_WINDOW
 
 STATE = paths.STATE
 MAX_CHATS = 12
@@ -42,7 +43,6 @@ MAX_CHATS = 12
 BUDGET_TICK = 10.0            # як часто фоновий потік звіряє бюджети зайнятих розмов, с
 
 IDLE_STOP_SEC = 6 * 3600      # процес без руху довше — зупинити (сесія лишається)
-_NO_WINDOW = 0x08000000
 MAX_CHAT_BYTES = 200 * 2 ** 20  # стеля вкладень на одну розмову (AH-176): тека не росте без меж
 ROLE_MODE = "Розмова з роллю працює лише в режимах «питати дозволу» й «план»."
 
@@ -281,7 +281,7 @@ class ChatRegistry:
         from .codex_cli import clean_env
         env = clean_env() if "app-server" in argv[1:2] else dict(os.environ, PYTHONIOENCODING="utf-8")   # Codex — без ключів API з оточення
         return subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                encoding="utf-8", errors="replace", bufsize=1, creationflags=_NO_WINDOW if os.name == "nt" else 0)
+                                encoding="utf-8", errors="replace", bufsize=1, creationflags=NO_WINDOW)
 
     def _reap(self):
         while True:

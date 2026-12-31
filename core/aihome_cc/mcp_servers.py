@@ -21,8 +21,8 @@ import threading
 import time
 
 from .agents import DEFAULT_CWD, _claude_exe
+from .os_process import NO_WINDOW
 
-_NO_WINDOW = 0x08000000
 _NAME = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,127}$")
 _SECRETISH = re.compile(r"(?i)(token|secret|password|passwd|api[-_]?key|apikey|auth|bearer|credential)")
@@ -116,7 +116,7 @@ class McpRegistry:
             raise McpError("Claude Code не знайдено на цьому комп'ютері.")
         try:
             r = subprocess.run([exe, "mcp", *args], input=stdin, capture_output=True, text=True, encoding="utf-8",
-                               errors="replace", cwd=self.cwd, timeout=timeout, creationflags=_NO_WINDOW)
+                               errors="replace", cwd=self.cwd, timeout=timeout, creationflags=NO_WINDOW)
         except subprocess.TimeoutExpired as e:
             raise McpError("Claude Code не відповів вчасно.") from e
         except OSError as e:

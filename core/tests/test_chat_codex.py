@@ -261,7 +261,7 @@ c.stop()
 bad = {"вхід за ключем API": ({"account": {"type": "apiKey"}}, "без ключів API"), "входу немає": ({"account": None}, "не увійшов"), "хуки вимкнено": ({"hooks": lambda rows: []}, "запобіжник"),
        "лише половина хуків": ({"hooks": lambda rows: rows[:1]}, "запобіжник"), "хук вимкнений": ({"hooks": lambda rows: [{**rows[0], "enabled": False}, rows[1]]}, "запобіжник"), "чужий хук з такою назвою": ({"hooks": lambda rows: [{**x, "source": "user"} for x in rows]}, "запобіжник"),
        "ширша пісочниця": ({"box": "dangerFullAccess"}, "режим"), "інший постачальник": ({"provider": "azure"}, "режим"), "дозволи розглядає хтось інший": ({"reviewer": "auto_review"}, "режим"),
-       "мережа без запиту": ({"limits": {"networkAccess": True}}, "режим"), "запис поза текою": ({"limits": {"writableRoots": ["C:\\"]}}, "режим"),
+       "мережа без запиту": ({"limits": {"networkAccess": True}}, "режим"), "запис поза текою": ({"limits": {"writableRoots": ["C:\\" if os.name == "nt" else "/"]}}, "режим"),
        "процес помер": ({"dies": "account/read"}, ""), "розмови в Codex уже немає": ({"lost": True}, "гілку")}
 for what, (w, part) in bad.items():
     ways.clear(); ways.update(w); n = c.seq
@@ -493,14 +493,18 @@ check("неоднозначні лапки лишаються як є", X.shell_
 check("диф Codex", difftext.from_patch("a", "delete", "x") is None and difftext.from_patch("a", "update", "") is None and difftext.from_patch("a", "add", "x\ny\n")["added"] == 2)
 from aihome_cc import agents
 home = tmp / "home"
+NT = os.name == "nt"; CODEX = "codex.exe" if NT else "codex"
+NT = os.name == "nt"; CODEX = "codex.exe" if NT else "codex"
 for v in ("9.9.0", "26.10.1", "26.9.5"):
-    p_ = home / ".vscode" / "extensions" / f"openai.chatgpt-{v}-win32-x64" / "bin" / "windows-x86_64"; p_.mkdir(parents=True); (p_ / "codex.exe").write_text("")
-npm = tmp / "npm"; inner = npm / "node_modules" / "@openai" / "codex-win32-x64" / "vendor"; inner.mkdir(parents=True); (npm / "codex.cmd").write_text("")
-os.environ["USERPROFILE"], which = str(home), agents.shutil.which
+    p_ = home / ".vscode" / "extensions" / f"openai.chatgpt-{v}-win32-x64" / "bin" / ("windows-x86_64" if NT else "linux-x86_64"); p_.mkdir(parents=True); (p_ / CODEX).write_text("")
+npm = tmp / "npm"; package = npm / "node_modules" / "@openai" / "codex"; inner = npm / "node_modules" / "@openai" / "codex-x64" / "vendor"; inner.mkdir(parents=True)
+if NT: wrap = npm / "codex.cmd"; wrap.write_text("")
+else: (package / "bin").mkdir(parents=True); (package / "bin" / "codex.js").write_text(""); (npm / "bin").mkdir(); wrap = npm / "bin" / "codex"; wrap.symlink_to(package / "bin" / "codex.js")
+HOME = "USERPROFILE" if NT else "HOME"; real_home, os.environ[HOME], which = os.environ.get(HOME), str(home), agents.shutil.which
 agents.shutil.which = lambda n: None; check("з розширення VS Code — найновіша версія", "26.10.1" in (agents.codex_exe() or ""))
-agents.shutil.which = lambda n: str(npm / "codex.cmd")
-check("npm без exe: терміналові — обгортка, розмові — exe з розширення", agents.codex_exe(wrapper=True).endswith("codex.cmd") and "26.10.1" in agents.codex_exe())
-(inner / "codex.exe").write_text(""); check("npm з exe — він", agents.codex_exe() == str(inner / "codex.exe")); agents.shutil.which = which
+agents.shutil.which = lambda n: str(wrap)
+check("npm без самого Codex: терміналові — обгортка, розмові — Codex з розширення", agents.codex_exe(wrapper=True) == str(wrap) and "26.10.1" in agents.codex_exe())
+(inner / CODEX).write_text(""); (inner / CODEX).chmod(0o755); check("npm із самим Codex — він", agents.codex_exe() == str(inner / CODEX)); agents.shutil.which = which; os.environ.update({HOME: real_home} if real_home else {})
 from aihome_cc import i18n
 said = i18n.localize({"events": [{"kind": "note", "text": "Запобіжник Mozok не дав виконати дію агента. Mozok"}, {"kind": "tool_result", "text": "Правку не застосовано."}, {"kind": "text", "text": "Хід перервано."}, {"kind": "result", "text": "Хід перервано."}]}, "en")["events"]
 check("зауваження Mozok перекладено, слова агента — ні", [e["text"] for e in said] == ["The Mozok guard did not let the agent do this. Mozok", "The edit was not applied.", "Хід перервано.", "The turn was interrupted."])

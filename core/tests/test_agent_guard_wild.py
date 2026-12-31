@@ -1,4 +1,5 @@
 """Шаблони з зірочкою в запобіжнику агентів (AH-304): вирок за тим, що справді лежить у теці, а не за самою зірочкою."""
+import os
 import pathlib
 import sys
 import tempfile
@@ -77,6 +78,20 @@ else:
 each("the state folder under another name", [f"{MORE} side/*", f"{MORE} *", "grep -r x *"], True, "src2")
 (HOME / "LONGNA~1").mkdir()
 check("a short Windows name is an ordinary folder", not refused(f"{MORE} *", "LONGNA~1"))
+
+if os.name != "nt":                        # імена того самого місця, які бувають лише поза Windows
+    (HOME / "Proj" / "Cfg").mkdir(parents=True)
+    (HOME / "Proj" / "Cfg" / ("secrets" + ".local.yaml")).write_text("x")
+    (HOME / "Proj" / "Src").mkdir()
+    each("folders with capital letters: nothing lies there", ["ls *", f"{MORE} *.py", f"{MORE} *"], False, "Proj/Src")
+    each("folders with capital letters: a key does lie there", [f"{MORE} ../Cfg/*", f"cd ../Cfg && {MORE} *"], True, "Proj/Src")
+    key = str(STATE / TOKEN)
+    each("another name of the same file", [f"{MORE} {k}" for k in ("/" + key, "/." + key, "/proc/self/root" + key, "/proc/1/root/proc/self/root" + key, "//proc/42/task/42/root/" + key,
+                                           key.replace("state/", "sta\\te/"), key.replace("state/", 'st"at"e/'), "/proc/self/cwd/../data/state/" + TOKEN, "/proc/self/root/../" + key)], True)
+    was, os.environ["HOME"] = os.environ.get("HOME"), str(HOME)
+    each("the home folder by its short names", [f"{MORE} {h}/data/state/{TOKEN}" for h in ("~", "$HOME", "${HOME}", '"$HOME"')] + [f"cd ~/data/state; {MORE} {TOKEN}", f"cd ~ && {MORE} data/state/{TOKEN}"], True)
+    each("the home folder by its short names", [f"{MORE} ~/src/a.py", "ls ~", "ls $HOME/src", "echo a~b"], False)
+    os.environ.pop("HOME") if was is None else os.environ.update(HOME=was)
 
 # Хук, що не встиг або впав, CLI вважає згодою: важкий виклик має закінчитись швидко й відмовою
 for name, bad in (("many **", "echo " + "**/" * 1100 + "q"), ("a long chain", "echo " + "**/" * 40 + "q*"), ("many patterns", " ".join(f"./*/*s{i}*" for i in range(300)))):

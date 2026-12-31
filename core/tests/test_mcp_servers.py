@@ -1,6 +1,6 @@
 """Тести реєстру сторонніх серверів MCP (AH-165): розбір виводу CLI, приховування секретів, зміни.
 CLI замінено заступником, що веде «конфігурацію» в тимчасовому файлі тієї самої будови."""
-import sys, json, logging, pathlib, tempfile, time
+import os, sys, json, logging, pathlib, tempfile, time
 import _env  # noqa: F401 — ізольована тека даних
 from aihome_cc import mcp_servers as m
 
@@ -33,6 +33,7 @@ check("safe args", m.safe_args(["--port", "5", "--api-key", "S1", "--token=S2", 
       == ["--port", "5", "--api-key", "***", "--token=***", "-v", "https://h/?k=***"])
 
 # ---- заступник CLI ----
+HERE = "C:/AIHome" if os.name == "nt" else "/srv/home"
 tmp = pathlib.Path(tempfile.mkdtemp())
 cfg = tmp / ".claude.json"
 cfg.write_text(json.dumps({
@@ -40,14 +41,14 @@ cfg.write_text(json.dumps({
                    "znimok": {"type": "stdio", "command": r"C:\Users\X\AppData\Local\Programs\Znimok\znimok.exe", "args": ["mcp"]},
                    "gh": {"type": "http", "url": "https://api.example.com/mcp?key=URLSECRET", "headers": {"Authorization": "Bearer HDRSECRET", "X-Org": "acme"}},
                    "tool": {"command": "node", "args": ["srv.js", "--token", "ARGSECRET"], "env": {"API_KEY": "ENVSECRET", "MODE": "x"}}},
-    "projects": {"C:/AIHome": {"mcpServers": {"aihome": {"type": "stdio", "command": "python", "args": ["mcp_server.py"]}}}}}), encoding="utf-8")
+    "projects": {HERE: {"mcpServers": {"aihome": {"type": "stdio", "command": "python", "args": ["mcp_server.py"]}}}}}), encoding="utf-8")
 calls, fail_add = [], [None]
 def runner(args, stdin, timeout):
     calls.append((list(args), stdin))
     d = json.loads(cfg.read_text(encoding="utf-8"))
-    def store(scope): return d["mcpServers"] if scope == "user" else d["projects"]["C:/AIHome"]["mcpServers"]
+    def store(scope): return d["mcpServers"] if scope == "user" else d["projects"][HERE]["mcpServers"]
     if args[0] == "list":
-        lines = [f"{n}: x - ✔ Connected" for n in list(d["mcpServers"]) + list(d["projects"]["C:/AIHome"]["mcpServers"])]
+        lines = [f"{n}: x - ✔ Connected" for n in list(d["mcpServers"]) + list(d["projects"][HERE]["mcpServers"])]
         return 0, "Checking…\n\nplugin:p:srv: https://p/mcp (HTTP) - ! Needs authentication\n" + "\n".join(lines) + "\n", ""
     if args[0] == "add-json":
         scope, name = args[2], args[3]
@@ -66,7 +67,7 @@ def runner(args, stdin, timeout):
     cfg.write_text(json.dumps(d), encoding="utf-8")
     return 0, "ok", ""
 log = logging.getLogger("t"); log.addHandler(logging.NullHandler())
-reg = m.McpRegistry(log, cwd=r"C:\AIHome", exe="x", config_dir=str(tmp), runner=runner)
+reg = m.McpRegistry(log, cwd=os.path.normpath(HERE), exe="x", config_dir=str(tmp), runner=runner)
 L = reg.list()
 S = {s["name"]: s for s in L["servers"]}
 check("list merges scopes", set(S) == {"atlassian", "znimok", "gh", "tool", "aihome", "plugin:p:srv"} and L["available"])
@@ -96,7 +97,7 @@ d = json.loads(cfg.read_text(encoding="utf-8"))["mcpServers"]["a1"]
 check("add stdio", d == {"type": "stdio", "command": r"C:\Program Files\x.exe", "args": ["a b", "c"], "env": {"K": "V1"}})
 check("add goes through stdin", calls[-1][0] == ["add-json", "-s", "user", "a1", "-"] and "V1" in calls[-1][1])
 reg.add({"name": "a2", "transport": "http", "url": "https://h/mcp", "headers": {"Authorization": "Bearer T"}, "scope": "local"})
-check("add http local", json.loads(cfg.read_text(encoding="utf-8"))["projects"]["C:/AIHome"]["mcpServers"]["a2"]["headers"] == {"Authorization": "Bearer T"})
+check("add http local", json.loads(cfg.read_text(encoding="utf-8"))["projects"][HERE]["mcpServers"]["a2"]["headers"] == {"Authorization": "Bearer T"})
 check("new server listed", "a1" in {s["name"] for s in reg.list()["servers"]})
 
 # зміна: порожнє значення секрету = лишити старе; приховані аргументи й адреса не чіпаються

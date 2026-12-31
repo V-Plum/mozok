@@ -149,6 +149,7 @@ f = types.SimpleNamespace(config=conf, journal=types.SimpleNamespace(add=lambda 
 f.kit = skills.AgentKit(types.SimpleNamespace(get=lambda k, d=None: d), log, "http://127.0.0.1:1", is_registered=lambda: False)
 kr = Kr(); f.assistant = asst.Assistant(f, log, lambda: kr)
 o._claude_exe = asst._claude_exe = lambda: r"C:\claude.exe"
+o.WINDOWS = True               # заступники нижче — для Windows; на Linux ці кроки зникають (перевірка — наприкінці)
 f.setup = s = o.Onboarding(f, log, v.Vmware(vm_dir, vmrun, str(T / "ad")), run, T / "state" / "setup.json"); s.pair = tg_pair.Pairing(api, lambda: clock[0])
 st = lambda i: next(x for x in s.describe()["steps"] if x["id"] == i)
 do = lambda a, **p: s.do(a, p, "ui")
@@ -284,6 +285,7 @@ check("preflight: slow checks never hold the wizard — 'checking' until the ans
 [fn() for fn in held]; check("preflight: the answer arrives", pf("home")["state"] == "ok")
 s._bg = lambda fn: fn()
 ha.on, ha.down = was_on, was_down
+s._open = lambda target: None      # на Linux її немає
 s._disk = lambda p: types.SimpleNamespace(free=300 << 20); d = note(pf("disk"))
 check("preflight: almost no space", d["state"] == "bad" and "0,3" in d["detail"] and d["fix"]["action"] == "open_storage")
 s._disk = lambda p: types.SimpleNamespace(free=3 << 30); check("preflight: little space", note(pf("disk"))["state"] == "warn")
@@ -338,6 +340,10 @@ seen_uk += list(o.PREFLIGHT.values())
 lost = sorted({x for x in seen_uk if x != "Claude Code" and i18n.tr(x, "en") == x})
 check("preflight: every text shown above — titles, details, second lines, buttons — has English", len(seen_uk) > 40 and not lost or print("  ", lost))
 s._run = run0
+o.WINDOWS = False; reset()
+check("on Linux: no 'start with Windows', no Windows antivirus, installers of Linux", st("autostart")["state"] == "na" and "antivirus" not in [x["id"] for x in s.preflight()["items"]] and refused(do, "autostart", part="лише у Windows")
+      and bool(do("terminal", what="claude_install")) and "install.sh" in terms[-1]["command"] and "powershell" not in terms[-1]["command"] and bool(do("terminal", what="claude_login")) and terms[-1]["command"].endswith(" auth login"))
+o.WINDOWS = True
 miss = [x for t in o.STEPS.values() for x in t[:2] if i18n.tr(x, "en") == x and x not in ("Home Assistant",)] + [x for x in o._DO.values() if i18n.tr(x, "en") == x]
 check("назви й пояснення перекладено", not miss or print("  ", miss))
 print(f"{ok} ok, {fail} fail"); raise SystemExit(fail > 0)

@@ -238,7 +238,7 @@ def boom(): raise OSError("no powershell")
 blind = sv.ServiceSupervisor(log, tmp / "s8.json", tmp / "logs", lister=boom)
 blind.sync({"y": {"command": [PY, "-c", "pass"], "match": "zzz"}})
 check("cannot list processes → do not start blindly", not blind.status("y")["running"] and blind.status("y")["starts"] == 0)
-check("argv: python and pythonw tokens map to this Python", pathlib.Path(sv.ServiceSupervisor._argv({"command": ["pythonw", "x.py"]})[0]).name.lower() in ("pythonw.exe", "python.exe"))
+check("argv: python and pythonw tokens map to this Python", pathlib.Path(sv.ServiceSupervisor._argv({"command": ["pythonw", "x.py"]})[0]).name.lower() in ("pythonw.exe", "python.exe", pathlib.Path(sys.executable).name.lower()))
 check("child is not detached (stays in the shell's job)", "DETACHED" not in pathlib.Path(sv.__file__).read_text(encoding="utf-8").split("def _spawn")[1].split("def _stop")[0].replace("Без DETACHED", ""))
 
 # ---- пауза й Mute ----

@@ -17,7 +17,7 @@ import statistics
 import threading
 import time
 
-from . import paths, routers
+from . import default_gateway, paths, routers
 from .engines.base import Engine
 from .routers import RouterAuth, RouterBusy, RouterCert, RouterError
 
@@ -148,7 +148,7 @@ class Network(Engine):
     def find(self) -> list[dict]:
         """Роутер цієї мережі: шлюз за замовчуванням, а чий він — питаємо кожен вид."""
         out = []
-        for ip in _gateways():
+        for ip in default_gateway.gateways():
             for scheme in ("https", "http"):
                 url = f"{scheme}://{ip}"
                 hit = next((c.id for c in self._types.values() if _quiet(c.detect, url)), None)
@@ -848,16 +848,6 @@ def _quiet(fn, *a):
         return fn(*a)
     except Exception:                             # noqa: BLE001
         return None
-
-
-def _gateways() -> list[str]:
-    """Шлюзи за замовчуванням цього комп'ютера (Windows)."""
-    import subprocess
-    try:
-        out = subprocess.run(["route", "print", "-4", "0.0.0.0"], capture_output=True, timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout.decode("ascii", "ignore")
-    except (OSError, subprocess.SubprocessError):
-        return []
-    return list(dict.fromkeys(re.findall(r"^\s*0\.0\.0\.0\s+0\.0\.0\.0\s+(\d+\.\d+\.\d+\.\d+)", out, re.M)))
 
 
 # ---- шлюз агентів ----

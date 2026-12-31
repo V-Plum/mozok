@@ -19,7 +19,7 @@ attach (файли, що кладуться поруч із копією), expor
 Секретів тут немає: до мережевої теки пускає Windows, до SSH — ключ із ~/.ssh, пароль restic лежить поруч зі сховищем.
 """
 from __future__ import annotations
-import ntpath
+import os
 import re
 
 from . import paths
@@ -38,32 +38,43 @@ class RecordError(Exception):
 
 
 def norm(p: str) -> str:
-    return ntpath.normcase(ntpath.normpath(p)).rstrip("\\")
+    p = os.path.normcase(os.path.normpath(p))
+    return p.rstrip(os.sep) or p
 
 
 def inside(child: str, parent: str) -> bool:
     c, p = norm(child), norm(parent)
-    return c == p or c.startswith(p + "\\")
+    return c == p or c.startswith(p.rstrip(os.sep) + os.sep)
 
 
 def _abs(p, what: str) -> str:
-    p = str(p or "").strip().strip('"').replace("/", "\\")
-    drive, tail = ntpath.splitdrive(p)
+    p = str(p or "").strip().strip('"')
+    if os.name != "nt":
+        if not p.startswith("/") or p.startswith("//") or _BAD.search(p) or ".." in p.split("/"):
+            raise RecordError(f"{what}: потрібен повний шлях до теки, наприклад /mnt/backup.")
+        return os.path.normpath(p)
+    p = p.replace("/", "\\")
+    drive, tail = os.path.splitdrive(p)
     if not drive or not tail.startswith("\\") or _BAD.search(tail) or ".." in tail.split("\\"):
         raise RecordError(f"{what}: потрібен повний шлях до теки, наприклад D:\\Копії або \\\\NAS\\Backup.")
     return drive + tail.rstrip("\\") if tail.strip("\\") else drive + "\\"
+
+
+def _full(x: str) -> bool:
+    """Чи це виключення — шлях, а не назва."""
+    return bool(os.path.splitdrive(x)[0]) if os.name == "nt" else x.startswith("/")
 
 
 def clean_exclude(items) -> list[str]:
     """Рядок виключення: назва (тека чи файл будь-де), «*.розширення» або повний шлях."""
     out: list[str] = []
     for x in items or []:
-        x = str(x).strip().strip('"').replace("/", "\\").rstrip("\\")
+        x = str(x).strip().strip('"').replace("/", os.sep).rstrip(os.sep)
         if not x:
             continue
-        if ntpath.splitdrive(x)[0]:
+        if _full(x):
             x = _abs(x, "Виключення")
-        elif not (re.fullmatch(r"\*\.[\w.\-]+", x) or ("\\" not in x and not _BAD.search(x) and x not in (".", ".."))):
+        elif not (re.fullmatch(r"\*\.[\w.\-]+", x) or ("\\" not in x and "/" not in x and not _BAD.search(x) and x not in (".", ".."))):
             raise RecordError(f"Виключення «{x[:80]}»: назва теки чи файла, «*.розширення» або повний шлях.")
         if x.lower() not in (y.lower() for y in out):
             out.append(x)
@@ -106,7 +117,7 @@ def clean(raw: dict, old: dict | None = None) -> dict:
     if not isinstance(src, list) or not any(str(s).strip() for s in src):
         raise RecordError("Додайте хоча б одну теку, яку копіювати.")
     sources = [_abs(s, "Що копіювати") for s in src if str(s).strip()]
-    names = [ntpath.basename(s).lower() for s in sources]
+    names = [os.path.basename(s).lower() for s in sources]
     if "" in names:
         raise RecordError("Увесь диск копіювати не можна: вкажіть теку.")
     if len(set(names)) != len(names):
@@ -176,7 +187,7 @@ def clash(rec: dict, others: list[dict]) -> str | None:
 
 
 def prefix(rec: dict) -> str:
-    return rec.get("prefix") or re.sub(r"[^\w\-]+", "-", ntpath.basename(rec["sources"][0])).strip("-") or rec["id"]
+    return rec.get("prefix") or re.sub(r"[^\w\-]+", "-", os.path.basename(rec["sources"][0])).strip("-") or rec["id"]
 
 
 def job_id(rec: dict) -> str:
@@ -230,9 +241,9 @@ class Excludes:
 
     def __init__(self, *lists):
         items = [x for part in lists for x in part or []]
-        self.names = {x.lower() for x in items if "\\" not in x and not x.startswith("*.")}
+        self.names = {x.lower() for x in items if os.sep not in x and not x.startswith("*.")}
         self.exts = tuple(x[1:].lower() for x in items if x.startswith("*."))
-        self.paths = {norm(x) for x in items if ntpath.splitdrive(x)[0]}
+        self.paths = {norm(x) for x in items if _full(x)}
         self.items = list(dict.fromkeys(items))
 
     def hit(self, path: str, name: str) -> bool:
