@@ -14,6 +14,7 @@
   import Term from "$lib/ui/Term.svelte";
   import Chats from "./Chats.svelte";
   import HomeLink from "./HomeLink.svelte";
+  import Profile from "./Profile.svelte";
   import Protect from "./Protect.svelte";
 
   let { toast, onclose }: { toast: (ok: boolean, text: string) => void; onclose: () => void } = $props();
@@ -313,6 +314,7 @@
           </div>
         {/if}
       </div>
+      {#if data.fresh && !isWeb}<Profile {toast} bring />{/if}
       {#if pre}
         <article class={["step", "pre", "glass-2", "rise", pre.state, { on: checksShown }]}>
           <button class="head" aria-expanded={checksShown} onclick={() => (checksOpen = !checksShown)}>

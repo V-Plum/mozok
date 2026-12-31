@@ -68,6 +68,8 @@ const NAMES: Record<string, () => string> = {
   "ha.call": () => t("Виклик служби Home Assistant"),
   "ha.config.save": () => t("Автоматизацію чи сценарій збережено"),
   "ha.config.delete": () => t("Автоматизацію чи сценарій видалено"),
+  "profile.export": () => t("Збереження профілю у файл"),
+  "profile.import": () => t("Перенесення профілю"),
   "home.connect": () => t("Під'єднання Home Assistant"),
   "plugin.set": () => t("Плагін увімкнено чи вимкнено"),
   "setup.alerts": () => t("Майстер: сповіщення"),

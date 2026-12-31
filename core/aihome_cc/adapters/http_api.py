@@ -1709,6 +1709,20 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         except home_mod.HomeError as e:
             return _Json({"error": str(e)}, status_code=400)
 
+    async def profile_post(r):
+        """Перенесення на інший комп'ютер (AH-218): export — файл під паролем; open — що у файлі; import — прийняти його."""
+        from ..profile import ProfileError
+        b, what = await _body(r), r.path_params["what"]
+        p = facade.profile
+        fn = {"export": lambda: p.export(b.get("password"), r.state.actor), "open": lambda: p.preview(b.get("data"), b.get("password")),
+              "import": lambda: p.bring(b.get("data"), b.get("password"), r.state.actor)}.get(what)
+        if fn is None:
+            return _Json({"error": "not found"}, status_code=404)
+        try:
+            return _Json(await run_in_threadpool(fn))
+        except ProfileError as e:
+            return _Json({"error": str(e)}, status_code=400)
+
     # ---- мережа (AH-181) ----
     async def _net(fn, *a):
         from ..network import NetError
@@ -2194,6 +2208,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         Route("/api/v1/home", v1(home_get), methods=["GET"]),
         Route("/api/v1/home/find", v1(home_find, "local"), methods=["POST"]),
         Route("/api/v1/home", v1(home_connect, "local"), methods=["POST"]),
+        Route("/api/v1/profile/{what}", v1(profile_post, "local"), methods=["POST"]),
         Route("/api/v1/home/login", v1(home_login, "local"), methods=["GET", "POST"]),
         Route("/api/v1/skills", v1(skills_get), methods=["GET"]),
         Route("/api/v1/skills", v1(skills_set, "local"), methods=["POST"]),

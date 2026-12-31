@@ -245,6 +245,9 @@ try:
     check("the network page shows the made-up router, and no real kind of router can be connected", st == 200 and len(lan["routers"][0]["devices"]) == 4 and [x["id"] for x in lan["types"]] == ["demo"] and homeinfo["features"]["network"] is True)
     a_, b_, c_ = api("GET", "/api/v1/home/login"), api("POST", "/api/v1/home/login", {"url": "http://127.0.0.1:1"}), api("POST", "/api/v1/home/login", {"cancel": True})
     check("browser sign-in route: state, a clear refusal where the address comes from the environment, cancel", a_ == (200, {"state": "none", "error": ""}) and b_[0] == 400 and "HA_URL" in b_[1]["error"] and c_ == a_)
+    a_, b_ = api("POST", "/api/v1/profile/export", {"password": "short"}), api("POST", "/api/v1/profile/export", {"password": "a long password"})
+    c_ = api("POST", "/api/v1/profile/import", {"data": b_[1].get("data"), "password": "a long password"})
+    check("profile routes: a short password is refused, a file comes out, a set-up home takes none", a_[0] == 400 and b_[0] == 200 and b_[1]["name"].endswith(".mozok") and c_[0] == 400 and api("POST", "/api/v1/profile/x", {})[0] == 404)
     codes = [api("POST", "/api/v1/chats", {"create": {"title": "x"}}), api("POST", "/api/v1/updates/review", {"id": "update.zigbee2mqtt_update"}),
              api("GET", "/api/v1/mcp"), api("POST", "/api/v1/agents", {"open": {}}), api("POST", "/api/v1/errands", {"create": {}})]
     check("everything that would start Claude Code or the terminal host is refused", all(c == 403 and b.get("code") == "agents_off" for c, b in codes))

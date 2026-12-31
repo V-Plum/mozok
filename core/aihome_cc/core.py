@@ -74,6 +74,10 @@ class AppCore:
                 self.log.error("порт %s уже тримає %s — це ядро не запускається", self.config.get("http.port", 8787),
                                "інше ядро Mozok" if holder == "mozok" else "інша програма")
                 raise SystemExit(startup.EXIT_SECOND if holder == "mozok" else startup.EXIT_PORT)
+        from .seal import Seal
+        self.seal = Seal(self.log)                                             # AH-269: печатка файлів стану
+        from . import profile                                                  # AH-218: до модулів — вони читають файли один раз
+        brought = profile.apply(self.config, self.seal, self.log)
         self.bus = AlertBus(self.log)
         self.facade = ServiceFacade(self.config, self.bus, self.log)
 
@@ -89,8 +93,6 @@ class AppCore:
         self.facade.services = self.facade.jobs.services = ServiceSupervisor(self.log)      # AH-177
         self.facade.lifecycle = Lifecycle(self.facade, self.log)
         self.facade.jobs.hold_fn = self.facade.lifecycle.held
-        from .seal import Seal
-        self.seal = Seal(self.log)                                             # AH-269: печатка файлів стану
         self.facade.web = WebAccess(self.log, seal=self.seal)                  # AH-287: і сеансів пристроїв
         # agents.enabled: false — агентів немає зовсім: хост терміналів не запускається, запити до агентів відхиляє API.
         self.facade.agents_on = bool(self.config.get("agents.enabled", True))
@@ -98,6 +100,8 @@ class AppCore:
         self.facade.mcp = McpRegistry(self.log)
         self.notifier = Notifier(self.log, self.config, self.facade.mute_until, self.facade.telegram)
         self.facade.journal = Journal()
+        if brought:
+            self.facade.journal.add("ядро", "profile.import", brought.startswith("Налаштування перенесено"), brought)
         for j in self.facade.jobs.interrupted():     # завдання, які застав минулий збій ядра (AH-260)
             try:
                 at = actions_when(j["started"])
@@ -149,6 +153,7 @@ class AppCore:
         self.facade.assistant = Assistant(self.facade, self.log)
         self.facade.mqtt_connected = lambda: False
         self.facade.setup = Onboarding(self.facade, self.log)
+        self.facade.profile = profile.Profile(self.facade, self.seal)
         load_agent_token()                    # файл має існувати до першого виклику MCP-проксі
         # Інциденти (AH-202): сплеск пов'язаних збоїв — одна подія й одне сповіщення; одинокі проблеми йдуть, як ішли.
         if self.config.get("incidents.enabled", True):
