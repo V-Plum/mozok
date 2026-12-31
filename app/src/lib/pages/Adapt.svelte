@@ -35,8 +35,8 @@
   <article class="card glass-2 rise form" style:--i={1}>
     <h3>{t("Адаптація")}</h3>
     <p class="muted">{t("Що агенти змінили в цьому Mozok під ваш дім: показники й порядок карток на «Огляді», власні перевірки. Кожну зміну ви дозволили окремо, і кожну можна повернути. Права, захист і базові перевірки сюди не входять.")}</p>
-    {#if info.forced}<p class="bad" role="alert">{t("Mozok запущено у стандартному режимі: адаптація не діє до звичайного запуску.")}</p>
-    {:else if info.note}<p class="bad" role="alert">{info.note}</p>{/if}
+    {#if info.note}<p class="bad" role="alert">{info.note}{#if info.forced} {t("Щоб вона знову діяла, перезапустіть Mozok.")}{/if}</p>
+    {:else if info.forced}<p class="bad" role="alert">{t("Mozok запущено у стандартному режимі: адаптація не діє до звичайного запуску.")}</p>{/if}
     {#if info.changed}
       <div class="field"><span></span><Button kind="accent" busy={busy === "accept"} disabled={!!busy} onclick={() => act("accept", { accept: true })}>{t("Прийняти стандартний")}</Button></div>
     {:else if !info.sections.length && !info.off}
