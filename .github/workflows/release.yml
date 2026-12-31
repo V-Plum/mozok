@@ -34,13 +34,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: app/src-tauri
-          # Бібліотеку розпізнавання мови її збірка качає в target/sherpa-onnx-prebuilt. Кеш цю теку сам не
-          # зберігає, а вдруге скрипт збірки не запускається — без неї лінкування падає.
-          cache-directories: app/src-tauri/target/sherpa-onnx-prebuilt
-          prefix-key: v2-rust
+      # No build cache here: a release is built from the sources alone. A cached copy of the speech library once came back
+      # as empty folders, and its build script takes a folder for a finished download.
       - name: Install
         working-directory: app
         run: bun install --frozen-lockfile
