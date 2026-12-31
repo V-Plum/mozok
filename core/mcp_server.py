@@ -7,6 +7,7 @@ OpenClaw / Hermes) спавнить цей процес; він проксі д�
 
 Транспорт: stdio (дефолт; спавн підпроцесу) або `--http` (streamable-http, для
 gateway на кшталт OpenClaw). URL ядра — env `AIHOME_CORE_URL` (дефолт :8787).
+Ядро відповідає лише з токеном агентів (`state/agent_token` у теці даних, AH-255); він читається перед кожним запитом.
 
 Додати в Claude Code:
   claude mcp add mozok -- python <тека ядра>\\mcp_server.py   (робить сам Mozok: «Налаштування» → «Під'єднання»)
@@ -14,7 +15,9 @@ gateway на кшталт OpenClaw). URL ядра — env `AIHOME_CORE_URL` (д�
 from __future__ import annotations
 import json
 import os
+import re
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -23,15 +26,47 @@ from aihome_cc import paths  # noqa: E402
 from mcp.server.mcpserver import MCPServer  # noqa: E402
 
 CORE = os.environ.get("AIHOME_CORE_URL", "http://127.0.0.1:8787")
+_TOKEN_FILE = str(paths.STATE / "agent_token")
 mcp = MCPServer("aihome-control-center")
 
 
-def _get(path: str) -> dict:
+class _NoToken(Exception):
+    """Токена агентів немає або він зіпсований; текст — готове пояснення для агента, без вмісту файла."""
+
+
+def _token() -> str:
+    """Токен агентів читається щоразу: ядро могло його змінити, поки сесія працює.
+    Вміст файла ніколи не потрапляє в текст помилки: її читає агент, і вона лишається в його розмові."""
     try:
-        with urllib.request.urlopen(f"{CORE}{path}", timeout=6) as r:
+        with open(_TOKEN_FILE, "rb") as f:
+            raw = f.read(4096)
+    except OSError:
+        raise _NoToken(f"немає токена агентів ({_TOKEN_FILE}): запустіть Mozok або перевірте змінну MOZOK_DATA") from None
+    tok = raw.decode("ascii", "replace").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_\-]{32,}", tok):
+        raise _NoToken(f"файл токена агентів пошкоджено ({_TOKEN_FILE}): перезапустіть Mozok, він створить новий")
+    return tok
+
+
+def _why(e: Exception) -> str:
+    """Причина невдалого запиту до ядра простими словами."""
+    if isinstance(e, _NoToken):
+        return str(e)
+    if isinstance(e, urllib.error.HTTPError):
+        if e.code == 401:
+            return "ядро Mozok не прийняло токен агентів: перезапустіть цю сесію агента (або сам Mozok)"
+        return f"ядро Mozok відповіло помилкою {e.code}"
+    return f"ядро Mozok недоступне ({CORE}): {type(e).__name__}"
+
+
+def _get(path: str) -> dict:
+    # Стан дому й поведінку ядро віддає лише з токеном (AH-255).
+    try:
+        req = urllib.request.Request(f"{CORE}{path}", headers={"Authorization": "Bearer " + _token()})
+        with urllib.request.urlopen(req, timeout=6) as r:
             return json.loads(r.read().decode())
     except Exception as e:
-        return {"error": f"ядро Mozok недоступне ({CORE}{path}): {e!r}"}
+        return {"error": _why(e)}
 
 
 @mcp.tool(description="Стан ядра Mozok: uptime, вік heartbeat, здоровʼя двигунів.")
@@ -118,13 +153,11 @@ def people_stats(days: float = 7, since: str = "") -> dict:
 # Рівні ризику ті самі, що в застосунку: safe виконується одразу; confirm створює запит, який власник
 # дозволяє або відхиляє в Mozok; dangerous агентам недоступне. Схвалити запит звідси неможливо.
 _AGENT = os.environ.get("MOZOK_AGENT") or os.environ.get("CLAUDE_CODE_ENTRYPOINT") or "агент"
-_TOKEN_FILE = str(paths.STATE / "agent_token")
 
 
 def _call(tool: str, args: dict) -> dict:
     try:
-        with open(_TOKEN_FILE, encoding="ascii") as f:
-            token = f.read().strip()
+        token = _token()
         req = urllib.request.Request(
             f"{CORE}/api/agent/call", method="POST",
             data=json.dumps({"tool": tool, "args": args, "client": _AGENT}).encode("utf-8"),
@@ -132,7 +165,7 @@ def _call(tool: str, args: dict) -> dict:
         with urllib.request.urlopen(req, timeout=120) as r:
             return json.loads(r.read().decode())
     except Exception as e:
-        return {"status": "error", "error": f"ядро Mozok недоступне: {e!r}"}
+        return {"status": "error", "error": _why(e)}
 
 
 def _wait(id: str, timeout_sec: int | None = None) -> dict:

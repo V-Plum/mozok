@@ -49,7 +49,7 @@ from .beat import Beat
 from .assistant import Assistant, AssistantEngine
 from .onboarding import Onboarding
 from .engines.agents_engine import AgentsEngine
-from .adapters.http_api import HttpApi, load_token
+from .adapters.http_api import HttpApi, load_token, open_read_until
 from .adapters.mqtt_adapter import MqttAdapter
 from .adapters.mcp_server import McpServer
 
@@ -64,6 +64,7 @@ class AppCore:
     def __init__(self, config_path: pathlib.Path | None = None):
         paths.ensure()
         self.config = Config(config_path or paths.CONFIG)
+        open_read = open_read_until()         # до створення токенів: за ними видно, чи це перша установка (AH-255)
         load_token()                          # файл потрібен хосту терміналів ще до старту HTTP
         self.log = setup_log(paths.LOGS, self.config.get("core.log_level", "INFO"))
         self.bus = AlertBus(self.log)
@@ -156,7 +157,7 @@ class AppCore:
         self.http = HttpApi(self.facade, self.log,
                             self.config.get("http.host", "127.0.0.1"),
                             self.config.get("http.port", 8787),
-                            self.config.get("http.web_dir") or _web_dir()) \
+                            self.config.get("http.web_dir") or _web_dir(), open_read=open_read) \
             if self.config.get("http.enabled") else None
         self.mqtt = MqttAdapter(self.facade, self.log, self.config.get("mqtt", {}))
         self.radio.mqtt, self.mqtt.tap = self.mqtt, self.radio

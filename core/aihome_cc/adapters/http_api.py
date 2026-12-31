@@ -5,8 +5,8 @@
 токеном оболонки; правила — у web_access.py і нижче, у _LanGuard та v1().
 
 Два шари:
-  • v0, без токена, лише читання — /health /status /telemetry /behavior… Ним користується
-    MCP-проксі (mcp_server.py); лишається для сумісності.
+  • v0, лише читання — /status /telemetry /behavior… з токеном агентів або оболонки (AH-255); без токена
+    відповідає тільки /health. Ним користується MCP-проксі (mcp_server.py); лишається для сумісності.
   • v1, з токеном (заголовок `Authorization: Bearer …` або `?token=` для WebSocket) —
     для застосунку: стан, дії, журнал, Mute і живий канал подій.
 
@@ -21,6 +21,7 @@
 """
 from __future__ import annotations
 import asyncio
+import math
 import time
 import hashlib
 import hmac
@@ -274,8 +275,38 @@ class _Json(JSONResponse):
         return json.dumps(content, ensure_ascii=False).encode("utf-8")
 
 
+OPEN_READ_DAYS = 7          # скільки старі споживачі ще читають стан без токена після оновлення ядра (AH-255)
+_OPEN_READ_FILE = paths.STATE / "open_read_until"
+
+
+def open_read_until(path: pathlib.Path | None = None, now=time.time) -> float:
+    """Перехідний період маршрутів читання (AH-255): до якого часу запит без токена ще проходить (із попередженням).
+
+    Відлік — від першого запуску ядра, яке вже вимагає токен; час лежить у файлі стану, тож перезапуски періоду не
+    подовжують. Нова установка (жодного токена в теці стану ще немає) періоду не отримує: старих споживачів у неї
+    нема. Тому викликати треба ДО створення токенів — це робить AppCore на самому початку.
+    Усе незвичне у файлі (не число, нескінченність, дата далі ніж за тиждень) означає «закрито»."""
+    path = path or _OPEN_READ_FILE
+    cap = now() + OPEN_READ_DAYS * 86400
+    try:
+        v = float(path.read_text(encoding="ascii").strip())
+        return v if math.isfinite(v) and v <= cap + 300 else 0.0      # 5 хв запасу на підведення годинника
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError):
+        return 0.0                       # файл зіпсовано — закрито: відкривати дім через помилку читання не можна
+    fresh = not any((path.parent / n).exists() for n in (TOKEN_FILE.name, "agent_token"))     # ядро тут ще не запускалось
+    until = 0.0 if fresh else cap
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(str(round(until)), encoding="ascii")
+    except OSError:
+        return 0.0                       # не записалось — наступний запуск почав би відлік знову; краще закрито
+    return until
+
+
 def build_app(facade: ServiceFacade, token: str, lan: bool = False,
-              static_dir: pathlib.Path | None = None, owner: str | None = None) -> Starlette:
+              static_dir: pathlib.Path | None = None, owner: str | None = None, open_read: float = 0.0, log=None) -> Starlette:
     """lan=False — основний застосунок (127.0.0.1, токен оболонки); lan=True — мережевий
     (сеанс пристрою з cookie, обмежені права, без v0 і без керування самим доступом).
 
@@ -346,6 +377,31 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         return wrapped
 
     # ---- v0 (сумісність) ----
+    # Стан дому й поведінка мешканців — лише з токеном (оболонки або агентів): без нього їх читала б будь-яка
+    # програма на комп'ютері (AH-255). /health лишається відкритим: це лише «живий».
+    warned: dict[str, float] = {}
+    if not (isinstance(open_read, (int, float)) and math.isfinite(open_read) and open_read <= time.time() + OPEN_READ_DAYS * 86400 + 300):
+        open_read = 0.0                                  # довший за тиждень чи не число — періоду немає
+
+    def v0(handler):
+        async def wrapped(request):
+            if not (authed(request) or agent_authed(request)):
+                if not (time.time() < open_read):        # саме так: усе, що не «ще триває», — відмова
+                    return _Json({"error": "unauthorized", "hint": "Потрібен токен агентів (Authorization: Bearer …, файл state/agent_token)."},
+                                 status_code=401)
+                path = request.url.path                  # перехідний період: пропускаємо, але кажемо про це
+                if time.time() - warned.get(path, 0) > 86400:      # раз на добу на маршрут
+                    warned[path] = time.time()
+                    text = (f"Запит {path} без токена: після {time.strftime('%d.%m.%Y', time.localtime(open_read))} такі запити "
+                            "отримають відмову. Перезапустіть сесію агента, яка його надсилає (у неї старий сервер MCP).")
+                    if log is not None:
+                        log.warning(text)
+                    journal = getattr(facade, "journal", None)
+                    if journal is not None:
+                        journal.add("ядро", "api.open_read", False, text)
+            return await handler(request)
+        return wrapped
+
     async def health(_r):
         return _Json({"status": "ok"})
 
@@ -1055,7 +1111,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             body = {}
         return _Json(await _in_chat_pool(chat.ask, str(body.get("tool") or ""), body.get("input"), body.get("tool_id")))
 
-    # ---- агенти через MCP: окремий токен, лише ці два маршрути; схвалити ним нічого не можна ----
+    # ---- агенти через MCP: окремий токен — маршрути агентів і читання v0; схвалити ним нічого не можна ----
     def agent_authed(r) -> bool:
         from ..agent_gateway import load_agent_token
         got = r.headers.get("authorization", "")
@@ -1832,9 +1888,9 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         return Starlette(routes=routes, middleware=[Middleware(_LanGuard)] + (
             [Middleware(_PageHeaders, index=static_dir / "index.html")] if ui else []))
     routes = [
-        Route("/health", health), Route("/status", status), Route("/telemetry", telemetry),
-        Route("/behavior", behavior), Route("/behavior/summary", behavior_summary),
-        Route("/patterns", patterns), Route("/patterns/report", patterns_report),
+        Route("/health", health), Route("/status", v0(status)), Route("/telemetry", v0(telemetry)),
+        Route("/behavior", v0(behavior)), Route("/behavior/summary", v0(behavior_summary)),
+        Route("/patterns", v0(patterns)), Route("/patterns/report", v0(patterns_report)),
         Route("/api/agent/tools", agent_tools), Route("/api/agent/call", agent_call, methods=["POST"]),
         Route("/api/agent/mcp", agent_mcp, methods=["POST"]),
         *api,
@@ -1845,7 +1901,8 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
 
 
 class HttpApi:
-    def __init__(self, facade: ServiceFacade, log, host="127.0.0.1", port=8787, static_dir=None):
+    def __init__(self, facade: ServiceFacade, log, host="127.0.0.1", port=8787, static_dir=None, open_read: float = 0.0):
+        self.open_read = open_read            # до якого часу маршрути читання ще приймають запит без токена (AH-255)
         self.facade = facade
         self.log = log
         self.host = host
@@ -1917,10 +1974,14 @@ class HttpApi:
             await close()
 
     async def serve(self, stop: asyncio.Event):
+        open_read = self.open_read
         token = load_token()
+        if open_read > time.time():
+            self.log.info("маршрути читання стану ще приймають запити без токена до %s (перехідний період)",
+                          time.strftime("%d.%m.%Y %H:%M", time.localtime(open_read)))
         if not OWNER_KEY:
             self.log.warning("ядро запущено без оболонки Mozok: ключа власника немає, зміни приймаються за самим токеном із файлу")
-        app = build_app(self.facade, token)
+        app = build_app(self.facade, token, open_read=open_read, log=self.log)
         lan_task = asyncio.create_task(self._lan_loop(stop, token))
         server = uvicorn.Server(uvicorn.Config(
             app, host=self.host, port=self.port, log_config=None, access_log=False,

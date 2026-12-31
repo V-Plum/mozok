@@ -562,6 +562,8 @@ EN = {
 
 # Шаблони з числами й часом; групи, позначені T, перекладаються рекурсивно.
 _PATTERNS = [
+    (re.compile(r"^Запит (\S+) без токена: після ([\d.]+) такі запити отримають відмову\. Перезапустіть сесію агента, яка його надсилає \(у неї старий сервер MCP\)\.$"),
+     "Request {0} came without a token: after {1} such requests will be refused. Restart the agent session that sends it (it runs an old MCP server).", ()),
     (re.compile(r"^Агентові доручено розібрати оновлення: «(.+)»$"), "The agent was asked to review an update: “{0}”", ()),
     (re.compile(r"^Висновок про оновлення (\S+) (.+): ризик (\w+), потрібне (\w+), порада (\w+)$"),
      "Verdict on update {0} {1}: risk {2}, needed {3}, advice {4}", ()),
