@@ -79,7 +79,7 @@ UNDO_MAX_TOTAL = 50 * 2 ** 20               # стеля копій на одн�
 _TOKEN = re.compile(r"[^\s\"'`;|&()<>=,]+")
 _CD = frozenset({"cd", "pushd", "chdir", "set-location", "sl", "push-location"})
 _WILD = re.compile(r"[*?\[{]")
-_SELF = posixpath.normpath(str(pathlib.Path(__file__).resolve()).replace("\\", "/").lower())
+_SELF = frozenset(posixpath.normpath(str(pathlib.Path(__file__).resolve().with_name(n)).replace("\\", "/").lower()) for n in ("agent_guard.py", "codex_guard.py"))
 
 
 def _resolve(text: str, cwd: str = "") -> str:
@@ -119,7 +119,7 @@ def _hit(path: str, state: str, writer: bool = False) -> bool:
         if any(fnmatch.fnmatchcase(n, name) for n in ANY_FILES):
             return True
         return bool(state) and (fnmatch.fnmatchcase(state, path) or any(fnmatch.fnmatchcase(s, path) for s in _samples(state)))
-    if name in ANY_FILES or (writer and path == _SELF):
+    if name in ANY_FILES or (writer and path in _SELF):
         return True
     if not state or not (path == state or path.startswith(state + "/")):
         return False

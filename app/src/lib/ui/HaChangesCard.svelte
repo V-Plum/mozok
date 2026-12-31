@@ -107,6 +107,7 @@
       <p class="muted note">{t("Агент знайде потрібні пристрої, перевірить чернетку на історії вашого дому й покаже її. Запише лише після вашого «так».")}</p>
       <div class="row end"><Button kind="ghost" onclick={() => (wish = null)}>{t("Скасувати")}</Button><Button {busy} disabled={!wish.trim()} onclick={start}>{t("Почати розмову")}</Button></div>
     {/if}
+    {#if info.error}<p class="note">{t("Остання звірка не вдалася: {e}", { e: info.error })}</p>{/if}
     {#if !info.ready}
       <p class="muted">{t("Mozok ще не прочитав автоматизації Home Assistant.")}</p>
     {:else if !rows.length}
@@ -124,7 +125,8 @@
                 {#if problem}<p class="muted">{problem}</p>
                 {:else if !one}<p class="muted">{t("Завантажую…")}</p>
                 {:else}
-                  {@render text(one.lines, one.more)}
+                  {#if one.parts?.length}<p>{t("Змінено поля: {list}", { list: one.parts.join(", ") })}</p>{/if}
+                  {#if one.lines.length}{@render text(one.lines, one.more)}{/if}
                   {#if one.why}<p class="muted note">{one.why}</p>{/if}
                   {#if one.undo && canAct}
                     {#if !undoing}
@@ -142,13 +144,13 @@
         {/each}
       </ul>
       {#if info.items.length > 8}<button class="link" aria-expanded={all} onclick={() => (all = !all)}>{all ? t("Показати менше") : t("Показати всі ({n})", { n: info.items.length })}</button>{/if}
-      <p class="muted note">{t("Mozok звіряє тексти раз на десять хвилин. Хто саме змінив їх поза Mozok, Home Assistant не повідомляє.")}</p>
+      <p class="muted note">{t("Mozok звіряє тексти раз на десять хвилин. Хто саме змінив їх поза Mozok, Home Assistant не повідомляє.")}{info.at ? " " + t("Востаннє звірено {t}.", { t: stamp(info.at) }) : ""}</p>
     {/if}
   </article>
 {/if}
 
 {#if ask && one?.undo}
-  <Dialog action={{ id: "ha.restore", title: one.undo.delete ? t("Видалити з Home Assistant") : t("Повернути попередній текст"), summary: t("Mozok збереже чинну версію, запише попередню й перевірить, що Home Assistant її завантажив; якщо ні — поверне все, як зараз."), risk: "confirm", target: ask.name, running: false }}
+  <Dialog action={{ id: "ha.restore", title: one.undo.delete ? t("Видалити з Home Assistant") : t("Повернути попередній текст"), summary: t("Mozok збереже чинну версію, запише попередню й перевірить, що Home Assistant її завантажив; якщо ні — спробує повернути все, як зараз."), risk: "confirm", target: ask.name, running: false }}
           onconfirm={restore} oncancel={() => (ask = null)} />
 {/if}
 

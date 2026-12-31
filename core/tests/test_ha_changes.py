@@ -1,4 +1,7 @@
-"""Журнал змін автоматизацій Home Assistant (AH-205). HA — заступник: нічого справжнього не викликається."""
+"""Журнал змін автоматизацій Home Assistant (AH-205). HA — заступник: нічого справжнього не викликається.
+
+Заступник поводиться, як справжній: REST віддає текст із файла, WebSocket — розгорнутий (blueprint підставлено, секрети
+розкрито); на запис він відповідає одразу, а перечитує файл згодом (`lag`); після видалення лишається слід (`ghosts`)."""
 import copy, io, json, logging, pathlib, tempfile, threading, types, urllib.error
 import _env  # noqa: F401
 from aihome_cc import agent_guard, ha_changes as hc, ha_tools as h
@@ -8,45 +11,74 @@ def check(name, cond):
     global ok, fail
     if cond: ok += 1
     else: fail += 1; print("FAIL", name)
-def refused(fn, *a, part="", **k):
+def refused(fn, *a, part="", kind=(hc.ChangesError, h.HaToolError), **k):
     try: fn(*a, **k)
-    except (hc.ChangesError, h.HaToolError) as e: return part.lower() in str(e).lower() or print("  текст:", e) or False
+    except kind as e: return part.lower() in str(e).lower() or print("  текст:", e) or False
     return False
 
-def auto(alias="Світло", to="on"): return {"id": "1", "alias": alias, "triggers": [{"trigger": "state", "entity_id": "binary_sensor.m", "to": to}], "actions": [{"action": "light.turn_on"}]}
+def auto(alias="Світло", to="on", i="1", **k): return {"id": i, "alias": alias, "triggers": [{"trigger": "state", "entity_id": "binary_sensor.m", "to": to}], "actions": [{"action": "light.turn_on"}], **k}
+A = lambda i="1": ("automation", i)      # noqa: E731
 
 class HA:
     def __init__(self):
-        self.state, self.flags = "RUNNING", {}
-        self.conf = {("automation", "1"): auto(), ("script", "night"): {"alias": "Ніч", "sequence": []}}
-        self.yaml = {"automation.pack": {"id": "pack", "alias": "З пакета", "triggers": [], "actions": []}}      # не редагується
-        self.broken, self.linger, self.mute, self.reject = set(), {}, set(), None
+        self.state, self.flags, self.where = "RUNNING", {}, (50.0, 30.0)
+        self.conf = {A(): auto(), ("script", "night"): {"alias": "Ніч", "sequence": []}, ("scene", "77"): {"id": "77", "name": "Кіно", "entities": {"light.a": "on"}}}
+        self.yaml = {"automation.pack": {"id": "pack", "alias": "З пакета", "triggers": [], "actions": [{"action": "notify.x", "data": {"token": "SECRET-1"}}]}}
+        self.ghosts, self.off, self.names, self.broken, self.mute, self.reject = set(), set(), {}, set(), set(), None
+        self.lag, self.wait, self.dead_after, self.rest_down = 0, 0, None, False
+        self.gets = 0; self.reload()
+    def reload(self): self.live = {k: self.expand(c) for k, c in self.conf.items()}
+    def edit(self, key, cfg):
+        if cfg is None: del self.conf[key]
+        else: self.conf[key] = cfg
+        self.reload()
+    @staticmethod
+    def expand(c): return {"alias": c.get("alias"), "id": c["id"], "triggers": ["розгорнуто " + json.dumps(c["use_blueprint"])], "actions": []} if "use_blueprint" in c else copy.deepcopy(c)
+    def eid(self, k): return self.names.get(k) or f"{k[0]}.{'' if k[0] == 'script' else 'x'}{k[1]}"
     def configured(self): return True
     def request(self, method, path, body=None, timeout=20):
-        if path == "/api/config": return {"state": self.state, **self.flags}
+        if self.dead_after is not None:
+            if self.dead_after <= 0: raise OSError("timed out")
+            self.dead_after -= 1
+        if path == "/api/config": return {"state": self.state, "latitude": self.where[0], "longitude": self.where[1], **self.flags}
         if path == "/api/states":
-            rows = [{"entity_id": f"{k}.{'x' if k != 'script' else ''}{i}", "state": "unavailable" if c.get("alias") in self.broken else "on", "attributes": {"friendly_name": c.get("alias"), **({"id": i} if k != "script" else {})}}
-                    for (k, i), c in {**self.conf, **self.linger}.items()]
-            return rows + [{"entity_id": e, "state": "on", "attributes": {"id": c["id"]}} for e, c in self.yaml.items()] + [{"entity_id": "light.a", "state": "on", "attributes": {}}]
+            if self.wait:
+                self.wait -= 1
+                if not self.wait: self.reload()
+            rows = [{"entity_id": self.eid(k), "state": "unavailable" if (c.get("alias") or c.get("name")) in self.broken else "on", "attributes": {"friendly_name": c.get("alias") or c.get("name"), **({"id": k[1]} if k[0] != "script" else {})}}
+                    for k, c in self.live.items() if k not in self.off]
+            rows += [{"entity_id": self.eid(k), "state": "unavailable", "attributes": {"restored": True}} for k in self.ghosts if k not in self.live]
+            return rows + [{"entity_id": e, "state": "on", "attributes": {"id": c["id"]}} for e, c in self.yaml.items()] + [{"entity_id": "light.a", "state": "on", "attributes": {}}, {"entity_id": "scene.hue", "state": "x", "attributes": {}}]
         _, _, _, kind, _, cid = path.split("/"); key = (kind, cid)
+        if self.rest_down: raise OSError("timed out")
+        if method == "GET": self.gets += 1
         if method != "POST" and key not in self.conf: raise urllib.error.HTTPError(path, 404, "nf", {}, io.BytesIO(b"{}"))
         if method == "GET": return copy.deepcopy(self.conf[key])
-        if method == "DELETE": return self.conf.pop(key)
-        self.conf[key] = {"id": cid, **copy.deepcopy(body)}
+        if method == "DELETE": del self.conf[key]
+        else: self.conf[key] = {**({"id": cid} if kind != "script" else {}), **copy.deepcopy(body)}
+        self.wait = self.lag
+        if not self.lag: self.reload()
     def ws(self, *cmds):
         out = []
         for c in cmds:
             t, e = c["type"], c.get("entity_id", "")
-            if t.endswith("registry/list"): out.append([])
+            if t == "config/entity_registry/list":
+                out.append([{"entity_id": self.eid(k), "unique_id": k[1], "id": "r" + k[1], "platform": "homeassistant" if k[0] == "scene" else k[0], "disabled_by": "user" if k in self.off else None} for k in {*self.live, *self.ghosts}]
+                           + [{"entity_id": x, "unique_id": c2["id"], "platform": "automation"} for x, c2 in self.yaml.items()] + [{"entity_id": "scene.hue", "unique_id": "hue-1", "platform": "hue"}])
+            elif t.endswith("registry/list"): out.append([])
             elif t == "validate_config": out.append({"actions": {"valid": self.reject is None, "error": self.reject}})
             elif t in ("automation/config", "script/config"):
-                cfg = self.yaml.get(e) or {**self.linger, **self.conf}.get((e.split(".")[0], e.split(".")[1].removeprefix("x") if e[0] == "a" else e.split(".")[1]))
-                out.append(None if e in self.mute else {"config": copy.deepcopy(cfg)})
+                cfg = self.yaml.get(e) or next((c2 for k, c2 in self.live.items() if self.eid(k) == e and k not in self.off), None)
+                out.append(None if e in self.mute or cfg is None else {"config": copy.deepcopy(cfg)})
             else: raise AssertionError(t)
         return out
 
-ha = HA(); h.link = ha; h.time.sleep = lambda s: None
+ha = HA(); h.link = ha
+h._loaded.__defaults__ = (lambda s: None,)
 h.BACKUPS = pathlib.Path(tempfile.mkdtemp())
+real_reg = h._registry
+def no_cache(): h._REG = None; return real_reg()
+h._registry = no_cache
 clock = [1000.0]; rows = []; hold = [None]
 fac = types.SimpleNamespace(journal=types.SimpleNamespace(add=lambda *a: rows.append(a)), ops=types.SimpleNamespace(settling=lambda: hold[0]),
                             config=types.SimpleNamespace(get=lambda k, d=None: d))
@@ -55,101 +87,155 @@ def fresh(d=None): d = d or pathlib.Path(tempfile.mkdtemp()); return hc.HaChange
 def step(e, s=600): clock[0] += s; return e.tick()["changes"]
 e = fresh(tmp)
 top = lambda x=None: (x or e).describe()["items"][0]      # noqa: E731
+def mine(key, new, actor="mcp:X", wait=5):
+    """Запис агентом через ті самі put/remove, що й справжній."""
+    old = h._config(*key)
+    return e.write(*key, actor, old, new, lambda: h.remove(*key, old) if new is None else h.put(*key, new, old, wait))
 
 check("before the first reading there is nothing to show", e.describe()["ready"] is False)
 check("the first reading is the starting point, not a list of changes", step(e) == 0 and e.describe()["ready"] and e.describe()["items"] == [] and e.describe()["since"] == clock[0])
-ha.conf[("automation", "1")] = auto(to="off")
+ha.edit(A(), auto(to="off"))
 check("a changed text is one row", step(e) == 1 and (top()["what"], top()["who"], top()["name"], top()["kind"]) == ("changed", "", "Світло", "automation"))
 check("the row says between which readings it happened", top()["after_ts"] == clock[0] - 600 and top()["ts"] == clock[0])
 check("the same text is no change", step(e) == 0)
 d = e.detail(top()["id"])
 check("the detail shows the lines that differ", any(x.startswith("-") and "on" in x for x in d["lines"]) and any(x.startswith("+") and "off" in x for x in d["lines"]) and d["undo"] and not d["undo"]["delete"] and not d["undo"]["later"])
-ha.conf[("automation", "2")] = {**auto("Друга"), "id": "2"}
+ha.edit(A("2"), auto("Друга", i="2"))
 check("a new one is created", step(e) == 1 and top()["what"] == "created")
-del ha.conf[("automation", "2")]
-check("one that is not seen once is not deleted yet", step(e) == 0)
-ha.conf[("automation", "2")] = {**auto("Друга"), "id": "2"}; step(e); del ha.conf[("automation", "2")]; step(e)
-check("…and only two misses in a row make a deletion", step(e) == 1 and top()["what"] == "deleted")
+ha.edit(A("2"), None)
+check("one gone from its file is deleted", step(e) == 1 and top()["what"] == "deleted" and e.detail(top()["id"])["undo"])
+ha.edit(("scene", "77"), {**ha.conf[("scene", "77")], "entities": {"light.a": "off"}})
+check("a scene is compared too; a scene of another integration is not an item", step(e) == 1 and top()["kind"] == "scene" and not any("hue" in k for k in e._items))
 e2 = fresh(tmp)
-check("after a restart of the core the comparison goes on from the same place", step(e2) == 0 and len(e2.describe()["items"]) == 3)
+check("after a restart of the core the comparison goes on from the same place", step(e2) == 0 and len(e2.describe()["items"]) == 4 and e2.describe()["at"] == clock[0])
+ha.gets = 0; step(e); step(e)
+check("a quiet reading asks only for the scenes", ha.gets == 2)
 
 # Home Assistant не готовий
-keep = dict(ha.conf); ha.conf = {}
+keep = dict(ha.conf); ha.conf = {}; ha.reload()
 for name, st, fl in (("starting", "STARTING", {}), ("in recovery mode", "RUNNING", {"recovery_mode": True}), ("in safe mode", "RUNNING", {"safe_mode": True})):
     ha.state, ha.flags = st, fl
     check(f"Home Assistant {name}: nothing counts as deleted", step(e) + step(e) + step(e) == 0)
 ha.state, ha.flags, hold[0] = "RUNNING", {}, {"kind": "core"}
 check("nor while Mozok restarts it", step(e) + step(e) + step(e) == 0)
-hold[0] = None; ha.conf = keep; ha.mute = {"automation.x1"}
+hold[0] = None; ha.conf = keep; ha.reload(); ha.mute = {"automation.x1"}
 check("a text that was not handed over is neither deleted nor changed", step(e) + step(e) + step(e) == 0)
-ha.mute = set()
+ha.mute = set(); ha.rest_down = True; ha.edit(A(), auto("Невидима"))
+check("a silent editing API loses nothing and says so", step(e) == 0 and e.describe()["error"])
+ha.rest_down = False
+check("…the change is found later, and the error goes away", step(e) == 1 and top()["name"] == "Невидима" and e.describe()["error"] == "")
+ha.live = {k: v for k, v in ha.live.items() if k != A()}
+check("a text still in the file is not deleted, only not running", step(e) + step(e) + step(e) == 0); ha.reload(); step(e)
 
-# підпис
-ha.conf[("script", "night")]["alias"] = "Ніч 2"
-def save(): ha.conf[("automation", "1")] = auto("Коридор")
-clock[0] += 60; e.around("automation", "1", "mcp:X", save)
-got = {x["entity"]: x["who"] for x in e.describe()["items"][:2]}
-check("what Mozok wrote is signed; what someone changed before it is not", got == {"automation.x1": "mcp:X", "script.night": ""})
-def both(): save_other(); ha.conf[("automation", "1")] = auto("Хол")
-def save_other(): ha.conf[("script", "night")]["alias"] = "Ніч 3"
-clock[0] += 60; e.around("automation", "1", "mcp:X", both)
-check("a change of another text during the write is not signed either", {x["entity"]: x["who"] for x in e.describe()["items"][:2]} == {"automation.x1": "mcp:X", "script.night": ""})
-ha.conf[("automation", "3")] = {**auto("Третя"), "id": "3"}; step(e)
-def drop(): ha.linger[("automation", "3")] = ha.conf.pop(("automation", "3"))
-clock[0] += 60; e.around("automation", "3", "ui", drop, True); n = len(e.describe()["items"]); ha.linger.clear()
-check("a deletion Home Assistant shows late is still signed", step(e) == 1 and (top()["what"], top()["who"]) == ("deleted", "ui"))
+# вимкнені в реєстрі та сліди
+ha.off = {A()}
+check("switched off in the registry is not deleted", step(e) + step(e) + step(e) == 0); ha.off = set()
+check("…and switched on again is not created", step(e) == 0)
+ha.off = {A("8")}; ha.edit(A("8"), auto("Вимкнена", i="8")); e4 = fresh(); step(e4); ha.off = set()
+check("one that was off from the start is not created either", step(e4) == 0 and step(e) >= 0); ha.edit(A("8"), None); step(e)
+ha.ghosts = {A("9")}; ha.edit(A("9"), auto("Слід", i="9")); step(e); ha.edit(A("9"), None)
+check("one that leaves a trace in the registry is deleted, once", step(e) == 1 and top()["what"] == "deleted" and step(e) + step(e) == 0)
+ha.edit(A("9"), auto("Слід", i="9"))
+check("…and comes back as created", step(e) == 1 and top()["what"] == "created"); ha.edit(A("9"), None); ha.ghosts = set(); step(e)
+
+# YAML-пакети: текст із секретами не зберігається
+ha.yaml["automation.pack"]["alias"] = "Пакет 2"; step(e); p = top(); d = e.detail(p["id"])
+check("a change in a YAML package names the fields and cannot be undone from here", p["name"] == "Пакет 2" and d["parts"] == ["alias"] and d["lines"] == [] and d["undo"] is None and "YAML" in d["why"] and refused(e.restore, p["id"], "", "ui", part="YAML"))
+ha.yaml["automation.pack"]["actions"][0]["data"]["token"] = "SECRET-2"; step(e)
+check("neither file holds the text of a package", top()["id"] != p["id"] and not any("SECRET" in (tmp / n).read_text(encoding="utf-8") for n in ("c.json", "l.jsonl")))
+two = ha.yaml.copy(); ha.yaml["automation.p2"] = {"id": "p2", "alias": "Другий пакет", "triggers": [], "actions": []}; step(e); ha.yaml = two
+check("a package that was not read for a moment is not deleted yet", step(e) == 0 and step(e) == 1 and top()["what"] == "deleted" and e.detail(top()["id"])["undo"] is None)
+
+# blueprint: повертається текст із файла, а не розгорнутий
+bp = lambda v: {"id": "5", "alias": "За зразком", "use_blueprint": {"path": "a.yaml", "input": {"x": v}}}      # noqa: E731
+ha.edit(A("5"), bp(1)); step(e); ha.edit(A("5"), bp(2)); step(e); r5 = top(); d = e.detail(r5["id"]); e.restore(r5["id"], d["undo"]["base"], "ui")
+check("a blueprint comes back as a blueprint", ha.conf[A("5")] == bp(1) and "розгорнуто" not in (tmp / "l.jsonl").read_text(encoding="utf-8"))
+
+# підпис власного запису
+ha.lag = 2; ha.edit(("script", "night"), {"alias": "Ніч 2", "sequence": []})
+eid = mine(A(), auto("Коридор"))
+check("a write waits for the new text to run, not for the old one", eid == "automation.x1" and ha.live[A()]["alias"] == "Коридор" and (top()["what"], top()["who"], top()["name"]) == ("changed", "mcp:X", "Коридор"))
+check("a change of another text is found later and is not signed", step(e) == 1 and (top()["kind"], top()["who"]) == ("script", "") and step(e) == 0)
+ha.edit(A(), auto("Чужа")); mine(A(), auto("Моя")); two = e.describe()["items"][:2]
+check("an outside change just before the write is a row of its own, unsigned", [(x["name"], x["who"]) for x in two] == [("Моя", "mcp:X"), ("Моя", "")] and any("Чужа" in x for x in e.detail(two[1]["id"])["lines"]))
+ha.names[("script", "night")] = "script.renamed"; mine(("script", "night"), {"alias": "Ніч 4", "sequence": []})
+check("a renamed script is found by its registry entry", top()["who"] == "mcp:X" and step(e) == 0)
+mine(A("3"), auto("Третя", i="3")); check("a new one is signed and not found twice", (top()["what"], top()["who"]) == ("created", "mcp:X") and step(e) == 0 and step(e) == 0)
+mine(A("3"), None, "ui")
+check("a deletion Home Assistant shows late is signed once", (top()["what"], top()["who"]) == ("deleted", "ui") and step(e, 1) == 0 and step(e) == 0 and step(e) == 0)
+ha.lag = 0; n = len(e.describe(limit=999)["items"])
+ha.broken = {"Зламана"}
+check("a text that does not load is put back and leaves no row", refused(mine, A(), auto("Зламана"), wait=0, kind=h.NotLoaded) and ha.conf[A()]["alias"] == "Моя" and len(e.describe(limit=999)["items"]) == n and step(e) == 0)
+ha.broken = set(); old = h._config(*A()); ha.edit(A(), auto("Поки чекало"))
+check("a text changed while the request waited is not overwritten", refused(h.put, *A(), auto("Моя 2"), old, kind=h.Stale) and refused(h.remove, *A(), old, kind=h.Stale) and ha.conf[A()]["alias"] == "Поки чекало"); step(e)
+old = h._config(*A()); n = len(e.describe(limit=999)["items"])
+def write_then_die():
+    ha.conf[A()] = auto("Мовчки"); ha.reload(); raise h.Unsure("замовк")
+check("silence after the write is not called a failure of the text", refused(e.write, *A(), "mcp:Y", old, auto("Мовчки"), write_then_die, kind=h.Unsure) and len(e.describe(limit=999)["items"]) == n)
+check("…and the change found later is signed", step(e) == 1 and (top()["name"], top()["who"]) == ("Мовчки", "mcp:Y"))
+old = h._config(*A()); ha.lag = 50; ha.dead_after = 7
+check("silence while the text is loading says the copy is kept", refused(h.put, *A(), auto("Тиша"), old, part="версія", kind=h.Unsure)); ha.dead_after = None; ha.lag = ha.wait = 0; ha.reload(); step(e)
 class Boom(Exception): pass
 def boom(): raise Boom
-try: e.around("automation", "1", "ui", boom); r = False
-except Boom: r = True
-check("an error of the write goes through", r)
-real = e._read; e._read = lambda: 1 / 0
-check("a failing journal does not stop the write", e.around("automation", "1", "ui", lambda: "зроблено") == "зроблено"); e._read = real
+check("an error of the write goes through", refused(e.write, *A(), "ui", {}, {}, boom, kind=Boom))
+keep_append, e._append = e._append, lambda r: False
+check("a failing journal does not stop the write", e.write(*A(), "ui", auto("Т"), auto("Т"), lambda: "зроблено") == "зроблено")
+ha.edit(A(), auto("Не втрачена")); check("a change that could not be written down is not lost", step(e) == 0 and "диску" in e.describe()["error"]); e._append = keep_append
+check("…it is written the next time", step(e) == 1 and top()["name"] == "Не втрачена")
 gate, seen = threading.Event(), []
-def slow(): gate.wait(3); ha.conf[("automation", "1")] = auto("Повільно")
-th = threading.Thread(target=lambda: e.around("automation", "1", "mcp:slow", slow)); th.start()
+def slow(): gate.wait(3); ha.edit(A(), auto("Повільно")); return "automation.x1"
+th = threading.Thread(target=lambda: e.write(*A(), "mcp:slow", auto("Не втрачена"), auto("Повільно"), slow)); th.start()
 tk = threading.Thread(target=lambda: seen.append(e.tick())); tk.start(); e.describe(); gate.set(); th.join(5); tk.join(5)
-check("a periodic reading during a write waits and does not take its signature; the window is not held up", top()["who"] == "mcp:slow" and seen == [{"changes": 0}])
+check("a periodic reading during a write waits; the window is not held up", top()["who"] == "mcp:slow" and seen == [{"changes": 0}])
 
 # повернення
-ha.conf[("automation", "1")] = auto("Зламав"); step(e); r1 = top(); d = e.detail(r1["id"])
-check("a restore with a stale base is refused", refused(e.restore, r1["id"], "0" * 16, "ui", part="змінився") and ha.conf[("automation", "1")]["alias"] == "Зламав")
-clock[0] += 60; text = e.restore(r1["id"], d["undo"]["base"], "ui")
-check("the previous text is back, signed and journalled", ha.conf[("automation", "1")]["alias"] == "Повільно" and top()["who"] == "ui" and rows[-1][:3] == ("ui", "ha.changes.restore", True) and "повернуто" in text)
+ha.edit(A(), auto("Зламав")); step(e); r1 = top(); d = e.detail(r1["id"])
+check("a restore with a stale base is refused", refused(e.restore, r1["id"], "0" * 16, "ui", part="змінився") and ha.conf[A()]["alias"] == "Зламав")
+text = e.restore(r1["id"], d["undo"]["base"], "ui")
+check("the previous text is back, signed and journalled", ha.conf[A()]["alias"] == "Повільно" and top()["who"] == "ui" and rows[-1][:3] == ("ui", "ha.changes.restore", True) and "повернуто" in text)
 check("the replaced version is kept", any("Зламав" in p.read_text(encoding="utf-8") for p in h.BACKUPS.rglob("*.json")))
 check("there is nothing left to undo in it", e.detail(r1["id"])["undo"] is None and "саме такий" in e.detail(r1["id"])["why"])
-back = e.detail(top()["id"])
-check("a restore can itself be undone", back["undo"] and not back["undo"]["later"])
-old = e.describe()["items"][-1]; d = e.detail(old["id"])
+back = e.detail(top()["id"]); check("a restore can itself be undone", back["undo"] and not back["undo"]["later"])
+first = e.describe(limit=999)["items"][-1]; d = e.detail(first["id"])
 check("an old change warns that newer ones will go too", d["undo"]["later"] is True)
 ha.reject = "bad action"
-check("a text Home Assistant would refuse is not written", refused(e.restore, old["id"], d["undo"]["base"], "ui", part="не приймає") and ha.conf[("automation", "1")]["alias"] == "Повільно"); ha.reject = None
+check("a text Home Assistant would refuse is not written", refused(e.restore, first["id"], d["undo"]["base"], "ui", part="не приймає") and ha.conf[A()]["alias"] == "Повільно"); ha.reject = None
 ha.broken = {"Світло"}
-check("a text that does not load is rolled back, and the failure is journalled", refused(e.restore, old["id"], d["undo"]["base"], "ui", wait=0, part="не завантажив") and ha.conf[("automation", "1")]["alias"] == "Повільно" and rows[-1][2] is False)
-ha.broken = set()
-gone = next(x for x in e.describe()["items"] if x["what"] == "deleted" and x["name"] == "Третя"); d = e.detail(gone["id"])
-clock[0] += 60; e.restore(gone["id"], d["undo"]["base"], "ui")
-check("a deleted one comes back", ha.conf[("automation", "3")]["alias"] == "Третя" and top()["what"] == "created" and top()["who"] == "ui")
-made = top(); d = e.detail(made["id"]); clock[0] += 60
-check("undoing a creation deletes it", d["undo"]["delete"] and "видалено" in e.restore(made["id"], d["undo"]["base"], "ui") and ("automation", "3") not in ha.conf and top()["what"] == "deleted" and top()["who"] == "ui")
-ha.yaml["automation.pack"]["alias"] = "Пакет 2"; step(e); p = top()
-check("a change in a YAML package is seen but cannot be undone from here", p["name"] == "Пакет 2" and e.detail(p["id"])["undo"] is None and "YAML" in e.detail(p["id"])["why"] and refused(e.restore, p["id"], "", "ui", part="YAML"))
+check("a restored text that does not load is rolled back, and the failure is journalled", refused(e.restore, first["id"], d["undo"]["base"], "ui", wait=0, part="не завантажив") and ha.conf[A()]["alias"] == "Повільно" and rows[-1][2] is False); ha.broken = set()
+gone = next(x for x in e.describe(limit=999)["items"] if x["what"] == "deleted" and x["name"] == "Третя"); d = e.detail(gone["id"]); e.restore(gone["id"], d["undo"]["base"], "ui")
+check("a deleted one comes back", ha.conf[A("3")]["alias"] == "Третя" and top()["what"] == "created" and top()["who"] == "ui")
+made = top(); d = e.detail(made["id"])
+check("undoing a creation deletes it", d["undo"]["delete"] and "видалено" in e.restore(made["id"], d["undo"]["base"], "ui") and A("3") not in ha.conf and top()["what"] == "deleted" and top()["who"] == "ui")
 check("an unknown id is refused", refused(e.detail, "nope", part="немає"))
 
+# тексти, яких ще не прочитано
+hc.RESOLVE = 1; e5 = fresh(); step(e5); ha.edit(A("5"), bp(3)); ha.edit(A(), auto("Рано")); step(e5); un = [r for r in e5._rows() if r.get("unread")]
+check("a change before the first reading of the text is shown, but cannot be undone", un and e5.detail(un[0]["id"])["undo"] is None and "раніше" in e5.detail(un[0]["id"])["why"]); hc.RESOLVE = 10; step(e)
+hc.READ = 2
+for i in range(6): ha.edit(A(f"m{i}"), auto(f"M{i}", i=f"m{i}"))
+got = [step(e) for _ in range(8)]
+check("many changes at once are read over several rounds, none is lost", max(got) <= 2 and sum(got) == 6); hc.READ = 20
+
 # сховище
-check("search works by name and entity", len(e.describe("пакет")["items"]) == 1 and e.describe("нема такого")["items"] == [])
+check("search works by name and entity", len(e.describe("другий")["items"]) == 2 and e.describe("нема такого")["items"] == [])
+last = top()["id"]
 with (tmp / "l.jsonl").open("a", encoding="utf-8") as f: f.write("{зіпсовано\n[]\n")
-check("a damaged row is skipped", e.describe()["items"][0]["id"] == p["id"])
+check("a damaged row is skipped", top()["id"] == last)
+ha.edit(A(), auto("Рядок\u2028розбито\x85ще")); step(e); check("a line separator inside a text does not break the journal", "розбито" in top()["name"])
 hc.MAX_ROWS = 5
-for k in range(12): ha.conf[("automation", "1")] = auto(f"n{k}"); step(e)
+for k in range(12): ha.edit(A(), auto(f"n{k}")); step(e)
 check("the journal is trimmed from the oldest end", 5 <= len(e._rows()) <= 11 and top()["name"] == "n11")
 (tmp / "c.json").write_text("{", encoding="utf-8"); e3 = fresh(tmp)
 check("an unreadable memory starts a new baseline and keeps the journal", step(e3) == 0 and e3.describe()["ready"] and top(e3)["name"] == "n11")
 check("agents cannot write either file", all(agent_guard.blocked({"file_path": str(agent_guard and hc.paths.STATE / n)}, str(hc.paths.STATE)) for n in ("ha_changes.json", "ha_changes.jsonl")))
 
-e3 = fresh(); ha.url = lambda: "http://a"; step(e3); ha.url = lambda: "http://b"; keep = dict(ha.conf); ha.conf = {("automation", "9"): {**auto("Інший дім"), "id": "9"}}
-check("another Home Assistant is a new baseline, not a pile of deletions", step(e3) == 0 and step(e3) + step(e3) == 0 and e3.describe()["items"] == [] and e3.describe()["ready"])
-ha.conf = keep; del ha.url
+# інший Home Assistant
+e3 = fresh(); ha.url = lambda: "http://a"; step(e3); ha.url = lambda: "http://10.0.0.1"; ha.edit(A(), auto("Та сама оселя"))
+check("the same home under another address goes on", step(e3) == 1); r = top(e3)
+ha.url = lambda: "http://b"; ha.where = (1.0, 2.0); keep = dict(ha.conf); ha.conf = {A("99"): auto("Інший дім", i="99")}; ha.reload()
+check("another Home Assistant is a new baseline, not a pile of deletions", step(e3) + step(e3) + step(e3) == 0 and len(e3.describe()["items"]) == 1)
+check("…and rows of the former one cannot be put into it", e3.detail(r["id"])["undo"] is None and "іншого" in e3.detail(r["id"])["why"] and refused(e3.restore, r["id"], "", "ui", part="іншого"))
+ha.conf = keep; ha.where = (50.0, 30.0); ha.reload(); del ha.url
 # інструмент агента
 fac.ha_changes = e
 check("an agent sees the list and one change, without the undo ticket", h.mcp_read(fac, "ha_changes", {})["items"] and "undo" not in h.mcp_read(fac, "ha_changes", {"id": top()["id"]}) and refused(h.mcp_read, fac, "ha_changes", {"id": "nope"}, part="немає"))

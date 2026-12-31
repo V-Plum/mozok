@@ -233,7 +233,8 @@ class ActionRegistry:
     def preview(self, action_id: str, params: dict | None = None) -> list[str]:
         """Наслідки дії без виконання; дія, яка їх не описує, — порожньо."""
         action = self._actions.get(action_id)
-        return list(action.preview(params or {}) or []) if action and action.preview else []
+        got = action.preview(params or {}) if action and action.preview else None
+        return [got] if isinstance(got, str) else list(got or [])
 
     def run(self, action_id: str, actor: str, params: dict | None = None,
             confirmed: bool = False) -> dict:

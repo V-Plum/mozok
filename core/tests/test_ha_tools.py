@@ -59,6 +59,8 @@ class HA:
             elif t == "validate_config": out.append({"actions": {"valid": self.reject is None, "error": self.reject}})
             elif t == "search/related": out.append({"automation": ["automation.x1"]})
             elif t == "system_log/list": out.append([{"name": "mqtt", "message": ["boom one"], "level": "ERROR", "timestamp": 5, "count": 2}, {"name": "zha", "message": ["other"], "level": "WARNING", "timestamp": 9}])
+            elif t in ("automation/config", "script/config"):
+                k, i = c["entity_id"].split("."); cfg = self.conf.get((k, i if k == "script" else i[1:])); out.append({"config": copy.deepcopy(cfg)} if cfg else None)
             elif t == "trace/list": out.append([{"run_id": "r1", "timestamp": {"start": "s"}, "last_step": "action/0", "script_execution": "finished", "trigger": "state"}])
             elif t == "trace/get": out.append({"trace": {"action/0": [{"path": "action/0", "timestamp": "1", "error": "bad"}]}, "script_execution": "error"} if c["run_id"] == "r1" else None)
             else: raise AssertionError(t)
@@ -363,7 +365,7 @@ r = R("ha_config_check", kind="automation", config=draft)
 check("a draft is checked: what it would create and how often it would have run", r["ok"] and "Створити" in r["what"] and "разів: 2 " in r["changes"] and "умови не враховано" in r["changes"])
 check("…and nothing is written, asked or journalled", all(m == "GET" for m, *_ in ha.calls) and len(rows) == n_rows and not gw.approvals.pending())
 check("a draft beyond Mozok's limits is refused the same way as a save", refused(h.mcp_read, fac, "ha_config_check", {"kind": "automation", "config": {**draft, "actions": [{"action": "lock.unlock"}]}}, part="замки"))
-P("ha_config_save", kind="automation", config=draft); check("the owner's request carries the same line", "ⓘ За останні 3 доби" in P("ha_config_save", kind="automation", config=draft)[4])
+P("ha_config_save", kind="automation", config=draft); check("the owner's request carries the same line", "ⓘ За останні " in P("ha_config_save", kind="automation", config=draft)[4])
 one = ha.conf[("automation", "1")]
 check("a change that keeps the triggers has no such line", "ⓘ" not in P("ha_config_save", kind="automation", id="1", config={**one, "alias": "Інша назва"})[4])
 def nohist(method, path, *a, **k):

@@ -185,5 +185,7 @@ check("errand: a subagent that runs elsewhere asks, one here does not", g.errand
 check("a profile waiting for the restart and the journal of changes are closed to agents", all(g.blocked({"file_path": str(agents.paths.STATE / n)}, str(agents.paths.STATE)) for n in ("profile_import.json", "profile_secrets.yaml", "profile_import.tries", "ha_changes.jsonl")))
 check("errand: the hook gets more time than usual", agents.guard_hook(str(work))["hooks"][0]["timeout"] > agents.guard_hook()["hooks"][0]["timeout"])
 
+here = pathlib.Path(g.__file__)
+check("neither guard can be rewritten by an agent, both can be read", all(B({"file_path": str(here.with_name(n)), "content": ""}, tool="Write") and not B({"file_path": str(here.with_name(n))}, tool="Read") for n in ("agent_guard.py", "codex_guard.py")))
 print(f"{ok} ok, {fail} fail")
 raise SystemExit(1 if fail else 0)

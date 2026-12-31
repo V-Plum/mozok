@@ -800,11 +800,10 @@ class AgentGateway:
                 raise GatewayError(str(e) or repr(e)) from e
             return {"status": "ok", "result": result}
         rec, new = self.approvals.request(actor, tool, clean, title, target, summary, risk, rule)
-        if new:                              # запит уже на диску й діє: наслідки лише доповнюють його (AH-232)
-            rec = self.approvals.describe(rec["id"], self._effects(tool, clean)) or rec
         if new:
             self.facade.journal.add(actor, "mcp.request", True, f"Запит на схвалення: {title} — {target}")
-            self._notify(rec)
+            self._notify(rec)                # запит уже діє, і власник може вирішити одразу: наслідки лише доповнюють його (AH-232)
+            rec = self.approvals.describe(rec["id"], self._effects(tool, clean)) or rec
         return dict(self._public(rec), status="approval_required",
                     hint="Власник має дозволити це в Mozok. Стан — approval_status або approval_wait з цим approval_id. "
                          "Не повторюйте запит і не шукайте обхідних шляхів.")

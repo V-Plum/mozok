@@ -48,6 +48,8 @@ def _state_hits(tr: dict, rows: list[tuple[float, str]], now: float) -> list[flo
     hold = _secs(tr.get("for"))
     if hold is None:
         return None
+    if not any(k in tr for k in ("to", "from", "not_to", "not_from")):
+        return None                                  # без жодного з них Home Assistant реагує й на зміну атрибутів, а їх в історії немає
     to, frm, nto, nfrm = ([str(x) for x in _list(tr.get(k))] for k in ("to", "from", "not_to", "not_from"))
     out = []
     for i in range(1, len(rows)):
@@ -101,6 +103,12 @@ def _time_hits(tr: dict, start: float, now: float) -> list[float] | None:
     return out
 
 
+def _from(rows: list, start: float) -> list:
+    """Історія від `start`: стан, що діяв тоді, і все пізніше."""
+    k = max(i for i, (t, _) in enumerate(rows) if t <= start)
+    return [(start, rows[k][1]), *rows[k + 1:]]
+
+
 def replay(api, triggers, now: float, days: float = DAYS) -> dict:
     """`api(method, path, timeout=)` — читання з Home Assistant. {days, times, last: [час…], skipped: [вид…]}."""
     start, hits, skipped, seen = now - days * 86400, [], [], {}
@@ -119,6 +127,12 @@ def replay(api, triggers, now: float, days: float = DAYS) -> dict:
         for rows in api("GET", f"/api/history/period/{begin}?{q}", timeout=30) or []:
             if rows:
                 seen[rows[0].get("entity_id")] = [(_ts(x.get("last_changed") or x.get("last_updated")), str(x.get("state"))) for x in rows]
+    firsts = [rows[0][0] for rows in seen.values() if rows]
+    if firsts and max(firsts) > start + 3600:         # історія коротша за вікно: рахуємо й називаємо лише те, що є
+        start = max(firsts)
+        days = max(1, round((now - start) / 3600)) / 24
+        seen = {e: rows if rows[0][0] >= start else _from(rows, start) for e, rows in seen.items() if rows}
+        days = round(days) if days >= 2 else days
     for t in flat:
         if not isinstance(t, dict):
             continue

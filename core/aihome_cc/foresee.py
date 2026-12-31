@@ -2,40 +2,68 @@
 
 Рядки додаються до запиту власникові й віддаються агентові інструментом `dry_run`. Лише читання й лише те, що видно
 напевно: який стан зміниться, які автоматизації це може запустити, що саме зараз виконується. Не вдалося порахувати чи
-Home Assistant відповідає довше за WAIT — рядків просто немає: запитові це не заважає, і вигадувати нічого.
+Home Assistant відповідає довше за WAIT — рядків просто немає: запитові це не заважає, і вигадувати нічого. Чого не видно
+напевно (рівень «на крок», служба не для цього пристрою, стан невідомий), того рядок не обіцяє.
 
-Назви пристроїв і автоматизацій — чужий текст: кожна в один рядок, коротка й без знаків, якими можна вдати службовий текст.
+Назви пристроїв і автоматизацій — чужий текст: у лапках, коротко й без знаків, якими можна вдати службовий текст чи
+другу назву (`_nm`).
 """
 from __future__ import annotations
+import logging
+import re
+import threading
 import time
 
 from .snapshot import _line, within
 
+log = logging.getLogger(__name__)
 WAIT = 4.0
+MAX_LINES = 14
 MAX_ENTITIES = 8             # стільки рядків про окремі пристрої
-MAX_RELATED = 5              # для стількох шукаємо автоматизації, які це зачепить
+MAX_RELATED = 10             # для стількох шукаємо автоматизації, які це зачепить
 MAX_CONFIGS = 25
 MAX_NAMES = 5
 _ON_OFF = {"on": "увімкнено", "off": "вимкнено"}
-_DEAD = ("unavailable", "unknown")
+_PLAIN = ("light", "switch", "fan", "input_boolean", "siren", "humidifier", "group", "remote")      # стан — саме on чи off
+_OFF_ONLY = ("climate", "media_player", "water_heater")      # вимкнений — off, а ввімкнений — режим, якого наперед не знаємо
+_STATELESS = ("script", "scene", "button", "input_button", "notify", "tts", "event")      # їхній стан — час останнього разу
+_SLOTS = threading.BoundedSemaphore(3)      # завислий Home Assistant не має збирати потоки: зайнято — без рядків
 
 
 def effects(facade, tool: str, args: dict, wait: float = WAIT) -> list[str]:
     """Рядки про наслідки; порожньо — сказати нічого."""
     fn = _BY_TOOL.get(tool)
-    if fn is None:
+    if fn is None or not _SLOTS.acquire(blocking=False):
         return []
     box: list[str] = []
 
     def run() -> str:
-        box.extend(fn(facade, args))
-        return "ok"
-    return [str(x)[:400] for x in box] if within(run, wait) else []      # не встигло: наполовину зібраного не показуємо
+        try:
+            got = fn(facade, args)
+            box.extend([got] if isinstance(got, str) else got or [])
+            return "ok"
+        except Exception as e:           # noqa: BLE001 — пояснення не має завадити запитові, але слід лишає
+            log.info("наслідки %s не пораховано: %r", tool, e)
+            return ""
+        finally:
+            _SLOTS.release()
+    return [x for x in (_line(x, 400) for x in box[:MAX_LINES]) if x] if within(run, wait) else []      # не встигло: наполовину зібраного не показуємо
 
 
-def _names(rows, cap: int = MAX_NAMES) -> str:
-    rows = list(dict.fromkeys(_line(x, 60) for x in rows))
+def _nm(s: dict | str) -> str:
+    """Чужа назва для рядка: без лапок і роздільників, якими з однієї назви можна зробити дві чи ціле твердження."""
+    if isinstance(s, dict):
+        s = (s.get("attributes") or {}).get("friendly_name") or s["entity_id"]
+    return _line(re.sub("[«»“”„‟\"]", "'", str(s)).replace("·", "-"), 60)
+
+
+def _more(rows: list[str], cap: int = MAX_NAMES) -> str:
+    rows = list(dict.fromkeys(rows))
     return ", ".join(rows[:cap]) + (f" і ще {len(rows) - cap}" if len(rows) > cap else "")
+
+
+def _names(rows) -> str:
+    return _more([f"«{_nm(x)}»" for x in rows])
 
 
 def _at(ts) -> str:
@@ -43,78 +71,148 @@ def _at(ts) -> str:
 
 
 # ---- Home Assistant ----
+def _want(kind: str, dom: str, verb: str, now: str, data: dict) -> str | None:
+    """Стан, який матиме пристрій: on, off або None — наперед не скажеш."""
+    if verb not in ("turn_on", "turn_off", "toggle") or dom not in (kind, "homeassistant"):
+        return None
+    if kind not in _PLAIN:
+        return "off" if kind in _OFF_ONLY and verb == "turn_off" else None
+    want = {"turn_on": "on", "turn_off": "off"}.get(verb) or {"on": "off", "off": "on"}.get(now)
+    if want == "on":
+        if any(k.startswith("brightness_step") for k in data):
+            return None
+        for k in ("brightness", "brightness_pct", "percentage"):
+            if k in data:                        # нульовий рівень вимикає, хоч служба й «увімкнути»
+                try:
+                    want = "off" if float(data[k]) <= 0 else want
+                except (TypeError, ValueError):
+                    return None
+    return want
+
+
 def service(srv: str, ids: list[str], data: dict | None = None) -> list[str]:
     """Наслідки служби Home Assistant для названих сутностей."""
     from . import ha_tools as ht
+    data = data or {}
     rows = {s["entity_id"]: s for s in ht._states()}
-    verb = srv.split(".", 1)[-1]
-    out, moved = [], {}
-    if srv.startswith("script.") and srv in rows:
-        ids = [srv, *ids]
-        verb = "turn_on"
+    dom, verb = srv.split(".", 1)
+    out, moved, scripts = [], {}, []
+    if dom == "script" and srv in rows:
+        ids, verb = [srv, *ids], "turn_on"
+    flip = verb in ("turn_on", "turn_off", "toggle")
     for eid in ids:
         s = rows.get(eid)
         if s is None:
             continue
-        kind, now, name = eid.split(".")[0], str(s.get("state")), _line(ht._name(s), 60)
-        if now in _DEAD:
+        kind, now, name = eid.split(".")[0], str(s.get("state")), _nm(s)
+        if now == "unavailable":
             out.append(f"«{name}» зараз недоступний для Home Assistant: команда, ймовірно, не подіє.")
-            continue
-        if kind == "automation":
-            if verb == "turn_off" and now == "on":
-                out.append(f"Автоматизація «{name}» більше не спрацьовуватиме.")
-            elif verb == "trigger":
+        elif kind == "automation":
+            if verb == "trigger":
                 out.append(f"Автоматизація «{name}» виконається зараз.")
-            continue
-        if kind in ("script", "scene", "button", "input_button"):
-            continue                             # їхній стан — час останнього запуску: «стане» про них не скажеш
-        want = {"turn_on": "on", "turn_off": "off"}.get(verb) or ({"on": "off", "off": "on"}.get(now) if verb == "toggle" else None)
-        if want is None or now not in _ON_OFF and want == "on":
-            out.append(f"«{name}»: зараз {_line(_ON_OFF.get(now, now), 40)}.")
-            moved[eid] = None
-        elif now == want:
-            out.append(f"«{name}»: уже {_ON_OFF[want]}" + ("; зміняться лише параметри." if data else ", нічого не зміниться."))
-        else:
-            out.append(f"«{name}»: зараз {_line(_ON_OFF.get(now, now), 40)}, стане {_ON_OFF[want]}.")
+            elif now == "on" and verb in ("turn_off", "toggle"):
+                out.append(f"Автоматизація «{name}» більше не спрацьовуватиме.")
+            elif now == "off" and verb in ("turn_on", "toggle"):
+                out.append(f"Автоматизація «{name}» почне спрацьовувати.")
+        elif kind == "script":
+            if now == "on" and verb in ("turn_off", "toggle"):
+                out.append(f"Скрипт «{name}» зараз виконується, його буде зупинено.")
+            elif verb in ("turn_on", "toggle"):
+                scripts.append(eid)
+        elif kind not in _STATELESS:
+            want = _want(kind, dom, verb, now, data)
+            if now == "unknown":
+                out.append(f"«{name}»: стан зараз невідомий.")
+            elif want is None:
+                out.append(f"«{name}»: зараз {_line(_ON_OFF.get(now, now), 40)}.")
+            elif now == want:
+                out.append(f"«{name}»: уже {_ON_OFF[want]}" + ("; зміняться лише параметри." if data and want == "on" else ", нічого не зміниться."))
+            else:
+                out.append(f"«{name}»: зараз {_line(_ON_OFF.get(now, now), 40)}, стане {_ON_OFF[want]}.")
+            if now == want or dom == "homeassistant" and not (flip and kind in (*_PLAIN, *_OFF_ONLY, "cover", "vacuum")):
+                continue                         # не зміниться або homeassistant.* цьому виду нічого не робить
             moved[eid] = want
+            for m in (s.get("attributes") or {}).get("entity_id") or []:      # група: зміняться й ті, що в ній
+                if isinstance(m, str) and m in rows and rows[m].get("state") not in (want, "unavailable"):
+                    moved.setdefault(m, want)
     if len(out) > MAX_ENTITIES:
         out = out[:MAX_ENTITIES] + [f"І ще пристроїв: {len(out) - MAX_ENTITIES}."]
-    scripts = [e for e in ids if e.startswith("script.") and e in rows and verb in ("turn_on", "toggle")]
     if scripts:
         got = ht._ws(*[{"type": "script/config", "entity_id": e} for e in scripts[:MAX_RELATED]])
-        calls = [x for r in got if isinstance(r, dict) for x in ht._services(r.get("config"))]
+        calls = [x for r in got if isinstance(r, dict) for x in _calls((r.get("config") or {}).get("sequence"))]
         if calls:
-            out.append(f"Скрипт викличе: {_names(calls)}.")
-    woken = _woken(ht, rows, moved)
+            out.append(f"Скрипт викличе: {_more(calls, 8)}.")
+    woken, partial = _woken(ht, rows, moved)
     if woken:
         out.append(f"Може запустити автоматизації: {_names(woken)}.")
+    if partial:
+        out.append("Перевірено не всі автоматизації: їх чи пристроїв забагато.")
     return out
 
 
-def _woken(ht, rows: dict, moved: dict) -> list[str]:
-    """Увімкнені автоматизації, у яких зміна цих сутностей — тригер. Умов не враховано, тому «може»."""
+def _calls(node) -> list[str]:
+    """Служби, які викличе послідовність дій. Лише кроки: дані кроку (кнопки сповіщення теж мають «action») — не виклики.
+    Служба з шаблону наперед невідома — «{{…}}»."""
+    if isinstance(node, list):
+        return [x for n in node for x in _calls(n)]
+    if not isinstance(node, dict) or node.get("enabled") is False:
+        return []
+    own, out = node.get("action", node.get("service")), []
+    if isinstance(own, str):
+        own = own.strip().lower()
+        out.append(own if re.fullmatch(r"[a-z0-9_]+\.[a-z0-9_]+", own) else "{{…}}")
+    elif isinstance(node.get("scene"), str):
+        out.append(_line(node["scene"], 60))
+    elif node.get("device_id") and node.get("type") and "condition" not in node and "trigger" not in node:
+        out.append(_line(f"{node.get('domain')}.{node['type']}", 60))
+    for k in ("sequence", "then", "else", "default", "parallel", "choose", "repeat"):
+        out += _calls(node.get(k))
+    return out
+
+
+def _woken(ht, rows: dict, moved: dict) -> tuple[list[str], bool]:
+    """(увімкнені автоматизації, у яких зміна цих сутностей — тригер; чи перевірено не все). Умов не враховано, тому «може»."""
     asked = list(moved)[:MAX_RELATED]
     if not asked:
-        return []
-    rel = ht._ws(*[{"type": "search/related", "item_type": "entity", "item_id": e} for e in asked])
-    autos = list(dict.fromkeys(a for r in rel if isinstance(r, dict) for a in r.get("automation") or [] if (rows.get(a) or {}).get("state") == "on"))[:MAX_CONFIGS]
-    if not autos:
-        return []
+        return [], False
+    reg = ht._registry()
+    devs = list(dict.fromkeys(d for d in ((reg.get(e) or {}).get("device_id") for e in asked) if d))      # тригери «пристрій» шукаються окремо
+    rel = ht._ws(*[{"type": "search/related", "item_type": "entity", "item_id": e} for e in asked],
+                 *[{"type": "search/related", "item_type": "device", "item_id": d} for d in devs])
+    autos = list(dict.fromkeys(a for r in rel if isinstance(r, dict) for a in r.get("automation") or [] if (rows.get(a) or {}).get("state") == "on"))
+    partial = len(moved) > len(asked) or len(autos) > MAX_CONFIGS
+    autos = autos[:MAX_CONFIGS]
     out = []
-    for a, r in zip(autos, ht._ws(*[{"type": "automation/config", "entity_id": a} for a in autos])):
+    for a, r in zip(autos, ht._ws(*[{"type": "automation/config", "entity_id": a} for a in autos]) if autos else []):
         cfg = (r.get("config") if isinstance(r, dict) else None) or {}
-        for t in _flat(cfg.get("triggers", cfg.get("trigger"))):
-            hit = [e for e in ht._entity_fields(t) if e in asked]
-            to = t.get("to")
-            to = None if to is None else [_word(x) for x in (to if isinstance(to, list) else [to])]
-            if t.get("enabled") is not False and any(moved[e] is None or to is None or moved[e] in to for e in hit):
-                out.append(ht._name(rows[a]))
-                break
-    return out
+        flat = [t for t in _flat(cfg.get("triggers", cfg.get("trigger"))) if t.get("enabled") is not False]
+        if any(_fits(ht, t, e, reg.get(e) or {}, str(rows[e].get("state")), moved[e]) for t in flat for e in asked):
+            out.append(_nm(rows[a]))
+    return out, partial
 
 
-def _word(x) -> str:
-    return {True: "on", False: "off"}[x] if isinstance(x, bool) else str(x)
+def _fits(ht, t: dict, eid: str, reg: dict, old: str, new: str | None) -> bool:
+    """Чи може перехід сутності old → new (None — невідомо куди) спрацювати цей тригер."""
+    what = str(t.get("trigger") or t.get("platform") or "")
+    if what == "template":
+        return eid in str(t.get("value_template"))
+    aim = t.get("target") if isinstance(t.get("target"), dict) else {}
+    if not (eid in ht._entity_fields(t) or reg.get("reg_id") and t.get("entity_id") == reg["reg_id"]
+            or reg.get("device_id") and reg["device_id"] in _many(aim.get("device_id")) or reg.get("area_id") and reg["area_id"] in _many(aim.get("area_id"))):
+        return False
+    side = str(t.get("type") or "") if what == "device" else what.rsplit(".", 1)[-1]
+    if side in ("turned_on", "turned_off"):
+        return new is None or new == side[7:]
+    if what == "numeric_state":
+        return new is None or bool(t.get("attribute"))
+    if what != "state" or t.get("attribute"):
+        return True
+    return ("from" not in t or old in _many(t["from"])) and ("not_from" not in t or old not in _many(t["not_from"])) and (
+        new is None or ("to" not in t or t["to"] is None or new in _many(t["to"])) and ("not_to" not in t or new not in _many(t["not_to"])))
+
+
+def _many(x) -> list[str]:
+    return [] if x is None else [{True: "on", False: "off"}[v] if isinstance(v, bool) else str(v) for v in (x if isinstance(x, list) else [x])]
 
 
 def _flat(tr) -> list[dict]:
@@ -140,8 +238,10 @@ def _restart(_f, a: dict) -> list[str]:
     if kind != "core":
         return []
     rows = ht._states()
-    busy = [ht._name(s) for s in rows if s["entity_id"].split(".")[0] in ("automation", "script") and _current(s)]
-    timers = [ht._name(s) for s in rows if s["entity_id"].startswith("timer.") and s.get("state") == "active"]
+    if not rows:                                 # не прочитали: «нічого не виконується» було б вигадкою
+        return []
+    busy = [_nm(s) for s in rows if s["entity_id"].split(".")[0] in ("automation", "script") and _current(s)]
+    timers = [_nm(s) for s in rows if s["entity_id"].startswith("timer.") and s.get("state") == "active"]
     out = [f"Зараз виконуються, і перезапуск їх обірве: {_names(busy)}."] if busy else ["Жодна автоматизація чи скрипт зараз не виконується."]
     return out + ([f"Йдуть таймери: {_names(timers)}."] if timers else [])
 
@@ -166,7 +266,8 @@ def _job_run(f, a: dict) -> list[str]:
     elif j.get("last"):
         ms = j.get("last_ms")
         took = f", тривало {max(1, round(ms / 1000))} с" if isinstance(ms, (int, float)) and ms > 0 else ""
-        out.append(f"Востаннє запускалось {_at(j['last'])}{took}: " + ("успішно." if j.get("state") == "ok" else "невдало." if j.get("state") == "warn" else "підсумок невідомий."))
+        out.append(f"Востаннє запускалось {_at(j['last'])}{took}" + (
+            "." if j.get("paused") else ": успішно." if j.get("state") == "ok" else ": невдало." if j.get("state") == "warn" else ": підсумок невідомий."))      # на паузі стан — про паузу, а не про запуск
     return out
 
 

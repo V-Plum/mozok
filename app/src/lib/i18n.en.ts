@@ -1845,7 +1845,10 @@ export const EN: Record<string, string> = {
   "Mozok звіряє тексти раз на десять хвилин. Хто саме змінив їх поза Mozok, Home Assistant не повідомляє.": "Mozok compares the texts every ten minutes. Home Assistant does not say who changed them outside Mozok.",
   "Видалити з Home Assistant": "Delete from Home Assistant",
   "Повернути попередній текст": "Put the previous text back",
-  "Mozok збереже чинну версію, запише попередню й перевірить, що Home Assistant її завантажив; якщо ні — поверне все, як зараз.": "Mozok keeps the current version, writes the previous one and checks that Home Assistant loaded it; if not, everything goes back to how it is now.",
+  "Mozok збереже чинну версію, запише попередню й перевірить, що Home Assistant її завантажив; якщо ні — спробує повернути все, як зараз.": "Mozok will keep the current version, write the previous one and check that Home Assistant has loaded it; if not, it will try to put everything back as it is now.",
   "Повернення тексту в Home Assistant": "Text put back in Home Assistant",
   "Якщо дозволити (стан на {t}):": "If you allow it (as of {t}):",
+  "Змінено поля: {list}": "Changed fields: {list}",
+  "Востаннє звірено {t}.": "Last compared {t}.",
+  "Остання звірка не вдалася: {e}": "The last comparison failed: {e}",
 };

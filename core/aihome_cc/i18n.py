@@ -555,6 +555,13 @@ EN = {
     "Додайте хоча б одну теку, яку копіювати.": "Add at least one folder to back up.",
     "Увесь диск копіювати не можна: вкажіть теку.": "A whole disk cannot be backed up: enter a folder.",
     "Теки, що копіюються, мають різні назви: у копії вони лежать поруч.": "The folders must have different names: they sit side by side in the backup.",
+    "Перевірено не всі автоматизації: їх чи пристроїв забагато.": "Not all automations were checked: there are too many of them or of the devices.",
+    "Поки запит чекав, текст змінили. Прочитайте його знову й повторіть зміну.": "The text was changed while the request was waiting. Read it again and repeat the change.",
+    "Це описано у файлі YAML: текст Mozok не зберігає, бо там бувають паролі, і повернути його можна лише у файлі.": "This is described in a YAML file: Mozok does not keep its text, because it may hold passwords, and it can only be put back in the file.",
+    "Тепер це описано у файлі YAML: повернути можна лише там.": "This is now described in a YAML file and can only be put back there.",
+    "Ця зміна сталась раніше, ніж Mozok прочитав попередній текст: повернути нічого.": "This change happened before Mozok had read the previous text: there is nothing to put back.",
+    "Ця зміна — з іншого Home Assistant.": "This change is from another Home Assistant.",
+    "Журнал змін не записується: перевірте місце на диску.": "The change journal cannot be written: check the disk space.",
     "Одна з тек уже лежить усередині іншої.": "One of the folders is inside another.",
     "Через SSH передається лише архів. Для дзеркала й restic потрібна тека або мережеве сховище.": "Only an archive can be sent over SSH. A mirror and restic need a folder or network storage.",
     "Комп'ютер для SSH: назва з ~/.ssh/config або користувач@адреса.": "SSH computer: a name from ~/.ssh/config or user@address.",
@@ -909,6 +916,14 @@ EN = {
 
 # Шаблони з числами й часом; групи, позначені T, перекладаються рекурсивно.
 _THING = {"автоматизація": "automation", "скрипт": "script", "сцена": "scene"}
+_ON = {"увімкнено": "on", "вимкнено": "off"}
+
+
+def _listed(x: str) -> str:
+    """Перелік «A», «B» і ще 2: назви — чужий текст і не перекладаються, навіть коли збігаються з нашими словами."""
+    return re.sub(r" і ще (\d+)$", r" and \1 more", x).replace("«", "“").replace("»", "”")
+
+
 _PATTERNS = [
     (re.compile('^автоматизація «(.+)»: (видалено, як і було до зміни|повернуто текст, яким він був до зміни)$', re.S), 'automation “{0}”: {1}', (1,)),
     (re.compile('^скрипт «(.+)»: (видалено, як і було до зміни|повернуто текст, яким він був до зміни)$', re.S), 'script “{0}”: {1}', (1,)),
@@ -1302,20 +1317,24 @@ _PATTERNS = [
     (re.compile(r"^Архів пошкоджений: (.+)$", re.S), 'The archive is damaged: {0}', ()),
     (re.compile(r"^Архів не передався через SSH: (.+)$", re.S), 'The archive was not received over SSH: {0}', ()),
     (re.compile(r"^Відновлено файлів: (\d+), (.+) ГБ$", re.S), 'Files restored: {0}, {1} GB', ()),
-    (re.compile('^«(.+)»: зараз (.+), стане (увімкнено|вимкнено)\\.$', re.S), '“{0}”: now {1}, will be {2}.', (1, 2)),
+    (re.compile('^«(.+)»: зараз (.+), стане (увімкнено|вимкнено)\\.$', re.S), lambda n, a, b: f"“{n}”: now {_ON.get(a, a)}, will be {_ON[b]}.", ()),
     (re.compile('^«(.+)»: уже (увімкнено|вимкнено), нічого не зміниться\\.$', re.S), '“{0}”: already {1}, nothing changes.', (1,)),
     (re.compile('^«(.+)»: уже (увімкнено|вимкнено); зміняться лише параметри\\.$', re.S), '“{0}”: already {1}; only the settings change.', (1,)),
     (re.compile('^«(.+)» зараз недоступний для Home Assistant: команда, ймовірно, не подіє\\.$', re.S), '“{0}” is unavailable to Home Assistant now: the command will probably have no effect.', ()),
-    (re.compile('^«(.+)»: зараз ([^.]+)\\.$', re.S), '“{0}”: now {1}.', (1,)),
-    (re.compile('^(.+) і ще (\\d+)$', re.S), '{0} and {1} more', ()),
-    (re.compile('^Може запустити автоматизації: (.+)\\.$', re.S), 'May start automations: {0}.', (0,)),
-    (re.compile('^Скрипт викличе: (.+)\\.$', re.S), 'The script will call: {0}.', (0,)),
+    (re.compile('^«(.+)»: зараз (.+)\\.$', re.S), lambda n, a: f"“{n}”: now {_ON.get(a, a)}.", ()),
+    (re.compile('^«(.+)»: стан зараз невідомий\\.$', re.S), '“{0}”: its state is not known now.', ()),
+    (re.compile('^Автоматизація «(.+)» почне спрацьовувати\\.$', re.S), 'The automation “{0}” will start running by itself.', ()),
+    (re.compile('^Скрипт «(.+)» зараз виконується, його буде зупинено\\.$', re.S), 'The script “{0}” is running now and will be stopped.', ()),
+    (re.compile('^Востаннє запускалось (\\S+ \\S+?), тривало (\\d+) с\\.$', re.S), 'Last run {0}, took {1} s.', ()),
+    (re.compile('^Востаннє запускалось (\\S+ \\S+)\\.$', re.S), 'Last run {0}.', ()),
+    (re.compile('^Може запустити автоматизації: (.+)\\.$', re.S), lambda x: f"May start automations: {_listed(x)}.", ()),
+    (re.compile('^Скрипт викличе: (.+)\\.$', re.S), lambda x: f"The script will call: {_listed(x)}.", ()),
     (re.compile('^Автоматизація «(.+)» більше не спрацьовуватиме\\.$', re.S), 'The automation “{0}” will no longer run by itself.', ()),
     (re.compile('^Автоматизація «(.+)» виконається зараз\\.$', re.S), 'The automation “{0}” will run now.', ()),
     (re.compile('^І ще пристроїв: (\\d+)\\.$', re.S), 'And more devices: {0}.', ()),
     (re.compile('^На цей час стануть недоступні сутності: (\\d+)\\.$', re.S), 'Entities unavailable meanwhile: {0}.', ()),
-    (re.compile('^Зараз виконуються, і перезапуск їх обірве: (.+)\\.$', re.S), 'Running now, and the restart will interrupt them: {0}.', (0,)),
-    (re.compile('^Йдуть таймери: (.+)\\.$', re.S), 'Timers are running: {0}.', (0,)),
+    (re.compile('^Зараз виконуються, і перезапуск їх обірве: (.+)\\.$', re.S), lambda x: f"Running now, and the restart will interrupt them: {_listed(x)}.", ()),
+    (re.compile('^Йдуть таймери: (.+)\\.$', re.S), lambda x: f"Timers are running: {_listed(x)}.", ()),
     (re.compile('^Востаннє запускалось (\\S+ \\S+?), тривало (\\d+) с: (успішно|невдало|підсумок невідомий)\\.$', re.S), 'Last run {0}, took {1} s: {2}.', (2,)),
     (re.compile('^Востаннє запускалось (\\S+ \\S+): (успішно|невдало|підсумок невідомий)\\.$', re.S), 'Last run {0}: {1}.', (1,)),
     (re.compile('^Найближчий запуск, якого не буде: (.+)\\.$', re.S), 'The next run that will not happen: {0}.', ()),
