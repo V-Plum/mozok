@@ -682,7 +682,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
                                            min(_num(r.query_params.get("lines"), 200), 1000))
         except KeyError:
             return _Json({"error": "unknown job"}, status_code=404)
-        return _Json({"log": text})
+        return _Json({"log": "\n".join(i18n.tr_log(x, lang_of(r)) for x in text.split("\n")) if text else text})
 
     async def telegram_get(_r):
         return _Json(await run_in_threadpool(facade.telegram.describe))
@@ -1546,7 +1546,8 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         from .. import paths
         eng = facade._engine_objs
         return {"home": link.configured(), "supervisor": link.supervisor(), "collector": "collector" in eng, "jarvis": "jarvis_supervisor" in eng or facade.assistant.ready(), "setup": facade.setup.active(),
-                "agents": bool(getattr(facade, "agents_on", True)),
+                "agents": bool(getattr(facade, "agents_shown", False) or getattr(facade, "agents_on", True)),     # shown — демо з вигаданим агентом (AH-284)
+                "demo": bool(getattr(facade, "agents_shown", False)),      # у демо термінали й розбір приміток нічого не роблять: вікно їх не показує
                 "helper": facade.agents.helper_name() if facade.agents else None,
                 "model": (paths.house("house-model", "structure", "areas")).is_dir(),
                 "network": bool(getattr(facade, "network", None) and facade.network.configured()),

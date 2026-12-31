@@ -81,7 +81,10 @@ check("the demo core: its own port, loopback only, no agents, no MQTT, no collec
       and cfg["engines"]["collector"]["enabled"] is False and cfg["engines"]["watchdog"]["notify"] is False)
 os.environ.update(MOZOK_OWNER_KEY="k", MOZOK_SHELL_PID="1", CC_CORE_URL="x", HA_URL="http://real", HA_TOKEN="real", AIHOME_HA_CREDENTIALS="c")
 try:
+    os.environ["CLAUDE_CODE_TEST"] = "x"
     env = demo.child_env(pathlib.Path("D:/demo"), 8798)
+    os.environ.pop("CLAUDE_CODE_TEST")
+    check("the demo never sees the real Claude Code settings", pathlib.Path(env["CLAUDE_CONFIG_DIR"]) == pathlib.Path("D:/demo/no-claude") and "CLAUDE_CODE_TEST" not in env)
 finally:
     for k in ("MOZOK_OWNER_KEY", "MOZOK_SHELL_PID", "CC_CORE_URL", "HA_URL", "HA_TOKEN", "AIHOME_HA_CREDENTIALS"): os.environ.pop(k, None)
 check("the demo core's environment: its own data and home, nothing inherited from a real Mozok", env["MOZOK_DATA"] == str(pathlib.Path("D:/demo")) and env["HA_URL"] == "http://127.0.0.1:8798"
@@ -169,6 +172,36 @@ finally:
     stop()
     os.chdir(pathlib.Path(__file__).parent)
 check("the demo core stops with the launcher", proc.poll() is not None and not demo.busy(port))
+
+# ---- демо з вигаданим агентом (AH-284): розмови працюють, справжнього Claude Code ніхто не торкається ----
+port = free3()
+proc, stop, data, token = demo.start(port, "en", pathlib.Path(tempfile.mkdtemp(dir=t0)), demo_seed.seed, agent=True)
+def until(cond, sec=30):
+    end = time.time() + sec
+    while time.time() < end:
+        got = cond()
+        if got: return got
+        time.sleep(0.3)
+    return None
+try:
+    check("with the stand-in agent the window shows the agents page", api("GET", "/api/v1/home")[1]["features"]["agents"] is True)
+    codes = [api("GET", "/api/v1/mcp"), api("POST", "/api/v1/agents", {"open": {}}), api("POST", "/api/v1/updates/review", {"id": "x"})] + [api("POST", "/api/v1/setup", {"action": a_}) for a_ in http_api.AGENT_SETUP]
+    check("...but terminals, MCP servers and the wizard's agent steps stay closed", all(c == 403 and b.get("code") == "agents_off" for c, b in codes) and not demo.busy(port + 2))
+    check("three conversations are seeded", demo_seed.chats(port, token, data, "en") == [])
+    listed = lambda: {c["title"]: c for c in api("GET", "/api/v1/chats")[1]["chats"]}
+    check("their folder is the made-up one", api("GET", "/api/v1/chats")[1]["default_cwd"] == str(data / "demo-home-files"))
+    check("one ends its turn, two wait for the person", until(lambda: (lambda c: not c["Boiler pressure"]["busy"] and c["Evening lights"]["waiting"] == 1 and c["Night heating"]["waiting"] == 1)(listed())))
+    cid = listed()["Evening lights"]["id"]
+    view = lambda: api("GET", f"/api/v1/chats/{cid}?after=0")[1]
+    before = (data / "demo-home-files" / "automations.yaml").read_bytes()
+    st, _ = api("POST", f"/api/v1/chats/{cid}", {"answer": {"req": view()["pending"][0], "allow": True}})
+    check("the permission reaches the stand-in agent and it finishes", st == 200 and until(lambda: view()["events"][-1]["kind"] == "result") and "Done" in [e for e in view()["events"] if e["kind"] == "text"][-1]["text"])
+    check("...without touching the file: the edit exists only in the feed", (data / "demo-home-files" / "automations.yaml").read_bytes() == before)
+    hid = listed()["Night heating"]["id"]
+    api("POST", f"/api/v1/chats/{hid}", {"interrupt": True})
+    check("a turn can be stopped", until(lambda: not listed()["Night heating"]["busy"], 12))
+finally:
+    stop()
 import shutil
 shutil.rmtree(t0, ignore_errors=True)
 

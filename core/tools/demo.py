@@ -10,8 +10,9 @@ Home Assistant, робити знімки екрана без чужих наз�
   • справжні дані Mozok — тека даних своя (одноразова), порт свій;
   • сховище паролів Windows — у процесі демо-ядра його замінено сховищем у пам'яті, тож ні токен справжнього
     Telegram-бота, ні паролі роутерів, ні печатка файлів стану сюди не потраплять і звідси не запишуться;
-  • агентів — їх вимкнено (agents.enabled: false): ядро відхиляє запити, що запускали б Claude Code чи хост
-    терміналів, сторінки «Агенти» у вікні немає;
+  • агентів — справжніх тут немає (agents.enabled: false): ядро відхиляє запити, що запускали б Claude Code чи хост
+    терміналів або читали їхні налаштування. Розмови працюють із вигаданим агентом (demo_agent.py):
+    кілька готових відповідей, без моделі й без підписки; доручення — лише «Запустити зараз», не за розкладом. Зовсім без нього — --no-agent;
   • Home Assistant — тут він лише заступник на 127.0.0.1.
 
 Що лишається справжнім: це той самий комп'ютер. Вартовий перевіряє інтернет і місце на диску, сторінка копій
@@ -85,6 +86,30 @@ def refusal(data: pathlib.Path) -> str | None:
     return None
 
 
+def stand_in_agent(data: pathlib.Path) -> None:
+    """Замість Claude Code — вигаданий агент (demo_agent.py), до завантаження решти ядра. Відкриваються лише розмови й
+    доручення; термінали, сервери MCP і кроки майстра, що чіпають справжній Claude Code, лишаються закритими."""
+    from aihome_cc import agents
+    home = str(data / "demo-home-files")
+    agents.DEFAULT_CWD = home             # робоча тека розмов — вигадані файли, а не тека користувача
+    agents._claude_exe = lambda: sys.executable
+    from aihome_cc import chats, facade
+    from aihome_cc.adapters import http_api
+
+    class Registry(chats.ChatRegistry):
+        def __init__(self, *a, **kw):
+            kw.setdefault("spawn", self._stand_in)
+            super().__init__(*a, **kw)
+
+        def _stand_in(self, argv, cwd):
+            script = str(HERE / "demo_agent.py")
+            return self._spawn([sys.executable, "-X", "utf8", script, "--mcp-config", argv[argv.index("--mcp-config") + 1]], cwd)
+
+    chats.ChatRegistry = Registry
+    facade.ServiceFacade.agents_shown = True
+    http_api.AGENT_WRITES = tuple(p for p in http_api.AGENT_WRITES if p not in ("/api/v1/chats", "/api/v1/errands", "/api/v1/mentions"))
+
+
 def run_core() -> None:
     """Усередині процесу демо-ядра: спершу сховище в пам'яті, потім звичайний запуск."""
     if not os.environ.get("MOZOK_DEMO"):
@@ -94,6 +119,8 @@ def run_core() -> None:
         raise SystemExit(f"Демо-ядро не запущено: {why}.")
     memory_keyring()
     sys.path.insert(0, str(CORE))
+    if os.environ.get("MOZOK_DEMO_AGENT"):
+        stand_in_agent(pathlib.Path(os.environ["MOZOK_DATA"]))
     from aihome_cc.__main__ import main
     main([])
 
@@ -125,10 +152,13 @@ vitals:
 """
 
 
-def child_env(data: pathlib.Path, home_port: int) -> dict:
+def child_env(data: pathlib.Path, home_port: int, lang: str = "uk", agent: bool = False) -> dict:
     import demo_home
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("MOZOK_", "CC_", "HA_")) and k != "AIHOME_HA_CREDENTIALS"}
-    env.update(MOZOK_DATA=str(data), MOZOK_HOUSE="", MOZOK_DEMO="1", HA_URL=f"http://127.0.0.1:{home_port}", HA_TOKEN=demo_home.TOKEN, PYTHONUTF8="1")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("MOZOK_", "CC_", "HA_", "CLAUDE")) and k != "AIHOME_HA_CREDENTIALS"}
+    env.update(MOZOK_DATA=str(data), MOZOK_HOUSE="", MOZOK_DEMO="1", HA_URL=f"http://127.0.0.1:{home_port}", HA_TOKEN=demo_home.TOKEN, PYTHONUTF8="1", MOZOK_DEMO_LANG=lang,
+               CLAUDE_CONFIG_DIR=str(data / "no-claude"))      # налаштувань справжнього Claude Code демо не бачить: там бувають секрети серверів MCP
+    if agent:
+        env["MOZOK_DEMO_AGENT"] = "1"
     return env
 
 
@@ -155,8 +185,8 @@ def busy(port: int) -> bool:
         return False
 
 
-def start(port: int = 8797, lang: str = "uk", data: pathlib.Path | None = None, seed=None):
-    """Запускає заступника й ядро. Повертає (процес ядра, функція зупинки, тека даних, токен)."""
+def start(port: int = 8797, lang: str = "uk", data: pathlib.Path | None = None, seed=None, agent: bool = False):
+    """Запускає заступника й ядро. agent — разом із вигаданим агентом: розмови й доручення працюють. Повертає (процес ядра, функція зупинки, тека даних, токен)."""
     import demo_home
     home_port = port + 1
     if not 1024 < port < 65530 or set(range(port, port + 3)) & set(range(8787, 8792)):
@@ -175,7 +205,7 @@ def start(port: int = 8797, lang: str = "uk", data: pathlib.Path | None = None, 
         seed(data, lang)
     server = demo_home.serve(home_port, lang)
     threading.Thread(target=lambda: asyncio.run(server.serve()), daemon=True).start()
-    proc = subprocess.Popen([sys.executable, "-X", "utf8", str(pathlib.Path(__file__).resolve()), "--core"], cwd=str(data), env=child_env(data, home_port))
+    proc = subprocess.Popen([sys.executable, "-X", "utf8", str(pathlib.Path(__file__).resolve()), "--core"], cwd=str(data), env=child_env(data, home_port, lang, agent))
 
     def stop():
         try:
@@ -207,12 +237,13 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8797, help="port of the demo core; the made-up home takes the next one")
     ap.add_argument("--lang", choices=("uk", "en"), default="uk")
     ap.add_argument("--data", help="data folder (default: a new temporary one)")
+    ap.add_argument("--no-agent", action="store_true", help="no conversations at all (default: a made-up agent with prepared answers)")
     ap.add_argument("--keep", action="store_true", help="do not delete the temporary data folder on exit")
     args = ap.parse_args()
     if args.core:
         return run_core()
     import demo_seed
-    proc, stop, data, token = start(args.port, args.lang, args.data, demo_seed.seed)
+    proc, stop, data, token = start(args.port, args.lang, args.data, demo_seed.seed, agent=not args.no_agent)
     print(f"Mozok demo core: http://127.0.0.1:{args.port}   data: {data}")
     print(f"Window address:  ?core=http://127.0.0.1:{args.port}&token={token}")
     print("Ctrl+C to stop.")

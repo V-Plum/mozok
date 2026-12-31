@@ -1148,6 +1148,73 @@ _PATTERNS = [
 ]
 
 
+# Рядки журналів копій (AH-283): виконавець пише їх у файл українською, мову обирає той, хто читає. Підсумок копії —
+# кілька таких рядків через «; ». Перелік окремий: ці короткі вирази мають сенс лише в журналі копії.
+_LOG = [(re.compile("^" + rx + "$", re.S), fmt, rec) for rx, fmt, rec in (
+    (r"=== старт: (.+) ===", "=== started: {0} ===", ()),
+    (r"нових даних: ([\d.]+) ГБ", "new data: {0} GB", ()),
+    (r"robocopy OK, код (\d+)", "robocopy OK, code {0}", ()),
+    (r"архів зібрано: (.+), файлів (\d+), ([\d.]+) ГБ", "archive built: {0}, files: {1}, {2} GB", ()),
+    (r"в архів пішло б файлів: (\d+), ([\d.]+) ГБ до стиснення", "files that would go into the archive: {0}, {1} GB before compression", ()),
+    (r"записано (.+)", "written to {0}", ()),
+    (r"старих прибрано: (\d+)", "old ones removed: {0}", ()),
+    (r"передано на (\S+): (.+)", "sent to {0}: {1}", ()),
+    (r"файлів (\d+), ([\d.]+) ГБ", "files: {0}, {1} GB", ()),
+    (r"додано ([\d.]+) ГБ", "added {0} GB", ()),
+    (r"([\d.]+) с", "{0} s", ()),
+    (r"restic OK, знімок (\w+)", "restic OK, snapshot {0}", ()),
+    (r"перевірку без запису завершено", "dry run finished", ()),
+    (r"сховище restic створено", "restic repository created", ()),
+    (r"цілісність перевірено", "integrity checked", ()),
+    (r"експортовано задач Windows: помилка", "Windows tasks exported: error", ()),
+    (r"експортовано задач Windows: (.+)", "Windows tasks exported: {0}", ()),
+    (r"задачі Windows не експортовано: (.+)", "Windows tasks not exported: {0}", ()),
+    (r"не прочитано: ще (\d+)", "not read: {0} more", ()),
+    (r"не прочитано: (.+)", "not read: {0}", ()),
+    (r"змінився під час читання: ще (\d+)", "changed while being read: {0} more", ()),
+    (r"змінився під час читання: (.+)", "changed while being read: {0}", ()),
+    (r"програму restic не знайдено \((.+)\)", "the restic program was not found ({0})", ()),
+    (r"файл (.+) не дочитано: (.+)", "the file {0} could not be read to the end: {1}", ()),
+    (r"на сховищі мало місця для архіву ([\d.]+) ГБ", "the storage has too little space for an archive of {0} GB", ()),
+    (r"архів записався не повністю", "the archive was not written completely", ()),
+    (r"архів передався не повністю", "the archive was not sent completely", ()),
+    (r"архів передано, але не вдалося перейменувати", "the archive was sent but could not be renamed", ()),
+    (r"передати через SSH не вдалося: невідома помилка", "sending over SSH failed: unknown error", ()),
+    (r"передати через SSH не вдалося: (.+)", "sending over SSH failed: {0}", ()),
+    (r"тека (.+) на (\S+) недоступна для запису", "the folder {0} on {1} is not writable", ()),
+    (r"(\S+) не відповідає по SSH", "{0} does not answer over SSH", ()),
+    (r"(\S+) не відповідає", "{0} does not respond", ()),
+    (r"robocopy не порахував обсяг змін", "robocopy did not report the size of the changes", ()),
+    (r"robocopy завершився з кодом (\d+): частину файлів не скопійовано", "robocopy exited with code {0}: some files were not copied", ()),
+    (r"сховище не створилось: (.+)", "the repository was not created: {0}", ()),
+    (r"сховище не читається: (.+)", "the repository cannot be read: {0}", ()),
+    (r"restic завершився з кодом (-?\d+): (.+)", "restic exited with code {0}: {1}", ()),
+    (r"старі знімки не прибрано: (.+)", "old snapshots were not removed: {0}", ()),
+    (r"перевірка цілісності не пройшла: (.+)", "the integrity check failed: {0}", ()),
+    (r"ПОМИЛКА: (.+)", "ERROR: {0}", (0,)),
+)]
+_STAMP = re.compile(r"^(\d\d:\d\d  |\d{4}-\d\d-\d\d \d\d:\d\d:\d\d  )( *)(.*)$", re.S)
+
+
+def _log_text(s: str) -> str | None:
+    """Один вислів журналу копії або кілька через «; ». Незнайоме — None: наполовину перекладений рядок гірший за цілий."""
+    for rx, fmt, recursive in _LOG:
+        m = rx.match(s)
+        if m and not ("; " in s and rx.pattern.startswith(("^записано", "^передано"))):     # ці два — завжди частина ряду
+            return fmt.format(*[tr(x, "en") if i in recursive else x for i, x in enumerate(m.groups())])
+    if "; " in s:
+        parts = [_log_text(p) for p in s.split("; ")]
+        if all(parts):
+            return "; ".join(parts)
+    return None
+
+
+def tr_log(line: str, lang: str = "uk") -> str:
+    """Рядок журналу з часом на початку; не журнал копії — без змін."""
+    m = _STAMP.match(line) if lang != "uk" else None
+    return m.group(1) + m.group(2) + tr(m.group(3), lang) if m else line
+
+
 def pick(header: str | None, query: str | None = None) -> str:
     """Мова запиту: ?lang= має перевагу над Accept-Language; типово українська."""
     for v in (query, header):
@@ -1168,7 +1235,7 @@ def tr(s, lang: str = "uk"):
         if m:
             g = [tr(x, lang) if i in recursive else x for i, x in enumerate(m.groups())]
             return fmt.format(*g)
-    return s
+    return _log_text(s) or s
 
 
 _RAW = ("records", "input")   # налаштування копій (їх редагують) і дані інструмента агента (їх схвалюють): як є
@@ -1180,7 +1247,7 @@ def localize(obj, lang: str = "uk"):
     if lang == "uk":
         return obj
     if isinstance(obj, dict):
-        return {k: (v if k in _RAW else tr(v, lang) if k in _FIELDS and isinstance(v, str) else localize(v, lang))
+        return {k: (v if k in _RAW else [tr_log(x, lang) if isinstance(x, str) else localize(x, lang) for x in v] if k == "lines" and isinstance(v, list) else tr(v, lang) if k in _FIELDS and isinstance(v, str) else localize(v, lang))
                 for k, v in obj.items()}
     if isinstance(obj, list):
         return [localize(v, lang) for v in obj]

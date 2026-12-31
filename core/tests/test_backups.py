@@ -219,5 +219,23 @@ check("english: backup texts are translated", not left)
 d_en = i18n.localize(bk2.describe(), "en")
 check("english: describe keeps its shape; check result translated", d_en["check"]["result"] == i18n.tr(bk2.describe()["check"]["result"], "en") and len(d_en["targets"]) == 2)
 
+# ---- журнали копій (AH-283) ----
+import ast, re as _re
+src = ast.parse((pathlib.Path(b.__file__).with_name("backup_run.py")).read_text(encoding="utf-8"))
+sample = lambda n: n.value if isinstance(n, ast.Constant) else "".join(str(v.value) if isinstance(v, ast.Constant) else "7" for v in n.values) if isinstance(n, ast.JoinedStr) else None
+said = [sample(a) for n in ast.walk(src) if isinstance(n, ast.Call) and n.args and (getattr(n.func, "attr", "") == "log" or getattr(n.func, "id", "") == "Stop") for a in n.args[:1]]
+said = [x.strip() for x in said if x and cyr(x)]
+left = [x for x in said if cyr(i18n.tr(x, "en")) and not x.startswith("7:")]
+if left: print("журнал копій не перекладено:", *left, sep="\n  ")
+check("english: every line the backup runner writes has a translation", len(said) > 25 and not left)
+check("english: a summary of several parts", i18n.tr("нових даних: 0.00 ГБ; robocopy OK, код 1", "en") == "new data: 0.00 GB; robocopy OK, code 1"
+      and i18n.tr(r"архів зібрано: a_1.tar.gz, файлів 5, 0.00 ГБ; записано C:\x\a_1.tar.gz; старих прибрано: 0", "en") == r"archive built: a_1.tar.gz, files: 5, 0.00 GB; written to C:\x\a_1.tar.gz; old ones removed: 0"
+      and i18n.tr("файлів 10, 1.50 ГБ; додано 0.02 ГБ; 12 с", "en") == "files: 10, 1.50 GB; added 0.02 GB; 12 s")
+check("english: an unknown part leaves the whole line as it was", i18n.tr("нових даних: 0.00 ГБ; щось своє 5", "en") == "нових даних: 0.00 ГБ; щось своє 5")
+check("log lines: only stamped ones are touched, the stamp and the indent stay", i18n.tr_log("2026-12-31 03:00:01    не прочитано: a.db", "en") == "2026-12-31 03:00:01    not read: a.db"
+      and i18n.tr_log("копію зроблено", "en") == "копію зроблено" and i18n.tr_log("03:00  копію зроблено", "uk") == "03:00  копію зроблено")
+check("the 'lines' of a copy are translated, the 'lines' of a file diff are not", i18n.localize({"lines": ["03:00  копію зроблено"]}, "en") == {"lines": ["03:00  backup complete"]}
+      and i18n.localize({"lines": ["+копію зроблено", " записано x"]}, "en") == {"lines": ["+копію зроблено", " записано x"]})
+
 print(f"{ok} ok, {fail} fail")
 sys.exit(1 if fail else 0)

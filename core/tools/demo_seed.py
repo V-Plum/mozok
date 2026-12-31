@@ -72,3 +72,23 @@ def warm(port: int, token: str, data: pathlib.Path, lang: str = "uk") -> list[st
         time.sleep(1)
     _call(port, token, "POST", "/api/v1/actions/watchdog.run_now/run", {"confirmed": True})
     return bad
+
+
+def chats(port: int, token: str, data: pathlib.Path, lang: str = "uk") -> list[str]:
+    """Розмови з вигаданим агентом (AH-284): одна завершена, одна чекає дозволу, одна — відповіді. Повертає, що не вдалося."""
+    t = (lambda uk, en: en) if lang == "en" else (lambda uk, en: uk)
+    bad = []
+    now = time.time()
+    limits = {"five_hour": {"used": 38, "resets_at": now + 2.4 * 3600}, "seven_day": {"used": 17, "resets_at": now + 3 * 86400}}
+    status = data / "state" / "agent_status"
+    status.mkdir(parents=True, exist_ok=True)
+    (status / "_limits.json").write_text(json.dumps({"limits": limits, "updated": now}), encoding="utf-8")
+    for title, says in [(t("Вечірнє світло", "Evening lights"), t("Зроби, щоб автоматизація вечірнього світла вмикалась трохи раніше", "Make the evening lights automation start a little earlier")),
+                        (t("Опалення вночі", "Night heating"), t("Налаштуй опалення на ніч", "Set up the heating for the night")),
+                        (t("Тиск у котлі", "Boiler pressure"), t("Чому котел показує низький тиск?", "Why does the boiler show low pressure?"))]:
+        got = _call(port, token, "POST", "/api/v1/chats", {"title": title})
+        cid = got.get("opened") if isinstance(got, dict) else None
+        res = _call(port, token, "POST", f"/api/v1/chats/{cid}", {"send": says}) if cid else got
+        if not isinstance(res, dict) or res.get("error"):
+            bad.append(f"chat {title}: {res}")
+    return bad
