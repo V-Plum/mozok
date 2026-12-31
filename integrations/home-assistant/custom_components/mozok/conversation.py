@@ -52,7 +52,7 @@ class MozokAgent(MozokEntity, conversation.ConversationEntity):
             if self.link.entry.options.get(CONF_AGENT) != AGENT_ALL and not (user and user.is_admin):
                 raise MozokError(ADMINS[lang])
             # Who asked goes into the journal of Mozok.
-            text = await self.link.client.ask(user_input.text, ", ".join(x for x in (name or "Home Assistant", user.name if user else None) if x))
+            text = await self.link.client.ask(user_input.text, ", ".join(x for x in (user.name if user else None, name or "Home Assistant") if x))
         except MozokError as err:
             text = SILENT[lang] if isinstance(err, CannotConnect) else str(err)
             answer.async_set_error(intent.IntentResponseErrorCode.FAILED_TO_HANDLE, text)

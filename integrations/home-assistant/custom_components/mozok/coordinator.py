@@ -11,19 +11,32 @@ from typing import Any
 import aiohttp
 
 from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry
+from homeassistant.const import CONF_HOST, CONF_PORT
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 
 from .client import CannotConnect, Client, NotPaired, WrongServer
-from .const import CONF_ELSEWHERE, CONF_LEVEL, CONF_VOICE, DOMAIN, GONE_AFTER, ISSUE_GONE, LOST, LOST_AFTER, ON_PURPOSE, RESTARTING, RUNNING
+from .const import CONF_CA, CONF_ELSEWHERE, CONF_LEVEL, CONF_VOICE, DOMAIN, GONE_AFTER, ISSUE_GONE, LOST, LOST_AFTER, ON_PURPOSE, RESTARTING, RUNNING
+from .session import session_of
 
 _LOGGER = logging.getLogger(__name__)
 RETRY = (2, 5, 10, 20, 30)
-REFUSED_RETRY = 60  # refused or a wrong certificate: a person has to act, but it may also pass by itself
+REFUSED_RETRY = (10, 60)  # refused or a wrong certificate: a person has to act, but it may also pass by itself
 
 type MozokConfigEntry = ConfigEntry[MozokLink]
+
+
+async def move(hass: HomeAssistant, entry: MozokConfigEntry, hosts: list[str], port: int) -> bool:
+    """Go to a new address, but only to a server that holds the certificate we paired with: anyone can announce."""
+    if entry.data[CONF_PORT] == port and entry.data[CONF_HOST] in hosts:
+        return False
+    for host in hosts:
+        if await Client(session_of(hass), host, port, entry.data[CONF_CA]).proves():
+            hass.config_entries.async_update_entry(entry, data={**entry.data, CONF_HOST: host, CONF_PORT: port})
+            return True
+    return False
 
 
 class MozokLink:
@@ -37,6 +50,7 @@ class MozokLink:
         self.signal = f"{DOMAIN}_{entry.entry_id}"
         self._store: Store[dict[str, str]] = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
         self._quiet_since: float | None = time.monotonic()
+        self._elsewhere: tuple[list[str], int] | None = None  # the last announced address
 
     @property
     def issue_id(self) -> str:
@@ -48,6 +62,17 @@ class MozokLink:
         saved = await self._store.async_load()
         if saved and saved.get("life") in ON_PURPOSE:
             self._set(saved["life"])
+
+    async def save(self) -> None:
+        """Write now: a pending write would come back after the entry is removed."""
+        await self._store.async_save({"life": self.life})
+
+    async def announced(self, hosts: list[str], port: int) -> None:
+        """Mozok is announced at this address. Remembered, because an address change is announced before the old
+        connection is noticed to be dead; a working connection is left alone."""
+        self._elsewhere = (hosts, port)
+        if not self.connected:
+            await move(self.hass, self.entry, hosts, port)
 
     @callback
     def _set(self, life: str | None) -> None:
@@ -63,7 +88,7 @@ class MozokLink:
 
     async def run(self) -> None:
         """Stay connected until the entry is unloaded."""
-        tries = 0
+        tries = refusals = 0
         watch = self.entry.async_create_background_task(self.hass, self._watch(), "mozok watch")
         try:
             while True:
@@ -73,27 +98,37 @@ class MozokLink:
                         async for message in ws:
                             if message.type is not aiohttp.WSMsgType.TEXT:
                                 break
-                            tries = 0
+                            tries = refusals = 0
                             self._take(message.data)
                     if ws.close_code == 4401:
                         raise NotPaired("revoked")
                 except NotPaired:
                     self._refused("revoked")
                     self._alive()  # it answered with the right certificate: alive, it just does not know us
-                    pause = REFUSED_RETRY
+                    pause = REFUSED_RETRY[min(refusals, len(REFUSED_RETRY) - 1)]
+                    refusals += 1
                 except WrongServer:
                     # Something else answers at the address. That says nothing about Mozok: the silence goes on.
+                    if await self._moved():
+                        return
                     self._refused("another certificate")
-                    pause = REFUSED_RETRY
+                    pause = REFUSED_RETRY[min(refusals, len(REFUSED_RETRY) - 1)]
+                    refusals += 1
                 except (CannotConnect, aiohttp.ClientError, OSError, TimeoutError) as err:
                     _LOGGER.debug("Mozok does not answer: %r", err)
                 if pause is None:
                     self._drop()
+                    if await self._moved():
+                        return
                     pause = RETRY[min(tries, len(RETRY) - 1)]
                     tries += 1
                 await asyncio.sleep(pause)
         finally:
             watch.cancel()
+
+    async def _moved(self) -> bool:
+        """The old address is dead: try the announced one. The entry reloads there."""
+        return self._elsewhere is not None and await move(self.hass, self.entry, *self._elsewhere)
 
     @callback
     def _refused(self, why: str) -> None:

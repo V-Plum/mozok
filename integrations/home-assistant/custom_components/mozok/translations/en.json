@@ -49,7 +49,7 @@
     "step": {
       "init": {
         "title": "Mozok agent in voice assistants",
-        "description": "The agent works on the computer where Mozok runs. It can read what Mozok sees at home, and whatever you have allowed it for good in Mozok it does without asking. Everyone who can use the assistant of this Home Assistant includes people without administrator rights, voice devices, and those who come in from outside the home.\n\nThe agent appears when the level is Full and voice requests are turned on in Mozok.",
+        "description": "The agent works on the computer where Mozok runs. It can read what Mozok sees at home, and whatever you have allowed it for good in Mozok it does without asking. Everyone who can use the assistant of this Home Assistant includes people without administrator rights, voice devices, and those who come in from outside the home. Voice devices do not say who is speaking, so they do not work with Only administrators.\n\nThe agent appears when the level is Full and voice requests are turned on in Mozok.",
         "data": {
           "agent": "Who may talk to the agent"
         }

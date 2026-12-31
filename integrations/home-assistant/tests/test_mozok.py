@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from ipaddress import ip_address
 import json
 import pathlib
@@ -29,7 +30,7 @@ from homeassistant.setup import async_setup_component
 @pytest.fixture(autouse=True)
 async def _quick(hass, monkeypatch):
     monkeypatch.setattr(coordinator, "RETRY", (0.05,))
-    monkeypatch.setattr(coordinator, "REFUSED_RETRY", 0.05)
+    monkeypatch.setattr(coordinator, "REFUSED_RETRY", (0.05,))
     assert await async_setup_component(hass, "homeassistant", {})
 
 
@@ -113,6 +114,21 @@ async def test_discovery_leaves_a_working_address_alone(hass, mozok) -> None:
     info.port = 1
     await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_ZEROCONF}, data=info)
     assert entry.data["port"] == mozok.port and entry.runtime_data.connected
+
+
+async def test_announced_before_the_old_address_dies(hass, mozok) -> None:
+    """The computer got another address: Mozok says so while Home Assistant still thinks the old connection lives."""
+    entry = await setup(hass, entry_for(mozok))
+    old = mozok.runner, list(mozok.sockets)
+    mozok.sockets.clear()
+    await mozok.start()  # the same Mozok at a new address
+    await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_ZEROCONF}, data=found(mozok))
+    assert entry.data["port"] != mozok.port and entry.runtime_data.connected
+    for ws in old[1]:
+        await ws.close(code=1001)
+    await old[0].cleanup()
+    await until(lambda: entry.data["port"] == mozok.port and entry.runtime_data.connected)
+    assert not hass.config_entries.flow.async_progress()
 
 
 async def test_forged_announcement(hass, mozok, tmp_path) -> None:
@@ -282,6 +298,32 @@ async def test_revoked(hass, mozok, monkeypatch) -> None:
     flow = await hass.config_entries.flow.async_configure(flow["flow_id"], {"code": "123456"})
     assert flow["reason"] == "reauth_successful"
     await until(lambda: entry.runtime_data.connected)
+    assert mozok.keys == {entry.data["token"]}
+
+
+async def test_pairing_again_drops_the_old_key(hass, mozok) -> None:
+    """A new certificate does not revoke the old key: the integration does, and reloads once."""
+    entry = await setup(hass, entry_for(mozok))
+    loads = []
+    hass.config_entries.async_update_entry(entry, data=dict(entry.data))
+    entry.async_start_reauth(hass)
+    await hass.async_block_till_done()
+    flow = hass.config_entries.flow.async_progress()[0]
+    flow = await hass.config_entries.flow.async_configure(flow["flow_id"], {})
+    first = entry.runtime_data
+    entry.async_on_state_change(lambda: loads.append(entry.state.value))
+    flow = await hass.config_entries.flow.async_configure(flow["flow_id"], {"code": "123456"})
+    assert flow["reason"] == "reauth_successful"
+    await until(lambda: entry.runtime_data is not first and entry.runtime_data.connected)
+    await hass.async_block_till_done()
+    assert mozok.keys == {"key1"} and entry.data["token"] == "key1" and loads.count("loaded") == 1
+
+
+async def test_nothing_left_after_removal(hass, mozok, hass_storage) -> None:
+    entry = await setup(hass, entry_for(mozok))
+    await hass.config_entries.async_remove(entry.entry_id)
+    await asyncio.sleep(1.2)  # longer than the delayed write
+    assert not [key for key in hass_storage if key.startswith(f"{DOMAIN}.")]
 
 
 async def test_a_refusal_that_passes(hass, mozok, monkeypatch) -> None:
@@ -342,7 +384,7 @@ async def test_agent(hass, mozok) -> None:
         assert got.response.error_code and "administrators" in got.response.speech["plain"]["speech"]
     assert not [c for c in mozok.calls if c[0] == "ask"]
     await ask("How warm is it?", user=admin)
-    assert mozok.calls[-1] == ("ask", {"text": "How warm is it?", "device": "Home Assistant, Olha", "speak": False})
+    assert mozok.calls[-1] == ("ask", {"text": "How warm is it?", "device": "Olha, Home Assistant", "speak": False})
     await choose("everyone")
     got = await ask("How warm is it?")
     assert got.response.speech["plain"]["speech"] == "It is warm."

@@ -1,6 +1,7 @@
-# Brings Home Assistant 2026.10.4 itself; the rest is what its conversation component needs.
+# Brings Home Assistant 2026.10.4 itself; the rest is what its components need here (versions from their manifests).
 pytest-homeassistant-custom-component==0.13.375
 gazetteer-matcher==1.1.0
 hassil==3.12.1
 home-assistant-intents==2026.10.6
 numpy==2.3.2
+habluetooth==7.1.2
