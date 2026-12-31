@@ -159,10 +159,16 @@ class DemoRouter(Router):
         """Пристрій і все, що від нього залежить, зникають на DOWN секунд; клієнти повертаються разом із ним."""
         now, back, names = self._now(), self._now() + DOWN, self._names()
         for d in CHILDREN[device]:
+            if self._down.get(d, 0) > now:             # уже перезапускається: повернеться пізніше, разом зі своїми клієнтами
+                for e in self._log:
+                    if e["device"] == d and e["at"] == self._down[d]:
+                        e["at"] = self._since[e["client"]] = back
+                self._down[d] = back
+                continue
             for n, uk, en, dev, where, signal in CLIENTS:
                 m = _mac(n)
                 dev = dev if dev == SW else self._pins.get(m, dev)
-                if dev != d or self._down.get(d, 0) > now:
+                if dev != d:
                     continue
                 for at, kind, lasted in ((now, "disconnected", int(now - self._since.get(m, self._born - 3600 * (n - 9)))), (back, "connected", None)):
                     self._log.append({"at": at, "kind": kind, "client": m, "name": self._t(uk, en), "device": d, "device_name": names[d], "to": None, "to_name": None, "signal": signal,

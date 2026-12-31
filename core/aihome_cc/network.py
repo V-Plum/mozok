@@ -741,6 +741,7 @@ class Network(Engine):
             r.device_restart(did)
         except RouterError as e:
             raise NetError(str(e)) from None
+        self._snap[rec["id"]]["at"] = 0.0                # наступний погляд — уже без нього
         text = f"Пристрій «{d['name']}» перезапускається"
         self.facade.journal.add(actor, "net.device_restart", True, text)
         return text

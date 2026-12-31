@@ -135,6 +135,13 @@ sw_ = lambda d_: next(x for x in d_["devices"] if x["id"] == demo_router.SW)   #
 check("the switch takes down everything it feeds, and all of it comes back at once", [x["state"] for x in dark["devices"]] == ["online", "offline", "offline", "offline"] and dark["clients"] == []
       and not any(p_["up"] or p_["watts"] for p_ in sw_(dark)["ports"]) and len(dark["known"]) == 11 and len(lit["clients"]) == 10 and all(c["uptime"] < 60 for c in lit["clients"])
       and sum(p_["up"] for p_ in sw_(lit)["ports"]) == 6 and len(r_.events(0.02, None, ("disconnected",))) == 10)
+r_.device_restart(demo_router.AP1); clock[0] += 10; r_.device_restart(demo_router.SW); clock[0] += 20      # комутатор — поки точка ще не повернулась
+mid_ = net._refresh(rec, 0)["data"]; early_ = r_.events(0.008, None, ("connected",)); clock[0] += 10; end_ = net._refresh(rec, 0)["data"]
+check("a switch restarted while its access point is still down keeps the times in agreement", mid_["clients"] == [] and early_ == [] and len(end_["clients"]) == 10
+      and {x["uptime"] for x in end_["devices"] if x["id"] != demo_router.GW} == {5} == {c["uptime"] for c in end_["clients"]})
+clock[0] += 60; net.describe(); net.restart_device("demo", demo_router.AP2, "ui")
+check("a restart from the window shows on the page at once", next(x for x in net.describe()["routers"][0]["devices"] if x["id"] == demo_router.AP2)["state"] == "offline")
+clock[0] += 120
 laptop = demo_router._mac(22); r_.client_pin(laptop, demo_router.AP2)
 check("a client pinned to an access point without its band moves to another band", next(c for c in net._refresh(rec, 0)["data"]["clients"] if c["id"] == laptop)["band"] == "5")
 r_.radio_set(demo_router.AP2, "2.4", {"power_mode": "high"})
@@ -214,7 +221,8 @@ check("without agents: every change in their sections and any MCP request is ref
       and not any(http_api.agent_path(p_, m_) for p_, m_ in (("/api/v1/chats", "GET"), ("/api/v1/agents", "GET"), ("/api/v1/updates", "POST"), ("/api/v1/chatsx", "POST"), ("/api/v1/backups", "POST"))))
 import urllib.request, urllib.error
 def free3():
-    for base in range(18700, 18900, 3):
+    first = os.getpid() % 400                             # інша сесія може ганяти цей набір одночасно: у кожного процесу свої порти
+    for base in (18100 + 3 * ((first + k) % 400) for k in range(400)):
         if not any(demo.busy(base + k) for k in range(3)): return base
 port = free3()
 os.chdir(t0)

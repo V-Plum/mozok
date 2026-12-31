@@ -191,7 +191,7 @@
 {#snippet body(s: SetupStep)}
   {#if isWeb}
     <p class="muted">{t("Кроки виконують у вікні Mozok на сервері; тут видно лише їхній стан.")}</p>
-  {:else if s.id === "agent" && !withAgent}
+  {:else if (s.id === "agent" || s.id === "assistant") && !withAgent}
     <p class="muted">{t("Агентів вимкнено в config.yaml ядра (agents → enabled: false). Решта Mozok працює й без них.")}</p>
   {:else if s.id === "agent"}
     {#if !s.installed}

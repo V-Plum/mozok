@@ -223,6 +223,10 @@ f.agents_on = False; reset()
 none = s.describe(); by = {x["id"]: x["state"] for x in none["steps"]}
 check("агентів вимкнено: їхні кроки не заважають закінчити майстра, і Claude Code ніхто не пропонує", by["agent"] == by["assistant"] == "na" and not {"agent", "assistant"} & {none["next"]}
       and "agent" not in [x["id"] for x in none["preflight"]["items"]])
+old_born, s._born = s._born, 0
+check("...служби терміналів теж ніхто не вимагає, а бота помічника не під'єднати", "терміналів" not in next(x for x in s.describe()["preflight"]["items"] if x["id"] == "ports")["detail"]
+      and refused(s.telegram, {"token": "1:x", "purpose": "assistant"}, "ui"))
+s._born = old_born
 f.agents_shown = True; reset(); check("демо з вигаданим агентом: кроки агента на місці", st("agent")["state"] != "na")
 del f.agents_on, f.agents_shown; reset()
 pf = lambda i=None: (lambda d: d if i is None else next(x for x in d["items"] if x["id"] == i))(s.preflight())

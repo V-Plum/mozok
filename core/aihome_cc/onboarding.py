@@ -209,7 +209,7 @@ class Onboarding:
 
     def _pf_ports(self) -> dict:
         agents, bad, fix, used, starting = self.facade.agents, [], None, ["ядро"], time.time() - self._born < 90
-        port = getattr(agents, "port", None)
+        port = None if self._no_agents() else getattr(agents, "port", None)      # без агентів служба терміналів і не має працювати
         if port:
             if self._cached("host", 10, agents.host_info):
                 used.append(f"термінали агентів ({port})")
@@ -628,6 +628,8 @@ class Onboarding:
         if body.get("cancel"):
             self.pair.cancel()
         elif isinstance(body.get("token"), str):
+            if body.get("purpose") == "assistant" and self._no_agents():
+                raise SetupError("Агентів вимкнено")
             self.pair.begin(body["token"], private=body.get("purpose") == "assistant")
         elif body.get("save"):
             name = body.get("name")
