@@ -138,6 +138,12 @@
 {#if list === null}
   <p class="muted empty">{core.online ? t("Завантажую…") : t("Ядро не відповідає")}</p>
 {:else}
+  {#if !list.length}
+    <article class="card glass-2 rise sum">
+      <h3>{t("Завдань ще немає")}</h3>
+      <p class="muted">{t("Тут буде все, що Mozok запускає за розкладом: копії, скрипти з налаштувань і завдання плагінів, з журналом кожного запуску. Найпростіше почати з копії на сторінці «Бекапи».")}</p>
+    </article>
+  {:else}
   <article class="card glass-2 rise sum">
     <h3>{t("Завдань: {n}", { n: list.length })}</h3>
     <div class="summary">
@@ -146,6 +152,7 @@
                 caption={soon ? t("найближчий запуск о {t}: {x}", { t: hhmm(soon.t), x: soon.label }) : t("на найближчу добу запусків немає")} />
     </div>
   </article>
+  {/if}
 
   {#each sections as s, n (s.id)}
       <article class="card glass-2 rise" style:--i={n}>
@@ -174,7 +181,7 @@
         </ul>
       </article>
   {/each}
-  <p class="muted foot">{t("Завдання й служби запускаються без вікон і працюють, поки працює Mozok. Пропущений запуск надолужується після старту.")}{#if (list ?? []).some((j) => j.mode === "wintask")} {t("Те, що ще веде Планувальник Windows, позначено в рядку.")}{/if}</p>
+  {#if list.length}<p class="muted foot">{t("Завдання й служби запускаються без вікон і працюють, поки працює Mozok. Пропущений запуск надолужується після старту.")}{#if (list ?? []).some((j) => j.mode === "wintask")} {t("Те, що ще веде Планувальник Windows, позначено в рядку.")}{/if}</p>{/if}
 {/if}
 
 {#if ask}

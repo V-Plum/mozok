@@ -45,6 +45,7 @@
   import Errands from "$lib/pages/Errands.svelte";
   import Memory from "$lib/pages/Memory.svelte";
   import AgentLog from "$lib/pages/AgentLog.svelte";
+  import Tour, { tourSeen } from "$lib/pages/Tour.svelte";
   import Inbox from "$lib/pages/Inbox.svelte";
   import Setup from "$lib/pages/Setup.svelte";
   import Pulse from "$lib/pages/Pulse.svelte";
@@ -75,6 +76,7 @@
   let page = $state<PageId>("overview");
   // Розділ зник із меню (власник звузив рівень цього пристрою): на ньому не лишаємось, і вже завантажене зникає з екрана.
   $effect(() => {
+    if (!core.features && page === "setup") return;      // чи є майстер, стане відомо за мить: адреса, що веде на нього, не губиться
     if (!pages.some((p) => p.id === page)) page = "overview";
   });
   let open = $state<Record<string, boolean>>({});
@@ -217,6 +219,7 @@
       asking = "";
     }
   }
+  let tour = $state(false);           // перші кроки після майстра (AH-214); повторити — у «Налаштуваннях»
   // Палітра команд (AH-211): Ctrl+K або пошук у меню.
   let palette = $state(false);
   let unsent = $state("");            // питання, яке не вдалося поставити: повертається в поле, а не губиться
@@ -630,7 +633,7 @@
     {#key page}
       <section class={{ fill: page === "setup" || (page === "agents" && agentView === "chats") }}>
         {#if page === "setup"}
-          <Setup {toast} onclose={() => { page = "overview"; home().catch(() => {}); }} />
+          <Setup {toast} onclose={() => { page = "overview"; home().catch(() => {}); if (!tourSeen()) tour = true; }} />
         {:else if page === "overview"}
           <div class={["hero", "glass-2", "rise", overall]}>
             <Mark status={markStatus(st?.groups, core.online, core.seen || !!core.problem)} />
@@ -736,7 +739,7 @@
         {:else if page === "updates"}
           <Updates {toast} onsetup={() => (page = "settings")} onchat={openChat} />
         {:else if page === "agents"}
-          {#if agentView === "chats"}<Chats {toast} />{:else if agentView === "errands"}<Errands {toast} onchat={openChat} />{:else if agentView === "memory"}<Memory {toast} />{:else}<Agents {toast} />{/if}
+          {#if agentView === "chats"}<Chats {toast} onsetup={isWeb ? undefined : openWizard} />{:else if agentView === "errands"}<Errands {toast} onchat={openChat} />{:else if agentView === "memory"}<Memory {toast} />{:else}<Agents {toast} />{/if}
         {:else if page === "data"}
           <Data {toast} start={sub} bind:tab={dataTab} />
         {:else if page === "journal"}
@@ -775,7 +778,7 @@
             {/if}
           </article>
         {:else if page === "network"}
-          <Network {toast} />
+          <Network {toast} onsetup={() => (page = "settings")} />
         {:else if page === "settings"}
           <article class="card glass-2 rise form">
             <h3>{t("Вигляд")}</h3>
@@ -816,6 +819,8 @@
               <h3>{t("Майстер налаштування")}</h3>
               <div class="field"><span>{t("Перевірить кожен крок і доведе до кінця те, що лишилось, разом з агентом.")}</span>
                 <Button onclick={openWizard}>{t("Відкрити майстер")}</Button></div>
+              <div class="field"><span>{t("Коротко про розділи: що де видно й що ще можна ввімкнути.")}</span>
+                <Button onclick={() => (tour = true)}>{t("Перші кроки")}</Button></div>
             </article>
           {/if}
           {#if isWeb}<NetAccess {toast} />{/if}
@@ -1011,6 +1016,8 @@
 {/if}
 
 <Approvals {toast} hidden={page === "inbox" || phone.current || palette} onchat={openChat} />
+
+{#if tour}<Tour pages={pages.map((p) => p.id)} onpage={openPlace} onclose={() => (tour = false)} />{/if}
 
 {#if palette}
   <Palette {places} text={unsent} agents={agentPage && canAsk} canAct={!isWeb || core.web.can_act} onclose={() => { palette = false; unsent = ""; }} onplace={openPlace} onaction={request} onchat={openChat} onask={askNew} />

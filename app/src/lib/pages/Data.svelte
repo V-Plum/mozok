@@ -420,7 +420,8 @@
   {#if model === null}
     <p class="muted empty">{core.online ? t("Завантажую…") : t("Ядро не відповідає")}</p>
   {:else if !model.available}
-    <article class="card glass-2 rise"><p class="muted">{t("Моделі будинку тут немає: теки {p} не знайдено.", { p: model.root })}</p></article>
+    <article class="card glass-2 rise"><h3>{t("Моделі будинку ще немає")}</h3>
+      <p class="muted">{t("Модель розповідає агентам, що де стоїть: кімнати, пристрої, їхні ролі. Її файли мають лежати в теці {p}.", { p: model.root })}</p></article>
   {:else}
     <article class="card glass-2 rise head">
       <div class="row">
@@ -555,7 +556,8 @@
   {#if col === null}
     <p class="muted empty">{core.online ? t("Завантажую…") : t("Ядро не відповідає")}</p>
   {:else if !col.enabled}
-    <article class="card glass-2 rise"><p class="muted">{t("Колектор вимкнено в налаштуваннях ядра.")}</p></article>
+    <article class="card glass-2 rise"><h3>{t("Колектор вимкнено")}</h3>
+      <p class="muted">{t("Він записує зміни станів у домі, щоб бачити звички: коли встають, де буває світло без людей. Увімкнути: у config.yaml ядра engines → collector → enabled: true, далі перезапустити ядро.")}</p></article>
   {:else}
     <article class="card glass-2 rise head">
       <div class="row">
@@ -671,6 +673,7 @@
       <Dot state={store.files ? (store.free_bytes != null && store.free_floor_bytes != null && store.free_bytes < store.free_floor_bytes ? "warn" : "ok") : "unknown"} />
       <div class="it">
         <h3>{store.files ? t("База: {s}, днів: {n}", { s: size(store.bytes), n: store.days_count }) : t("База порожня")}</h3>
+        {#if !store.files}<span class="muted">{t("Сюди колектор складає зміни станів, по файлу на день. Перші дані з'являться за кілька хвилин після його запуску.")}</span>{/if}
         <span class="muted selectable">{store.dir}</span>
       </div>
     </div>

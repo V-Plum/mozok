@@ -12,7 +12,7 @@
   import SecurityCard from "$lib/ui/SecurityCard.svelte";
   import Seg from "$lib/ui/Seg.svelte";
 
-  let { toast }: { toast: (ok: boolean, text: string) => void } = $props();
+  let { toast, onsetup }: { toast: (ok: boolean, text: string) => void; onsetup: () => void } = $props();
 
   let info = $state<NetInfo | null>(null);
   let failed = $state("");
@@ -192,7 +192,11 @@
 {#if info === null}
   <p class="muted empty">{failed || (core.online ? t("Завантажую…") : t("Ядро не відповідає"))}</p>
 {:else if !info.routers.length}
-  <p class="muted empty">{t("Роутер не під'єднано. Це робиться в «Налаштуваннях».")}</p>
+  <article class="card glass-2 rise">
+    <h3>{t("Роутер не під'єднано")}</h3>
+    <p class="muted">{t("Тут буде стан інтернету, точок доступу й комутаторів, список клієнтів і події мережі. Адресу роутера й ключ доступу вводять у «Налаштуваннях».")}</p>
+    <div class="row"><Button kind="accent" onclick={onsetup}>{t("Під'єднати")}</Button></div>
+  </article>
   <SecurityCard {toast} />
 {:else}
   {#each info.routers as r (r.id)}

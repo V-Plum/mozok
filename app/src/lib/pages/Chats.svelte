@@ -18,7 +18,7 @@
   import Ring from "$lib/ui/charts/Ring.svelte";
 
   // lock — показувати лише цю розмову (майстер налаштування): без списку й параметрів
-  let { toast, lock = null }: { toast: (ok: boolean, text: string) => void; lock?: string | null } = $props();
+  let { toast, lock = null, onsetup }: { toast: (ok: boolean, text: string) => void; lock?: string | null; onsetup?: () => void } = $props();
 
   let info = $state<ChatsInfo | null>(null);
   // svelte-ignore state_referenced_locally
@@ -893,7 +893,11 @@
 {#if info === null}
   <p class="muted empty">{core.online ? t("Завантажую…") : t("Ядро не відповідає")}</p>
 {:else if !info.available}
-  <article class="card glass-2 rise"><p class="muted">{t("Claude Code на цьому комп'ютері не знайдено: встановіть його й увійдіть у свій обліковий запис — розмови працюють через нього.")}</p></article>
+  <article class="card glass-2 rise none">
+    <h3>{t("Агента ще не встановлено")}</h3>
+    <p class="muted">{t("Тут можна розмовляти з агентом про дім. Він працює через Claude Code: його треба встановити на цьому комп'ютері й увійти у свій обліковий запис.")}</p>
+    {#if onsetup}<Button kind="accent" onclick={onsetup}>{t("Відкрити майстер")}</Button>{/if}
+  </article>
 {:else}
   <div class={["shell", { slim, lone: !!lock }]}>
     {#if !lock && !phone.current}<aside class="glass-2 rise">
@@ -1264,6 +1268,8 @@
 <style>
   .empty { padding: var(--s6); text-align: center; }
   .card { border-radius: var(--r-m); padding: var(--s4); }
+  .card.none { display: grid; gap: var(--s3); justify-items: start; }
+  .card.none p { max-width: 640px; }
   .shell { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: var(--s4); flex: 1; min-height: 0; }
   .shell { transition: grid-template-columns 220ms var(--ease); }
   .shell.slim { grid-template-columns: 52px minmax(0, 1fr); }
