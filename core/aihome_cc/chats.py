@@ -1118,7 +1118,7 @@ class ChatRegistry:
         self._lock = threading.Lock()
         self.chats: dict[str, Chat] = {}
         try:
-            for meta in json.loads(self.file.read_text(encoding="utf-8")):
+            for meta in json.loads(self._stored()):
                 self.chats[meta["id"]] = self._kind(meta.get("provider"))(self, meta)
         except (OSError, ValueError, KeyError, TypeError):
             pass
@@ -1195,6 +1195,19 @@ class ChatRegistry:
                         c.check_budget()
                 except Exception as e:       # noqa: BLE001 — одна розмова не має зупинити нагляд за рештою
                     self.log.warning("бюджет розмови %s: %s", c.meta.get("id"), e)
+
+    def _stored(self) -> str:
+        """Зайнятий на мить файл (антивірус, копія) — не порожній список: інакше наступний запис стер би всі розмови."""
+        for left in (4, 3, 2, 1, 0):
+            try:
+                return self.file.read_text(encoding="utf-8")
+            except FileNotFoundError:
+                raise
+            except OSError:
+                if not left:
+                    raise
+                time.sleep(0.2)
+        return "[]"
 
     def save(self):
         with self._lock:

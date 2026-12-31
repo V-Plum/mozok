@@ -38,6 +38,7 @@ SAVE_EVERY = 3600
 SHOW = 60
 MAX_DIFF = 300
 WAIT = 12
+OWED = 7 * 86400             # скільки чекаємо, поки знайдеться запис Mozok із невідомим підсумком: зламаний поруч пакет може не дати перечитати файли днями
 
 
 class ChangesError(Exception):
@@ -82,6 +83,8 @@ class HaChanges(Engine):
         self._items: dict[str, dict] | None = raw.get("items")      # None — ще не бачили: перше читання — відлік, не зміни
         self.since: float | None = raw.get("since")
         self.at: float | None = raw.get("at")
+        if isinstance(raw.get("owed"), dict):
+            self._owed = {k: tuple(v) for k, v in raw["owed"].items() if isinstance(v, list) and len(v) == 3 and isinstance(v[2], (int, float))}
         self._home: list[str] = raw.get("home") or []     # відбитки адреси й місця: інший Home Assistant — новий відлік
         self._saved = 0.0
         self._refused = ""                                # чому Home Assistant не віддає тексти для редагування
@@ -176,13 +179,13 @@ class HaChanges(Engine):
             except ht.HaToolError:
                 return
             it.update(config=cfg, yaml=cfg is None, read=self._now())
-            if cfg is not None and it["seen"] and ht._hash(cfg) != it["seen"]:
+            if cfg is not None and it["seen"] and ht._hash(cfg) != it["seen"] and "use_blueprint" not in cfg:      # blueprint у джерелі не розгорнуто: відрізняється завжди
                 it["loose"] = True                       # прочитане — не те, що діє: файл могли змінити, а перечитати ще ні
 
     def _compare(self, items: dict, look: dict, t: float) -> list[dict]:
         """Нові рядки; `items` міняється. Тексту не віддали (Refused) — рядок без тексту; мовчання — вся звірка наступного разу."""
         rows, left = [], [READ]
-        self._owed = {k: v for k, v in self._owed.items() if t - v[2] < 3 * TICK}
+        self._owed = {k: v for k, v in self._owed.items() if t - v[2] < (OWED if v[1] != ht._hash(None) else 3 * TICK)}      # пізніше видалення могло бути вже чиїмось іншим
         self._dropped = {k: v for k, v in self._dropped.items() if t - v < 3 * TICK}
 
         def source(it):
@@ -238,7 +241,8 @@ class HaChanges(Engine):
                 if cfg is None:                          # описано у файлі чи тексту не віддали: лише назви полів
                     parts = sorted(k for k in {*it["parts"], *s["parts"]} if it["parts"].get(k) != s["parts"].get(k))
                     if it["kind"] != "scene" and parts:
-                        rows.append(self._row(dict(it, yaml=told), "changed", None, None, t, parts=parts, unread=not told))
+                        blind = not told and it["config"] is not None      # попередній текст відомий: повернути можна, щойно Home Assistant віддасть чинний
+                        rows.append(self._row(dict(it, yaml=told), "changed", it["config"] if blind else None, None, t, parts=parts, unread=not told and not blind, blind=s["seen"] if blind else ""))
                     it.update(config=None, yaml=told and (it["kind"] != "scene" or it["yaml"]), seen=s["seen"], parts=s["parts"], read=t)
                     continue
                 if it["config"] is None or it.get("loose") and ht._hash(it["config"]) == ht._hash(cfg):
@@ -276,18 +280,18 @@ class HaChanges(Engine):
                 del items[key]
         return rows
 
-    def _row(self, it: dict, what: str, before, after, t: float, who: str = "", parts=(), unread: bool = False) -> dict:
+    def _row(self, it: dict, what: str, before, after, t: float, who: str = "", parts=(), unread: bool = False, blind: str = "") -> dict:
         owed = self._owed.get(f"{it['kind']}:{it['id']}")
-        if not who and owed and owed[1] == ht._hash(after):
+        if not who and owed and owed[1] == ht._hash(after) and (after is not None or what == "deleted"):
             who = owed[0]
         return {"id": uuid.uuid4().hex[:12], "ts": t, "what": what, "who": who, "kind": it["kind"], "cid": it["id"], "entity": it["entity"], "name": it["name"],
-                "before": before, "after": after, "home": self._home, **({"yaml": True} if it.get("yaml") else {}), **({"parts": list(parts)} if parts else {}), **({"unread": True} if unread else {})}
+                "before": before, "after": after, "home": self._home, **({"yaml": True} if it.get("yaml") else {}), **({"parts": list(parts)} if parts else {}), **({"unread": True} if unread else {}), **({"blind": blind} if blind else {})}
 
     def _save(self) -> None:
         tmp = self._file.with_suffix(".tmp")
         try:
             self._file.parent.mkdir(parents=True, exist_ok=True)
-            tmp.write_text(json.dumps({"v": VERSION, "since": self.since, "at": self.at, "home": self._home, "items": self._items}, ensure_ascii=False), encoding="utf-8")
+            tmp.write_text(json.dumps({"v": VERSION, "since": self.since, "at": self.at, "home": self._home, "owed": self._owed, "items": self._items}, ensure_ascii=False), encoding="utf-8")
             tmp.replace(self._file)
             self._saved = self._now()
         except OSError as e:
@@ -322,7 +326,7 @@ class HaChanges(Engine):
     def _rows(self) -> list[dict]:
         """Від найстарішої; зіпсований рядок пропускається."""
         try:
-            text = self._log.read_text(encoding="utf-8")
+            text = self._log.read_text(encoding="utf-8", errors="replace")      # обірваний посеред літери рядок не заважає решті
         except OSError:
             return []
         out = []
@@ -361,14 +365,20 @@ class HaChanges(Engine):
             except (ht.NotLoaded, ht.Stale):                 # усе лишилось чи повернулось, як було
                 raise
             except Exception:                                # чи записалось — невідомо: як знайдеться саме цей текст, автор відомий
-                self._owed[key] = (actor, ht._hash(_clean(new)), self._now())
+                self._owe(key, actor, new)
                 raise
             try:
                 self._own(key, kind, cid, actor, _clean(old), _clean(new), out)
             except Exception as e:       # noqa: BLE001
-                self._owed[key] = (actor, ht._hash(_clean(new)), self._now())
+                self._owe(key, actor, new)
                 self.log.warning("зміни HA: запис Mozok у журнал не потрапив: %r", e)
             return out
+
+    def _owe(self, key: str, actor: str, new: dict | None) -> None:
+        with self._lock:
+            self._owed[key] = (actor, ht._hash(_clean(new)), self._now())
+            if self._items is not None:
+                self._save()
 
     def _own(self, key: str, kind: str, cid: str, actor: str, old, new, eid) -> None:
         if new is not None:                                  # Home Assistant міг зберегти текст трохи інакше
@@ -378,6 +388,7 @@ class HaChanges(Engine):
         was = items.get(key)
         it = dict(was or {"kind": kind, "id": cid, "entity": f"{kind}.{cid}", "name": "", "parts": {}, "miss": 0}, yaml=False, ghost=False)
         it.pop("gone", None)
+        it.pop("loose", None)
         it.update(name=ht._title(new or old or {}), **({"entity": eid} if new is not None and isinstance(eid, str) and eid.startswith(kind + ".") else {}))
         rows = []
         if old is not None and self._items is not None and (was is None or was["config"] is not None and ht._hash(was["config"]) != ht._hash(old)):
@@ -393,6 +404,7 @@ class HaChanges(Engine):
         with self._lock:
             if not self._append(rows):
                 raise OSError("журнал")
+            self._owed.pop(key, None)
             if self._items is not None:
                 self._items = items
                 self._save()
@@ -426,7 +438,7 @@ class HaChanges(Engine):
     def detail(self, rid: str) -> dict:
         """Що змінилось і що зробить повернення (порівняно з чинним текстом)."""
         r = self._find(rid)
-        lines = [] if r.get("unread") else diff(r.get("before"), r.get("after"))
+        lines = [] if r.get("unread") or r.get("blind") else diff(r.get("before"), r.get("after"))
         out = {"id": rid, "lines": lines[:MAX_DIFF], "more": max(0, len(lines) - MAX_DIFF), "undo": None, "why": self._barred(r),
                "parts": [str(x) for x in r.get("parts") or []]}
         if out["why"]:
@@ -438,7 +450,12 @@ class HaChanges(Engine):
         if now == r.get("before"):
             return dict(out, why="Зараз текст саме такий, яким був до цієї зміни.")
         back = diff(now, r.get("before"))
-        return dict(out, undo={"base": ht._hash(now), "delete": r.get("before") is None, "later": ht._hash(now) != ht._hash(r.get("after")),
+        if r.get("blind"):                       # тексту «після» немає: новіші зміни видно з відбитка чинного
+            with self._lock:
+                later = (self._items or {}).get(f"{r['kind']}:{r.get('cid')}", {}).get("seen") != r["blind"]
+        else:
+            later = ht._hash(now) != ht._hash(r.get("after"))
+        return dict(out, undo={"base": ht._hash(now), "delete": r.get("before") is None, "later": later,
                                "lines": back[:MAX_DIFF], "more": max(0, len(back) - MAX_DIFF)})
 
     def _live(self, r: dict) -> dict | None:
@@ -450,7 +467,7 @@ class HaChanges(Engine):
             if it.get("yaml"):                   # відтоді її перенесли у файл: запис звідси зробив би другу з тим самим id
                 raise ChangesError("Тепер це описано у файлі YAML: повернути можна лише там.")
             if it and not it.get("ghost"):
-                raise ChangesError("Тексту для редагування вже немає: видалено чи перенесено у файл YAML. Mozok з'ясує це за кілька звірок; спробуйте тоді.")
+                raise ChangesError("Тексту для редагування вже немає: видалено чи перенесено у файл YAML. Якщо щойно видалено, спробуйте після наступної звірки.")
         return cfg
 
     def restore(self, rid: str, base: str, by: str, wait: float = WAIT) -> str:

@@ -388,9 +388,11 @@ check("a failed turn is listed as failed with its reason", settle(lambda: len(re
 n.send("і ще", "ui"); n.interrupt("x", grace=30)
 pn.stdout.put({"type": "result", "subtype": "error_during_execution", "is_error": True, "duration_ms": 5, "num_turns": 1, "usage": {}})
 check("a turn the owner stopped is not news", settle(lambda: not n.busy) and reg9.inbox() == [])
-old = ch.ChatRegistry(log, state=reg9.file.parent, exe=lambda: "claude.exe", spawn=spawn, reaper=False)
+import shutil      # власна копія: reg9 ще дописує свої файли у фоні
+apart = pathlib.Path(tempfile.mkdtemp()); (apart / reg9.file.name).write_text(reg9._stored(), encoding="utf-8"); shutil.copytree(reg9.dir, apart / reg9.dir.name)
+old = ch.ChatRegistry(log, state=apart, exe=lambda: "claude.exe", spawn=spawn, reaper=False)
 del old.chats[nid].meta["seen"]; old.save()
-old2 = ch.ChatRegistry(log, state=reg9.file.parent, exe=lambda: "claude.exe", spawn=spawn, reaper=False)
+old2 = ch.ChatRegistry(log, state=apart, exe=lambda: "claude.exe", spawn=spawn, reaper=False)
 check("chats from before the inbox do not show up as unread", old2.inbox() == [] and old2.chats[nid].meta["seen"] == old2.chats[nid].seq)
 from aihome_cc import state as st_mod
 class F: pass

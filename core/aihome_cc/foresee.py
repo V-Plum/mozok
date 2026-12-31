@@ -26,6 +26,7 @@ MAX_NAMES = 5
 _ON_OFF = {"on": "увімкнено", "off": "вимкнено"}
 _PLAIN = ("light", "switch", "fan", "input_boolean", "siren", "humidifier", "group", "remote")      # стан — саме on чи off
 _OFF_ONLY = ("climate", "media_player", "water_heater")      # вимкнений — off, а ввімкнений — режим, якого наперед не знаємо
+_CAN_SWITCH = (*_PLAIN, *_OFF_ONLY, "cover", "vacuum")      # що homeassistant.turn_on/off взагалі вмикає
 _STATELESS = ("script", "scene", "button", "input_button", "notify", "tts", "event")      # їхній стан — час останнього разу
 # Завислий Home Assistant не має збирати потоки: зайнято — без рядків. Дії реєстру окремо: завислий опис у плагіні не
 # має забрати пояснення в решти.
@@ -101,6 +102,21 @@ def _want(kind: str, dom: str, verb: str, now: str, data: dict) -> str | None:
     return want
 
 
+def _leaves(rows: dict, eid: str) -> list[str]:
+    """Пристрої групи, доступні зараз, разом із тими, що в групах усередині неї; не група — порожньо."""
+    out, seen, todo = [], {eid}, [eid]
+    while todo:
+        kids = (rows[todo.pop()].get("attributes") or {}).get("entity_id") or []
+        for m in kids if isinstance(kids, (list, tuple)) else []:
+            if isinstance(m, str) and m in rows and m not in seen:
+                seen.add(m)
+                if isinstance((rows[m].get("attributes") or {}).get("entity_id"), (list, tuple)):
+                    todo.append(m)
+                elif rows[m].get("state") != "unavailable":
+                    out.append(m)
+    return out
+
+
 def service(srv: str, ids: list[str], data: dict | None = None) -> list[str]:
     """Наслідки служби Home Assistant для названих сутностей."""
     from . import ha_tools as ht
@@ -132,26 +148,29 @@ def service(srv: str, ids: list[str], data: dict | None = None) -> list[str]:
                 scripts.append(eid)
         elif kind not in _STATELESS:
             want, seen = _want(kind, dom, verb, now, data), _state(now)
-            members = [m for m in (s.get("attributes") or {}).get("entity_id") or [] if isinstance(m, str) and m in rows and rows[m].get("state") != "unavailable"]
-            if members and kind == "group" and verb == "toggle":
-                want = None                      # кожен у групі перемкнеться окремо
-            rest = [m for m in members if want is None or rows[m].get("state") != want]
+            # Група «увімкнена», коли ввімкнено хоч одне, тож дивимось на кожен пристрій у ній (і в групах усередині).
+            inner = {m: _want(m.split(".")[0], m.split(".")[0] if dom == kind else dom, verb, str(rows[m].get("state")), data)
+                     for m in _leaves(rows, eid) if not flip or m.split(".")[0] in _CAN_SWITCH}
+            rest = {m: w for m, w in inner.items() if w is None or rows[m].get("state") != w}
+            sure = [m for m, w in rest.items() if w is not None]
+            if kind == "group" and verb == "toggle" or rest and not sure:
+                want = None                      # кожен перемкнеться окремо або стан після команди наперед невідомий
             if now == "unknown":
                 out.append(f"«{name}»: стан зараз невідомий.")
             elif want is None:
                 out.append(f"«{name}»: зараз {seen}.")
-            elif rest:                           # група «увімкнена», коли ввімкнено хоч одне: дивимось на кожне
-                out.append(f"«{name}»: у групі стане {_ON_OFF[want]}: {len(rest)} з {len(members)}.")
+            elif sure:
+                out.append(f"«{name}»: у групі {'увімкнеться' if want == 'on' else 'вимкнеться'}: {len(sure)} з {len(inner)}.")
             elif now == want:
                 out.append(f"«{name}»: уже {_ON_OFF[want]}" + ("; зміняться лише параметри." if data and want == "on" else ", нічого не зміниться."))
             else:
                 out.append(f"«{name}»: зараз {seen}, стане {_ON_OFF[want]}.")
-            if now == want and not rest or dom == "homeassistant" and not (flip and kind in (*_PLAIN, *_OFF_ONLY, "cover", "vacuum")):
+            if now == want and not rest or dom == "homeassistant" and not (flip and kind in _CAN_SWITCH):
                 continue                         # не зміниться або homeassistant.* цьому виду нічого не робить
             if now != want:
                 moved[eid] = want
-            for m in rest:
-                moved.setdefault(m, want)
+            for m, w in rest.items():
+                moved.setdefault(m, w)
     if len(out) > MAX_ENTITIES:
         out = out[:MAX_ENTITIES] + [f"І ще пристроїв: {len(out) - MAX_ENTITIES}."]
     if scripts:

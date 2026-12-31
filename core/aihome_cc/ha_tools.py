@@ -1141,8 +1141,9 @@ def _loaded(kind: str, cid: str, wait: float, want: dict, was: str | None, sleep
     end, named = time.time() + wait, _entity_of(kind, cid)
     if named[1]:                                 # вимкнена в реєстрі: не завантажується зовсім, перевіряти нічого
         return named[0]
-    stale, end2 = None, end + wait               # здорова сутність зі старим текстом — радше довге перечитування, ніж хиба: чекаємо вдвічі довше
+    bad, end2 = 0, end + wait                    # здорова сутність зі старим текстом — радше довге перечитування, ніж хиба: чекаємо вдвічі довше
     while True:
+        stale = None                             # важить лише останній погляд: до перечитування стара сутність завжди здорова
         for s in _states():
             eid = s["entity_id"]
             if not eid.startswith(kind + ".") or s["state"] == "unavailable" or str((s.get("attributes") or {}).get("id") or "") != cid and eid != named[0]:
@@ -1151,9 +1152,10 @@ def _loaded(kind: str, cid: str, wait: float, want: dict, was: str | None, sleep
             if now is None or was is None or now != was or now == _hash({k: v for k, v in want.items() if k != "id"}):
                 return eid
             stale = eid
-        if time.time() >= end and (stale is None or "use_blueprint" in want):
+        bad = 0 if stale else bad + 1            # двічі поспіль: під час самого перечитування сутність на мить зникає
+        if time.time() >= end and (bad >= 2 or stale and "use_blueprint" in want):
             return stale                         # blueprint: видно лише розгорнутий текст, і не кожна зміна в ньому помітна
-        if time.time() >= end2:
+        if stale and time.time() >= end2:
             raise Unsure("Текст записано, але Home Assistant досі працює зі старим: можливо, він ще перечитує файл.")
         sleep(1)
 

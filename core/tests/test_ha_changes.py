@@ -245,6 +245,25 @@ check("an edit made while the write was being prepared is not overwritten", refu
 ha.reload(); step(e)
 old = h._config(*A()); ha.lag = 10 ** 9
 check("a slow reload of a healthy one is not rolled back", refused(h.put, *A(), auto("Повільний дім"), old, wait=0, part="досі працює зі старим", kind=h.Unsure) and ha.conf[A()]["alias"] == "Повільний дім"); ha.lag = ha.wait = 0; ha.reload(); step(e)
+ha.broken = {"Зламана пізно"}; ha.lag = 3; old = h._config(*A())
+check("a text that breaks only after a late reload is put back", refused(h.put, *A(), auto("Зламана пізно"), old, wait=3, kind=h.NotLoaded) and ha.conf[A()]["alias"] == "Повільний дім")
+ha.lag = 0; ha.reload(); ha.edit(A("b"), bp(1)); step(e); ha.lag = 3; ha.broken = {bp(2)["alias"]}; old = h._config(*A("b"))
+check("…the same for a blueprint", refused(h.put, *A("b"), bp(2), old, wait=3, kind=h.NotLoaded) and ha.conf[A("b")]["use_blueprint"] == bp(1)["use_blueprint"])
+ha.broken = set(); ha.lag = 0; ha.reload(); step(e)
+e7 = fresh(); step(e7); old = h._config(*A("b")); e7.write(*A("b"), "mcp:X", old, bp(5), lambda: h.put(*A("b"), bp(5), old, 5))
+check("Mozok's own write to a blueprint automation is one row", step(e7) + step(e7) == 0 and [r["who"] for r in e7._rows()] == ["mcp:X"]); step(e)
+# підсумок невідомий, а перечитали файли аж за два дні й після перезапуску ядра
+d8 = pathlib.Path(tempfile.mkdtemp()); e8 = fresh(d8); step(e8); old = h._config(*A())
+def unsure(): ha.conf[A()] = auto("За два дні"); raise h.Unsure("не перечитав")
+refused(e8.write, *A(), "mcp:Z", old, auto("За два дні"), unsure, kind=h.Unsure); step(e8); e8 = fresh(d8); ha.reload()
+check("a write found two days later is still signed", step(e8, 2 * 86400) == 1 and top(e8)["who"] == "mcp:Z" and e8._owed == {})
+# тексту на мить не віддали, але попередній відомий
+ha.no_text = {"automation"}; ha.edit(A(), auto("Поки не читалось")); n8 = step(e8); r8 = top(e8)["id"]; d1 = e8.detail(r8); ha.no_text = set(); d2 = e8.detail(r8)
+check("a change whose new text was refused can be undone once texts are back", n8 == 1 and d1["undo"] is None and d1["parts"] == ["alias"] and d1["lines"] == [] and d2["undo"] and not d2["undo"]["later"])
+step(e8); ha.edit(A(), auto("Ще новіше")); step(e8); check("…and it warns about newer ones", e8.detail(r8)["undo"]["later"] is True)
+with (d8 / "l.jsonl").open("ab") as f: f.write('{"id": "x", "name": "Кі'.encode()[:-1])
+(d8 / "c.json").unlink(); e8 = fresh(d8); check("a row cut in the middle of a letter stops neither the start nor the journal", step(e8) == 0 and len(e8.describe()["items"]) == 3)
+ha.edit(A(), auto("Після обриву")); check("…and nothing is written twice", step(e8) == 1 and step(e8) == 0 and top(e8)["name"] == "Після обриву"); step(e)
 
 # сховище
 check("search works by name and entity", len(e.describe("другий")["items"]) == 2 and e.describe("нема такого")["items"] == [])
