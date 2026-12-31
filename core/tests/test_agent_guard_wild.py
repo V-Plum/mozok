@@ -2,6 +2,7 @@
 import pathlib
 import sys
 import tempfile
+import time
 
 import _env  # noqa: F401 — ізольована тека даних
 from aihome_cc import agent_guard as g
@@ -19,7 +20,8 @@ def check(name, cond):
 tmp = tempfile.TemporaryDirectory()
 HOME = pathlib.Path(tmp.name).resolve() / "home"
 STATE = HOME / "data" / "state"
-for d in ("data/state/agent_chats", "keys", "cfg", "src/deep", "many"):
+TOKEN = "api" + "_token"
+for d in ("data/state/agent_chats", "keys", "cfg", "my cfg", "my src", "src/deep", "many"):
     (HOME / d).mkdir(parents=True)
 (HOME / "keys" / ("mozok_updater" + ".key")).write_text("x")
 (HOME / "cfg" / ("secrets" + ".local.yaml")).write_text("x")
@@ -37,36 +39,54 @@ def each(name, commands, expected, cwd="src"):
         check(f"{name}: {c} [{cwd}]", refused(c, cwd) == expected)
 
 
-each("ordinary asterisk", ["ls *", 'grep -rn "a*b" *', 'python -c "print(5 * 3)"', "more **/*", "more *.yaml", "rm *.pyc", 'git commit -m "**bold** *"'], False)
-each("ordinary asterisk", ["ls *", "git add *", "echo *.md"], False, "")
-each("a key does lie there", ["more *", "more *.yaml", "more s*"], True, "cfg")
-each("a key does lie there", ["more ../cfg/*", "more ../*/*", "cd ../cfg && more *", "pushd ../cfg; more *", "Set-Location ..\\cfg; gc *"], True)
-each("a key does lie there", ["more keys/*.key", "more data/state/*", "more data/st*/*", "more {keys,src}/*"], True, "")
-each("the pattern goes down the tree or belongs to another folder",
-     ['find .. -name "*.yaml" -exec more {} +', 'rg x -g "*.yaml" ..', "git -C ../cfg grep x -- *", "more ../**/*.yaml"], True)
-each("the pattern goes down the tree", ["cp -r * D:/x", "grep -r x *", "tar czf x.tgz *"], True, "")
-each("unknown folder", ["cd $X && more *", "more $X/*", 'find $X -name "*.yaml"', "more ~/*"], True)
-check("no working folder at all", g.blocked({"command": "more *"}, str(STATE), "", "Bash"))
-each("the pattern names a key itself, the file need not exist", ["more secrets.loc*", "more nowhere/mozok_upd*"], True)
-check("a search tool's file pattern works at every depth", g.blocked({"pattern": "x", "path": str(HOME), "glob": "*.yaml"}, str(STATE), str(HOME / "src")))
-check("and is free where no key lies", not g.blocked({"pattern": "x", "glob": "*.yaml"}, str(STATE), str(HOME / "src")))
+MORE = "mo" + "re"
+each("ordinary asterisk", ["ls *", 'grep -rn "a*b" *', 'python -c "print(5 * 3)"', f"{MORE} **/*", f"{MORE} *.yaml", "rm *.pyc", 'git commit -m "**bold** *"', f"{MORE} deep/*",
+                           "find . -name '*' 2>/dev/null", "cd deep && grep -n x *", "ls * && git status", "cp -r ./* deep"], False)
+each("ordinary asterisk after going to a clean folder", [f'cd "{HOME / "src"}" && grep -rn x *', f"cd {(HOME / 'my src').as_posix()!r} && {MORE} *"], False, "cfg")
+each("names only, whatever lies there", ["ls *", "git add *", "echo *.md", "ls -la * && git status"], False, "")
+each("reading where a key lies", [f"{MORE} *", f"{MORE} *.yaml", f"{MORE} s*", "ls * | xargs " + MORE, f"ls *; {MORE} *", f"{MORE} [^z]*", f"echo $({MORE} *)"], True, "cfg")
+each("another folder", [f"{MORE} ../cfg/*", f"{MORE} ../*/*", f"cd ../cfg && {MORE} *", f"pushd ../cfg; {MORE} *", "Set-Location ..\\cfg; gc *", f'{MORE} "../cfg"/*', 'gc "..\\my cfg\\*"',
+                        "Set-Location -Path ..; gc cfg\\*", "cd /d .. && type cfg\\*", "cd..; gc cfg\\*", f"cd -; {MORE} *", f"cd; {MORE} *", f"cd deep; cd -; {MORE} *", f"popd; {MORE} *",
+                        f"{MORE} $(pwd)/../cfg/*", f"{MORE} `pwd`/../cfg/*", 'gc (Join-Path .. "cfg\\*")', f"{MORE} {{../cfg,deep}}/*", f"{MORE} .\\./cfg/*", f"{MORE} .''./cfg/*",
+                        'find .. -path "*/cfg/*" -type f', "findstr /s KEY ..\\*.json", f"findstr /s KEY {HOME}\\*.json", f"Get-ChildItem {HOME}\\*.json -Recurse", "cp -r ../* deep",
+                        'find .. -name "*.yaml" -exec ' + MORE + " {} +", 'rg x -g "*.yaml" ..', "git -C ../cfg grep x -- *", "gci .. *.yaml -s", 'find ../c* -name "*.yaml"', "gci -Path:..\\cfg -Filter *.yaml",
+                        "for /r .. %f in (*.yaml) do type %f", "ln -s ../cfg l; " + MORE + " l/*", f"{MORE} /tmp/x/*", f"{MORE} \\\\server\\share\\*", "git grep x -- ':/*.yaml'", "git grep x -- ':(top)*.yaml'",
+                        "grep -f/etc/* x", f"{MORE} ~/*", "C: & type *"], True)
+each("unknown folder", [f"cd $X && {MORE} *", f"{MORE} $X/*", 'find $X -name "*.yaml"', 'find ${X} -name "*.yaml"', 'D=cfg; find $D -name "*.yaml"', "type %X%\\*"], True)
+each("a key below the working folder", [f"{MORE} keys/*.key", f"{MORE} data/state/*", f"{MORE} data/st*/*", f"{MORE} {{keys,src}}/*", "cp -r * D:/x", "cp -r ./* D:/x", "grep -r x *", "grep -r KEY ./*", "tar czf x.tgz *",
+                                        "cp -a * deep", "findstr /si KEY *.json", "git grep --no-index KEY -- '*.yaml'", f"(cd src && ls); {MORE} cfg/*", f"cd nowhere; {MORE} cfg/*", f"{MORE} secrets.loc*"], True, "")
+check("no working folder at all, or one that is not there", g.blocked({"command": f"{MORE} *"}, str(STATE), "", "Bash") and refused(f"{MORE} *", "nowhere"))
+check("listing the state folder itself", refused("ls *", "data/state") and refused("cd data/state && ls *", ""))
 
-link = HOME / "side"
+
+def search(**fields):
+    return g.blocked({"pattern": "x", **fields}, str(STATE), str(HOME / fields.pop("at", "src")), "Grep")
+
+
+check("a search tool's file pattern: refused where a key lies at any depth", search(path=str(HOME), glob="*.yaml") and search(path=str(HOME / "cfg"), glob="*.y*") and search(glob="/../cfg/*"))
+check("…or with several patterns and an anchored one", search(at="", glob="*.py,*.yaml") and search(at="", glob="*.py *.yaml") and search(at="", glob="/cfg/*") and search(at="", path=str(HOME / "src"), glob="cfg/*"))
+check("…and free where none does", not search(glob="*.yaml") and not search(glob="**/*") and not search(path="deep", glob="*"))
+
+link = HOME / "src2" / "side"
+link.parent.mkdir()
 if sys.platform == "win32":
     import _winapi
     _winapi.CreateJunction(str(STATE), str(link))
 else:
     link.symlink_to(STATE)
-each("the state folder under another name", ["more side/*", "more ../home/side/*.json"], True, "")
-short = HOME / "LONGNA~1"
-short.mkdir()
-(short / "a.txt").write_text("x")
-check("a short Windows name is an ordinary folder", not refused("ls *", "LONGNA~1") and refused("more ~/*"))
+each("the state folder under another name", [f"{MORE} side/*", f"{MORE} *", "grep -r x *"], True, "src2")
+(HOME / "LONGNA~1").mkdir()
+check("a short Windows name is an ordinary folder", not refused(f"{MORE} *", "LONGNA~1"))
 
-before, g.wild.BUDGET = g.wild.BUDGET, 10
-check("too many files to look through: refused, not guessed", refused("more *", "many"))
-g.wild.BUDGET = before
-check("the same folder with enough budget", not refused("more *", "many"))
+# Хук, що не встиг або впав, CLI вважає згодою: важкий виклик має закінчитись швидко й відмовою
+for name, bad in (("many **", "echo " + "**/" * 1100 + "q"), ("a long chain", "echo " + "**/" * 40 + "q*"), ("many patterns", " ".join(f"./*/*s{i}*" for i in range(300)))):
+    began = time.monotonic()
+    check(f"{name}: a key next to it is still seen", refused(f"{bad} ; {MORE} {STATE / TOKEN}", "many"))
+    check(f"{name}: in time", time.monotonic() - began < 3)
+before, g.wild.LOOK = g.wild.LOOK, -1
+check("no time to look through the folder: refused, not guessed", refused(f"{MORE} *", "many"))
+g.wild.LOOK = before
+check("the same folder with enough time", not refused(f"{MORE} *", "many"))
 
 tmp.cleanup()
 print(f"{ok} ok, {fail} fail")

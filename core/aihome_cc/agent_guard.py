@@ -122,7 +122,11 @@ def _hit(path: str, state: str, writer: bool = False) -> bool:
         return False
     name = path.rsplit("/", 1)[-1]
     if _WILD.search(path):
-        return wild.names_key(path, ANY_FILES) or bool(state) and any(wild.reaches(p, [state, *_samples(state)]) for p in {path, wild.real(path)})
+        path, name = path.replace("[^", "[!"), name.replace("[^", "[!")      # в оболонці це те саме, у fnmatch — ні
+        # Шаблон: чи підпадає під нього хоч один із файлів, які бережемо (зірочка тут перетинає й теки — із запасом).
+        if any(fnmatch.fnmatchcase(n, name) for n in ANY_FILES):
+            return True
+        return bool(state) and (fnmatch.fnmatchcase(state, path) or any(fnmatch.fnmatchcase(s, path) for s in _samples(state)))
     if name in ANY_FILES or (writer and path in _SELF):
         return True
     if not state or not (path == state or path.startswith(state + "/")):
@@ -139,10 +143,9 @@ def _hit(path: str, state: str, writer: bool = False) -> bool:
     return rel[0] == "agents" and len(rel) == 2 and rel[1].endswith(".settings.json")
 
 
-def _command_hit(command: str, state: str, cwd: str) -> bool:
+def _command_hit(command: str, state: str, cwd: str, plain: bool = False) -> bool:
+    """plain — лише адреси без шаблонів."""
     here, moving = cwd, False
-    bare, folders = [], [cwd]                              # шаблони без тек і теки, про які йдеться в команді
-    below = wild.deep(command)
     command = re.sub(r"\{[^{}\s/\\]*\}", "*", command)     # {a,b} оболонки — як будь-яка назва (до поділу за комами)
     for tok in _TOKEN.findall(command):
         if moving:                                         # «cd тека»: решта команди працює вже там
@@ -151,22 +154,39 @@ def _command_hit(command: str, state: str, cwd: str) -> bool:
                 here = _resolve(tok, here)
                 if _hit(here, state):
                     return True
-                folders.append(here)
                 continue
         if tok.lower() in _CD:
             moving = True
             continue
+        if plain and _WILD.search(tok):
+            continue
         # Назва ключа як слово (пошук по коду, текст коміту) адресою не стає: шлях до неї має справді вести в теку стану.
-        path = _resolve(tok, here)
-        if _hit(path, state):
+        if _hit(_resolve(tok, here), state):
             return True
-        if _WILD.search(tok):
-            if not re.search(r"[/\\]", tok):
-                bare.append(tok.lower())
-        elif os.path.isdir(path) or below and re.match(r"[$%~]", tok):
-            folders.append(path)
-    # «find .. -name *.yaml», «git -C тека grep x -- *»: шаблон стосується названої теки, а не робочої.
-    return any(_hit(p, state) for b in set(bare) for p in wild.places(b, dict.fromkeys(folders), below))
+    return False
+
+
+def _folder(path: str, cwd: str) -> str:
+    """Тека для огляду на диску: у Windows — як її бачить запобіжник, деінде — з її справжнім регістром."""
+    return _resolve(path, _resolve(cwd)) if os.name == "nt" else os.path.normpath(os.path.join(cwd, path))
+
+
+def _free(command: str, cwd: str, state: str, look: wild.Look) -> bool:
+    """Чи шаблони цієї команди — звичайна робота (agent_guard_wild.py). Адреси без шаблонів уже перевірено."""
+    start, rest = wild.starts_in(command)
+    here = _folder(start or ".", cwd) if cwd or start else ""
+    if not here or not os.path.isabs(here) or _hit(_resolve(here), state):
+        return False
+    return wild.names_only(rest) or wild.stays(rest) and look.clean(here)
+
+
+def _glob_hit(glob: str, base: str, state: str) -> bool:
+    """Шаблон файлів пошуку: кілька через кому чи пробіл — кожен окремо."""
+    for one in {glob, *re.split(r"[,\s]+", glob)} - {""}:
+        pat = _resolve(one, base).replace("[^", "[!")
+        if _hit(pat, state) or (state and any(fnmatch.fnmatchcase(s, pat) or fnmatch.fnmatchcase(s, base + "/*/" + one.lower().replace("\\", "/")) for s in _samples(state))):
+            return True
+    return False
 
 
 def _walk(value, key="", depth=0):
@@ -191,22 +211,22 @@ def _real(value: str, cwd: str) -> str:
         return ""
 
 
-def blocked(tool_input, state_dir: str = "", cwd: str = "", tool: str = "") -> bool:
+def blocked(tool_input, state_dir: str = "", cwd: str = "", tool: str = "", look: wild.Look | None = None) -> bool:
     """Чи адресує виклик інструмента файл із ключами Mozok (поле шляху, шаблон файлів або рядок команди)."""
+    raw, look = cwd, look or wild.Look(state_dir, ANY_FILES)
     state, cwd, writer = _resolve(state_dir), _resolve(cwd), tool in WRITERS
     for key, value in _walk(tool_input):
         if isinstance(value, dict):
             glob = value.get("glob")                       # Grep/Glob: шаблон файлів відносно теки пошуку
             if isinstance(glob, str) and glob.strip():
-                base = _resolve(value["path"], cwd) if isinstance(value.get("path"), str) and value["path"].strip() else cwd
-                pat = _resolve(glob, base)
-                deep = wild.places(pat.rsplit("/", 1)[-1], [base], True) if not re.search(r"[/\\]", glob) else []      # такий шаблон пошук прикладає на будь-якій глибині
-                if _hit(pat, state) or any(_hit(p, state) for p in deep) or (state and any(fnmatch.fnmatchcase(s, pat) or fnmatch.fnmatchcase(s, base + "/*/" + glob.lower().replace("\\", "/"))
-                                                      for s in _samples(state))):
+                where = value["path"] if isinstance(value.get("path"), str) and value["path"].strip() else "."
+                # rg прикладає шаблон і до теки пошуку, і до робочої
+                if any(_glob_hit(glob, b, state) for b in {_resolve(where, cwd), cwd}) and not (
+                        raw and wild.stays(glob) and look.clean(_folder(where, raw)) and look.clean(_folder(".", raw))):
                     return True
         elif key in PATH_KEYS and (_hit(_resolve(value, cwd), state, writer) or _hit(_real(value, cwd), state, writer)):
             return True
-        elif key in COMMAND_KEYS and _command_hit(value, state, cwd):
+        elif key in COMMAND_KEYS and _command_hit(value, state, cwd) and (_command_hit(value, state, cwd, plain=True) or not _free(value, raw, state, look)):
             return True
     return False
 

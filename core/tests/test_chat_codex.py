@@ -462,6 +462,13 @@ check("латка в команді оболонки перевіряється 
 def in_shell(path, **more): return guard({"tool_name": "Bash", "cwd": str(work), "tool_input": {"command": f"apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: {path}\n+x\n*** End Patch\nEOF", **more}})
 check("латка в команді оболонки: повний шлях до звичайного файла — так, до ключа — ні", in_shell(work / "b.txt") == 0 and in_shell(key) == 2)
 check("латка в команді оболонки: відносний шлях — ні, бо теки не знаємо", in_shell("b.txt") == 2 and in_shell("b.txt", workdir=str(work)) == 2 and in_shell(key.name, workdir=str(S)) == 2)
+def by_shell(text, field="command"): return guard({"tool_name": "Bash", "cwd": str(work), "tool_input": {field: text}})
+def body(path): return f"*** Begin Patch\n*** Update File: {path}\n@@\n+x\n*** End Patch\n"
+calm = work / "b.txt"
+check("латка в оболонці: мітка без лапок, підстановка в шляху, переписаний чи обгорнутий текст — ні", all(by_shell(t) == 2 for t in (
+    f"apply_patch <<EOF\n{body(calm)}EOF", f"apply_patch <<'EOF'\n{body(str(S) + '/$D')}EOF", f"cat <<'EOF' | sed s/b/c/ | apply_patch\n{body(calm)}EOF",
+    f"D=x; apply_patch <<'EOF'\n{body(calm)}EOF", f"apply_patch <<'EOF'\n{body(calm)}EOF\nls", f"applypatch <<'EOF'\n{body(G.__file__)}EOF")))
+check("латка під іншим полем — теж латка", all(by_shell(f"apply_patch <<'EOF'\n{body(G.__file__)}EOF", f) == 2 for f in ("cmd", "chars", "script")))
 check("зірочка у звичайній теці — не ключ (AH-304)", guard({"tool_name": "Bash", "cwd": str(work), "tool_input": {"command": "ls *"}}) == 0)
 for what, ev in (("без файлів", patch("@@", "+b")), ("не текст", {"tool_name": "apply_patch", "tool_input": {"command": 5}}), ("незнайомий керівний рядок", patch("*** Link File: a", "*** Update File: a.txt")), ("без назви інструмента", {"tool_input": {}}), ("порожній шлях", patch("*** Update File: ")), ("входу немає", {"tool_name": "apply_patch"})):
     check("незрозуміле — відмова: " + what, guard(ev) == 2)
