@@ -1,5 +1,5 @@
 """Тести бекапів (AH-158): розбір журналів, знімки restic (заступник), відновлення в окрему теку."""
-import sys, json, logging, pathlib, tempfile, time, types, datetime
+import os, sys, json, logging, pathlib, tempfile, time, types, datetime
 import _env  # noqa: F401 — ізольована тека даних
 from aihome_cc import backups as b
 
@@ -85,8 +85,8 @@ check("repo error → last stderr line, old list kept", refused(bk.snapshots, Tr
 mode["code"] = 0
 
 # шлях усередині AIHome
-check("path ok", bk._rel(" repo\\scripts/ ") == "repo/scripts" and bk._rel("") == "")
-check("include refuses escapes", all(refused(bk._rel, p) for p in ("../x", "a/../b", "C:/Windows", "a//b", "a/./b", "x" * 400, "a|b")))
+check("path ok", bk._rel(f" repo{os.sep}scripts/ ") == "repo/scripts" and bk._rel("") == "")
+check("include refuses escapes", all(refused(bk._rel, p) for p in ("../x", "a/../b", "C:/Windows" if os.name == "nt" else "a//"  "b", "a//b", "a/./b", "x" * 400, "a|b" if os.name == "nt" else "a\0b")))
 
 check("unknown snapshot", refused(bk.start_restore, "zzzz", "", part="немає"))
 r = bk.start_restore("aaaa1111", "docs", "ui")
