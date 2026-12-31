@@ -18,6 +18,7 @@
   const news = $derived(items.filter((i) => i.kind === "done" || i.kind === "failed"));
   const alerts = $derived(items.filter((i) => i.kind === "alert"));
   const canAct = $derived(!isWeb || core.web.can_act);
+  const full = $derived(!isWeb || core.web.level === "full"); // розмова з агентом — лише повний рівень
 
   function when(ts: number | undefined): string {
     if (!ts) return "";
@@ -83,7 +84,7 @@
             <span class="selectable">{i.title}</span>
             {#if i.detail}<span class="muted num">{i.detail}</span>{/if}
           </div>
-          {#if onask && canAct}<Button kind="ghost" busy={asking === "alert:" + i.id.slice(6)} disabled={!!asking} onclick={() => onask("alert", i.id.slice(6))}>{t("Спитати агента")}</Button>{/if}
+          {#if onask && full}<Button kind="ghost" busy={asking === "alert:" + i.id.slice(6)} disabled={!!asking} onclick={() => onask("alert", i.id.slice(6))}>{t("Спитати агента")}</Button>{/if}
         </li>
       {/each}
     </ul>

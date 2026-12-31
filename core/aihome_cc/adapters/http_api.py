@@ -61,6 +61,9 @@ COOKIE_AGE = 90 * 86400
 VIEW_ONLY = "Цей пристрій під'єднано лише для перегляду. Дозволити дії можна у вікні застосунку на самому комп'ютері."
 LOCAL_ONLY = "Це доступно лише у вікні застосунку на самому комп'ютері."
 NO_AGENTS = "Цей пристрій не має права на розмови й термінал агентів. Дати його можна у вікні застосунку на самому комп'ютері."
+FULL_ONLY = "Для цього потрібен повний рівень пристрою. Дати його можна у вікні застосунку на самому комп'ютері."
+# Рядки журналу з назвами розмов, доручень і сесій агентів: пристрій без повного рівня їх не бачить (AH-257).
+AGENT_ROWS = ("chats.", "errand.", "errands.", "agents.", "updates.review")
 LEVEL_TEXT = {"view": "лише перегляд", "act": "перегляд і дії", "full": "повний контроль, з розмовами й терміналом агентів"}
 OWNER_ONLY = "Зміни приймаються лише з вікна Mozok: токена з файлу для цього не досить."
 
@@ -349,6 +352,14 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
     def lang_of(conn) -> str:
         return i18n.pick(conn.headers.get("accept-language"), conn.query_params.get("lang"))
 
+    def level_of(r) -> str:
+        """Рівень того, хто питає: для вікна на самій машині — повний."""
+        return getattr(r.state, "level", "full")
+
+    def state_for(r) -> dict:
+        """Огляд для того, хто питає: пристрій без повного рівня отримує його без розмов агентів."""
+        return state_mod.trim(state_mod.build(facade), level_of(r))
+
     def v1(handler, need: str = "read", unsigned: bool = False):
         """need: read — будь-який під'єднаний; act — пристрій із дозволом на дії;
         agents — пристрій із повним рівнем: розмови, доручення й термінал агентів (AH-257); agents-read — те саме для
@@ -446,7 +457,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
 
     # ---- v1 ----
     async def get_state(r):
-        return _Json(state_mod.trim(state_mod.build(facade), getattr(r.state, "level", "full")))
+        return _Json(state_for(r))
 
     async def get_actions(_r):
         return _Json({"actions": facade.actions.list()})
@@ -477,8 +488,11 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         return _Json(rec)
 
     async def get_journal(r):
-        return _Json({"entries": await run_in_threadpool(
-            facade.journal.tail, min(_num(r.query_params.get("limit"), 100), 500))})
+        limit = min(_num(r.query_params.get("limit"), 100), 500)
+        if level_of(r) == "full":
+            return _Json({"entries": await run_in_threadpool(facade.journal.tail, limit)})
+        rows = await run_in_threadpool(facade.journal.tail, 500)      # без рядків про розмови, доручення й сесії агентів
+        return _Json({"entries": [e for e in rows if not str(e.get("action", "")).startswith(AGENT_ROWS)][-limit:]})
 
     async def set_mute(r):
         body = await r.json()
@@ -514,7 +528,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
                            f"Перевірку «{title}» " + ("увімкнено" if body["enabled"] else "поставлено на паузу"))
         if body["enabled"]:
             facade.run_engine_now("watchdog")
-        return _Json(state_mod.build(facade))
+        return _Json(state_for(r))
 
     async def jobs_get(_r):
         return _Json({"jobs": await run_in_threadpool(facade.jobs.list)})
@@ -555,8 +569,12 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         return _Json({"ok": True, "result": text, "jobs": await run_in_threadpool(facade.jobs.list)})
 
     # ---- AH-177: життєвий цикл під оболонкою Mozok і постійні служби ----
-    async def activity_get(_r):
-        return _Json(await run_in_threadpool(facade.lifecycle.activity))
+    async def activity_get(r):
+        out = await run_in_threadpool(facade.lifecycle.activity)
+        if level_of(r) != "full" and isinstance(out.get("busy"), list):      # що зайнято — видно, назви розмов і сесій — ні
+            names = {"chat": "Розмова з агентом", "terminal": "Термінал агента"}
+            out = dict(out, busy=[dict(b, title=names[b["kind"]]) if b.get("kind") in names else b for b in out["busy"]])
+        return _Json(out)
 
     async def hold_set(r):
         """{"minutes": N} — пауза всього на N хвилин; 0 — зняти."""
@@ -1193,8 +1211,12 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         return _Json(out)
 
     # ---- запити на схвалення: рішення власника ----
-    async def approvals_get(_r):
-        return _Json(await run_in_threadpool(facade.gateway.describe))
+    async def approvals_get(r):
+        out = await run_in_threadpool(facade.gateway.describe)
+        lv = level_of(r)
+        if lv != "full":
+            out = dict(out, pending=state_mod.slim_approvals(out.get("pending"), lv), recent=state_mod.slim_approvals(out.get("recent"), lv))
+        return _Json(out)
 
     async def approval_post(r):
         from ..agent_gateway import GatewayError
@@ -1207,6 +1229,8 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         m = body.get("minutes")
         if m is not None and (isinstance(m, bool) or not isinstance(m, int)):
             return _Json({"error": "minutes: ціле число хвилин"}, status_code=400)
+        if (body.get("always") is True or m) and level_of(r) != "full":      # «завжди» й «на годину» — це вже сталий дозвіл агентам
+            return deny(i18n.tr(FULL_ONLY, lang_of(r)), "full_only")
         try:
             rec = await run_in_threadpool(facade.gateway.decide, r.path_params["approval_id"], body["approve"],
                                           r.state.actor, body.get("always") is True, body.get("minutes"))
@@ -1569,6 +1593,8 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         перегляд. repair — явна згода почати список заново, коли його файл не читається."""
         from ..protect import ProtectError
         b = await _body(r)
+        if (b.get("release") or b.get("repair")) and level_of(r) != "full":      # зняти захист чи прийняти змінений список — розширити агентам права
+            return deny(i18n.tr(FULL_ONLY, lang_of(r)), "full_only")
 
         def go():
             was_gone = facade.protect.vanished

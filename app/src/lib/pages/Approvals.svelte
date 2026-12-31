@@ -19,6 +19,8 @@
   const allAsks = $derived((core.state?.inbox ?? []).filter((i) => i.kind === "ask"));
   const asks = $derived(allAsks.filter((i) => inline || i.chat !== ui.chat));
   const canAct = $derived(!isWeb || core.web.can_act);
+  // «Завжди» й «на годину» — сталий дозвіл агентам: це вирішує лише вікно або пристрій із повним рівнем (AH-257).
+  const full = $derived(!isWeb || core.web.level === "full");
   let busy = $state<string | null>(null);
   let now = $state(Date.now() / 1000);
   let seen = new Set<string>();
@@ -101,7 +103,7 @@
         {#if canAct}
           <div class="row">
             <Button onclick={() => decide(a.id, false)} disabled={busy !== null}>{t("Відхилити")}</Button>
-            {#if a.rule}<Button disabled={busy !== null} onclick={() => decide(a.id, true, true)}>{t("Завжди дозволяти")}</Button>
+            {#if a.rule && full}<Button disabled={busy !== null} onclick={() => decide(a.id, true, true)}>{t("Завжди дозволяти")}</Button>
               <span title={t("Дозволити зараз і годину виконувати цю дію без запиту. Потім агенти знову питатимуть.")}><Button disabled={busy !== null} onclick={() => decide(a.id, true, false, 60)}>{t("На годину")}</Button></span>{/if}
             <Button kind="accent" busy={busy === a.id} disabled={busy !== null} onclick={() => decide(a.id, true)}>{t("Дозволити")}</Button>
           </div>

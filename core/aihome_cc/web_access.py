@@ -44,9 +44,17 @@ LEVELS = ("view", "act", "full")
 
 
 def level_of(s: dict) -> str:
-    """Рівень сеансу. Сеанс із часів двох рівнів: «дії дозволено» тоді означало повний контроль."""
+    """Рівень сеансу. Сеанс із часів двох рівнів (без поля level): «дії дозволено» тоді означало повний контроль.
+
+    Поле can_act у файлі — для старішого ядра, якщо до нього повернуться: воно знає лише «усе або перегляд», тому
+    true там стоїть тільки в повного рівня. Якщо старіше ядро після відкату звузило пристрій (can_act: false, а level
+    лишився «full»), вірити треба йому. Незрозумілий level — це перегляд, а не «як було колись»."""
     lv = s.get("level")
-    return lv if lv in LEVELS else ("full" if s.get("can_act") else "view")
+    if lv is None:
+        return "full" if s.get("can_act") is True else "view"
+    if lv not in LEVELS or (lv == "full" and s.get("can_act") is False):
+        return "view"
+    return lv
 
 
 class WebAccessError(Exception):
@@ -115,12 +123,13 @@ class WebAccess:
         s = _load(settings_path, {})
         s = s if isinstance(s, dict) else {}
         self._enabled = bool(s.get("enabled", False))
-        # Рівень, який вікно пропонує для нового пристрою. Установка, де доступом уже користувались, лишається з «повним».
-        self._default = s.get("default_level") if s.get("default_level") in LEVELS else ("full" if s else "view")
         self._port = s.get("port") if isinstance(s.get("port"), int) else DEFAULT_PORT
         raw = _load(sessions_path, [])
         self._sessions: list[dict] = [x for x in raw if isinstance(x, dict) and x.get("hash")] \
             if isinstance(raw, list) else []
+        # Рівень, який вікно пропонує для нового пристрою. Установка, де вже є під'єднані пристрої з часів двох рівнів,
+        # лишається з «повним» (рішення власника); решта починає з перегляду.
+        self._default = s.get("default_level") if s.get("default_level") in LEVELS else ("full" if self._sessions else "view")
         self._code: dict | None = None            # {"code", "until", "tries"}
         self._fails: dict[str, list[float]] = {}  # адреса → часи хибних спроб
         self._dirty_at = 0.0
@@ -199,7 +208,7 @@ class WebAccess:
             token = secrets.token_urlsafe(32)
             name = " ".join(str(name or "").split())[:40] or "Пристрій"
             sess = {"id": secrets.token_hex(6), "hash": _hash(token), "name": name, "created": now,
-                    "seen": now, "ip": ip, "agent": str(agent or "")[:200], "level": level, "can_act": level != "view"}
+                    "seen": now, "ip": ip, "agent": str(agent or "")[:200], "level": level, "can_act": level == "full"}
             self._sessions.append(sess)
             _save(self._ssp, self._sessions)
             self.log.info("доступ із мережі: під'єднано пристрій «%s» (%s), рівень %s", name, ip, level)
@@ -252,7 +261,7 @@ class WebAccess:
         with self._lock:
             for s in self._sessions:
                 if s["id"] == sid:
-                    s["level"], s["can_act"] = level, level != "view"      # can_act — для старішого ядра, якщо до нього повернуться
+                    s["level"], s["can_act"] = level, level == "full"      # can_act — для старішого ядра (див. level_of)
                     _save(self._ssp, self._sessions)
                     return s["name"]
         raise KeyError(sid)

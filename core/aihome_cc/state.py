@@ -267,12 +267,34 @@ def trim(state: dict, level: str) -> dict:
     не бачить. Запити агентів на схвалення лишаються рівню «дії» (він їх і схвалює) і видні «перегляду» як стан."""
     if level == "full":
         return state
-    box = [i for i in state.get("inbox") or [] if i.get("kind") in ("approval", "alert")]
+    box = [_no_errand(i, "alert:errand:") for i in state.get("inbox") or [] if i.get("kind") in ("approval", "alert")]
     marks = {k: v for k, v in (state.get("badges") or {}).items() if k not in ("inbox", "agents")}
     waits = sum(1 for i in box if i["kind"] == "approval")
     if waits:
         marks["inbox"] = {"n": waits, "level": "warn"}
-    return {**state, "inbox": box, "badges": marks}
+    groups = [dict(g, items=[_no_errand(it, "errand:") for it in g.get("items") or []]) for g in state.get("groups") or []]
+    return {**state, "inbox": box, "badges": marks, "approvals": slim_approvals(state.get("approvals"), level),
+            **({"groups": groups} if "groups" in state else {})}
+
+
+def _no_errand(item: dict, prefix: str) -> dict:
+    """Назва доручення й примітка до нього — текст для агента: пристрій без повного рівня бачить лише сам факт."""
+    if not str(item.get("id", "")).startswith(prefix):
+        return item
+    return dict(item, title="Доручення агентові не запустилось", detail="")
+
+
+def slim_approvals(items, level: str):
+    """Запити агентів на схвалення для пристрою без повного рівня (AH-257). «Перегляд» їх не вирішує, тож бачить лише
+    назву й ціль; «дії» вирішує й бачить усе, крім тексту, який один агент шле іншому (це вже розмова агентів)."""
+    if level == "full" or not isinstance(items, list):
+        return items
+    out = []
+    for a in items:
+        if level == "view" or a.get("tool") == "agent_send":
+            a = {k: v for k, v in a.items() if k not in ("args", "summary", "result")}
+        out.append(a)
+    return out
 
 
 def inbox(facade, groups: list, approvals: list) -> list[dict]:

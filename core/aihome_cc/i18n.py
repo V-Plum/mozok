@@ -412,6 +412,10 @@ EN = {
         "The list protected from agents was started anew: the old file was gone",
     "Перелік увімкнених плагінів запечатано: зміни не через Mozok тепер буде видно":
         "The list of enabled plugins is sealed: changes made outside Mozok will now be noticed",
+    "Для цього потрібен повний рівень пристрою. Дати його можна у вікні застосунку на самому комп'ютері.":
+        "This needs the full level for the device. It can be given in the application window on the computer itself.",
+    "Доручення агентові не запустилось": "An errand for an agent did not start",
+    "Розмова з агентом": "A conversation with an agent", "Термінал агента": "An agent's terminal",
     "Спершу ввімкніть плагін.":
         "Switch the plugin on first.",
     "Список захищеного від агентів не читається: агентам закрито всі вимикачі, кнопки, скрипти й автоматизації, доки файл не прочитається або власник не почне список заново":

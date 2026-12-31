@@ -314,7 +314,7 @@ export const EN: Record<string, string> = {
   "Сервери плагінів Claude Code": "Claude Code plugin servers",
   "Mozok стане видно пристроям домашньої мережі за адресою цього комп'ютера. Увійти зможе лише пристрій із кодом із цього вікна; що йому дозволено, ви обираєте, коли видаєте код. Повний рівень — це й термінал агентів, тобто повний доступ до комп'ютера.": "Mozok becomes visible to devices on the home network at this computer's address. Only a device with a code from this window can sign in; you choose what it may do when you issue the code. The full level includes the agents' terminal, that is, full access to the computer.",
   "Небезпечні завдання, токен Telegram і керування доступом — лише у вікні застосунку на комп'ютері {host}.": "Dangerous jobs, the Telegram token and access management are only in the app window on the computer {host}.",
-  "Під'єднаний пристрій керує всім, зокрема терміналами агентів. Обмежити його до перегляду можна у вікні застосунку.": "A connected device controls everything, including agent terminals. It can be limited to viewing in the app window.",
+  "Що цей пристрій зможе робити, вирішено, коли видавали код: перегляд, дії або повний рівень. Змінити це можна у вікні застосунку на самому комп'ютері.": "What this device may do was decided when the code was issued: view, actions or the full level. It can be changed in the application window on the computer itself.",
   "{name} просить дозволу": "{name} asks for permission",
   "ще {m} хв": "{m} min left",
   "Відхилити": "Deny",
@@ -1512,7 +1512,7 @@ export const EN: Record<string, string> = {
   "Дати повний рівень можна у вікні застосунку на комп'ютері: Налаштування → Доступ із мережі.": "The full level can be granted in the app window on the computer: Settings → Network access.",
   "Повний": "Full",
   "Бачить стан дому, журнал, копії й оновлення. Нічого не запускає; розмов і терміналів агентів не бачить.": "Sees the state of the home, the journal, backups and updates. Starts nothing; does not see agents' conversations or terminals.",
-  "Ще й запускає дії, оновлення й завдання, ставить паузи, схвалює запити агентів. Розмов і терміналів агентів не бачить.": "Also runs actions, updates and jobs, sets pauses, approves agents' requests. Does not see agents' conversations or terminals.",
+  "Ще й запускає дії, оновлення й завдання, ставить паузи, додає захист від агентів і схвалює їхні запити — щоразу окремо. Розмов і терміналів агентів не бачить; «завжди дозволяти» й зняття захисту лишаються повному рівню.": "Also runs actions, updates and jobs, sets pauses, adds protection from agents and approves their requests — one at a time. Does not see agents' conversations or terminals; “always allow” and lifting protection stay with the full level.",
   "Усе, що й вікно Mozok: розмови, доручення й термінал агентів — тобто командний рядок цього комп'ютера. Лише для ваших власних пристроїв.": "Everything the Mozok window can do: conversations, errands and the agents' terminal — that is, this computer's command line. Only for your own devices.",
   "Дати повний рівень": "Grant the full level",
   "Небезпечні завдання, секрети й керування доступом лишаються тільки у вікні застосунку.": "Dangerous jobs, secrets and access management stay in the app window only.",
@@ -1523,4 +1523,5 @@ export const EN: Record<string, string> = {
   "Перелік увімкнених плагінів не читається, тому жоден плагін не завантажено. Увімкніть потрібні заново; старий файл лишиться поруч копією.": "The list of enabled plugins cannot be read, so no plugin was loaded. Switch the ones you need on again; the old file stays next to it as a copy.",
   "Зрозуміло, почати перелік заново": "Understood, start the list anew",
   "Печатки на переліку ввімкнених плагінів немає: сховище паролів Windows недоступне.": "The list of enabled plugins has no seal: the Windows password store is unavailable.",
+  "Видати код повного рівня": "Issue a full-level code",
 };

@@ -66,6 +66,10 @@
   const pages = $derived(PAGES.filter((p) => (!core.features ? p.id !== "setup" : (NEEDS[p.id]?.(core.features) ?? true)) && (p.id !== "agents" || !isWeb || core.web.level === "full")));
 
   let page = $state<PageId>("overview");
+  // Розділ зник із меню (власник звузив рівень цього пристрою): на ньому не лишаємось, і вже завантажене зникає з екрана.
+  $effect(() => {
+    if (!pages.some((p) => p.id === page)) page = "overview";
+  });
   let open = $state<Record<string, boolean>>({});
   const autoOpen: Record<string, boolean> = {}; // картки, які розгорнула сама система через проблему
   let pending = $state<ActionDef | null>(null); // дія, що чекає підтвердження

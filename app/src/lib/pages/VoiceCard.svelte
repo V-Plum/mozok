@@ -2,7 +2,7 @@
   // Налаштування → Голос (AH-196). Верх картки — спільне для дому (його тримає сервер): хто відповідає,
   // чим розпізнавати й озвучувати. Низ — лише для цього комп'ютера (його тримає оболонка): клавіші, мікрофон.
   import { onMount } from "svelte";
-  import { isWeb, voiceInfo, voiceSet, voiceTurn, why } from "$lib/core.svelte";
+  import { core, isWeb, voiceInfo, voiceSet, voiceTurn, why } from "$lib/core.svelte";
   import { t } from "$lib/i18n.svelte";
   import { inShell, shell } from "$lib/shell.svelte";
   import type { VoiceInfo, VoiceLocal, VoiceProvider } from "$lib/types";
@@ -170,7 +170,7 @@
               {#each tts.voices as v (v.id)}<option value={v.id}>{v.title}</option>{/each}
             </select>
           {/if}
-          {#if info.tts.provider !== "none"}<Button busy={trying} onclick={tryVoice}>{t("Послухати")}</Button>{/if}
+          {#if info.tts.provider !== "none" && (!isWeb || core.web.level === "full")}<Button busy={trying} onclick={tryVoice}>{t("Послухати")}</Button>{/if}
         </span>
       </div>
       {#if tts?.note}<p class="muted">{tts.note}</p>{/if}
