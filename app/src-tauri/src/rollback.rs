@@ -117,6 +117,13 @@ pub fn confirm(data: &Path, current: &str) -> bool {
         m.ok = true;
         return write(data, &m);
     }
+    // Повернення не встановилось, а ядро цієї версії таки запрацювало: причина була тимчасова, запис закрито —
+    // інакше падіння через тижні знову показало б кнопку повернення.
+    if !m.ok && m.rolled && m.from == current {
+        m.ok = true;
+        m.tell = false;
+        return write(data, &m);
+    }
     true
 }
 
@@ -245,6 +252,7 @@ mod tests {
     fn every_command_is_allowed() {
         let lib = include_str!("lib.rs");
         let body = lib.split("generate_handler![").nth(1).expect("handler list").split(']').next().unwrap();
+        let body: String = body.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
         let registered: Vec<String> = body
             .split(',')
             .map(|x| x.trim().rsplit("::").next().unwrap_or("").trim().to_string())
@@ -252,6 +260,11 @@ mod tests {
             .collect();
         assert!(registered.len() > 20 && registered.contains(&"rollback".to_string()), "{registered:?}");
         let (build, caps) = (include_str!("../build.rs"), include_str!("../capabilities/default.json"));
+        // сторінка сервера у вікні клієнта цих команд не має: вона не повинна ні ставити, ні повертати версії
+        let remote = include_str!("mode.rs").split("REMOTE").nth(1).unwrap_or("").split("];").next().unwrap_or("").to_string();
+        for c in ["update_begin", "update_skipped", "update_unskip", "rollback"] {
+            assert!(remote.contains("allow-set-tray") && !remote.contains(&format!("allow-{}", c.replace('_', "-"))), "{c} must stay out of REMOTE");
+        }
         for c in &registered {
             assert!(build.contains(&format!("\"{c}\"")), "{c} is missing in build.rs");
             assert!(caps.contains(&format!("\"allow-{}\"", c.replace('_', "-"))), "{c} is missing in capabilities/default.json");
@@ -273,6 +286,13 @@ mod tests {
         confirm(&dir, "0.2.2");
         assert!(read(&dir).ok);
         assert_eq!(offer(&read(&dir), "0.2.2", "crash", true), None);
+        // повернення не встановилось, а ядро несправної версії потім запрацювало: запис закрито, кнопки більше немає
+        let stuck = Marker { rolled: true, tell: true, ..m("0.2.1", "0.2.0") };
+        assert!(write(&dir, &stuck));
+        assert_eq!(offer(&read(&dir), "0.2.1", "crash", true), Some("0.2.0".into()));
+        assert!(confirm(&dir, "0.2.1"));
+        assert!(read(&dir).ok && !read(&dir).tell);
+        assert_eq!(offer(&read(&dir), "0.2.1", "crash", true), None);
         std::fs::write(path(&dir), "{not json").unwrap();
         assert_eq!(read(&dir), Marker::default()); // зіпсований файл — як без запису
         let _ = std::fs::remove_dir_all(&dir);
