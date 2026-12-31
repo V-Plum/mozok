@@ -6,6 +6,10 @@ on:
     tags: ["v*"]
 permissions:
   contents: write
+# Two runs of one tag (a moved tag) must not overwrite each other's files
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
 jobs:
   windows:
     runs-on: windows-latest

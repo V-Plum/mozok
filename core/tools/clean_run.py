@@ -153,8 +153,12 @@ def run(out: pathlib.Path) -> None:
         step("перший запуск")
         proc = start()
         window.append(w := Window())
-        w.js("localStorage.setItem('cc.prefs', JSON.stringify({lang: 'uk', anim: 'off'})); setTimeout(() => location.reload(), 50)")
-        until("питання про роль", lambda: "Що робитиме цей комп'ютер?" in w.text(), 60)
+        def ukrainian() -> bool:             # сторінка, що саме відкривається, може записати свої налаштування поверх: повторюємо
+            if "Що робитиме цей комп'ютер?" in w.text():
+                return True
+            w.js("localStorage.setItem('cc.prefs', JSON.stringify({lang: 'uk', anim: 'off'})); setTimeout(() => location.reload(), 50)")
+            return False
+        until("питання про роль", ukrainian, 90, 4)
         w.shot(out / "0-role.png")
         if (DATA / "state").exists():
             raise Failed("ядро запустилось раніше, ніж людина вибрала роль")

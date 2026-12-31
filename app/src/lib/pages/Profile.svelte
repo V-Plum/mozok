@@ -71,10 +71,11 @@
   function rows(s: ProfileSummary): [string, string[]][] {
     const all: [string, string | string[]][] = [
       ["Home Assistant", s.home], [t("Роутери"), s.routers], [t("Копії"), s.backups], [t("Завдання"), s.jobs], [t("Доручення"), s.errands],
-      [t("Сталі дозволи агентів"), s.rules], [t("Плагіни"), s.plugins], [t("Захищено від агентів"), s.protected ? String(s.protected) : ""],
+      [t("Сталі дозволи агентів"), s.rules], [t("З них діють і в дорученнях, без людини поруч"), s.errand_rules], [t("Плагіни"), s.plugins], [t("Захищено від агентів"), s.protected ? String(s.protected) : ""],
       [t("Завдання, які агенти запускають без запиту"), s.free_jobs],
       [t("Дозволи доручень"), s.errand_allow === "run" ? t("Лише в цьому запуску") : s.errand_allow === "errand" ? t("У всіх запусках доручення") : ""],
       ["MQTT", s.mqtt], [t("Вимкнені перевірки"), s.checks], [t("Мережа: пристрої, чиї обриви не вважаються проблемою"), s.ignored],
+      [t("Нагляд, вимкнений у файлі"), s.muted.map((k) => ({ watchdog: t("вартовий"), notify: t("сповіщення вартового"), incidents: t("інциденти") })[k] ?? k)], [t("Голос"), s.voice],
       [t("Сповіщення"), s.telegram ? "Telegram" + (s.chat ? " → " + s.chat : "") : ""], [t("Ключі й паролі"), s.secrets ? String(s.secrets) : ""],
     ];
     return all.map(([k, v]): [string, string[]] => [k, Array.isArray(v) ? v : v ? [v] : []]).filter(([, v]) => v.length);

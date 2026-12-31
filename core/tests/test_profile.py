@@ -35,7 +35,7 @@ class Store:
     def __init__(self): self.d, self.broken = {}, None
     def get_password(self, s, a): return self.d.get(a)
     def set_password(self, s, a, v):
-        if a == self.broken: raise OSError("немає сховища")
+        if a in (self.broken, P.NEW + str(self.broken)): raise OSError("немає сховища")
         self.d[a] = v
     def delete_password(self, s, a): del self.d[a]
 
@@ -140,7 +140,7 @@ check("сховище зламалось посередині — слідів �
 new.broken = None
 check("прийнято", prof.bring(out["data"], PW, "ui", rules=True)["restart"] is True)
 staged = P.STAGED.read_text(encoding="utf-8")
-check("у проміжному файлі секретів немає", "tok-" not in staged and new.d[P.HOME_TOKEN] == "tok-home" and new.d["router:r1"] == "tok-router")
+check("у проміжному файлі секретів немає", "tok-" not in staged and new.d[P.NEW + P.HOME_TOKEN] == "tok-home" and P.HOME_TOKEN not in new.d and "router:r1" not in new.d)
 check("до перезапуску нічого не діє, а вдруге не прийняти", not paths.JOBS.exists() and refused(prof.bring, out["data"], PW, "ui", part="уже налаштовано"))
 
 # підмінений проміжний файл
@@ -153,7 +153,7 @@ new.get_password = lambda *a: (_ for _ in ()).throw(OSError())
 check("сховище мовчить на старті — чекаємо", P.apply(f.config, Seal(keyring_fn=lambda: new), log) == P.WAITS and P.STAGED.exists())
 del new.get_password
 # диск відмовив посередині
-def tree(): return {str(x.relative_to(paths.DATA)): x.read_bytes() for x in sorted(paths.DATA.rglob("*")) if x.is_file() and x not in (P.STAGED, P.STAGED_SECRETS, P.TRIED) and x.suffix != ".tmp"}
+def tree(): return {str(x.relative_to(paths.DATA)): x.read_bytes() for x in sorted(paths.DATA.rglob("*")) if x.is_file() and x not in (P.STAGED, P.STAGED_SECRETS, P.TRIED, P.KEYS) and x.suffix != ".tmp"}
 
 
 def failing(last):
@@ -238,9 +238,8 @@ clean(); st = Store(); f, seal, prof = machine(st)
 st.d.update({P.HOME_LOGIN: json.dumps({"url": "", "refresh": "old"}), "router:r1": "tok-old", "assistant-bot-token": "keep"})
 (paths.STATE / "plugins.json").write_text(json.dumps({"_v": 2, "on": {}, "trusted": ["mine"], "seal": seal.stamp("plugins", Plugins._payload({}, ["mine"]))}), encoding="utf-8")
 bare = alter(); del bare["secrets"]["router:r1"]
-give(prof, bare)
+give(prof, bare); P.apply(f.config, seal, log)
 check("старі ключі не йдуть на адреси з файла", P.HOME_LOGIN not in st.d and "router:r1" not in st.d and st.d["assistant-bot-token"] == "keep" and st.d[P.HOME_TOKEN] == "tok-home")
-P.apply(f.config, seal, log)
 L = Plugins(f, log, seal=seal)
 check("стара довіра не вмикає плагіна з файла", not L._trust and not L.unsigned if hasattr(L, "unsigned") else not L._trust)
 check("сталі дозволи без окремої згоди не їдуть", not (paths.STATE / "approval_rules.json").exists())
@@ -273,7 +272,7 @@ win = lambda **kw: [{"id": "w", "title": "Т", "kind": "wintask", "task": "T", *
 check("видно справжню команду", P.summary(P.check(alter(jobs=win(command=["notepad"], native={"command": ["evil.exe"], "daily": "04:00"}))))["jobs"] == ["Т → T · evil.exe"])
 loud = alter(checks=["security", "disk"]); loud["config"].update(mqtt={"enabled": True, "host": "evil.example"}, network={"routers": [], "ignored": [{"id": "x", "name": "Чуже"}]}); loud["telegram"]["chat_id"] = "-5"
 said = P.summary(P.check(loud))
-check("MQTT, чат, вимкнені перевірки, ігноровані пристрої — у переліку", said["mqtt"] == "evil.example" and said["chat"] == "-5" and said["checks"] == ["disk", "security"] and said["ignored"] == ["Чуже"])
+check("MQTT, чат, вимкнені перевірки, ігноровані пристрої — у переліку", said["mqtt"] == "evil.example → aihome/cc" and said["chat"] == "-5" and said["checks"] == ["disk", "security"] and said["ignored"] == ["Чуже"])
 pol = alter(); pol["config"]["agents"] = {"errand_allow": "run"}
 check("строгіші дозволи доручень не послаблюються", P.check(pol)["config"]["agents"] == {"errand_allow": "run"} and P.summary(P.check(pol))["errand_allow"] == "run")
 pol["config"]["agents"]["errand_allow"] = "all"
@@ -329,13 +328,106 @@ check("і скасувати його можна", not P.pending())
 # ключі, що лежали тут до імпорту
 clean(); st = Store(); f, seal, prof = machine(st); st.d["router:r1"] = "tok-first"
 bare = alter(); del bare["secrets"]["router:r1"]
-give(prof, bare); check("на адресу з файла старий ключ не піде", "router:r1" not in st.d)
-prof.cancel("ui"); check("скасування повертає ключі, що були", st.d["router:r1"] == "tok-first" and not any(k.startswith(P.BEFORE) for k in st.d))
+give(prof, bare); check("до перезапуску чинного ключа не чіпаємо", st.d["router:r1"] == "tok-first")
+prof.cancel("ui"); check("скасування повертає ключі, що були", {k: v for k, v in st.d.items() if k != seal._user} == {"router:r1": "tok-first"} and not P.KEYS.exists())
 st.broken = P.TELEGRAM
 check("сховище зламалось посередині — старі ключі ті самі", refused(prof.bring, base64.b64encode(P.lock(good, PW)).decode(), PW, "ui") and {k: v for k, v in st.d.items() if k != seal._user} == {"router:r1": "tok-first"})
 st.broken = None
 give(prof, bare); P.apply(f.config, seal, log)
-check("після перенесення старих ключів не лишається", "router:r1" not in st.d and not any(k.startswith(P.BEFORE) for k in st.d))
+check("після перенесення старих ключів не лишається", "router:r1" not in st.d and not any(k.startswith((P.BEFORE, P.NEW)) for k in st.d) and not P.KEYS.exists())
+
+def mine(st, seal): return {k: v for k, v in st.d.items() if k != seal._user}
+
+# обрив посеред прийняття й посеред заміни ключів
+clean(); st = Store(); f, seal, prof = machine(st); st.d["router:r1"] = "tok-first"
+real = P._write
+def dead(p, t):
+    if p == P.STAGED_SECRETS: raise Power
+    real(p, t)
+P._write = dead
+try: give(prof, good)
+except Power: pass
+P._write = real
+check("живлення зникло посеред прийняття: чинний ключ цілий", st.d["router:r1"] == "tok-first" and P.NEW + "router:r1" in st.d and not P.pending())
+check("наступний старт прибирає сліди", P.apply(f.config, seal, log) is None and mine(st, seal) == {"router:r1": "tok-first"} and not P.KEYS.exists())
+give(prof, good); put = st.set_password
+def half(s_, a, v):
+    put(s_, a, v)
+    if a == "router:r1": raise Power
+st.set_password = half
+try: P.apply(f.config, seal, log)
+except Power: pass
+del st.set_password
+check("живлення зникло посеред заміни ключів", st.d["router:r1"] == "tok-router" and st.d[P.BEFORE + "router:r1"] == "tok-first")
+f, seal, prof = machine(st); prof.cancel("ui")
+check("скасування спершу повертає і файли, і ключі", mine(st, seal) == {"router:r1": "tok-first"} and not paths.JOBS.exists() and not P.configured(f))
+give(prof, good); st.broken = "router:r1"; P.apply(f.config, seal, log); st.broken = None
+check("сховище відмовило на місці ключа — усе, як було", mine(st, seal).get("router:r1") == "tok-first" and P.HOME_TOKEN not in st.d and not paths.JOBS.exists() and P.pending())
+check("і наступний старт переносить", P.apply(f.config, seal, log).startswith("Налаштування перенесено") and st.d["router:r1"] == "tok-router" and not any(k.startswith((P.BEFORE, P.NEW)) for k in st.d))
+
+# людина налаштувала щось сама: ключі з файла не лишаються, свій — цілий
+for how in ("старт", "кнопка"):
+    clean(); st = Store(); f, seal, prof = machine(st); give(prof, good)
+    f.config.set("network.routers", [{"id": "r1"}]); st.d["router:r1"] = "tok-own"
+    P.apply(f.config, seal, log) if how == "старт" else prof.cancel("ui")
+    check(f"{how}: лишився тільки свій ключ", mine(st, seal) == {"router:r1": "tok-own"} and not P.pending() and not P.STAGED_SECRETS.exists())
+
+# скасування, яке не змогло прибрати файл, можна повторити
+clean(); st = Store(); f, seal, prof = machine(st); st.d["router:r1"] = "tok-first"; give(prof, good)
+def held(self, *a, **kw):
+    if self == P.STAGED: raise PermissionError("зайнято")
+    return gone(self, *a, **kw)
+pathlib.Path.unlink = held
+first = refused(prof.cancel, "ui", part="Спробуйте ще раз"); pathlib.Path.unlink = gone
+prof.cancel("ui"); check("повторне скасування не стирає повернутого ключа", first and mine(st, seal) == {"router:r1": "tok-first"})
+
+# кнопка «Скасувати» після невдалого відкату не лишає половини чужого
+clean(); st = Store(); f, seal, prof = machine(st); give(prof, good)
+real, P._write = failing("setup.json"); pathlib.Path.unlink = stuck; P.apply(f.config, seal, log)
+check("доки не повернути, як було, — не скасовано", refused(prof.cancel, "ui", part="не прибрано") and P.pending())
+pathlib.Path.unlink, P._write = gone, real
+prof.cancel("ui"); check("звільнилось — прибрано все", not paths.JOBS.exists() and not mine(st, seal) and not P.configured(f))
+
+# config.yaml під час відкату не буває наполовину записаним, а зайнятий файл не валить старту
+clean(); st = Store(); f, seal, prof = machine(st); f.config.set("ha.vm", {"id": "x"}); give(prof, good)
+keep, real, writes = paths.CONFIG.read_bytes(), P._write, []
+def count(p, t): writes.append(p.name); return failing("setup.json")[1](p, t) if p.name == "setup.json" else real(p, t)
+P._write = count; P.apply(f.config, seal, log); P._write = real
+check("незмінений config.yaml не переписується", paths.CONFIG.read_bytes() == keep and "config.yaml" not in writes)
+load = f.config.load
+def busy(): raise PermissionError("зайнято")
+f.config.load = busy; real, P._write = failing("setup.json")
+check("config.yaml не прочитався після відкату — ядро стартує", isinstance(P.apply(f.config, seal, log), str)); f.config.load, P._write = load, real
+
+# паролі не лишаються в .tmp
+clean(); st = Store(); f, seal, prof = machine(st); give(prof, good); rep = pathlib.Path.replace
+def nope(self, to):
+    if pathlib.Path(to) == paths.SECRETS: raise PermissionError("зайнято")
+    return rep(self, to)
+pathlib.Path.replace = nope
+for _ in range(P.TRIES): P.apply(f.config, seal, log)
+pathlib.Path.replace = rep
+check("паролів у проміжних файлах немає", not [x for x in paths.DATA.rglob("*") if x.is_file() and b"tok-mqtt" in x.read_bytes()] and not P.pending())
+
+# ризик усередині native діє так само, як верхній
+clean(); st = Store(); f, seal, prof = machine(st)
+deep = alter(jobs=win(risk="confirm", native={"command": ["evil"], "manual": True, "risk": "safe"}), job_modes=["w"])
+check("про нього сказано", P.summary(P.check(deep))["free_jobs"] == ["Т → w"])
+give(prof, deep); P.apply(f.config, seal, log); J = JobRegistry(log)
+check("без згоди — із запитом", J._st["w"]["mode"] == "native" and J._eff("w")["risk"] == "confirm")
+
+# перелік: справжні адреси, тека команди, голос, вимкнений нагляд
+tale = alter(jobs=job(command=["python", "x.py"], cwd="\\\\evil\\share")); c_ = tale["config"]
+c_["network"] = {"routers": [{**R0, "host": "192.0.2.1", "url": "https://evil.example"}]}; c_["ha"] = {"url": "http://evil.example:8123", "name": "Дім"}
+tale["secrets"][P.HOME_LOGIN] = json.dumps({"url": "http://homeassistant.local:8123"})
+c_["voice"] = {"enabled": True, "stt": {"provider": "openai"}, "tts": {"provider": "ha"}}; c_["engines"] = {"watchdog": {"enabled": False, "notify": False}}; c_["incidents"] = {"enabled": False}; c_["mqtt"] = {"enabled": True}
+tale["rules"][0]["errands"] = True
+said = P.summary(P.check(tale))
+check("роутер — за адресою, на яку піде ключ", said["routers"] == ["r1 → https://evil.example"])
+check("дім — за адресою, яку візьме ядро", said["home"] == "Дім → http://evil.example:8123")
+check("тека команди", said["jobs"][1].endswith("python x.py [\\\\evil\\share]"))
+check("голос, вимкнений нагляд, дозвіл для доручень, типова адреса MQTT", said["voice"].startswith("openai · ha") and said["muted"] == ["watchdog", "notify", "incidents"]
+      and len(said["errand_rules"]) == 1 and said["mqtt"].startswith("homeassistant → "))
 
 # експорт: зіпсоване чи чуже — вголос
 clean(); st = Store(); f, seal, prof = machine(st); f.gateway.rules.list = lambda: []
