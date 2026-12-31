@@ -262,7 +262,7 @@ class Voice:
             self._busy.release()
 
     def _failed(self, t: Turn, why: str, asked: bool) -> None:
-        """У журналі — і невдале звернення: хто й звідки питав, має бути видно завжди."""
+        """У журналі — і невдале звернення, яке Mozok узяв: хто й звідки питав, має бути видно."""
         if asked:
             try:
                 self.facade.journal.add(t.actor, "voice.turn", False, f"Голосове звернення з «{t.device}» не вдалося: {why}")

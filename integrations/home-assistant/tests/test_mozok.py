@@ -123,6 +123,9 @@ async def test_announced_before_the_old_address_dies(hass, mozok) -> None:
     mozok.sockets.clear()
     await mozok.start()  # the same Mozok at a new address
     await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_ZEROCONF}, data=found(mozok))
+    forged = found(mozok)
+    forged.port = 1  # announced later than the real one, and nobody is there
+    await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_ZEROCONF}, data=forged)
     assert entry.data["port"] != mozok.port and entry.runtime_data.connected
     for ws in old[1]:
         await ws.close(code=1001)

@@ -169,8 +169,16 @@ def _custom(enable_custom_integrations, socket_enabled):
 
 
 @pytest.fixture
-async def mozok(tmp_path):
-    """A running stand-in."""
+async def mozok(hass, tmp_path):
+    """A running stand-in. It lives in the loop of Home Assistant, which counts every loose error as its own: a client
+    that refuses the certificate and hangs up is a loose error of the server's side, and exactly what some tests want."""
+    count = hass.loop.get_exception_handler()
+
+    def without_hangups(loop, context):
+        if not (isinstance(context.get("exception"), ConnectionResetError) and "incoming connection" in str(context.get("message"))):
+            count(loop, context)
+
+    hass.loop.set_exception_handler(without_hangups)
     server = FakeMozok(tmp_path)
     await server.start()
     yield server

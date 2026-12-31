@@ -50,7 +50,7 @@ class MozokLink:
         self.signal = f"{DOMAIN}_{entry.entry_id}"
         self._store: Store[dict[str, str]] = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
         self._quiet_since: float | None = time.monotonic()
-        self._elsewhere: tuple[list[str], int] | None = None  # the last announced address
+        self._elsewhere: list[tuple[list[str], int]] = []  # the last announced addresses, the newest first
 
     @property
     def issue_id(self) -> str:
@@ -70,7 +70,8 @@ class MozokLink:
     async def announced(self, hosts: list[str], port: int) -> None:
         """Mozok is announced at this address. Remembered, because an address change is announced before the old
         connection is noticed to be dead; a working connection is left alone."""
-        self._elsewhere = (hosts, port)
+        # Anyone on the network can announce, so the last few are kept: a forged one does not push the real one out.
+        self._elsewhere = [(hosts, port), *(x for x in self._elsewhere if x != (hosts, port))][:4]
         if not self.connected:
             await move(self.hass, self.entry, hosts, port)
 
@@ -127,8 +128,11 @@ class MozokLink:
             watch.cancel()
 
     async def _moved(self) -> bool:
-        """The old address is dead: try the announced one. The entry reloads there."""
-        return self._elsewhere is not None and await move(self.hass, self.entry, *self._elsewhere)
+        """The old address is dead: try the announced ones, the newest first. The entry reloads there."""
+        for hosts, port in list(self._elsewhere):
+            if await move(self.hass, self.entry, hosts, port):
+                return True
+        return False
 
     @callback
     def _refused(self, why: str) -> None:
