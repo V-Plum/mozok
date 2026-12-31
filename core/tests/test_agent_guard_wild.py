@@ -85,6 +85,7 @@ if os.name != "nt":                        # імена того самого м
     (HOME / "Proj" / "Src").mkdir()
     each("folders with capital letters: nothing lies there", ["ls *", f"{MORE} *.py", f"{MORE} *"], False, "Proj/Src")
     each("folders with capital letters: a key does lie there", [f"{MORE} ../Cfg/*", f"cd ../Cfg && {MORE} *"], True, "Proj/Src")
+    each("an escaped pattern in a clean folder", ["find . -name \\*.json", "find . -name '*.json'"], False)
     key = str(STATE / TOKEN)
     each("another name of the same file", [f"{MORE} {k}" for k in ("/" + key, "/." + key, "/proc/self/root" + key, "/proc/1/root/proc/self/root" + key, "//proc/42/task/42/root/" + key,
                                            key.replace("state/", "sta\\te/"), key.replace("state/", 'st"at"e/'), "/proc/self/cwd/../data/state/" + TOKEN, "/proc/self/root/../" + key)], True)

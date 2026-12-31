@@ -13,6 +13,7 @@ import re
 import time
 
 LOOK = 1.2                                 # секунд на огляд тек за один виклик хука: не встиг хук — CLI вважає це згодою
+WHOLE = 2.5                                # секунд на весь виклик: далі — відмова
 _QUOTES = re.compile("[\"'`^“”‘’\\\\]")
 _STRANGE = re.compile(r"[$%`]|::|:\(|(?<![\w])~|\b[a-z]:", re.I)         # змінні, підстановки, диски, корінь git, домашня тека
 _ROOTED = re.compile(r"(?<![\w.*?\]\-/\\])[/\\]|(?:^|\s)-\w*[/\\]")         # скісна на початку шляху, зокрема відразу після прапорця
@@ -52,6 +53,7 @@ class Look:
 
     def __init__(self, state: str, names: tuple):
         self.names, self.left, self.done = names, LOOK, {}
+        self.until = time.monotonic() + WHOLE
         self.state = self._real(state) if state else ""
 
     @staticmethod

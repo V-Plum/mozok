@@ -81,6 +81,17 @@ check("mirror: extra files go, what lies under an excluded name stays", sync() =
 plain = lambda root: {k: v for k, v in tree(root).items() if not k.startswith("target") and not k.endswith(".log")}      # noqa: E731
 put("a.txt", "three"); shutil.rmtree(A / "порожня"); put("порожня", "now a file"); (A / "глибоко/ще/b.txt").unlink(); put("глибоко/ще/b.txt/c", "now a folder")
 check("mirror: a change, a file in place of a folder and the other way round", sync()[1] == [] and plain(A) == plain(B) and tree(B)["a.txt"] == "three" and tree(B)["порожня"] == "now a file")
+# Файл змінився, поки його копіювали: наступний запуск має це побачити
+(A / "live").write_text("one1"); real_copy = shutil.copyfile
+def late(a, b, **k):
+    real_copy(a, b, **k)
+    if str(a).endswith("live"): pathlib.Path(a).write_text("two2")
+shutil.copyfile = late; sync(); shutil.copyfile = real_copy
+check("mirror: a file rewritten while it was being copied is copied again", (B / "live").read_text() == "one1" and sync()[1] == [] and (B / "live").read_text() == "two2")
+(A / "live").write_text("tri3"); check("mirror: ...and one rewritten a moment later, with the same size", sync()[1] == [] and (B / "live").read_text() == "tri3")
+(A / "gone").write_text("x"); p_ = mc.plan(str(A), str(B), EX); (A / "gone").unlink()
+check("mirror: a temporary file deleted before its turn is not a failure", mc.apply(str(A), str(B), EX, p_) == [] and not (B / "gone").exists())
+(A / "live").unlink(); long_ = "д" * 125; (A / long_).write_text("x"); check("mirror: a name of the greatest length", sync()[1] == [] and (B / long_).exists()); (A / long_).unlink(); sync()
 real_scan, before = os.scandir, tree(B)
 def blind(p):
     if str(p).endswith("глибоко"): raise PermissionError(13, "no")
@@ -94,7 +105,30 @@ if not NT:
     check("mirror: links are neither copied nor followed out of the copy", sync()[1] == [] and not (B / "link").exists() and not (B / "pipe").exists() and not os.path.lexists(B / "way out") and (tmp / "назад" / "порожня").exists()
           and not (B / "порожня").is_symlink() and (tmp / "один" / "f").read_text(encoding="utf-8") == "now a file")
 
+    os.chmod(A / "глибоко", 0o500); sync()
+    check("mirror: rights of folders, the copy stays writable for the next run", (B / "глибоко").stat().st_mode & 0o777 == 0o700)
+
+# ---- канал колектора ----
+from aihome_cc import collector_proc as cp, paths, startup
+import socket, threading, types
+paths.STATE.mkdir(parents=True, exist_ok=True); (paths.STATE / "api_token").write_text("t" * 40)
+if not NT: pathlib.Path(cp.address()).write_text("left by a dead process")
+ear = cp.listen(); threading.Thread(target=cp.Child.serve, args=(types.SimpleNamespace(handle=lambda r: {"ok": True, "op": r["op"]}, log=None), ear), daemon=True).start()
+check("the collector's channel carries a request and its answer", cp.call({"op": "status"}) == {"ok": True, "op": "status"})
+
+# ---- порт після перезапуску ----
+s1 = socket.create_server(("127.0.0.1", 0)); port = s1.getsockname()[1]; c1 = socket.create_connection(("127.0.0.1", port)); a1, _ = s1.accept()
+check("a port someone listens on is not free", startup.who_holds("127.0.0.1", port, 0.3) == "other")
+a1.close(); c1.close(); s1.close(); check("a port with connections just closed by the core is free again", startup.who_holds("127.0.0.1", port, 0.3) == "free")
+
+# ---- служба чи лише згадка про неї ----
+from aihome_cc.services import _runs
+check("a service is a process that runs its script", all(_runs(c, "load_monitor.py", "pythonw") for c in ('"C:\\Py\\pythonw.exe" C:\\w\\load_monitor.py', '/usr/bin/python3.13 -u /srv/load_monitor.py --x', '"C:\\Program Files\\py\\python.exe" "C:\\my dir\\load_monitor.py"')))
+check("...not an editor, a shell or an agent that mentions it", not any(_runs(c, "load_monitor.py", "pythonw") for c in ("notepad.exe C:\\w\\load_monitor.py", 'claude.exe -p "fix load_monitor.py please"', "bash -c 'tail load_monitor.py'", 'python.exe -c "print(1) # load_monitor.py is fine"', "")))
+
 # ---- копії ----
+from aihome_cc import mount_point
+check("a folder knows its mount; the same place is not lost, another is", mount_point.of(tmp) == ("" if NT else mount_point.of(tmp / "nowhere" / "deep")) and not mount_point.lost(tmp, mount_point.of(tmp)) and not mount_point.lost(tmp, None) and (NT or mount_point.lost(tmp, "/mnt/nas")))
 if not NT:
     def refused(p):
         try: br.clean_dest({"path": p})

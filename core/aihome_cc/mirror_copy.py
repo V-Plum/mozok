@@ -9,7 +9,8 @@ import os
 import shutil
 import stat
 
-SAME_SEC = 2.0          # мережеві сховища зберігають час зміни з точністю до двох секунд
+COARSE_SEC = 2.0        # деякі сховища округляють час зміни до секунди чи двох
+FINE_SEC = 0.002        # решта — до часток мілісекунди
 _PART = ".mozok-part"
 
 
@@ -27,6 +28,10 @@ def plan(source: str, target: str, ex) -> Plan:
         rel = stack.pop()
         try:
             entries = sorted(os.scandir(os.path.join(source, rel)), key=lambda e: e.name)
+        except FileNotFoundError:
+            if not rel:
+                out.unread.append(".")
+            continue                                           # теку щойно стерли: це не збій
         except OSError:
             out.unread.append(rel or ".")
             continue
@@ -43,6 +48,8 @@ def plan(source: str, target: str, ex) -> Plan:
                     out.files[at] = st
                     if not _same(os.path.join(target, at), st):
                         out.bytes += st.st_size
+            except FileNotFoundError:
+                continue
             except OSError:
                 out.unread.append(at)
     return out
@@ -53,7 +60,30 @@ def _same(path: str, st: os.stat_result) -> bool:
         have = os.lstat(path)
     except OSError:
         return False
-    return stat.S_ISREG(have.st_mode) and have.st_size == st.st_size and abs(have.st_mtime - st.st_mtime) <= SAME_SEC
+    near = COARSE_SEC if have.st_mtime_ns % 10**9 == 0 else FINE_SEC
+    return stat.S_ISREG(have.st_mode) and have.st_size == st.st_size and abs(have.st_mtime_ns - st.st_mtime_ns) <= near * 1e9
+
+
+def _copy(src: str, dst: str) -> None:
+    """Файл із правами й часом. Час — той, що був ДО читання: зміниться файл тим часом — наступний запуск це побачить."""
+    part = os.path.join(os.path.dirname(dst), _PART)           # коротка назва: до довгої суфікс уже не влазить
+    st = os.stat(src)
+    try:
+        os.close(os.open(part, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600))
+        shutil.copyfile(src, part)
+        _mode(part, st.st_mode)
+        os.utime(part, ns=(st.st_atime_ns, st.st_mtime_ns))
+        os.replace(part, dst)                                  # обірване копіювання не псує попереднього файла
+    finally:
+        if os.path.lexists(part):
+            os.unlink(part)
+
+
+def _mode(path: str, mode: int) -> None:
+    try:
+        os.chmod(path, stat.S_IMODE(mode))
+    except OSError:                                            # мережева тека може прав не мати — це не привід лишитись без копії
+        pass
 
 
 def apply(source: str, target: str, ex, p: Plan) -> list[str]:
@@ -74,14 +104,16 @@ def apply(source: str, target: str, ex, p: Plan) -> list[str]:
             continue
         try:
             _clear(dst, want_dir=False)
-            try:
-                shutil.copy2(os.path.join(source, rel), dst + _PART)
-                os.replace(dst + _PART, dst)                   # обірване копіювання не псує попереднього файла
-            finally:
-                if os.path.lexists(dst + _PART):
-                    os.unlink(dst + _PART)
+            _copy(os.path.join(source, rel), dst)
         except OSError as e:
+            if isinstance(e, FileNotFoundError) and os.path.isdir(source) and not os.path.lexists(os.path.join(source, rel)):
+                continue                                       # тимчасовий файл стерли, поки йшло копіювання
             bad.append(f"{rel}: {e.strerror or e}")
+    for rel in reversed(p.dirs):
+        try:                                                   # собі запис лишаємо: інакше наступна копія в теку не ввійде
+            _mode(os.path.join(target, rel), os.stat(os.path.join(source, rel)).st_mode | stat.S_IRWXU)
+        except OSError:
+            pass
     return bad
 
 

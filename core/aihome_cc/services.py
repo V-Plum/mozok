@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import pathlib
+import re
 import signal
 import subprocess
 import sys
@@ -35,6 +36,21 @@ def _kill(pid: int) -> None:
         os.kill(pid, signal.SIGTERM)          # на Windows — TerminateProcess
     except OSError:
         pass
+
+
+def _runs(cmd: str, match: str, program: str) -> bool:
+    """Чи це справді служба, а не редактор чи агент, у чиєму рядку команди згадано її файл."""
+    words = [w.strip('"') for w in re.findall(r'(?:[^\s"]|"[^"]*")+', cmd.lower())]
+    if not words:
+        return False
+    exe = _program(words[0])
+    if exe != _program(program.lower()) and not re.fullmatch(r"python[\d.]*|py", exe.removesuffix("w")):
+        return False
+    return any(match in w and (" " not in w or w.endswith(match)) for w in words[1:]) or " " in match and match in cmd.lower()
+
+
+def _program(path: str) -> str:
+    return re.split(r"[/\\]", path)[-1].removesuffix(".exe")
 
 
 class ServiceSupervisor:
@@ -93,7 +109,7 @@ class ServiceSupervisor:
                 i.update(note="не вдалося перевірити, чи служба вже працює", retry_at=self._now() + EXTERNAL_RECHECK)
                 self.log.warning("служба '%s': перелік процесів недоступний: %r", sid, e)
                 return
-            same = [pid for pid, cmd in procs if match in cmd.lower() and pid != os.getpid()]
+            same = [pid for pid, cmd in procs if pid != os.getpid() and _runs(cmd, match, str(d["command"][0]))]
             mine = self._pids.get(sid)
             if mine in same:             # лишилась від попереднього запуску ядра — це наша, перезапускаємо під наглядом
                 self.log.info("служба '%s': знайдено копію від попереднього запуску ядра (pid %s) — зупиняю", sid, mine)

@@ -29,6 +29,7 @@ import base64
 import fnmatch
 import hashlib
 import json
+import math
 import os
 import pathlib
 import posixpath
@@ -97,8 +98,7 @@ def _resolve(text: str, cwd: str = "") -> str:
     if not t:
         return ""
     if POSIX:
-        t = posix.path(posix.path(t, cwd) if t[0] in "/~" or not cwd else cwd.rstrip("/") + "/" + t, cwd).lower()
-        return _tidy(t)
+        return _tidy(posix.path(t, cwd).lower())
     # Інші імена того самого місця: \\?\C:\…, \\.\C:\…, \\?\UNC\сервер\…, \\localhost\C$\… — усе це звичайний шлях диска.
     t = re.sub(r"^//[?.]/unc/", "//", t)
     t = re.sub(r"^//[?.]/", "", t)
@@ -152,19 +152,26 @@ def _hit(path: str, state: str, writer: bool = False) -> bool:
     return rel[0] == "agents" and len(rel) == 2 and rel[1].endswith(".settings.json")
 
 
-def _command_hit(command: str, state: str, cwd: str, plain: bool = False) -> bool:
+def _command_hit(command: str, state: str, cwd: str, plain: bool = False, until: float = math.inf) -> bool:
     """plain — лише адреси без шаблонів."""
     # sh читає «\x» як «x», а «"a"b» як «ab»; другий погляд — текст як є: зворотна скісна там межа тек, як у Windows.
-    return any(_says_key(c, state, cwd, plain) for c in dict.fromkeys((posix.command(command), command) if POSIX else (command,)))
+    if not POSIX:
+        return _says_key(command, state, cwd, plain, until)
+    read = posix.command(command)
+    return any(_hit(p, state) for p in posix.written(read, state)) or any(_says_key(c, state, cwd, plain, until) for c in dict.fromkeys((read, posix.as_is(command))))
 
 
-def _says_key(command: str, state: str, cwd: str, plain: bool) -> bool:
-    here, moving = cwd, False
+def _says_key(command: str, state: str, cwd: str, plain: bool, until: float) -> bool:
+    here, moving, seen = cwd, False, set()
     command = re.sub(r"\{[^{}\s/\\]*\}", "*", command)     # {a,b} оболонки — як будь-яка назва (до поділу за комами)
     for tok in _TOKEN.findall(command):
+        if time.monotonic() > until:                       # хук, що не встиг, CLI вважає згодою: краще відмовити самим
+            return True
         if moving:                                         # «cd тека»: решта команди працює вже там
+            if len(tok) > 1 and tok[0] == "-" or tok.lower() == "/d":      # «cd -P тека», «cd /d тека»: тека ще попереду
+                continue
             moving = False
-            if not tok.startswith("-") and not tok.startswith("/d"):
+            if tok != "-":
                 here = _resolve(tok, here)
                 if _hit(here, state):
                     return True
@@ -172,8 +179,9 @@ def _says_key(command: str, state: str, cwd: str, plain: bool) -> bool:
         if tok.lower() in _CD:
             moving = True
             continue
-        if plain and _WILD.search(tok):
+        if plain and _WILD.search(tok) or (here, tok) in seen:
             continue
+        seen.add((here, tok))
         # Назва ключа як слово (пошук по коду, текст коміту) адресою не стає: шлях до неї має справді вести в теку стану.
         if _hit(_resolve(tok, here), state):
             return True
@@ -240,7 +248,7 @@ def blocked(tool_input, state_dir: str = "", cwd: str = "", tool: str = "", look
                     return True
         elif key in PATH_KEYS and (_hit(_resolve(value, cwd), state, writer) or _hit(_real(value, cwd), state, writer)):
             return True
-        elif key in COMMAND_KEYS and _command_hit(value, state, cwd) and (_command_hit(value, state, cwd, plain=True) or not _free(value, raw, state, look)):
+        elif key in COMMAND_KEYS and _command_hit(value, state, cwd, until=look.until) and (_command_hit(value, state, cwd, True, look.until) or not _free(value, raw, state, look)):
             return True
     return False
 

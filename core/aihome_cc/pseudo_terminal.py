@@ -4,6 +4,8 @@
 """
 from __future__ import annotations
 import os
+import queue
+import threading
 
 
 def spawn(argv: list[str], cwd: str | None, env: dict, rows: int, cols: int):
@@ -19,6 +21,23 @@ def _posix():
     class Pty(PtyProcessUnicode):
         def __init__(self, pid, fd):
             super().__init__(pid, fd, codec_errors="replace")      # байт не в UTF-8 — ще не кінець сесії
+            self._typed: queue.Queue = queue.Queue()
+            threading.Thread(target=self._type, daemon=True, name="pty-write").start()
+
+        def _type(self):
+            """Програма, що не читає ввід, зупиняє запис: чекає цей потік, а не цикл подій з усіма сесіями."""
+            while (text := self._typed.get()) is not None:
+                try:
+                    super().write(text)
+                except (OSError, ValueError):       # сесія скінчилась
+                    return
+
+        def write(self, s):
+            self._typed.put(s)
+
+        def close(self, force=True):
+            self._typed.put(None)
+            super().close(force)
 
         def read(self, size=1024):
             while True:                     # розрізаний посередині символ дає порожній рядок: чекаємо решту

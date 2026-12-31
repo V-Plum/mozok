@@ -22,7 +22,7 @@ import tarfile
 import tempfile
 import time
 
-from . import backup_records as br, mirror_copy
+from . import backup_records as br, mirror_copy, mount_point
 from . import paths
 from .config import Config
 from .os_process import NO_WINDOW
@@ -175,6 +175,8 @@ class Runner:
                     if self.plan or read_state(rid).get("last_ok") or not self.root.parent.is_dir():
                         raise Stop(f"сховище недоступне: {self.root}", alert=False)
                     self.root.mkdir()
+                if mount_point.lost(self.root, read_state(rid).get("mount")):
+                    raise Stop(f"сховище не під'єднано: {self.root}", alert=False)
                 self.remote_log = self.rec["type"] != "archive"
             self.log(f"{MARK}: {self.rec['title']} ===")
             self.export_tasks()
@@ -193,7 +195,7 @@ class Runner:
             self.log(f"ПОМИЛКА: {text}")
         if not self.plan:
             now = time.time()
-            write_state(rid, last_end=now, ok=ok, error=text, alert=not ok and alert, **({"last_ok": now} if ok else {}))
+            write_state(rid, last_end=now, ok=ok, error=text, alert=not ok and alert, **({"last_ok": now, "mount": mount_point.of(self.root) if self.root is not None else ""} if ok else {}))
         return 0 if ok else 1
 
     def guard(self, new: float, first: bool) -> None:

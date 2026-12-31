@@ -186,7 +186,7 @@ class CollectorEngine:
 
     def _acquire_mutex(self) -> bool:
         """Не-фатальний: True якщо ми власники стору (можна писати), False якщо зайнято."""
-        self._mutex = sole_writer.take(self.mutex_name)
+        self._mutex = sole_writer.take(self.mutex_name, getattr(self._C, "STORE_DIR", None))
         return self._mutex is not None
 
     async def run(self, stop: asyncio.Event):
