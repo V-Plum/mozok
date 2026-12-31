@@ -294,6 +294,11 @@ check("зайняте доручення людини — чекаємо", said 
 st, f, seal, prof = fresh(); ef.write_text("[{", encoding="utf-8"); P.apply(f.config, seal, log); check("зіпсований файл людини не затирається", ef.read_text(encoding="utf-8") == "[{")
 st, f, seal, prof = fresh(False); ef.write_text("[]", encoding="utf-8"); busy(ef); check("зайнятий файл — профіль не приймаємо", P.configured(f)); free(); check("порожній — приймаємо", not P.configured(f))
 
+# ядро встигло попрацювати з чужими паузами й зробити їх копію: скасування прибирає і її
+from aihome_cc.jobs import JobRegistry
+st, f, seal, prof = fresh(); f, seal, prof = half(st, f, seal); JobRegistry(log); spare = paths.STATE / "jobs.last.json"; had = "clean" in spare.read_text(encoding="utf-8")
+prof.cancel("ui"); f, seal, prof = machine(st); P.apply(f.config, seal, log); check("чужі паузи не вертаються з копії", had and not spare.exists() and JobRegistry(log)._st == {})
+
 # копія з чужого файла, яку людина вже доповнила своєю, лишається на паузі
 COPY = {**GOOD, "config": {**GOOD["config"], "backups": {"records": [{"id": "far", "title": "Чужа", "type": "archive", "sources": ["C:\\Home"], "dest": {"kind": "path", "path": "D:\\Copy"}, "schedule": {"daily": "03:00"}}]}}}
 st, f, seal, prof = fresh(False); prof.bring(base64.b64encode(P.lock(COPY, PW)).decode(), PW, "ui"); real = P._keys_in

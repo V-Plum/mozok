@@ -1,8 +1,9 @@
 """Файл стану завдань state/jobs.json (AH-311): паузи, хто веде завдання, останні запуски.
 
-Зіпсований файл — не порожній: чиєсь «на паузі» з нього мовчки не зникає. Поруч лежить копія (jobs.last.json), яку ядро
-оновлює, щойно змінилась чиясь пауза, і щонайменше раз на годину. Зіпсувався основний — беремо копію; немає й копії —
-завдання стають на паузу, доки людина їх не перегляне. Сам зіпсований файл зберігаємо як jobs.broken-<час>.json."""
+Зіпсований файл — не порожній: чиєсь «на паузі» з нього мовчки не зникає. Поруч лежить копія (jobs.last.json): її
+пишемо, щойно змінилась чиясь пауза чи закінчилось завдання, що йде за годинником, а решту змін — не частіше ніж раз на
+годину. Основний зник чи зіпсувався — беремо копію; немає й копії — завдання стають на паузу, доки людина їх не перегляне.
+Сам зіпсований файл зберігаємо як jobs.broken-<час>.json."""
 from __future__ import annotations
 import json
 import os
@@ -13,12 +14,8 @@ from .actions import when
 
 KEEP_EVERY = 3600
 BROKEN_KEEP = 5
-RESTORED = "Файл стану завдань був зіпсований: узято його останню копію, паузи на місці. Зіпсований файл збережено поруч."
-LOST = "Файл стану завдань зіпсований, а копії немає. Завдання й служби ядра поставлено на паузу: перегляньте їх і зніміть паузу з потрібних. Зіпсований файл збережено поруч."
-
-
-class Busy(OSError):
-    """Файл є, але зараз не читається."""
+RESTORED = "Файл стану завдань зник або був зіпсований: узято його останню копію, паузи на місці."
+LOST = "Файл стану завдань зіпсований, а копії немає. Завдання й служби ядра поставлено на паузу: перегляньте їх і зніміть паузу з потрібних."
 
 
 def write(path: pathlib.Path, text: str) -> None:
@@ -41,35 +38,45 @@ def _read(path: pathlib.Path) -> dict | None:
     return st if isinstance(st, dict) and all(isinstance(v, dict) for v in st.values()) else None
 
 
-def _last(path: pathlib.Path) -> pathlib.Path:
+def last(path: pathlib.Path) -> pathlib.Path:
     return path.with_name(path.stem + ".last.json")
 
 
 def read(path: pathlib.Path) -> tuple[dict, str | None]:
-    """(стан, None | RESTORED | LOST). OSError — зараз не прочитати: ні сам файл, ні копію, або зіпсований ніде зберегти."""
+    """(стан, None | RESTORED | LOST). OSError — зараз не прочитати: сам файл чи копію."""
+    there = True
     try:
         st = _read(path)
     except FileNotFoundError:
-        return {}, None
+        st, there = None, False
     if st is not None:
         return st, None
     try:
-        st = _read(_last(path))
+        st = _read(last(path))
     except FileNotFoundError:
-        pass
-    _set_aside(path)
+        if not there:                            # нове місце
+            return {}, None
+    if there:
+        _set_aside(path)
     return (st, RESTORED) if st is not None else ({}, LOST)
 
 
 def _set_aside(path: pathlib.Path) -> None:
-    raw = path.read_bytes()
-    old = sorted(path.parent.glob(path.stem + ".broken-*.json"))
-    if any(f.stat().st_size == len(raw) and f.read_bytes() == raw for f in old):      # той самий: ядро вже бачило його минулого старту
-        return
-    path.with_name(f"{path.stem}.broken-{time.strftime('%Y%m%d-%H%M%S')}.json").write_bytes(raw)
-    for f in old[:-(BROKEN_KEEP - 1)]:
-        try:
+    """Для розбору. Не вийшло — паузи важливіші: через це не чекаємо."""
+    new = path.with_name(f"{path.stem}.broken-{time.strftime('%Y%m%d-%H%M%S')}.json")
+    tmp = new.with_suffix(".tmp")
+    try:
+        raw = path.read_bytes()
+        old = sorted(path.parent.glob(path.stem + ".broken-*.json"))
+        if any(f.read_bytes() == raw for f in old):      # той самий: ядро вже бачило його минулого старту
+            return
+        tmp.write_bytes(raw)
+        tmp.replace(new)
+        for f in old[:-(BROKEN_KEEP - 1)]:
             f.unlink()
+    except OSError:
+        try:
+            tmp.unlink(missing_ok=True)
         except OSError:
             pass
 
@@ -78,7 +85,11 @@ class Copy:
     """Копія поруч: пишеться рідко, бо стан міняється щохвилини, а паузи — ні."""
 
     def __init__(self, path: pathlib.Path, now=time.time):
-        self.path, self._now, self._what, self._at = _last(path), now, None, 0.0
+        self.path, self._now, self._what, self._at = last(path), now, None, 0.0
+
+    def stale(self) -> None:
+        """Наступний запис стану оновить і копію."""
+        self._what = None
 
     def keep(self, st: dict) -> None:
         what = {j: (bool(v.get("paused")), v.get("mode"), bool(v.get("lost"))) for j, v in st.items()}
@@ -93,7 +104,10 @@ class Copy:
 def tell(facade, log) -> None:
     """Що сталося зі станом завдань — у журнал: на старті або щойно файл прочитався."""
     for ok, text in facade.jobs.told():
-        facade.journal.add("ядро", "jobs.state", ok, text)
+        try:
+            facade.journal.add("ядро", "jobs.state", ok, text)
+        except Exception as e:                       # noqa: BLE001 — журнал не має зупинити ні старт, ні завдання
+            log.warning("завдання: запис про файл стану не потрапив у журнал: %r (%s)", e, text)
     for j in facade.jobs.interrupted():              # завдання, які застав минулий збій ядра (AH-260)
         try:
             at = when(j["started"])

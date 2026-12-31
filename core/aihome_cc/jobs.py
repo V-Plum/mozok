@@ -191,7 +191,7 @@ class JobRegistry:
         self._win_at = 0.0
         self._st: dict = {}
         self._blind = False                        # jobs.json є, але зайнятий: чия пауза, невідомо — нічого не запускаємо й не пишемо
-        self._lost = False                         # стан зіпсований і копії немає: завдання, про які нічого не відомо, — на паузу
+        self._lost: float | None = None            # коли виявилось, що стан зіпсований і копії немає: завдання, про які нічого не відомо, — на паузу
         self._held_ids: set[str] = set()           # уже поставлені так на паузу: зняту людиною паузу не повертаємо
         self._told: list[tuple[bool | None, str]] = []
         self._copy = jobs_state.Copy(state, now)
@@ -215,7 +215,9 @@ class JobRegistry:
         if how:
             self.log.error("завдання: %s", how)
             self._told.append((how == jobs_state.RESTORED, how))
-            self._lost = how == jobs_state.LOST
+            self._lost = self._now() if how == jobs_state.LOST else None
+            for v in st.values():                       # копія могла відстати: «наступний запуск» із неї — це вже минулий
+                v.pop("next", None)
         # Завдання, яке застав збій ядра (AH-260): підсумок невідомий — так і показуємо, а не мовчимо.
         for jid, st in self._st.items():
             since = st.pop("running_since", None) if isinstance(st, dict) else None
@@ -228,7 +230,7 @@ class JobRegistry:
                 self._save()                            # щоб другий збій поспіль не повідомив про те саме ще раз
             except OSError as e:
                 self.log.warning("завдання: стан після збою не записано: %r", e)
-        else:
+        elif not how:
             self._spare()
         self._hold_unknown(self._defs)
         return True
@@ -241,8 +243,8 @@ class JobRegistry:
 
     def _hold_unknown(self, ids) -> None:
         """Стан утрачено: чиє завдання стояло на паузі, невідомо, тож не запускаємо жодного. Завдання плагінів і копій
-        приходять слідом за файлом, тому це діє й для них, доки ядро стартує; створене людиною пізніше — вже ні."""
-        if not self._lost or self._now() - self._born > STARTUP_GRACE:
+        приходять слідом за файлом, тому це діє й для них ще кілька хвилин; створене людиною пізніше — вже ні. Під замком."""
+        if self._lost is None or self._now() - self._lost > STARTUP_GRACE:
             return
         new = [j for j in ids if j in self._defs and j not in self._held_ids and (self._defs[j]["kind"] == "native" or self.mode(j))]
         self._held_ids.update(new)
@@ -296,7 +298,8 @@ class JobRegistry:
                     self._st[jid] = {"paused": True}
             self._defs, self._defs_mtime = {**{k: v for k, v in self._extra.items() if k not in defs}, **defs}, mtime
             self._win_at = 0.0
-            self._hold_unknown(defs)
+            with self._lock:
+                self._hold_unknown(defs)
             self.log.info("завдання: прочитано %d із %s", len(defs), self._defs_path.name)
         except Exception as e:      # зіпсований файл не має зупиняти вже відомі завдання
             self._defs_mtime = mtime
@@ -316,7 +319,8 @@ class JobRegistry:
                 self._st[jid] = {"paused": True}
             self._extra[jid] = d
             self._defs.setdefault(jid, d)
-            self._hold_unknown([jid])
+            with self._lock:
+                self._hold_unknown([jid])
 
     def replace_defs(self, group: str, rows: list[dict]) -> None:
         """Завдання, які веде саме ядро за власними налаштуваннями (копії, AH-179): весь перелік групи наново."""
@@ -539,6 +543,8 @@ class JobRegistry:
             if code != 0:
                 st["fails"] = st.get("fails", 0) + 1
                 st["last_fail"] = t0
+            if not d.get("every_sec"):
+                self._copy.stale()                  # за старою копією добовий запуск «надолужили» б удруге
             self._save()
         if code != 0:
             self.log.warning("завдання '%s': %s", jid, note or f"код {code}")
@@ -574,8 +580,20 @@ class JobRegistry:
                         env=dict(os.environ, MOZOK_TASKS=json.dumps(names)))
             data = json.loads(r.stdout.decode("utf-8", errors="replace") or "[]")
             self._win = {x["name"]: x for x in data}
+            self._settle()
         except Exception as e:
             self.log.warning("завдання: Планувальник не опитано: %r", e)
+
+    def _settle(self) -> None:
+        """Після втрати стану: задача Windows увімкнена — отже, її й веде Windows, і переглядати тут нічого."""
+        with self._lock:
+            done = [j for j, d in self._defs.items() if d["kind"] == "wintask" and (self._st.get(j) or {}).get("lost")
+                    and (self._win.get(d["task"]) or {}).get("state") in ("Ready", "Running", "Queued")]
+            for j in done:
+                self._st[j].pop("lost")
+                self._st[j].pop("paused", None)
+            if done:
+                self._save()
 
     def _schtasks(self, *args) -> None:
         r = _hidden(["schtasks", *args], timeout=30)
@@ -717,7 +735,8 @@ class JobRegistry:
                                         else f"код 0x{res:X}"),
                                 runs=None, fails=None, has_log=False)
             if (self._st.get(jid) or {}).get("lost"):
-                base.update(result="стан завдань було зіпсовано: перегляньте й зніміть паузу, якщо воно потрібне")
+                base.update(result="стан завдань було зіпсовано: перегляньте й зніміть паузу, якщо воно потрібне" if d["kind"] == "native" else
+                            "стан завдань було зіпсовано: якщо зняти паузу, це завдання вестиме Планувальник Windows")
             if self._blind and (d["kind"] == "native" or base["mode"]):      # чи на паузі й чиє воно, зараз невідомо
                 base.update(state="unknown", result="стан не читається: файл зайнятий", next=None, starting=False)
             out.append(base)

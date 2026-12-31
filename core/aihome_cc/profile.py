@@ -39,7 +39,7 @@ import time
 
 import yaml
 
-from . import __version__, agent_roles, paths
+from . import __version__, agent_roles, jobs_state, paths
 
 MAGIC = b"MOZOK-PROFILE-1\n"                 # він же каже, як саме виведено ключ: параметри з файла не беруться
 SALT, NONCE = 16, 12
@@ -923,6 +923,8 @@ def _undo(rec: dict, config, seal, log) -> tuple[bool, bool]:
         f = paths.STATE / "jobs.json"
         try:
             was, now = bytes_of(rec["held"]["was"]), _peek(f)
+            if was is None:                      # стану тут не було, тож і копії: інакше ядро взяло б чужі паузи з неї
+                jobs_state.last(f).unlink(missing_ok=True)
             if now not in (was, None):
                 old, cur = json.loads(was or b"{}"), json.loads(now)
                 for jid, put in rec["held"]["ours"].items():

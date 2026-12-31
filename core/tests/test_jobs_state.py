@@ -54,6 +54,10 @@ def paused(r): return {j for j, v in r._st.items() if v.get("paused")}
 def broken(p): return sorted(p.parent.glob("jobs.broken-*.json"))
 
 
+real, real_w = pathlib.Path.read_text, pathlib.Path.write_bytes
+def no(*a, **k): raise PermissionError("busy")
+
+
 # є копія: усе, як було, без жодної дії людини
 for what, junk in (("обрізаний", b'{"d": {"paus'), ("порожній", b""), ("нулі", b"\0" * 200), ("не UTF-8", b"\xff\xfe{}"), ("не словник", b"[1]"), ("рядки не ті", b'{"d": 5}')):
     p = place(); r = reg(p); r.set_paused("d", True); r.set_mode("dual", "native"); r.flush(); p.write_bytes(junk); r = reg(p)
@@ -84,23 +88,51 @@ r.set_paused("w", False); DEFS.touch(); r._defs_mtime = None; r.reload()
 check("зняту людиною паузу не повертаємо", "w" in r.due(LATER) and "w" not in paused(r) and "w" not in paused(reg(p)))
 for j in ("d", "svc", "plug.p", "b"): r.set_paused(j, True)
 check("лишити на паузі — теж рішення", r.lost and r._st["dual"]["lost"]); r.set_paused("dual", False)
-check("двоїсте: далі веде Windows", r.win == [("/change", "/tn", "T", "/enable")] and not r.lost and ST.job_items(r)[0]["id"] != "jobs:lost")
-r._born -= J.STARTUP_GRACE + 1; r.replace_defs("backup", [{"id": "new", "title": "N", "kind": "native", "category": "schedule", "risk": "safe", "command": ["x"], "daily": "03:00"}])
+check("двоїсте: далі веде Windows", "paused" not in r._st["dual"] and r.win == [("/change", "/tn", "T", "/enable")] and not r.lost and ST.job_items(r)[0]["id"] != "jobs:lost")
+r._lost -= J.STARTUP_GRACE + 1; r.replace_defs("backup", [{"id": "new", "title": "N", "kind": "native", "category": "schedule", "risk": "safe", "command": ["x"], "daily": "03:00"}])
 check("нова копія, яку людина створила згодом, не на паузі", "new" not in paused(r))
 
-# файла немає — це просто нове місце
+# файла немає — це просто нове місце; але якщо є копія, він зник
 p = place(); r = reg(p); check("немає файла — немає й тривоги", not r.lost and r.told() == [] and paused(r) == set())
+r.set_paused("d", True); p.unlink(); r = reg(p); check("зник — беремо копію", paused(r) == {"d"} and r.told() == [(True, S.RESTORED)] and p.exists() and not broken(p))
+p.unlink(); S.last(p).write_bytes(b"{"); check("зник, і копія зіпсована — усе на паузі", {"d", "w", "svc"} <= paused(reg(p)))
 
-# зіпсований, а копія зайнята чи зберегти його ніде: чекаємо, нічого не затираючи
-real, real_w = pathlib.Path.read_text, pathlib.Path.write_bytes
-def no(*a, **k): raise PermissionError("busy")
-for what in ("копія зайнята", "диск не пише"):
-    p = place(); r = reg(p); r.set_paused("d", True); p.write_bytes(b"{")
-    if what == "копія зайнята": pathlib.Path.read_text = lambda f, *a, **k: no() if f.name == "jobs.last.json" else real(f, *a, **k)
-    else: pathlib.Path.write_bytes = no
-    r = reg(p); check(f"{what}: нічого не запускаємо", r.blind and r.due(LATER) == [] and p.read_bytes() == b"{")
-    pathlib.Path.read_text, pathlib.Path.write_bytes = real, real_w
-    check(f"{what}: звільнилось — пауза на місці", "d" not in r.due(LATER) and paused(r) == {"d"} and not r.blind)
+# втрату видно не одразу: файл був зайнятий довше, ніж ядро стартує
+p = place(); p.write_bytes(b"{"); t = [time.time()]; real = pathlib.Path.read_text; pathlib.Path.read_text = lambda f, *a, **k: no() if f == p else real(f, *a, **k)
+r = reg(p, now=lambda: t[0]); t[0] += J.STARTUP_GRACE * 3; pathlib.Path.read_text = real
+check("і тоді не запускається нічого", r.due(LATER) == [] and {"d", "w", "svc", "dual"} <= paused(r) and r.service_defs() == {} and r.lost)
+
+# обрив між «втрачено» і записом пауз: порожньої копії не лишається
+for what in ("запис не вдався", "jobs.yaml зник"):
+    p = place(); p.write_bytes(b"{"); w = S.write; away = DEFS.with_suffix(".away")
+    if what == "запис не вдався": S.write = lambda f, x: no() if f == p else w(f, x)
+    else: DEFS.rename(away)
+    reg(p); S.write = w
+    if away.exists(): away.rename(DEFS)
+    r = reg(p); check(f"{what}: наступний старт теж нічого не запускає", {"d", "w", "svc"} <= paused(r) and r.due(LATER) == [])
+
+# копія відстає не більш, ніж треба
+p = place(); r = reg(p); at = time.mktime(time.strptime("2026-06-01 04:03", "%Y-%m-%d %H:%M")); r._st["d"] = {"next": at - 180, "last_ok": at - 86400}; r._copy.stale(); r.flush(); p.write_bytes(b"{")
+r = reg(p, now=lambda: at); check("старий «наступний запуск» із копії не повторює завдання", "d" not in r.due(at) and r._st["d"]["last_ok"] == at - 86400)
+p = place(); r = reg(p); r._run("w", {"command": [sys.executable, "-c", ""], "every_sec": 60}); check("щохвилинне завдання копію не переписує", "w" not in json.loads(S.last(p).read_text()))
+r._run("d", {"command": [sys.executable, "-c", ""], "daily": "04:00"}); check("добове — так", json.loads(S.last(p).read_text())["d"]["last_ok"])
+t = [1e9]; p = place(); r = reg(p, now=lambda: t[0]); t[0] -= 9e6; r._s("d")["runs"] = 3; r.flush(); check("годинник перевели назад — копія не застигає", json.loads(S.last(p).read_text())["d"]["runs"] == 3)
+r._s("d").update(catching=True, paused=True); r.flush(); check("«надолужується» в копію не йде", "catching" not in json.loads(S.last(p).read_text())["d"])
+p = place(); p.write_bytes(b"{"); r = reg(p); r.set_paused("d", True); p.write_bytes(b"["); check("переглянуте й непереглянуте розрізняє і копія", "lost" not in reg(p)._st["d"] and reg(p)._st["w"]["lost"])
+
+# двоїсте завдання: увімкнена задача Windows сама каже, хто веде
+for st, left in (("Ready", False), ("Disabled", True)):
+    p = place(); p.write_bytes(b"{"); r = reg(p); r._win = {"T": {"name": "T", "missing": False, "state": st}}; r._settle(); row = {j["id"]: j for j in r.list()}["dual"]
+    check(f"задача Windows {st}", bool(r._st["dual"].get("lost")) is left and bool(r._st["dual"].get("paused")) is left and ("Планувальник" in row["result"]) is left)
+r.set_mode("dual", "native"); check("вибрали ядро — переглянуто", "lost" not in r._st["dual"])
+
+# зіпсований, а копія зайнята: чекаємо, нічого не затираючи; зберегти його ніде — не чекаємо
+p = place(); r = reg(p); r.set_paused("d", True); p.write_bytes(b"{"); pathlib.Path.read_text = lambda f, *a, **k: no() if f.name == "jobs.last.json" else real(f, *a, **k)
+r = reg(p); check("копія зайнята: нічого не запускаємо", r.blind and r.due(LATER) == [] and p.read_bytes() == b"{"); pathlib.Path.read_text = real
+check("звільнилось — пауза на місці", "d" not in r.due(LATER) and paused(r) == {"d"} and not r.blind)
+def half(f, b): real_w(f, b[:1]); no()
+p = place(); r = reg(p); r.set_paused("d", True); p.write_bytes(b"{{{"); pathlib.Path.write_bytes = half
+r = reg(p); pathlib.Path.write_bytes = real_w; check("зіпсований ніде зберегти — паузи все одно на місці, недописаного не лишається", paused(r) == {"d"} and not broken(p) and not list(p.parent.glob("*.tmp")))
 
 # журнал: і тоді, коли файл прочитався вже після старту
 rows = []; p = place(); p.write_text(json.dumps({"d": {"running_since": time.time() - 60}})); pathlib.Path.read_text = lambda f, *a, **k: no() if f == p else real(f, *a, **k)
@@ -109,6 +141,8 @@ S.tell(f, log); check("доки не прочитали — мовчимо", row
 from aihome_cc.engines.jobs_engine import JobsEngine
 r.start = lambda jid: None; r.services = None; e = JobsEngine(f, log); e.tick(); e.tick()
 check("перерване завдання дійшло до журналу один раз", [x[1] for x in rows] == ["jobs.interrupted"] and "«D»" in rows[0][3])
+
+f.jobs = types.SimpleNamespace(told=lambda: [(True, "x")], interrupted=lambda: []); f.journal.add = no; S.tell(f, log); check("журнал не пише — ядро йде далі", True)
 
 # зіпсованих зберігаємо небагато
 p = place()
