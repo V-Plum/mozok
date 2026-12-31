@@ -419,18 +419,6 @@ export async function setupDo(action: string, params: Record<string, unknown> = 
 export async function setupTelegram(body: { token?: string; purpose?: "alerts" | "assistant"; save?: boolean; name?: string; cancel?: boolean }): Promise<import("./types").SetupInfo> {
   return call("/api/v1/setup", { telegram: body });
 }
-export async function plugins(): Promise<import("./types").PluginsInfo> {
-  return call("/api/v1/plugins");
-}
-export async function pluginSet(id: string, enabled: boolean): Promise<import("./types").PluginsInfo> {
-  return call("/api/v1/plugins/" + encodeURIComponent(id), { enabled });
-}
-export async function pluginsReset(): Promise<import("./types").PluginsInfo> {
-  return call("/api/v1/plugins", { reset: true });
-}
-export async function pluginTrust(id: string, trusted: boolean): Promise<import("./types").PluginsInfo> {
-  return call("/api/v1/plugins/" + encodeURIComponent(id), { trusted });
-}
 export async function chats(): Promise<ChatsInfo> {
   return call<ChatsInfo>("/api/v1/chats");
 }

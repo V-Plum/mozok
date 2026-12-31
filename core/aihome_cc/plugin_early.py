@@ -11,7 +11,9 @@ import sys
 import threading
 from typing import Callable
 
-from . import paths
+import yaml
+
+from . import paths, plugin_settings
 from .extensions import Quiet, ext
 
 FILE = "early.py"
@@ -30,7 +32,8 @@ class EarlyApi:
     @property
     def settings(self) -> dict:
         """Налаштування плагіна: config.yaml → plugins.settings.<id>."""
-        return self._config.get(f"plugins.settings.{self.id}", {}) or {}
+        m = yaml.safe_load((self.dir / "plugin.yaml").read_text(encoding="utf-8")) or {}
+        return plugin_settings.current(self._config, self.id, plugin_settings.fields(m))
 
     def watchdog(self, load: Callable) -> None:
         """load() → модуль вартового з функціями, що їх має generic_watch. Викликається перед кожним проходом."""

@@ -1,0 +1,28 @@
+id: freezer_warm
+name: Морозильник гріється
+version: "1.0"
+summary: Попереджає, коли температура в морозильнику чи холодильнику зависока.
+settings:
+  - {key: entity, title: Датчик температури, type: text, required: true, hint: "Назва сутності з Home Assistant, наприклад sensor.freezer_temperature"}
+  - {key: limit, title: "Попереджати, коли тепліше за", type: number, default: -12, min: -40, max: 30, unit: "°"}
+  - {key: minutes, title: І так триває, type: number, default: 30, min: 1, max: 1440, unit: хв}
+checks:
+  - id: warm
+    title: Температура морозильника
+    group: ha
+    entity: "{settings.entity}"
+    above: "{settings.limit}"
+    minutes: "{settings.minutes}"
+    must_exist: true
+    message: "{name}: {state}{unit}"
+    ok: Морозильник тримає холод
+en:
+  Морозильник гріється: Freezer is warming up
+  Попереджає, коли температура в морозильнику чи холодильнику зависока.: Warns when the freezer or the fridge is too warm.
+  Датчик температури: Temperature sensor
+  Назва сутності з Home Assistant, наприклад sensor.freezer_temperature: The entity name from Home Assistant, for example sensor.freezer_temperature
+  Попереджати, коли тепліше за: Warn when warmer than
+  І так триває: And it lasts
+  хв: min
+  Температура морозильника: Freezer temperature
+  Морозильник тримає холод: The freezer keeps cold
