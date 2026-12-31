@@ -18,6 +18,7 @@ import urllib.request
 
 EXIT_SECOND = 3           # порт уже тримає інше ядро Mozok
 EXIT_PORT = 4             # порт тримає чужа програма
+EXIT_RESTART = 5          # «перезапусти мене»: у Linux піднімає systemd (RestartForceExitStatus у mozok.service), а не оболонка
 APP_MARK = "mozok"        # так ядро називає себе у /health
 RESTART_FIRST, RESTART_MAX = 5.0, 300.0     # пауза перед повторним запуском рушія, що впав, с
 

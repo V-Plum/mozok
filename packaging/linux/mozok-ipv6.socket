@@ -1,9 +1,12 @@
 # The same ports over IPv6 (AH-317): otherwise an agent could take them and show the owner a false Mozok.
-# A unit of its own: a computer without IPv6 cannot open them, and then nobody else can either.
+# A unit of its own: a computer without IPv6 cannot open them, and that must not keep the core from starting.
 [Unit]
 Description=Mozok: ports of the core over IPv6
 
 [Socket]
+FlushPending=yes
+# hold the ports even while an address is not there yet
+FreeBind=yes
 Service=mozok.service
 BindIPv6Only=ipv6-only
 ListenStream=[::1]:8787

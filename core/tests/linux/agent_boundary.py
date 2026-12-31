@@ -138,7 +138,13 @@ def install():
     must(str(OPT / "venv/bin/python"), "-m", "pip", "install", "-q", "--no-deps", "--require-hashes", "--only-binary=:all:", "-r", str(REPO / "core/requirements-linux.lock"))
     must("chown", "-R", "root:root", str(OPT))
     must("chmod", "-R", "u=rwX,go=rX", str(OPT))
-    (CORE / "config.yaml").write_text("http: {enabled: true}\nagents: {enabled: false}\nengines: {watchdog: {enabled: false}, collector: {enabled: false}}\nmqtt: {enabled: false}\n")
+    base = pathlib.Path(sh(PYTHON, "-c", "import sys; print(sys.base_prefix)").stdout.strip()).resolve()      # Python машини CI належить її користувачеві: ядро такому не вірить
+    must("chown", "-R", "root:root", str(base))
+    must("chmod", "-R", "go-w", str(base))
+    for up in [p for p in base.parents if str(p) != "/"]:
+        shutil.chown(up, "root", "root")
+        up.chmod(0o755)
+    (CORE / "config.yaml").write_text("http: {enabled: true}\nagents: {enabled: true}\nengines: {watchdog: {enabled: false}, collector: {enabled: false}}\nmqtt: {enabled: false}\n")
     shutil.chown(CORE / "config.yaml", "mozok", "mozok")
     must("install", "-d", "-m", "0755", "/etc/mozok")
     pathlib.Path("/etc/mozok/vault.key").write_text("vault-" + CANARY + "x" * 40 + "\n")
@@ -174,6 +180,8 @@ def core_ports():
             time.sleep(0.5)
     log = sh("journalctl", "-u", "mozok", "-n", "60", "--no-pager").stdout
     check("the core serves the port systemd holds", '"mozok"' in got, got + log)
+    check("the core lets agents in: they have a user of their own and cannot change its code", "агентів вимкнено" not in sh("journalctl", "-u", "mozok", "--no-pager").stdout
+          and not any("агентів вимкнено" in f.read_text(encoding="utf-8", errors="replace") for f in (CORE / "logs").glob("*.log")), log)
     vault = CORE / "state/vault.bin"
     check("the core opened its password store with the key from systemd", vault.is_file() and vault.stat().st_mode & 0o777 == 0o600, log)
     token = (CORE / "state/api_token").read_text().strip()
@@ -194,6 +202,12 @@ def core_ports():
         except OSError as e:
             answer = repr(e)
         check("access from the network is off: a visitor is let go at once", answer == b"" or "reset" in str(answer), answer)
+    asked = post("/api/v1/shutdown")
+    end = time.time() + 40
+    while time.time() < end and sh("systemctl", "show", "-p", "MainPID", "--value", "mozok").stdout.strip() in ("0", pid):
+        time.sleep(0.3)
+    now = sh("systemctl", "show", "-p", "MainPID,NRestarts,Result", "mozok").stdout.split()
+    check("a core asked to restart comes back by itself", asked == 200 and f"MainPID={pid}" not in now and "MainPID=0" not in now and "NRestarts=1" in now, (asked, pid, now))
     live = probe().get("got") or {}
     check("the core runs: its key and passwords are not for the agent", os.path.exists("/run/credentials/mozok.service/vault-key") and live.get("reads the key the core was given") is False and live.get("reads the key to the passwords") is False, live)
     must("systemctl", "stop", "mozok.service")

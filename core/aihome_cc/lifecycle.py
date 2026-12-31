@@ -15,7 +15,7 @@ import pathlib
 import threading
 import time
 
-from . import paths
+from . import paths, startup
 
 _HOLD = paths.STATE / "hold.json"
 MAX_HOLD_MIN = 24 * 60
@@ -120,6 +120,10 @@ class Lifecycle:
         return {"busy": busy, "hold_until": self.hold_until()}
 
     # ---- завершення ----
+    def exit_code(self) -> int:
+        """Чистий вихід systemd вважає кінцем роботи й ядра не піднімає, тож перезапуск має власний код. Під оболонкою — 0."""
+        return startup.EXIT_RESTART if self.closing == "restarting" and os.name != "nt" and os.environ.get("INVOCATION_ID") else 0
+
     def shutdown(self, deliberate: bool) -> None:
         """Почати завершення й одразу повернутись; процес зникне за ≤5 с."""
         with self._lock:
@@ -129,7 +133,7 @@ class Lifecycle:
         self.log.info("=== завершення ядра: %s ===", "свідомий вихід" if deliberate else "перезапуск оболонкою")
         threading.Thread(target=self._close, daemon=True, name="shutdown").start()
         # Запобіжник: що б не зависло — процес зникне вчасно.
-        t = threading.Timer(EXIT_BUDGET, self._exit, args=(0,))
+        t = threading.Timer(EXIT_BUDGET, self._exit, args=(self.exit_code(),))
         t.daemon = True
         t.start()
 

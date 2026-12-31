@@ -239,6 +239,8 @@ class HttpApi:
         if open_read > time.time():
             self.log.info("маршрути читання стану ще приймають запити без токена до %s (перехідний період)",
                           time.strftime("%d.%m.%Y %H:%M", time.localtime(open_read)))
+        if held(self.port, families=(socket.AF_INET,)) and not held(self.port, families=(socket.AF_INET6,)):
+            self.log.warning("systemd не тримає портів Mozok по IPv6 (mozok-ipv6.socket): якщо IPv6 тут є, їх може зайняти інша програма")
         if owner_mod.closed(OWNER_KEY):
             self.log.info("порт %s лише для читання: зміни — з браузера власника на мережевому порту", self.port)
         elif not OWNER_KEY:

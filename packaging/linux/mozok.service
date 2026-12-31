@@ -20,6 +20,9 @@ Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 # The key to the password store (AH-317): root's file, given to this service alone. Without it the core does not start.
 LoadCredential=vault-key:/etc/mozok/vault.key
 Restart=on-failure
+# the core asks for a restart with this code
+RestartForceExitStatus=5
+SuccessExitStatus=5
 RestartSec=2
 
 StateDirectory=mozok

@@ -303,6 +303,11 @@ seen = []
 life3.stop_core = lambda: seen.append("loop")
 life3.shutdown(False)
 check("shutdown by the shell = restarting; a failing step does not stop the rest", life3.closing == "restarting" and wait(lambda: seen == ["loop"], 3))
+real_os, codes = lc.os, []
+for system, env in (("posix", {"INVOCATION_ID": "x"}), ("posix", {}), ("nt", {"INVOCATION_ID": "x"})):
+    lc.os = types.SimpleNamespace(name=system, environ=env); codes.append((life3.exit_code(), life.exit_code()))
+lc.os = real_os
+check("under systemd a restart has a code of its own, a deliberate exit never", codes == [(5, 0), (0, 0), (0, 0)])
 lc.EXIT_BUDGET = old_budget
 
 # ---- MQTT: стан життя ----

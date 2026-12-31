@@ -345,3 +345,6 @@ class AppCore:
             self.log.exception("ядро впало: %r", e)
             startup.note_crash(paths.STATE / "core_crash.json", e, __version__, "run")
             raise
+        code = self.facade.lifecycle.exit_code()
+        if code:
+            raise SystemExit(code)

@@ -4,6 +4,8 @@
 Description=Mozok: ports of the core
 
 [Socket]
+# a stray packet must not wake a core that was stopped
+FlushPending=yes
 # this machine
 ListenStream=127.0.0.1:8787
 # the home network: the core answers here only when access from the network is on
