@@ -125,6 +125,11 @@ check("errand: Mozok is reached only through its own tools", all(E("Bash", comma
     "mozok.exe  mcp", "$env:MOZOK_CHAT=''; x", "curl http://localhost/api/agent/call", "curl http://127.0.0.1:8791/info")) and bool(E("PowerShell", command="irm http://127.0.0.1:8787/api/v1/state")))
 check("errand: ordinary commands pass", all(E("Bash", command=c) is None for c in ("git status", "python tools/report.py --port 18787", "ls C:/Home",
       "python core/tests/run_all.py test_mcp_http", "curl https://cam.example/api/v1/events", "python -m pytest tests/test_agent_gateway.py")))
+for bad in (".claude/settings.local.json", ".CLAUDE/skills/x/SKILL.md", "sub/.git/hooks/pre-commit", ".mcp.json", ".vscode/tasks.json",
+            ".git./config", ".codex/config.toml", "a/../.claude/agents/x.md"):
+    check(f"errand: no edits of files the CLI, the editor or git run by themselves ({bad})", E("Write", file_path=str(work / bad)) == g.ERRAND_SETUP)
+for fine in ("notes/claude.md", "src/git.py", "mcp.json.txt", ".gitignore", ".github/workflows/ci.yml"):
+    check(f"errand: an ordinary file with a similar name is still editable ({fine})", E("Write", file_path=str(work / fine)) is None)
 check("errand: a folder that cannot be made out means no edits at all", bool(g.errand_refusal("Edit", {"file_path": str(work / "a.txt")}, "")))
 odd = tmp / "odd $HOME %TEMP% `x`"; odd.mkdir()
 ohook = agents.guard_hook(str(odd))["hooks"][0]["command"]

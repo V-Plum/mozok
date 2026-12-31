@@ -209,6 +209,7 @@ def _pc_reboot() -> None:
 AFTER = ["wait", "settle", "compare"]
 EXTERNAL_TITLE = "Home Assistant перезапустили не з Mozok"
 OUTAGE_TITLE = "Home Assistant повернувся після перерви"
+EXTERNAL_BROKE = "Перевірку після перезапуску не завершено через збій у самому Mozok: {e}"
 EXTERNAL_LOST = "Home Assistant знову перестав відповідати посеред перевірки: порівняння не завершено."
 OUTAGE_SEC = 600         # довша перерва — це збій живлення чи холодний старт, а не перезапуск
 INTERRUPTED_NOT_SENT = "Ядро перезапустилось до дії: команду не надіслано. Запустіть прогін ще раз."
@@ -472,21 +473,27 @@ class HaOps:
     def _after(self, run: dict, plan: dict, before: dict, start: str, cur: list, resumed: dict | None = None) -> None:
         """Друга половина прогону — усе після дії. `start` — з якого кроку (поновлення починає не з першого)."""
         kind, todo = plan["kind"], AFTER[AFTER.index(start):]
-        if start == "wait" and resumed is None and QUIET.get(kind):
-            # Вікно тиші почалось до дії. Якщо дія тривала довго (оновлення з копією), до кінця стабілізації його
-            # могло б не вистачити — тоді починаємо відлік заново, і «тихе вікно» огляду рахується від того ж моменту.
+
+        def rearm() -> None:
+            # Вікно тиші почалось до дії. Якщо дія чи очікування тривали довго (оновлення з копією, перезавантаження
+            # машини), до кінця стабілізації його могло б не вистачити — тоді починаємо відлік заново, і «тихе вікно»
+            # огляду рахується від того ж моменту.
             q = next((s for s in run["steps"] if s["id"] == "quiet" and s["state"] == "done"), None)
-            if q and q.get("at") is not None and self._now() - q["at"] > 120:
+            if resumed is None and QUIET.get(kind) and q and q.get("at") is not None and self._now() - q["at"] > 120:
                 try:
                     self._hush(QUIET[kind])
                     with self._lock:
                         q["at"] = self._now()
                 except Exception as e:   # noqa: BLE001 — прогін уже відбувся: без довшого вікна він усе одно має дійти до звіту
                     self.log.warning("прогін %s: вікно тиші не подовжилось: %r", run["id"], e)
+
+        if start == "wait":
+            rearm()
         if "wait" in todo:
             cur[0] = "wait"
             self._step(run, cur[0], "running")
             self._step(run, cur[0], "done", self._wait(plan, before, resumed))
+            rearm()                      # HA повернувся: стабілізація попереду, а вікно рахувалось від початку
         if "settle" in todo:
             cur[0] = "settle"
             self._step(run, cur[0], "running")
@@ -543,6 +550,7 @@ class HaOps:
             # Одразу після нашого прогону HA ще може «доперезапускатись» — це не чужий перезапуск.
             if base is not None and up is not None and down - last_end > 120 and self._restarted_since(up):
                 self._external(base, down)
+                self._w_last = self._now()      # стеження за прогоном тривало хвилини: це не «комп'ютер спав»
                 return
         self._w_up = now
         if self._w_base is None or now - self._w_base_at >= self.baseline_gap:
@@ -569,8 +577,12 @@ class HaOps:
             return
         with self._lock:
             if any(r["state"] == "running" for r in self.runs):
+                try:
+                    (self.dir / f"{rid}-before.json").unlink()
+                except OSError:
+                    pass
                 return
-            run = {"id": rid, "op": "restart", "kind": "core", "title": plan["title"], "target": plan["target"],
+            run = {"id": rid, "op": "restart", "kind": plan["kind"], "title": plan["title"], "target": plan["target"],
                    "by": "Home Assistant", "started": now, "finished": None, "state": "running", "result": "", "from": None, "to": None,
                    "report": None, "plan": dict(plan), "external": True, "sent_at": now,
                    "steps": [{"id": s, "title": STEP_TITLES[s], "state": st, "note": note, "at": now if st == "done" else None}
@@ -588,8 +600,13 @@ class HaOps:
             self._after(run, plan, before, "settle", cur)
         except Exception as e:           # noqa: BLE001 — HA знову зник посеред перевірки: цього прогону ніхто не запускав, «збій» тут ні до чого
             self.log.warning("прогін %s: перевірку після чужого перезапуску не завершено: %r", run["id"], e)
-            self._step(run, cur[0], "unknown", EXTERNAL_LOST)
-            self._finish(run, "unknown", EXTERNAL_LOST)
+            try:
+                lost = isinstance(e, (ConnectionError, TimeoutError)) or not self._alive()
+            except Exception:            # noqa: BLE001
+                lost = True
+            text = EXTERNAL_LOST if lost else EXTERNAL_BROKE.format(e=str(e) if isinstance(e, OpsError) else repr(e))
+            self._step(run, cur[0], "unknown", text)
+            self._finish(run, "unknown", text)
 
     # ---- після прогону: час, який потрібен сутностям, і стеження за звітом (AH-290) ----
     def _typical(self, kind: str, entity: str) -> float | None:

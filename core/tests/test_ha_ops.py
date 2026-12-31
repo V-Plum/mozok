@@ -551,6 +551,14 @@ ha.down_until = ha.t + 70; ha.boot = ha.t + 65; ops._watch_step(); ha.t += 30; o
 r = ops.runs[-1] if ops.runs else {}
 check("Home Assistant vanishing again mid-check ends as «unknown» in plain words", r.get("state") == "unknown" and r["result"] == o.EXTERNAL_LOST and "ConnectionError" not in json.dumps(r))
 ALL.append(r)
+# збій у самому Mozok посеред перевірки чужого перезапуску — не «HA зник»
+ops, ha, x = make(); ops._watch_step(); ha.t += 30
+def broken(*a, **k): raise ValueError("bad report")
+ha.down_until = ha.t + 70; ha.boot = ha.t + 65; ops._watch_step(); ha.t += 30; ops._watch_step(); ha.t += 30; ops._watch_step(); ha.t += 30; ops._settle = broken; ops._watch_step()
+r = ops.runs[-1] if ops.runs else {}
+check("a fault of our own in the middle of that check is not reported as Home Assistant vanishing", r.get("state") == "unknown" and "bad report" in r["result"] and r["result"] != o.EXTERNAL_LOST)
+check("…and the watcher does not take the minutes it spent there for the computer sleeping", ops._w_last == ha.t)
+ALL.append(r)
 # довше вікно тиші, яке поставив власник, не вкорочуємо
 ops, ha, x = make(); ops._quiet_left = lambda: 7200.0; r = run(ops, ops.plan_restart("core"))
 check("a longer quiet window that is already in force is never shortened", r["state"] == "done" and x.quiet == [])
@@ -559,6 +567,12 @@ ops, ha, x = make(); act0 = ops._act
 def slow_act(plan): ha.t += 900; return act0(plan)
 ops._act = slow_act; r = run(ops, ops.plan_restart("core"))
 check("after a long action the quiet window is started afresh", r["state"] == "done" and x.quiet == [20, 20])
+# дія швидка, а чекати довелось довго (перезавантаження машини): вікно починається заново вже після очікування
+ops, ha, x = make(); wait0 = ops._wait
+def slow_wait(*a, **k): note = wait0(*a, **k); ha.t += 1500; return note
+ops._wait = slow_wait; r = run(ops, ops.plan_restart("core"))
+q = next(s for s in r["steps"] if s["id"] == "quiet")
+check("after a long wait the quiet window is started afresh too, counted from the comeback", r["state"] == "done" and x.quiet == [20, 20] and q["at"] - r["started"] >= 1500)
 ops, ha, x = make(); r = run(ops, ops.plan_restart("core"))
 check("…and after a quick one it is not", x.quiet == [20])
 

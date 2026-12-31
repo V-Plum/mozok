@@ -147,6 +147,14 @@ def guard_settings(directory: pathlib.Path | None = None, errand_root: str | Non
             except OSError:             # файл саме читає запущений CLI: лишаємо попередній, старт розмови не зриваємо
                 if not path.exists():
                     raise
+                if errand_root:         # ...але доручення не стартує з файлом без свого правила «питати» (лишився від старішої версії)
+                    try:
+                        old = json.loads(path.read_text(encoding="utf-8"))
+                        kept = set(ERRAND_ASK) <= set((old.get("permissions") or {}).get("ask") or [])
+                    except (OSError, ValueError, AttributeError):
+                        kept = False
+                    if not kept:
+                        raise
     return str(path)
 
 

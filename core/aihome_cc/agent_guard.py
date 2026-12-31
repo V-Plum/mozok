@@ -53,6 +53,10 @@ OWN_TOOLS = ("mcp__mozok__", "mcp__mozok_ask__")      # власні інстр�
 
 ERRAND_MARK = "Mozok: доручення "            # з цього починається кожна відмова дорученню: за ним ядро лишає запис у стрічці
 ERRAND_FILES = "Mozok: доручення править файли лише у своїй теці ({root}). Цю правку не виконано; якщо вона потрібна, напишіть про це у відповіді."
+ERRAND_SETUP = ("Mozok: доручення не править налаштування агентів, редактора й git у своїй теці (.claude, .git, .vscode, .mcp.json): "
+                "такий файл може виконати команду без дозволу під час наступного запуску. Цю правку не виконано; якщо вона потрібна, напишіть про це у відповіді.")
+ERRAND_SETUP_DIRS = (".claude", ".git", ".vscode", ".codex")
+ERRAND_SETUP_FILES = (".mcp.json",)
 ERRAND_DOOR = ("Mozok: доручення звертається до Mozok лише через свої інструменти mozok_*: "
                "сервер MCP, місток і адреси ядра з командного рядка йому недоступні.")
 # Двері до ядра повз інструменти доручення: звідти виклик прийшов би як від звичайного агента, з усіма сталими дозволами.
@@ -192,6 +196,17 @@ def inside(path: str, root: str) -> bool:
         return False
 
 
+def _setup(path: str, root: str) -> bool:
+    """Чи веде шлях у теці доручення до файла, який CLI, редактор чи git виконують самі (хуки, скіли, сервери MCP).
+    Дивимось і на написаний шлях, і на розгорнутий: посилання не має обійти перевірку, а дивний запис — теж."""
+    for full in (os.path.normpath(os.path.join(root, path)), os.path.realpath(os.path.join(root, path))):
+        parts = [p.lower().rstrip(". ") for p in pathlib.PurePath(full).parts]      # Windows відкидає кінцеві крапки й пробіли
+        parts = [p.split(":", 1)[0] if i else p for i, p in enumerate(parts)]       # «.git::$INDEX_ALLOCATION», потоки NTFS
+        if any(p in ERRAND_SETUP_DIRS for p in parts) or (parts and parts[-1] in ERRAND_SETUP_FILES):
+            return True
+    return False
+
+
 def errand_refusal(tool: str, tool_input, root: str) -> str | None:
     """Чому доручення не може зробити цей виклик (None — може)."""
     data = tool_input if isinstance(tool_input, dict) else {}
@@ -199,6 +214,8 @@ def errand_refusal(tool: str, tool_input, root: str) -> str | None:
         path = data.get("file_path") or data.get("notebook_path")
         if not root or not isinstance(path, str) or not path.strip() or not inside(path, root):
             return ERRAND_FILES.format(root=root)
+        if _setup(path, root):
+            return ERRAND_SETUP
     command = data.get("command")
     if isinstance(command, str) and _DOORS.search(command):
         return ERRAND_DOOR
