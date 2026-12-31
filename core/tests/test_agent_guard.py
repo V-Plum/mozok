@@ -91,7 +91,7 @@ check("terminal sessions and Jarvis: the guard is added after the session's own 
       len(pre) == 2 and pre[0]["matcher"] == "Bash" and "agent_guard.py" in pre[1]["hooks"][0]["command"] and pre[1]["matcher"] == "*" and cfg["model"] == "opus")
 path = pathlib.Path(agents.guard_settings(tmp))
 gs = json.loads(path.read_text(encoding="utf-8"))
-check("chats: a settings file with the guard alone", list(gs) == ["hooks"] and "agent_guard.py" in gs["hooks"]["PreToolUse"][0]["hooks"][0]["command"])
+check("chats: a settings file with the guard alone", set(gs) == {"hooks", "disableAllHooks"} and "agent_guard.py" in gs["hooks"]["PreToolUse"][0]["hooks"][0]["command"])
 stamp = path.stat().st_mtime_ns
 seen = []
 def many():

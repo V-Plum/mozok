@@ -1900,4 +1900,7 @@ export const EN: Record<string, string> = {
   "Сертифікат сервера": "Server certificate",
   "Поновлюється сам. Новий потрібен, якщо комп'ютер перейменовано або ключ міг потрапити до чужих.": "Renews on its own. A new one is needed if the computer was renamed or the key may have leaked.",
   "Створити новий": "Create a new one",
+  "невідома": "unknown",
+  "невідома: виберіть іншу": "unknown: pick another",
+  "Агент працює через Claude Code під вашою підпискою; із серверів MCP має лише Mozok. Інструкції робочої теки (CLAUDE.md, пам'ять) він бачить.": "The agent works through Claude Code under your subscription; of the MCP servers it has only Mozok. It does see the instructions of the working folder (CLAUDE.md, memory).",
 };

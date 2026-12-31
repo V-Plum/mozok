@@ -113,6 +113,7 @@ def clean(raw: dict, exists=os.path.isdir) -> dict:
     return out
 
 
+ROLE_LOST = "Роль цього доручення невідома цій версії Mozok. Відкрийте доручення й виберіть роль."
 POLICY_KEY = "agents.errand_allow"
 POLICIES = ("errand", "run")       # дозвіл «завжди дозволяти», даний у розмові доручення: на всі запуски чи на один
 MAX_ALLOW = 40
@@ -129,7 +130,7 @@ def _allow_of(v) -> list[str]:
 def _task(r: dict) -> str:
     """Відбиток завдання й теки: дозвіл із розмови, що виконувала вже змінене завдання, до нового не потрапляє."""
     cwd = os.path.normcase(os.path.normpath(str(r.get("cwd") or "")))
-    return hashlib.sha256((f"{r.get('prompt')}\n{cwd}" + (f"\n{r['role']}" if r.get("role") else "")).encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256((f"{r.get('prompt')}\n{cwd}" + (f"\n{r['role']}" if "role" in r else "")).encode("utf-8")).hexdigest()[:16]
 
 
 def _same_dir(a, b) -> bool:
@@ -177,12 +178,13 @@ class Errands:
             try:                               # тека могла тимчасово зникнути — це не привід губити доручення
                 if not isinstance(r, dict):
                     raise ErrandError("не опис")
+                plain = {k: v for k, v in r.items() if k != "role"}      # роль лишається, як записана: невідома не запускається (role_of), але й не губить доручення
                 try:
-                    new = clean(r, exists=lambda p: True)
+                    new = clean(plain, exists=lambda p: True)
                 except ErrandError:
                     raise
                 except AgentError:             # модель чи зусилля, яких уже немає: доручення лишається, на типових
-                    new = clean({**r, "model": "", "effort": ""}, exists=lambda p: True)
+                    new = clean({**plain, "model": "", "effort": ""}, exists=lambda p: True)
                 row = {**r, **new}
                 if not isinstance(row.get("id"), str) or not row["id"] or row["id"] in seen:
                     raise ErrandError("без id або id повторюється")
@@ -205,7 +207,7 @@ class Errands:
 
     def _allow_payload(self) -> bytes:
         """Що саме запечатано: дозвіл разом із завданням і текою, яким його дали, — підміна підказки теж рахується."""
-        return json.dumps(sorted([r["id"], r.get("prompt"), r.get("cwd"), r["allow"], *([r["role"]] if r.get("role") else [])] for r in self._items if r.get("allow")),
+        return json.dumps(sorted([r["id"], r.get("prompt"), r.get("cwd"), r["allow"], *([r["role"]] if "role" in r else [])] for r in self._items if r.get("allow")),
                           ensure_ascii=False).encode("utf-8")
 
     def _check_seal(self) -> None:
@@ -427,7 +429,7 @@ class Errands:
             for r in self._items:
                 live = self._chats(r)
                 rows.append({**{k: r.get(k) for k in ("id", "title", "prompt", "daily", "weekly", "cwd", "model", "effort", "budget", "next", "last", "by")},
-                             "paused": bool(r.get("paused")), "role": r.get("role") or "", "allow": list(r.get("allow") or []),
+                             "paused": bool(r.get("paused")), "role": agent_roles.role_of(r), "allow": list(r.get("allow") or []),
                              "running": r["id"] in self._starting or any(c.busy for c in live),
                              "chat": live[-1].meta["id"] if live else None})
         return {"items": rows, "max": MAX_ERRANDS, "models": list(MODELS), "efforts": list(EFFORTS), "default_cwd": DEFAULT_CWD,
@@ -438,8 +440,10 @@ class Errands:
         """Доручення, чий останній запуск не відбувся: рядки для стану системи (звідти — у «Вхідні»). Не довше доби."""
         now = self._now()
         with self._lock:
-            return [{"id": "errand:" + r["id"], "title": f"Доручення «{r['title']}» не запустилось", "detail": (r.get("last") or {}).get("note", "")}
-                    for r in self._items if (r.get("last") or {}).get("ok") is False and not r.get("paused")
+            lost = [{"id": "errand:" + r["id"], "title": f"Доручення «{r['title']}» не запускається", "detail": ROLE_LOST}
+                    for r in self._items if agent_roles.role_of(r) == "?" and not r.get("paused")]
+            return lost + [{"id": "errand:" + r["id"], "title": f"Доручення «{r['title']}» не запустилось", "detail": (r.get("last") or {}).get("note", "")}
+                    for r in self._items if agent_roles.role_of(r) != "?" and (r.get("last") or {}).get("ok") is False and not r.get("paused")
                     and now - ((r.get("last") or {}).get("at") or 0) < FAIL_SHOWN]
 
     # ---- дії власника ----
@@ -452,7 +456,7 @@ class Errands:
                 if (r.get("daily"), r.get("weekly")) != (new.get("daily"), new.get("weekly")):
                     r.pop("next", None)
                 # Дозвіл давали цій задачі в цій теці: інша підказка чи тека — інша задача, і дозволи починаються заново.
-                reset = bool(r.get("allow")) and (r.get("prompt") != new.get("prompt") or not _same_dir(r.get("cwd"), new.get("cwd")) or (r.get("role") or "") != (new.get("role") or ""))
+                reset = bool(r.get("allow")) and (r.get("prompt") != new.get("prompt") or not _same_dir(r.get("cwd"), new.get("cwd")) or agent_roles.role_of(r) != (new.get("role") or ""))
                 if reset:
                     r.pop("allow", None)
                 r.pop("daily", None); r.pop("weekly", None); r.pop("role", None)
@@ -651,13 +655,16 @@ class Errands:
             if gone:
                 return {"chat": None, "note": ""}
             try:
+                role = agent_roles.role_of(r)
+                if not agent_roles.known(role):
+                    raise ErrandError(ROLE_LOST)
                 note = self._make_room(r)
                 if note:
                     ok = None
                 else:
                     reserved = True
                     chat = reg.create(f"{r['title']} · {time.strftime('%d.%m %H:%M', time.localtime(self._now()))}"[:60], r.get("cwd") or "",
-                                      r.get("model") or "", r.get("effort") or "", "manual", r.get("budget"), True, **({"role": r["role"]} if r.get("role") else {}))
+                                      r.get("model") or "", r.get("effort") or "", "manual", r.get("budget"), True, **({"role": role} if role else {}))
                     chat.meta["errand"], chat.meta["errand_task"] = eid, _task(r)
                     with self._lock:           # розмову записано до першого повідомлення: перезапуск посередині її не загубить
                         if r in self._items:

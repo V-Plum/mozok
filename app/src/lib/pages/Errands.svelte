@@ -109,7 +109,7 @@
         </div>
         {#if info.roles?.length}
           <label><span class="muted">{t("Роль")}</span>
-            <select bind:value={form.role}><option value="">{t("звичайний агент")}</option>{#each info.roles as r (r.id)}<option value={r.id}>{r.title}</option>{/each}</select></label>
+            <select bind:value={form.role}>{#if form.role && !info.roles.some((r) => r.id === form.role)}<option value={form.role} disabled>{t("невідома: виберіть іншу")}</option>{/if}<option value="">{t("звичайний агент")}</option>{#each info.roles as r (r.id)}<option value={r.id}>{r.title}</option>{/each}</select></label>
           {#if form.role}<p class="muted hint">{info.roles.find((r) => r.id === form.role)?.note ?? ""}</p>{/if}
         {/if}
         <label><span class="muted">{t("Робоча тека")}</span><input bind:value={form.cwd} spellcheck="false" placeholder={info.default_cwd} /></label>
@@ -141,7 +141,7 @@
         </div>
         <p class="prompt selectable">{e.prompt}</p>
         <p class="muted meta num">
-          {#if !e.paused && e.next}{t("наступний запуск: {t}", { t: stamp(e.next) })} · {/if}{t("останній: {t}", { t: last(e) })} · {t("бюджет: {b}", { b: budgetText(e.budget) })}{e.model ? " · " + (MODEL[e.model] ?? e.model) : ""}{e.role ? " · " + (info.roles?.find((r) => r.id === e.role)?.title ?? e.role) : ""}{e.by ? " · " + t("створив: {who}", { who: e.by }) : ""}
+          {#if !e.paused && e.next}{t("наступний запуск: {t}", { t: stamp(e.next) })} · {/if}{t("останній: {t}", { t: last(e) })} · {t("бюджет: {b}", { b: budgetText(e.budget) })}{e.model ? " · " + (MODEL[e.model] ?? e.model) : ""}{e.role ? " · " + (info.roles?.find((r) => r.id === e.role)?.title ?? t("невідома")) : ""}{e.by ? " · " + t("створив: {who}", { who: e.by }) : ""}
         </p>
         {#if e.allow?.length}
           <p class="muted meta allow">{t("Без запиту в кожному запуску:")}

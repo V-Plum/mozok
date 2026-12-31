@@ -38,7 +38,7 @@ import time
 
 import yaml
 
-from . import __version__, paths
+from . import __version__, agent_roles, paths
 
 MAGIC = b"MOZOK-PROFILE-1\n"                 # він же каже, як саме виведено ключ: параметри з файла не беруться
 SALT, NONCE = 16, 12
@@ -55,7 +55,7 @@ HOME_TOKEN, HOME_LOGIN, TELEGRAM = "home-assistant-token", "home-assistant-login
 # Розділи config.yaml, які переносяться. Решта — про цей комп'ютер (http, house, agents.host_port) або вирішується наново.
 CONFIG = ("ha", "mqtt", "network", "voice", "backups.records", "backups.exclude", "plugins.settings", "vitals", "incidents",
           "engines.watchdog", "agents.enabled", "agents.errand_allow")
-ERRAND = ("id", "title", "prompt", "weekly", "daily", "cwd", "model", "effort", "budget", "created")
+ERRAND = ("id", "title", "prompt", "weekly", "daily", "cwd", "model", "effort", "budget", "created", "role")      # невідома роль лишається: таке доручення не запускається, доки її не виберуть
 _PLUGIN = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
 _PART = re.compile(r'^[^<>:"/\\|?*\x00-\x1f]{1,120}$')
 _JOB = re.compile(r"[^{}\x00-\x1f]{1,120}")
@@ -432,7 +432,7 @@ def summary(p: dict) -> dict:
         "mqtt": _line(_dig(conf, "mqtt.host") or "", _dig(conf, "mqtt.base_topic")) if _dig(conf, "mqtt.enabled") else "",
         "checks": sorted(p["checks"]), "ignored": [_line(r.get("name") or r.get("id"), r.get("comment")) for r in _rows(_dig(conf, "network.ignored"))],
         "chat": str(p["telegram"].get("chat_id") or ""), "errand_allow": _dig(conf, "agents.errand_allow") or "",
-        "errands": [_line(e["title"], e.get("prompt")) for e in p["errands"]],
+        "errands": [_line(e["title"] + (f" (роль: {agent_roles.title(agent_roles.role_of(e))})" if "role" in e else ""), e.get("prompt")) for e in p["errands"]],
         "rules": [_line(r["title"], r["key"]) for r in p["rules"]],
         "plugins": sorted(p["plugins"]), "protected": len({*p["protected"]["patterns"], *p["protected"]["legacy"]}),
         "telegram": bool(p["secrets"].get(TELEGRAM) and p["telegram"].get("chat_id")), "secrets": len(p["secrets"]) + bool(p["secrets_file"].strip()),

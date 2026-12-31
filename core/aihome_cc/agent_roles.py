@@ -4,6 +4,7 @@
 Рубежі, кожен сам по собі достатній для свого боку:
   * шлюз Mozok (`agent_gateway.call(role=…)`) — інструменти mozok_*, і список, який бачить агент (`mcp_http.tool_list`);
   * хук CLI (`agent_guard --role`) — власні інструменти Claude Code; збій хука в розмові з роллю — відмова;
+  * перелік `--tools` у запуску CLI (наглядач, мережевик): решти інструментів у розмові просто немає, спрацював хук чи ні;
   * місток дозволів (`Chat.ask`) і правила deny/ask у файлі налаштувань — на випадок, коли хук не встиг.
 Чужі сервери MCP у розмові з роллю не під'єднуються (`--strict-mcp-config`): про їхні інструменти роль нічого не знає.
 
@@ -15,12 +16,12 @@ from __future__ import annotations
 _READ = frozenset({"Read", "Grep", "Glob", "LS", "NotebookRead", "LSP"})
 _OWN = frozenset({"ToolSearch", "TodoWrite", "TodoRead", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode"})
 _EDIT = ("Write", "Edit", "MultiEdit", "NotebookEdit")
-_REACH = ("Bash", "PowerShell", "Monitor", "WebFetch", "WebSearch", "Agent", "Task")
+_REACH = ("Bash", "PowerShell", "Monitor", "WebFetch", "WebSearch", "Agent", "Task", "Workflow", "CronCreate", "SendMessage")
 
 # title, note — для людини; cli — інструменти Claude Code, які роль має (None — усі, але кожна зміна питає);
 # prompt — для агента: лише ASCII в один рядок, бо це аргумент командного рядка
 ROLES: dict[str, dict] = {
-    "watcher": {"title": "Наглядач", "note": "Лише дивиться: стан дому, журнали, файли робочої теки. Нічого не змінює й не запускає команд.",
+    "watcher": {"title": "Наглядач", "note": "Лише дивиться: стан дому, журнали, файли на цьому комп'ютері. Нічого не змінює й не запускає команд.",
                 "cli": _READ | _OWN, "snapshot": True,
                 "prompt": "You work in the Watcher role: you only read and explain. Tools that change anything are not available, and the owner is not asked about them. "
                           "If something has to be changed, say exactly what and why, and leave it to the owner."},
@@ -28,12 +29,30 @@ ROLES: dict[str, dict] = {
               "cli": None, "snapshot": True,
               "prompt": "You work in the Maker role: every change is approved by the owner one by one, standing permissions do not apply. "
                         "Make each request self-contained: what changes, why, and how to undo it. Do not split one change into many requests."},
-    "network": {"title": "Мережевик", "note": "Лише мережа: роутер, точки доступу, пристрої. Дому, файлів і команд не бачить.",
+    "network": {"title": "Мережевик", "note": "Лише мережа: роутер, точки доступу, пристрої. Інструментів для дому, файлів і команд не має.",
                 "cli": _OWN, "snapshot": False,
                 "prompt": "You work in the Network role: only the mozok_net_ tools and the network and safety topics of mozok_guide are available. "
                           "You do not see the home, files or a shell. Changes on the router are requests to the owner."},
 }
 NETWORK_TOPICS = ("network", "safety")
+
+
+def role_of(row: dict) -> str:
+    """Роль із збереженого запису. Поле пишеться лише тоді, коли роль є, тож порожнє чи дивне значення — пошкодження: "?", а не «без ролі»."""
+    if "role" not in row:
+        return ""
+    role = row["role"]
+    return role if isinstance(role, str) and role in ROLES else "?"
+
+
+def tools_arg(role: str) -> list[str]:
+    """Прапорець CLI з переліком вбудованих інструментів ролі. Skill лишається заради власних умінь Mozok: чужі спиняє хук."""
+    cli = (ROLES.get(role) or {}).get("cli")
+    return ["--tools", ",".join(sorted({*cli, "Skill"}))] if cli else []
+
+
+def reads_files(role: str) -> bool:
+    return not role or role in ROLES and (ROLES[role]["cli"] is None or "Read" in ROLES[role]["cli"])
 
 
 def known(role: str) -> bool:
@@ -45,7 +64,7 @@ def describe() -> list[dict]:
 
 
 def title(role: str) -> str:
-    return ROLES[role]["title"] if role in ROLES else role
+    return ROLES[role]["title"] if role in ROLES else "невідома"
 
 
 def asks_always(role: str) -> bool:

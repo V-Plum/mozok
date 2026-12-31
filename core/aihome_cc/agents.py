@@ -132,7 +132,7 @@ def guard_settings(directory: pathlib.Path | None = None, errand_root: str | Non
     if undo_dir:                        # після правки, що відбулась, — відбиток того, що агент лишив (AH-225)
         after = f'"{_py()}" "{pathlib.Path(agent_guard.__file__).resolve()}" "{paths.STATE}" --undo-after ' + base64.urlsafe_b64encode(str(undo_dir).encode("utf-8")).decode("ascii")
         hooks["PostToolUse"] = [{"matcher": "|".join(sorted(agent_guard.WRITERS)), "hooks": [{"type": "command", "timeout": 5, "command": after}]}]
-    cfg: dict = {"hooks": hooks}
+    cfg: dict = {"hooks": hooks, "disableAllHooks": False}      # інакше таке в налаштуваннях проєкту чи користувача вимкнуло б і наш хук
     if errand_root:                     # AH-276: кожна команда оболонки в дорученні йде на запит дозволу, навіть якщо
         cfg["permissions"] = {"ask": list(ERRAND_ASK)}      # користувач у власних налаштуваннях Claude Code дозволив її наперед
     if role:
@@ -178,7 +178,7 @@ def status_settings(key: str, base: dict | None = None, directory: pathlib.Path 
         hooks[ev] = list(hooks.get(ev) or []) + [
             {"hooks": [{"type": "command", "command": f"{cmd} hook {key}", "timeout": 5}]}]
     hooks["PreToolUse"] = list(hooks.get("PreToolUse") or []) + [guard_hook()]
-    cfg["hooks"] = hooks
+    cfg.update(hooks=hooks, disableAllHooks=False)
     directory = directory or _STATUS_DIR
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"{key}.settings.json"

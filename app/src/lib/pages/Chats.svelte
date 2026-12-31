@@ -938,10 +938,10 @@
             <select bind:value={form.effort}><option value="">{t("типове")}</option>{#each info.efforts as e (e)}<option value={e}>{effortName(e)}</option>{/each}</select></label>
           <label><span class="muted">{t("Режим дозволів")}</span>
             <select bind:value={form.mode}>{#each modesOf(form.role) as m (m)}<option value={m}>{modeName(m)}</option>{/each}</select></label>
-          <label class="check" title={t("Разом із першим повідомленням агент отримає коротку довідку: що зараз не так, які оновлення чекають, що сталося за добу. Її текст буде видно у стрічці.")}>
-            <input type="checkbox" bind:checked={form.snapshot} /> <span>{t("Дати агентові знімок стану дому на початку")}</span></label>
+          {#if form.role !== "network"}<label class="check" title={t("Разом із першим повідомленням агент отримає коротку довідку: що зараз не так, які оновлення чекають, що сталося за добу. Її текст буде видно у стрічці.")}>
+            <input type="checkbox" bind:checked={form.snapshot} /> <span>{t("Дати агентові знімок стану дому на початку")}</span></label>{/if}
           <div class="row"><Button kind="accent" onclick={create}>{t("Почати")}</Button><Button kind="ghost" onclick={() => (adding = false)}>{t("Скасувати")}</Button></div>
-          <p class="muted">{t("Агент працює через Claude Code під вашою підпискою; правила й сервери MCP — ті самі, що в його терміналі.")}</p>
+          <p class="muted">{form.role ? t("Агент працює через Claude Code під вашою підпискою; із серверів MCP має лише Mozok. Інструкції робочої теки (CLAUDE.md, пам'ять) він бачить.") : t("Агент працює через Claude Code під вашою підпискою; правила й сервери MCP — ті самі, що в його терміналі.")}</p>
         </div>
       {:else if !current}
         <div class="hello">
@@ -972,7 +972,7 @@
             {:else}
               <h3>{current.title}</h3>
             {/if}
-            <span class="muted selectable" title={roleOf(current.role)?.note}>{current.role ? t("роль: {r}", { r: roleOf(current.role)?.title ?? current.role }) + " · " : ""}{current.cwd}{view?.info.model ? " · " + view.info.model : ""}</span>
+            <span class="muted selectable" title={roleOf(current.role)?.note}>{current.role ? t("роль: {r}", { r: roleOf(current.role)?.title ?? t("невідома") }) + " · " : ""}{current.cwd}{view?.info.model ? " · " + view.info.model : ""}</span>
           </div>
           <button class={["icon", { on: finding }]} title={t("Пошук у розмові (Ctrl+F)")} aria-label={t("Пошук у розмові (Ctrl+F)")} onclick={() => find(!finding)}>⌕</button>
           {#if !lock}<button class="icon" disabled={exporting || !events.length} title={t("Зберегти розмову як Markdown; паролі й ключі буде приховано")} aria-label={t("Експорт розмови")} onclick={exportChat}>⇩</button>{/if}

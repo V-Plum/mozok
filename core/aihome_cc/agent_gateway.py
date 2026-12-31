@@ -126,7 +126,7 @@ class Approvals:
         with self._lock:
             self._sweep()
             for r in self._items:           # той самий запит повторно — той самий запис, без дублів
-                if r["state"] == "pending" and (r["actor"], r["tool"], r["args"]) == (actor, tool, args):
+                if r["state"] == "pending" and (r["actor"], r["tool"], r["args"]) == (actor, tool, args) and (r.get("rule") is None) == (rule is None):      # запит майстра не позичає чужої кнопки «завжди»
                     return dict(r), False
             if sum(r["state"] == "pending" for r in self._items) >= MAX_PENDING:
                 raise GatewayError("Забагато запитів чекає на схвалення. Дочекайтеся рішення власника.")
@@ -789,6 +789,8 @@ class AgentGateway:
         if risk == "dangerous":
             self.facade.journal.add(actor, "mcp." + tool, False, f"Відмовлено: «{title}» ({target}) — лише з вікна застосунку")
             raise GatewayError("Ця дія небезпечна й агентам недоступна: її виконує лише власник у вікні застосунку.")
+        if risk == "safe" and roles_mod.asks_always(role):      # про кожну зміну — то про кожну
+            risk = "confirm"
         if risk == "safe":
             try:
                 return {"status": "ok", "result": self._perform(tool, clean, actor, title, target)}
@@ -837,6 +839,8 @@ class AgentGateway:
         if extra:
             raise GatewayError("Зайві параметри: " + ", ".join(sorted(extra)))
         clean, risk, title, target, summary = self._plan(tool, inner)
+        if risk == "safe" and roles_mod.asks_always(role):
+            risk = "confirm"
         rule = self._rule(tool, clean, title, target) if risk == "confirm" and not roles_mod.asks_always(role) else None
         would = "refuse" if risk == "dangerous" else "run" if risk == "safe" or rule and self.rules.has(rule["key"], errand) else "ask"
         return {"would": would, "title": title, "target": target, "summary": summary, "effects": [] if risk == "dangerous" else self._effects(tool, clean),

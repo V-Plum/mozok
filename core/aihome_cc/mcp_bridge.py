@@ -13,8 +13,8 @@ import urllib.request
 CORE = os.environ.get("MOZOK_CORE", "http://127.0.0.1:8787")
 CLIENT = os.environ.get("MOZOK_AGENT") or "агент"
 # Розмова доручення називає себе ядру (AH-244): для неї сталі дозволи діють лише ті, що власник позначив для доручень.
-CHAT = {"X-Mozok-Chat": os.environ["MOZOK_CHAT"], "X-Mozok-Chat-Key": os.environ["MOZOK_CHAT_KEY"]} \
-    if os.environ.get("MOZOK_CHAT") and os.environ.get("MOZOK_CHAT_KEY") else {}
+CHAT = {"X-Mozok-Chat": os.environ["MOZOK_CHAT"], "X-Mozok-Chat-Key": os.environ.get("MOZOK_CHAT_KEY") or "-"} \
+    if os.environ.get("MOZOK_CHAT") else {}      # без ключа ядро відмовить: виклик не має піти як від агента без ролі
 
 
 def send(msg: dict):

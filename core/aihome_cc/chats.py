@@ -245,23 +245,26 @@ class Chat:
         exe = self.reg.exe()
         if not exe:
             raise ChatError("Claude Code не знайдено на цьому комп'ютері.")
-        m = self.meta
+        m, role = self.meta, agent_roles.role_of(self.meta)
         argv = [exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                 "--include-partial-messages", "--replay-user-messages", "--mcp-config", str(self.reg.perm_config(self)),
                 "--permission-prompt-tool", "mcp__mozok_ask__ask",
                 # запобіжник: ключі Mozok агентові недоступні; у дорученні — ще й правки лише у своїй теці
                 # і копія файла перед кожною правкою — щоб власник міг скасувати правки ходу (AH-225)
-                "--settings", self.reg.guard_settings((m.get("cwd") or DEFAULT_CWD) if self.errand_run or m.get("errand") else None, m["id"], **({"role": m["role"]} if m.get("role") else {}))]
+                "--settings", self.reg.guard_settings((m.get("cwd") or DEFAULT_CWD) if self.errand_run or m.get("errand") else None, m["id"], **({"role": role} if role else {}))]
         # назва — аргумент командного рядка: без знаків, що мають силу в оболонці (CLI може виявитись .cmd)
         argv += ["--resume", m["id"]] if m.get("started") else ["--session-id", m["id"], "--name", m["title"].translate(_ARG_DROP).strip() or "Mozok"]
         for flag, key in (("--model", "model"), ("--effort", "effort"), ("--permission-mode", "mode")):
-            if m.get(key):
-                argv += [flag, m[key]]
+            val = m.get(key)
+            if role and key == "mode" and val not in ROLE_MODES:
+                val = "manual"            # без прапорця діяв би режим із налаштувань користувача
+            if val:
+                argv += [flag, val]
         if self.reg.kit is not None:
             argv += self.reg.kit.claude_args()       # сервер MCP уже у файлі містка
-        if m.get("role"):
-            argv += ["--append-system-prompt", agent_roles.ROLES[m["role"]]["prompt"]]
-        if self.errand_run or m.get("errand") or m.get("role"):
+        if role:
+            argv += ["--append-system-prompt", agent_roles.ROLES[role]["prompt"], *agent_roles.tools_arg(role)]
+        if self.errand_run or m.get("errand") or role:
             # Доручення працює без власника: лише сервери з нашого файла (місток дозволів і Mozok, що знає цю розмову).
             # Розмова з роллю — так само: чужих серверів роль не знає, а Mozok має бачити, чия це розмова.
             # Інакше той самий Mozok, зареєстрований у Claude Code окремо, обійшов би перелік дозволів для доручень.
@@ -273,11 +276,16 @@ class Chat:
     def start(self):
         if self.alive():
             return
+        if not agent_roles.known(agent_roles.role_of(self.meta)):
+            raise ChatError("Роль цієї розмови невідома цій версії Mozok, тож вона не запускається. Створіть нову розмову.")
         self.key = secrets.token_urlsafe(24)
         # Процес, запущений як доручення, лишається ним до свого кінця: власник, що написав у розмову посеред ходу,
         # знімає позначку з розмови, але вже запущений хід не має від цього отримати ширші права.
         self.errand_run = bool(self.meta.get("errand"))
-        argv = self.argv()
+        try:
+            argv = self.argv()
+        except OSError as e:
+            raise ChatError(f"Файл налаштувань розмови не записався, тож вона не запускається. Спробуйте за мить. ({e})") from e
         cwd = self.meta.get("cwd") or DEFAULT_CWD
         if not os.path.isdir(cwd):
             raise ChatError(f"Теки {cwd} немає.")
@@ -698,6 +706,10 @@ class Chat:
             if self.undoing:
                 raise ChatError("Саме скасовуються правки файлів; надішліть повідомлення за мить.")
         blocks, shown, paths = self._attach(files) if files else ([], [], [])
+        if paths and not agent_roles.reads_files(agent_roles.role_of(self.meta)):
+            for p in paths:
+                pathlib.Path(p).unlink(missing_ok=True)
+            raise ChatError("Ця роль не читає файлів: надіслати їй можна лише текст і невеликі зображення.")
         with self.lock:                   # що власник скасував чи звідки гілка — агент дізнається з першим же повідомленням;
             taken = {k: self.meta.pop(k) for k in ("preface", "undo_note") if self.meta.get(k)}   # забираємо одразу: друге одночасне надсилання їх не повторить
         notes = list(taken.values())
@@ -718,6 +730,8 @@ class Chat:
         except BaseException:
             with self.lock:
                 self.snapping = self.snapping and not first
+                for k, v in taken.items():            # хід не почався: нотатка поїде з наступним повідомленням
+                    self.meta.setdefault(k, v)
             raise
         with self.lock:
             queued = self.busy            # агент зайнятий: CLI покаже йому повідомлення після поточного кроку
@@ -841,7 +855,7 @@ class Chat:
 
     def ask(self, tool: str, data, tool_id: str | None) -> dict:
         """Запит дозволу від CLI: показати картку й чекати відповіді власника (викликається з потоку запиту містка)."""
-        role = self.meta.get("role") or ""
+        role = agent_roles.role_of(self.meta)
         why = None if tool.startswith(agent_guard.OWN_TOOLS) else agent_roles.cli_refusal(role, tool)      # другий рубіж ролі (AH-235); перший — хук
         if why:
             self.emit("note", text=f"Роль «{agent_roles.title(role)}» не має інструмента {tool[:80]}: відмовлено.")
@@ -1077,7 +1091,7 @@ class Chat:
         with self.lock:
             return {**{k: self.meta.get(k) for k in ("id", "title", "cwd", "model", "effort", "mode", "created", "last")}, "provider": self.PROVIDER,
                     "alive": self.alive(), "busy": self.busy, "allow": list(self.meta.get("allow") or []),
-                    "allow_until": self._temp(), "budget": dict(self.meta.get("budget") or {}), "role": self.meta.get("role") or "",
+                    "allow_until": self._temp(), "budget": dict(self.meta.get("budget") or {}), "role": agent_roles.role_of(self.meta),
                     **({"budget_blind": True} if blind else {}),
                     "unread": self._unread() is not None,
                     "files_bytes": self.files_bytes() if self.files_dir.exists() else 0,
@@ -1162,7 +1176,7 @@ class ChatRegistry:
         src = self.get(cid)
         text = src.digest(seq)
         m = src.meta
-        chat = self.create("Гілка: " + m["title"], m.get("cwd") or "", m.get("model") or "", m.get("effort") or "", m.get("mode") or "", m.get("budget"), provider=src.PROVIDER, role=m.get("role") or "")
+        chat = self.create("Гілка: " + m["title"], m.get("cwd") or "", m.get("model") or "", m.get("effort") or "", m.get("mode") or "", m.get("budget"), provider=src.PROVIDER, role=agent_roles.role_of(m))
         chat.meta["preface"] = text
         chat.meta["branch_of"] = {"id": m["id"], "title": m["title"], "seq": seq}
         chat.emit("branch", title=m["title"], of=seq)
@@ -1221,7 +1235,7 @@ class ChatRegistry:
         p = self.dir / f"{chat.meta['id']}.mcp.json"
         extra = self.kit.servers("Claude Code") if self.kit is not None else {}
         errand = chat.errand_run or chat.meta.get("errand")
-        if errand or chat.meta.get("role"):   # Mozok для доручення й розмови з роллю — завжди наш місток, і він називає ядру цю розмову
+        if errand or agent_roles.role_of(chat.meta):   # Mozok для доручення й розмови з роллю — завжди наш місток, і він називає ядру цю розмову
             from . import skills
             b = skills.bridge(self.core_url, "Доручення" if errand else "Claude Code")
             b["env"].update(MOZOK_CHAT=chat.meta["id"], MOZOK_CHAT_KEY=chat.key)
@@ -1286,8 +1300,10 @@ class ChatRegistry:
         new_budget = budget_of(budget) if budget is not None else None
         if c.busy and any(v is not None for v in (model, effort, mode)):   # назву можна міняти будь-коли
             raise ChatError("Агент зараз працює; змініть після завершення ходу.")
-        if mode is not None and c.meta.get("role") and (_pick(mode, MODES) or "manual") not in ROLE_MODES:
-            raise ChatError(ROLE_MODE)
+        if mode is not None and agent_roles.role_of(c.meta):
+            mode = _pick(mode, MODES) or "manual"
+            if mode not in ROLE_MODES:
+                raise ChatError(ROLE_MODE)
         changed = []
         if title is not None and title.strip() and title.strip()[:60] != c.meta["title"]:
             c.meta["title"] = title.strip()[:60]

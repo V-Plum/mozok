@@ -44,7 +44,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from .. import OWNER_KEY, home as home_mod, owner as owner_mod, paths
 from ..home import link
-from .. import agent_log, agent_memory, chat_text, chats as chats_mod, discovery, i18n
+from .. import agent_log, agent_memory, agent_roles, chat_text, chats as chats_mod, discovery, i18n
 from .. import state as state_mod
 from ..actions import ORIGIN, ActionError
 from ..facade import ServiceFacade
@@ -1433,7 +1433,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             return _Json({"error": "unknown chat"}, status_code=401)
         if chat is not None:
             errand = chat.is_errand()        # доручення: сталі дозволи — лише позначені для доручень (AH-244)
-            gateway, client = _FromChat(facade.gateway, cid, errand, chat.meta.get("role") or ""), "Доручення" if errand else client
+            gateway, client = _FromChat(facade.gateway, cid, errand, agent_roles.role_of(chat.meta)), "Доручення" if errand else client
         out = await run_in_threadpool(mcp_mod.handle, gateway, msg, "mcp:" + client)
         return _Json(out) if out is not None else Response(status_code=202)
 
