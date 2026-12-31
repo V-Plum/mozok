@@ -610,10 +610,10 @@ class Backups:
                             shutil.copyfileobj(tar.extractfile(m), f, 1 << 20)
                         os.utime(run.long(dst), (m.mtime, m.mtime))
                         if os.name != "nt" and m.mode & 0o777:
-                            os.chmod(dst, m.mode & 0o777)
+                            mirror_copy.set_mode(dst, m.mode)
                         files, size = files + 1, size + m.size
             for d, mode in reversed(modes) if os.name != "nt" else ():      # наприкінці: у теку без права запису файли вже не лягли б
-                os.chmod(d, mode & 0o777 | 0o700)
+                mirror_copy.set_mode(d, mode | 0o700)
         except tarfile.TarError as e:
             raise BackupError(f"Архів пошкоджений: {e}") from None
         finally:

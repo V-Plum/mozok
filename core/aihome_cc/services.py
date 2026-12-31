@@ -44,7 +44,7 @@ def _runs(cmd: str, match: str, command: list) -> bool:
     if not words:
         return False
     exe = _program(words[0])
-    if match in exe:                          # служба — сама програма
+    if match in re.split(r"[/\\]", words[0])[-1]:                          # служба — сама програма
         return True
     args = words[1:]
     if re.fullmatch(r"node|bun|deno|perl|ruby|cmd|sh|bash|dash", exe):      # у цих файл служби — перше слово, решта — його аргументи
