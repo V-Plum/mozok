@@ -21,8 +21,8 @@ STEP = 3                          # днів без помітного рост�
 _SAYS = re.compile(r"заря[дж]|акумулятор|\busb\b|recharg|built-?in", re.I)
 _NOT = re.compile(r"\b(?:не|not|non)[\s-]+(?:заря|recharg)", re.I)
 # «2xAA акумулятори» виймають, і тип потрібен далі. Перед пошуком цифри відділено від літер, а знак множення прибрано.
-_COUNT, _EDGE = re.compile(r"^\s*\d{1,2}\s*[x×х*]|(?<=[^\W\d])[x×х*]\s*\d", re.I), re.compile(r"(?<=\d)[x×х*]?(?=[^\W\d])|(?<=[^\W\d])(?=\d)", re.I)
-_CELL = re.compile(r"\b[aа]{2,4}\b|\b(?:cr|lr|sr|lir)\b|\b\d{5}\b|\b9 v\b|\d [cdс]\b", re.I)
+_COUNT, _EDGE = re.compile(r"^\s*\d{1,2}\s*[x×х*]", re.I), re.compile(r"(?<=\d)[x×х*]?(?=[^\W\d])|(?<=[aа])[x×х*](?=\d)|(?<=[^\W\d])(?=\d)", re.I)
+_CELL = re.compile(r"\b[aа]{2,4}\b|\b(?:cr|lr|sr|lir)\b|\b(?:18650|21700|26650|16340|14500)\b|\b9 v\b|\d [cdс]\b", re.I)
 
 
 def says(text: str) -> bool:
@@ -42,11 +42,13 @@ def last_charge(days: list[tuple[float, float]]) -> float | None:
         quick = peak >= start + 2 and level[peak - 2] - lowest < DROP <= level[peak - 1] - level[peak - 2] and days[peak][0] - days[peak - 1][0] < 2
         return days[peak - 1 if quick else peak][0]
     for i, (day, _) in enumerate(days):
+        if peak is not None and day - days[peak][0] > STEP:      # не росте: зарядка скінчилась, наступну шукаємо вже від цього рівня
+            found, start, peak = end(), peak, None
         if peak is None:
             lowest = min(level[j] for j in range(start, i + 1) if days[j][0] >= day - SPAN or j == i - 1)      # i - 1: до перерви в статистиці
             if level[i] - lowest > RISE:
                 peak, top = i, level[i]
-        elif level[i] > level[peak] + 1 and day - days[peak][0] <= STEP:
+        elif level[i] > level[peak] + 1:
             peak, top = i, level[i]
         elif level[i] <= top - DROP:
             found, start, peak = end(), i, None

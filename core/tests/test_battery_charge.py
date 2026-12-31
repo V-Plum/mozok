@@ -37,6 +37,7 @@ def hourly(start, hours, tail=10):      # година за годиною, як
 check("the date is the day it was plugged in, whatever the hour", all(bc.last_charge(hourly(s, n)) == T for s in (1, 8, 12, 18) for n in (2, 5)) or print([bc.last_charge(hourly(s, n)) - T for s in (1, 8, 12, 18) for n in (2, 5)]))
 check("…seen the next day too", f(hourly(12, 3, tail=1), T + 1, 99.0)["replaced"] == T or print(f(hourly(12, 3, tail=1), T + 1, 99.0)))
 check("warm days after a charge do not move its date", bc.last_charge(line(30, 80, 30, T - 60) + line(60, 85, 97)) == T - 60)
+check("charged in two goes: the date is of the second, however long the pause", all(bc.last_charge(line(30, 80, 30, T - 20 - n) + line(n, 60, 59) + line(20, 100, 95)) == T - 20 for n in (3, 4, 5, 8, 14, 30)))
 check("a coarse sensor that flickers by one step", bc.last_charge([(T - 60 + i, 100 if i % 20 < 3 else 80) for i in range(60)]) is None)
 check("nothing known", bc.last_charge([]) is None and f([], T) == {"days": None, "replaced": None, "charged": False, "dead": False})
 r = f(line(30, 90, 30, T - 30) + line(30, 100, 70), T, 70.0)
@@ -48,7 +49,7 @@ check("charged every ten days is still a device to charge", not f(often, T, 28.0
 check("a sensor stuck at zero does not measure", f(line(60, 0, 0), T)["dead"])
 
 # ---- сказано словами ----
-check("words that say it is charged", all(map(bc.says, ("Заряджається від USB", "заряджати", "USB", "Rechargeable", "акумулятор", "зарядка", "built-in", "USB-C", "від USB 5V"))) or print([x for x in ("USB-C", "від USB 5V") if not bc.says(x)]))
+check("words that say it is charged", all(map(bc.says, ("Заряджається від USB", "заряджати", "USB", "Rechargeable", "акумулятор", "зарядка", "built-in", "USB-C", "від USB 5V", "USB max 5V", "USB 10000 mAh"))) or print([x for x in ("USB-C", "від USB 5V") if not bc.says(x)]))
 check("…and a battery type is a battery type", not any(map(bc.says, ("", "2×AAA", "CR2032", "2×AA акумулятори", "АА акумулятори", "18650 USB", "CR123A rechargeable", "Li-ion", "2xAA акумулятори", "2хАА акумулятори", "2AA rechargeable", "AAAx2 акумулятори", "9V акумулятор",
       "2×D акумулятори", "LIR2032 акумулятор", "CR-P2 rechargeable", "18650акумулятор", "не заряджається", "не заряджати", "non-rechargeable"))))
 

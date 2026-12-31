@@ -31,14 +31,15 @@
   }
   async function set(id: string, what: { type?: string; muted?: boolean; charge?: boolean }) {
     busy = id;
-    turn++;
+    const mine = ++turn; // правка типу й позначка можуть піти разом: діє відповідь на останню
     try {
-      info = await deviceSet(id, what);
+      const got = await deviceSet(id, what);
+      if (mine === turn) info = got;
     } catch (e) {
       toast(false, why(e, t("Ядро не відповіло.")));
       return false;
     } finally {
-      busy = "";
+      if (mine === turn) busy = "";
     }
     return true;
   }
