@@ -212,6 +212,10 @@ class Security(Engine):
                 elif now - row.get("last", 0) >= TICK:
                     row.update(info, last=now)
                     changed = True
+        arrived = [m for m, row in self._new.items() if row["at"] == now]
+        if len(arrived) > MANY_NEW:      # група лишається групою й після перезапуску: позначка — одразу, разом із записом
+            for m in arrived:
+                self._new[m]["many"] = True
         for m, row in list(self._new.items()):
             if now - row["at"] >= SETTLE_DAYS * 86400:
                 self._known[m] = row["at"]
@@ -260,6 +264,9 @@ class Security(Engine):
         for rec, data, _fresh in rows:
             rid, name = str(rec.get("id")), _clip(rec.get("name") or rec.get("id"))
             fw = data.get("forwards")
+            if "forwards" in data and not isinstance(fw, list):      # роутер уміє, але зараз не віддав — це невдала перевірка
+                gaps.append(f"Переадресацію портів на роутері «{name}» прочитати не вдалося: чи відкрито щось в інтернет, не перевірено.")
+                continue
             if not isinstance(fw, list):
                 limits.append(f"Роутер «{name}» не показує переадресацію портів: чи відкрито щось в інтернет, Mozok не знає.")
                 continue
@@ -324,7 +331,9 @@ class Security(Engine):
         if not any(isinstance(m, dict) and m.get("enabled") for m in me.get("mfa_modules") or []):
             add("sec:mfa:self", "note", f"Користувач Home Assistant «{who}», під яким працює Mozok, без двофакторного входу",
                 "для окремого службового користувача з входом лише з домашньої мережі це прийнятно")
-        if not isinstance(users, list):
+        if not isinstance(users, list) and me.get("is_admin"):
+            gaps.append("Перелік користувачів Home Assistant отримати не вдалося: користувачів не перевірено.")
+        elif not isinstance(users, list):
             limits.append("Перелік користувачів Home Assistant недоступний: токен Mozok не має прав адміністратора.")
         else:
             people = [u for u in users if isinstance(u, dict) and u.get("is_active") and not u.get("system_generated")]
@@ -454,6 +463,9 @@ class Security(Engine):
             notes = sum(1 for f in self.findings if f["state"] == "note")
             if self.gaps:                # лише перевірки, що не вдались; чого Mozok не бачить за будовою дому — у картці
                 out.append({"id": "sec:gaps", "state": "unknown", "title": f"Безпека дому: перевірено не все ({len(self.gaps)})", "detail": self.gaps[0]})
+            if not out and not self.findings:         # ні роутера, ні Home Assistant: зелений рядок тут був би неправдою
+                out.append({"id": "sec:state", "state": "unknown", "title": "Безпека дому: перевіряти нічого",
+                            "detail": "під'єднайте роутер або Home Assistant"})
             if not out:
                 out.append({"id": "sec:state", "state": "ok", "title": "Зауважень щодо безпеки немає",
                             "detail": " · ".join(x for x in (f"приміток: {notes}" if notes else "", f"поза полем зору: {len(self.limits)}" if self.limits else "") if x)})

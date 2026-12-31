@@ -165,7 +165,7 @@ check("the list of open ports is shown as it is", got["sec:forwards:r1"]["state"
 keep(sec)
 sec, f, d = make()
 f.network.rows = [router([], None)]; sec.tick()
-check("a router that does not show forwards is a gap said aloud, never «nothing is open»", any("не показує переадресацію" in g["title"] for g in sec.describe()["gaps"]) and not any(i.startswith("sec:forwards") for i in ids(sec)))
+check("forwards that could not be read are said aloud, never «nothing is open»", any("прочитати не вдалося" in g["title"] for g in sec.describe()["gaps"]) and not any(i.startswith("sec:forwards") for i in ids(sec)))
 keep(sec)
 sec, f, d = make(addresses=()); f.network.rows = [router([], [])]; sec.tick()
 check("this computer's address unknown: said as a gap", any("Адресу цього комп'ютера" in g["title"] for g in sec.describe()["gaps"]))
@@ -235,6 +235,20 @@ keep(sec)
 sec, f, d = make(); calls = []
 f.home.address = "http://ha.test:8123"; sec._cert = lambda h, p: calls.append(h) or (1, ""); sec.tick()
 check("plain http: no certificate to look at", calls == [])
+
+# ---- зелений рядок огляду лише тоді, коли справді щось перевірено ----
+sec, f, d = make(); f.network.on = False; f.home.configured = lambda: False; sec.tick()
+check("no router and no Home Assistant: the overview says there is nothing to check, never «no remarks»", sec.describe()["findings"] == [] and [r["state"] for r in sec.rows()] == ["unknown"])
+ALL.extend(sec.rows())
+sec, f, d = make(); f.network.rows = [({"id": "r1", "name": "Main"}, {"clients": [client("aa:00:00:00:00:01")], "forwards": None})]; sec.tick()
+check("a router that can show forwards but did not this time is a failed check, not a blind spot", any("прочитати не вдалося" in g for g in sec.gaps) and [r["state"] for r in sec.rows()] == ["unknown"])
+keep(sec)
+sec, f, d = make(); f.network.rows = [({"id": "r1", "name": "Main"}, {"clients": [client("aa:00:00:00:00:01")]})]; sec.tick()
+check("a router that cannot show forwards at all is a blind spot named in the card", any("не показує переадресацію" in g for g in sec.limits) and sec.gaps == [] and [r["state"] for r in sec.rows()] == ["ok"])
+keep(sec)
+sec, f, d = make(); f.home.users = None; sec.tick()
+check("an admin token that still got no user list is a failed check", any("користувачів не перевірено" in g for g in sec.gaps))
+keep(sec)
 
 # ---- через справжній мережевий рушій: підставний лише роутер ----
 from aihome_cc import network as netmod

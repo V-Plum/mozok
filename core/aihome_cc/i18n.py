@@ -675,6 +675,9 @@ EN = {
     "чому пристрій відпадає від Wi-Fi і що можна змінити": "why a device drops off Wi-Fi and what can be changed",
     "Роутер і точки доступу": "Router and access points",
     "Мережа працює": "The network is up",
+    'Перелік користувачів Home Assistant отримати не вдалося: користувачів не перевірено.': 'The list of Home Assistant users could not be read: users were not checked.',
+    'Безпека дому: перевіряти нічого': 'Home security: nothing to check',
+    "під'єднайте роутер або Home Assistant": 'connect a router or Home Assistant',
     'Стан мережі прочитати не вдалося: нові пристрої й відкриті порти не перевірено.': 'The state of the network could not be read: new devices and open ports were not checked.',
     "Адресу цього комп'ютера в мережі визначити не вдалося: чи веде якась переадресація саме на Mozok, не перевірено.": "This computer's address in the network could not be found out: whether any forward leads to Mozok was not checked.",
     'Відкриті порти не перевірено: збій перевірки.': 'Open ports were not checked: the check failed.',
@@ -819,6 +822,7 @@ EN = {
 
 # Шаблони з числами й часом; групи, позначені T, перекладаються рекурсивно.
 _PATTERNS = [
+    (re.compile('^Переадресацію портів на роутері «(.+)» прочитати не вдалося: чи відкрито щось в інтернет, не перевірено\\.$', re.S), 'Port forwards on the router “{0}” could not be read: whether anything is open to the internet was not checked.', ()),
     (re.compile('^поза полем зору: (\\d+)$', re.S), 'out of sight: {0}', ()),
     (re.compile("^Безпека: роутер від'єднано понад (\\d+) год тому — його знахідок прибрано: (\\d+); під'єднаний знову почне з нового відліку$", re.S), 'Security: the router was disconnected over {0} h ago — its findings removed: {1}; connected again, it starts from a new baseline', ()),
     (re.compile('^Нових пристроїв більше, ніж Mozok показує \\((\\d+)\\): решту видно в роутері\\.$', re.S), 'There are more new devices than Mozok shows ({0}): the rest can be seen in the router.', ()),
