@@ -100,7 +100,7 @@
             <div class="sum code selectable">{#each a.summary.split("\n") as l, i (i)}<div class={l.startsWith("+") ? "add" : l.startsWith("-") && diff(a.summary) ? "del" : l.startsWith("⚠") ? "warn" : ""}>{l || " "}</div>{/each}</div>
           {:else}<p class="sum selectable">{a.summary}</p>{/if}
         {/if}
-        {#if canAct}
+        {#if canAct && (full || a.tool !== "agent_send")}
           <div class="row">
             <Button onclick={() => decide(a.id, false)} disabled={busy !== null}>{t("Відхилити")}</Button>
             {#if a.rule && full}<Button disabled={busy !== null} onclick={() => decide(a.id, true, true)}>{t("Завжди дозволяти")}</Button>
@@ -108,7 +108,7 @@
             <Button kind="accent" busy={busy === a.id} disabled={busy !== null} onclick={() => decide(a.id, true)}>{t("Дозволити")}</Button>
           </div>
         {:else}
-          <p class="note">{t("Цей пристрій має лише перегляд. Вирішити запит можна на комп'ютері з Mozok.")}</p>
+          <p class="note">{canAct ? t("Це повідомлення одного агента іншому: вирішити запит можна у вікні Mozok або з пристрою з повним рівнем.") : t("Цей пристрій має лише перегляд. Вирішити запит можна на комп'ютері з Mozok.")}</p>
         {/if}
       </section>
     {/each}

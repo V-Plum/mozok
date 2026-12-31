@@ -492,7 +492,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         if level_of(r) == "full":
             return _Json({"entries": await run_in_threadpool(facade.journal.tail, limit)})
         rows = await run_in_threadpool(facade.journal.tail, 500)      # без рядків про розмови, доручення й сесії агентів
-        return _Json({"entries": [e for e in rows if not str(e.get("action", "")).startswith(AGENT_ROWS)][-limit:]})
+        return _Json({"entries": [e for e in rows if not str(e.get("action", "")).startswith(AGENT_ROWS)][:limit]})      # tail віддає найновіше першим
 
     async def set_mute(r):
         body = await r.json()
@@ -1211,12 +1211,17 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         return _Json(out)
 
     # ---- запити на схвалення: рішення власника ----
-    async def approvals_get(r):
-        out = await run_in_threadpool(facade.gateway.describe)
-        lv = level_of(r)
+    def approvals_for(r, decided=None) -> dict:
+        """Запити на схвалення для того, хто питає: без тексту агентів для пристрою без повного рівня (і у відповіді на рішення)."""
+        out, lv = facade.gateway.describe(), level_of(r)
         if lv != "full":
             out = dict(out, pending=state_mod.slim_approvals(out.get("pending"), lv), recent=state_mod.slim_approvals(out.get("recent"), lv))
-        return _Json(out)
+        if decided is not None:
+            out = dict(out, decided=state_mod.slim_approvals([decided], lv)[0])
+        return out
+
+    async def approvals_get(r):
+        return _Json(await run_in_threadpool(approvals_for, r))
 
     async def approval_post(r):
         from ..agent_gateway import GatewayError
@@ -1231,6 +1236,12 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             return _Json({"error": "minutes: ціле число хвилин"}, status_code=400)
         if (body.get("always") is True or m) and level_of(r) != "full":      # «завжди» й «на годину» — це вже сталий дозвіл агентам
             return deny(i18n.tr(FULL_ONLY, lang_of(r)), "full_only")
+        if level_of(r) != "full":                  # текст одного агента іншому цей пристрій не бачить — то й не вирішує наосліп
+            try:
+                if (await run_in_threadpool(facade.gateway.approvals.get, r.path_params["approval_id"])).get("tool") == "agent_send":
+                    return deny(i18n.tr(FULL_ONLY, lang_of(r)), "full_only")
+            except KeyError:
+                pass
         try:
             rec = await run_in_threadpool(facade.gateway.decide, r.path_params["approval_id"], body["approve"],
                                           r.state.actor, body.get("always") is True, body.get("minutes"))
@@ -1238,7 +1249,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             return _Json({"error": "unknown approval"}, status_code=404)
         except GatewayError as e:
             return _Json({"error": str(e)}, status_code=409)
-        return _Json(dict(await run_in_threadpool(facade.gateway.describe), decided=rec))
+        return _Json(await run_in_threadpool(approvals_for, r, rec))
 
     async def approval_rule_post(r):
         """Відкликати сталий дозвіл: {revoke: "<key>"}. Дати його можна лише рішенням щодо запиту."""

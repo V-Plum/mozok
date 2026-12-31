@@ -307,13 +307,18 @@ check("act: the answer to an action is the trimmed state too, not the whole one"
 http_api.state_mod.build = old_build
 decided = []
 class GW:
-    def decide(self, rid, approve, by, always=False, minutes=None): decided.append((rid, approve, always, minutes)); return {"id": rid, "ok": True, "state": "done"}
+    def decide(self, rid, approve, by, always=False, minutes=None):
+        decided.append((rid, approve, always, minutes)); return {"id": rid, "ok": True, "state": "done", **({"tool": "agent_send", "args": {"text": "секретний текст"}} if rid == "a1" else {"tool": "ha_call", "args": {"entity": "light.x"}})}
+    approvals = _t.SimpleNamespace(get=lambda rid: {"a1": {"id": "a1", "tool": "agent_send"}, "a2": {"id": "a2", "tool": "ha_call"}}[rid])
     def describe(self):
         return {"pending": [{"id": "a1", "tool": "agent_send", "title": "Написати сесії", "args": {"text": "секретний текст"}, "summary": "секретний текст"},
                             {"id": "a2", "tool": "ha_call", "title": "Увімкнути", "args": {"entity": "light.x"}, "summary": "світло"}], "recent": [], "rules": []}
 f.gateway = GW()
-quiet("post", "/api/v1/approvals/a2", json={"approve": True})
-check("act: a one-off approval goes through", decided == [("a2", True, False, None)])
+r = c.post("/api/v1/approvals/a2", json={"approve": True})
+check("act: a one-off approval goes through, and its answer carries no agent text either", decided == [("a2", True, False, None)] and r.status_code == 200
+      and "секретний" not in r.text and r.json()["decided"]["id"] == "a2" and "args" in r.json()["decided"])
+check("act: a request to type into another agent's session cannot be read, so it is not decided blind", denied(c.post("/api/v1/approvals/a1", json={"approve": True}), "full_only")
+      and denied(c.post("/api/v1/approvals/a1", json={"approve": False}), "full_only") and len(decided) == 1)
 check("act: «always» and «for an hour» are a standing permission for agents, so they need the full level",
       denied(c.post("/api/v1/approvals/a2", json={"approve": True, "always": True}), "full_only")
       and denied(c.post("/api/v1/approvals/a2", json={"approve": True, "minutes": 60}), "full_only") and len(decided) == 1)
@@ -326,22 +331,24 @@ check("act: may add protection", c.post("/api/v1/protect", json={"protect": ["sw
 check("act: may not lift it or accept a list changed behind Mozok's back", denied(c.post("/api/v1/protect", json={"release": ["switch.x_relay"]}), "full_only")
       and denied(c.post("/api/v1/protect", json={"repair": True, "digest": "x"}), "full_only") and len(saved) == 1)
 ROWS = [{"action": a, "text": "Таємна розмова" if a[:4] in ("chat", "erra", "agen", "upda") else "звичайне"} for a in
-        ("chats.open", "errand.run", "agents.open", "updates.review", "jobs.run", "protect.add")]
-f.journal.tail = lambda n: ROWS[-n:]
+        ("chats.open", "errand.run", "agents.open", "updates.review", "jobs.run", "protect.add")] + [{"action": "jobs.run", "text": f"рядок {k}"} for k in range(300)]
+f.journal.tail = lambda n: ROWS[-n:][::-1]            # як справжній журнал: найновіше першим
 f.lifecycle = _t.SimpleNamespace(activity=lambda: {"busy": [{"kind": "chat", "title": "Таємна розмова"}, {"kind": "terminal", "title": "Таємна сесія"},
                                                               {"kind": "job", "title": "Копія на NAS"}], "hold_until": None})
 for lv in ("view", "act"):
     w.set_level(sid, lv)
     j, a = c.get("/api/v1/journal"), c.get("/api/v1/activity")
-    check(f"{lv}: the journal comes without rows about conversations, errands and agent sessions", [e["action"] for e in j.json()["entries"]] == ["jobs.run", "protect.add"] and "Таємна" not in j.text)
+    check(f"{lv}: the journal comes without rows about conversations, errands and agent sessions", len(j.json()["entries"]) == 100 and j.json()["entries"][0]["text"] == "рядок 299" and "Таємна" not in j.text
+          and [e["action"] for e in c.get("/api/v1/journal?limit=500").json()["entries"]][-2:] == ["protect.add", "jobs.run"])
     check(f"{lv}: what is busy is visible, the names of conversations and sessions are not", [b["kind"] for b in a.json()["busy"]] == ["chat", "terminal", "job"] and "Таємна" not in a.text
           and a.json()["busy"][2]["title"] == "Копія на NAS")
 w.set_level(sid, "view")
 check("view: approvals are a title and a target, nothing to read", all("args" not in x and "summary" not in x for x in c.get("/api/v1/approvals").json()["pending"]))
 w.set_level(sid, "full")
-check("full: the journal, the activity and the approvals come whole", len(c.get("/api/v1/journal").json()["entries"]) == 6 and "Таємна" in c.get("/api/v1/activity").text
+check("full: the journal, the activity and the approvals come whole", len(c.get("/api/v1/journal?limit=500").json()["entries"]) == 306 and c.get("/api/v1/journal").json()["entries"][0]["text"] == "рядок 299" and "Таємна" in c.get("/api/v1/activity").text
       and c.get("/api/v1/approvals").json()["pending"][0]["args"] == {"text": "секретний текст"})
-quiet("post", "/api/v1/approvals/a2", json={"approve": True, "always": True})
+r1 = c.post("/api/v1/approvals/a1", json={"approve": True}); c.post("/api/v1/approvals/a2", json={"approve": True, "always": True})
+check("full: decides a message between agents and sees it", r1.status_code == 200 and "секретний" in r1.text)
 check("full: may grant a standing permission and lift protection", decided[-1] == ("a2", True, True, None) and c.post("/api/v1/protect", json={"release": ["switch.x_relay"]}).status_code == 200)
 ERR = {"groups": [{"id": "jobs", "items": [{"id": "errand:e1", "title": "Доручення «Таємне» не запустилось", "detail": "примітка агентові", "state": "warn"}, {"id": "job:x", "title": "Копія", "detail": "d", "state": "warn"}]}],
        "inbox": [{"id": "alert:errand:e1", "kind": "alert", "title": "Доручення «Таємне» не запустилось", "detail": "примітка агентові"}],
@@ -353,6 +360,11 @@ check("...and the original state is not changed by trimming", ERR["groups"][0]["
 check("levels: an older core demoted the device (can_act false, stale level full) and it stays demoted", level_of({"level": "full", "can_act": False}) == "view")
 check("levels: an unreadable level is view, whatever else the record says", level_of({"level": "root", "can_act": True}) == "view" and level_of({"level": 5, "can_act": True}) == "view")
 check("levels: «act» does not turn into full control for an older core", level_of({"level": "act", "can_act": False}) == "act")
+t5 = pathlib.Path(tempfile.mkdtemp()); (t5 / "s.json").write_text(json.dumps({"enabled": True}), encoding="utf-8")
+(t5 / "ss.json").write_text(json.dumps([{"id": "m1", "hash": "h" * 64, "name": "Проміжний", "created": 1, "seen": now[0], "level": "act", "can_act": True}]), encoding="utf-8")
+mid = WebAccess(log, t5 / "s.json", t5 / "ss.json", clock=lambda: now[0]); mid.set_level("m1", "act")
+check("levels: a record written by the in-between version is put right for an older core", json.loads((t5 / "ss.json").read_text(encoding="utf-8"))[0]["can_act"] is False
+      and mid.describe()["sessions"][0]["level"] == "act")
 try: w.set_level(sid, "root"); check("an unknown level is refused", False)
 except WebAccessError: check("an unknown level is refused", True)
 check("the old window's switch still works: «дії» meant full control then", (w.set_can_act(sid, False), lvl())[1] == "view" and (w.set_can_act(sid, True), lvl())[1] == "full")

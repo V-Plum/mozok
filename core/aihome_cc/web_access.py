@@ -127,6 +127,9 @@ class WebAccess:
         raw = _load(sessions_path, [])
         self._sessions: list[dict] = [x for x in raw if isinstance(x, dict) and x.get("hash")] \
             if isinstance(raw, list) else []
+        for x in self._sessions:                  # запис, зроблений проміжною версією: «дії» не мають бути «can_act» для старішого ядра
+            if x.get("level") in ("view", "act") and x.get("can_act") is True:
+                x["can_act"] = False
         # Рівень, який вікно пропонує для нового пристрою. Установка, де вже є під'єднані пристрої з часів двох рівнів,
         # лишається з «повним» (рішення власника); решта починає з перегляду.
         self._default = s.get("default_level") if s.get("default_level") in LEVELS else ("full" if self._sessions else "view")
