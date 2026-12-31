@@ -719,6 +719,21 @@ EN = {
     "Такого пристрою в UniFi немає.": "UniFi has no such device.",
     "UniFi не знає такого клієнта.": "UniFi does not know this client.",
     "У цього пристрою немає такого радіо.": "This device has no such radio.",
+    "Ім'я й пароль — ті самі, що й на сторінці роутера. Якщо https не відкривається, спробуйте порт 8443 або http://.":
+        "The same name and password as on the router page. If https does not open, try port 8443 or http://.",
+    "Це не схоже на роутер Asus або його прошивка застара для Mozok.": "This does not look like an Asus router, or its firmware is too old for Mozok.",
+    "Роутер просить код із картинки: увійдіть один раз на його сторінці, а тоді під'єднайте його тут заново.":
+        "The router asks for a code from a picture: sign in once on its page, then connect it here again.",
+    "Роутер просить змінити пароль: зробіть це на його сторінці, а тоді під'єднайте його тут заново.":
+        "The router asks for a new password: change it on the router page, then connect it here again.",
+    "У роутер зараз увійшов хтось інший. Mozok спробує знову.": "Someone else is signed in to the router right now. Mozok will try again.",
+    "Роутер не впустив Mozok і не пояснив чому.": "The router did not let Mozok in and gave no reason.",
+    "Роутер одразу закриває сеанс Mozok.": "The router closes the Mozok session right away.",
+    "Роутер не прийняв ім'я або пароль.": "The router did not accept the user name or password.",
+    "Роутер тимчасово не приймає вхід: забагато спроб. Mozok спробує знову за кілька хвилин.":
+        "The router is not accepting sign-ins for now: too many attempts. Mozok will try again in a few minutes.",
+    "Роутер не віддав перелік клієнтів.": "The router did not return the client list.",
+    "Роутер не назвав своєї адреси MAC.": "The router did not give its MAC address.",
     # AH-196
     "Запис має бути у форматі WAV, 16 біт.": "The recording must be 16-bit WAV.",
     "Запис не читається: потрібен WAV.": "The recording cannot be read: WAV is required.",
@@ -862,6 +877,7 @@ _PATTERNS = [
     (re.compile(r"^Роутер «(.+?)»: (.+)$"), "Router “{0}”: {1}", (1,)),
     (re.compile(r"^Роутер «(.+)» від'єднано$"), "Router “{0}” disconnected", ()),
     (re.compile(r"^Під'єднано роутер «(.+)»$"), "Router “{0}” connected", ()),
+    (re.compile(r"^Роутер відповів кодом (\d+)\.$"), "The router answered with code {0}.", ()),
     (re.compile(r"^Роутер відповів на вхід кодом (\d+)\.$"), "The router answered the login with code {0}.", ()),
     (re.compile(r"^Роутер відповів незрозуміло \(код (\d+)\)\.$"), "The router gave an unexpected answer (code {0}).", ()),
     (re.compile(r"^UniFi відхилив запит \(код (\d+)\)\.(.*)$"), "UniFi rejected the request (code {0}).{1}", ()),

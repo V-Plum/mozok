@@ -1,10 +1,11 @@
-"""Роутери (AH-181): договір — base.Router, готові — UniFi; інші додають сюди або плагіном (docs/ROUTERS.md)."""
+"""Роутери (AH-181): договір — base.Router, готові — UniFi й Asus; інші додають сюди або плагіном (docs/ROUTERS.md)."""
 from __future__ import annotations
 
-from .base import CAPS, Http, Router, RouterAuth, RouterCert, RouterError  # noqa: F401
+from .asus import Asus
+from .base import CAPS, Http, Router, RouterAuth, RouterBusy, RouterCert, RouterError  # noqa: F401
 from .unifi import UniFi
 
-TYPES: dict[str, type[Router]] = {UniFi.id: UniFi}
+TYPES: dict[str, type[Router]] = {c.id: c for c in (UniFi, Asus)}
 
 
 def register(cls: type[Router]) -> None:
@@ -26,6 +27,8 @@ def check(cls) -> list[str]:
         out.append("потрібні id і title")
     if set(cls.fields) - {"user", "password"} or "password" not in cls.fields:
         out.append("fields: password і, за потреби, user")
+    if not isinstance(cls.labels, dict) or set(cls.labels) - set(cls.fields):
+        out.append("labels: назви лише для полів із fields")
     if set(cls.caps) - set(CAPS):
         out.append("невідомі можливості: " + ", ".join(sorted(set(cls.caps) - set(CAPS))))
     for m in ("probe", "snapshot"):

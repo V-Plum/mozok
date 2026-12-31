@@ -19,7 +19,7 @@ import time
 
 from . import paths, routers
 from .engines.base import Engine
-from .routers import RouterAuth, RouterCert, RouterError
+from .routers import RouterAuth, RouterBusy, RouterCert, RouterError
 
 GROUP = "network"
 TICK, EVENTS_EVERY = 120, 900
@@ -135,7 +135,7 @@ class Network(Engine):
             return r
 
     def types(self) -> list[dict]:
-        return [{"id": c.id, "title": c.title, "fields": list(c.fields), "hint": c.hint} for c in self._types.values()]
+        return [{"id": c.id, "title": c.title, "fields": list(c.fields), "labels": dict(c.labels), "hint": c.hint} for c in self._types.values()]
 
     def find(self) -> list[dict]:
         """Роутер цієї мережі: шлюз за замовчуванням, а чий він — питаємо кожен вид."""
@@ -221,13 +221,14 @@ class Network(Engine):
         prev = s or {"data": None, "fails": 0, "ok_at": None}
         try:
             data = self._router(rec).snapshot()
-            s = {"at": now, "ok_at": now, "data": data, "error": "", "auth": False, "fails": 0}
+            s = {"at": now, "ok_at": now, "data": data, "error": "", "auth": False, "busy": False, "fails": 0}
             self._note(rec, prev["data"], data, now)
         except RouterError as e:
-            s = {**prev, "at": now, "error": str(e), "auth": isinstance(e, (RouterAuth, RouterCert)), "fails": prev["fails"] + 1}
+            busy = isinstance(e, RouterBusy)       # на сторінці роутера людина: скільки б це не тривало, це не збій
+            s = {**prev, "at": now, "error": str(e), "auth": isinstance(e, (RouterAuth, RouterCert)), "busy": busy, "fails": prev["fails"] + (not busy)}
         except Exception as e:                    # noqa: BLE001 — чужий провайдер або нова версія прошивки
             self.log.warning("мережа: знімок «%s» не вдався: %r", rec["id"], e)
-            s = {**prev, "at": now, "error": "Роутер відповів незрозуміло.", "auth": False, "fails": prev["fails"] + 1}
+            s = {**prev, "at": now, "error": "Роутер відповів незрозуміло.", "auth": False, "busy": False, "fails": prev["fails"] + 1}
         with self._lock:
             self._snap[rec["id"]] = s
         return s
@@ -387,8 +388,8 @@ class Network(Engine):
             s = self._refresh(rec, 0)
             rid, name = "lan:router:" + rec["id"], rec.get("name") or rec["id"]
             if s["error"]:
-                loud = s["auth"] or s["fails"] >= 3
-                add(rid, "warn" if loud else "unknown", f"Роутер «{name}»: {s['error']}" if s["auth"] else f"Роутер «{name}» не відповідає",
+                loud = s["auth"] or s["fails"] >= 3 and not s["busy"]
+                add(rid, "warn" if loud else "unknown", f"Роутер «{name}»: {s['error']}" if s["auth"] or s["busy"] else f"Роутер «{name}» не відповідає",
                     "" if s["auth"] else "стан мережі зараз невідомий")
                 found += [t for t in self._trouble if t["router"] == rec["id"]]
                 continue

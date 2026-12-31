@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import http.client
 import json
+import math
 import re
 import ssl
 import threading
@@ -40,6 +41,10 @@ class RouterError(Exception):
 
 class RouterAuth(RouterError):
     """Роутер не прийняв ім'я чи пароль: повторювати ті самі не можна, інакше він заблокує вхід."""
+
+
+class RouterBusy(RouterError):
+    """Роутер тримає один сеанс, і в ньому зараз людина. Це не збій: нагляд чекає мовчки."""
 
 
 class RouterCert(RouterError):
@@ -117,6 +122,7 @@ class Router:
     id = ""                               # вид: "unifi", "asuswrt"…
     title = ""
     fields: tuple = ("user", "password")  # що питати під час під'єднання
+    labels: dict = {}                     # свої назви цих полів, якщо це не ім'я й пароль: {"user": "Client ID"}
     caps: frozenset = frozenset()         # з CAPS
     hint = ""                             # порада, якого користувача створити
 
@@ -171,4 +177,15 @@ def num(v):
         f = float(v)
     except (TypeError, ValueError):
         return None
+    if not math.isfinite(f):
+        return None
     return int(f) if f == int(f) else round(f, 2)
+
+
+def one_per_band(rows: list[dict]) -> list[dict]:
+    """Діапазон у знімку — ключ радіо. Де роутер має два радіо на 5 ГГц, лишається один запис, а різні значення стають невідомими."""
+    out: dict[str, dict] = {}
+    for x in rows:
+        old = out.get(x["band"])
+        out[x["band"]] = {k: v if old[k] == v else None for k, v in x.items()} if old else x
+    return list(out.values())
