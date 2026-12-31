@@ -4,11 +4,14 @@ name: Package
 on:
   workflow_dispatch:
   push:
+    branches: ["**"]            # without it every release tag would start this too
     paths:
       - .github/workflows/package.yml
       - .github/workflows/release.yml
       - scripts/signing.ps1
       - stage.py
+      - core/requirements.lock
+      - app/bun.lock
       - app/src-tauri/tauri.conf.json
       - app/src-tauri/bundle.conf.json
       - app/src-tauri/installer/**
@@ -58,9 +61,4 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
       - name: Install it and check every signature
         shell: pwsh
-        run: |
-          $setup = (Get-ChildItem app/src-tauri/target/release/bundle/nsis/*-setup.exe)[0].FullName
-          $p = Start-Process $setup -ArgumentList /S -PassThru
-          if (-not $p.WaitForExit(300000)) { throw "the installer is still running after 5 minutes" }
-          if ($p.ExitCode) { throw "the installer failed: $($p.ExitCode)" }
-          scripts/signing.ps1 -Check $setup, "$env:LOCALAPPDATA\Mozok\mozok.exe", "$env:LOCALAPPDATA\Mozok\uninstall.exe"
+        run: scripts/signing.ps1 -Install app/src-tauri/target/release/bundle/nsis/*-setup.exe

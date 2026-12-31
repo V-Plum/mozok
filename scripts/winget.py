@@ -13,9 +13,10 @@ import re
 import sys
 import urllib.request
 
-REPO, ID, SCHEMA = "V-Plum/mozok", "VPlum.Mozok", "1.10.0"
+REPO, ID, SCHEMA = "V-Plum/mozok", "VPlum.Mozok", "1.28.0"
 
 
+# /R: тихий інсталятор закриває Mozok, а знову запускає його лише з цим ключем — інакше `winget upgrade` зупинив би нагляд.
 def manifests(release: dict) -> dict[str, str]:
     """{ім'я файлу: вміст} з відповіді GitHub про випуск."""
     v = release["tag_name"].removeprefix("v")
@@ -42,6 +43,8 @@ Platform:
 MinimumOSVersion: 10.0.17763.0
 InstallerType: nullsoft
 Scope: user
+InstallerSwitches:
+  Custom: /R
 UpgradeBehavior: install
 ProductCode: Mozok
 ReleaseDate: {release["published_at"][:10]}
