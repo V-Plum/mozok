@@ -7,20 +7,18 @@
     слати тижнями, тож про них, як і про датчики інших інтеграцій, судимо лише з того, що всі сутності недоступні;
   * якість ланок — число linkquality в повідомленнях, які пристрої й так шлють; зберігається лише середнє за добу.
 
-Прогноз чесний у своїх межах: розряд рахується від останньої заміни за останні WINDOW днів, і лише коли він помітний.
-На річній історії справжнього дому (17 замін) датчики з плавним розрядом за місяць до кінця давали похибку до третини
-строку; батарейка, що тримає 100 % і гасне за день, прогнозу не має — вікно так і каже, а не вигадує дату.
+Прогноз дати заміни — battery_forecast.py.
 """
 from __future__ import annotations
 import datetime
 import json
 import pathlib
 import re
-import statistics
 import threading
 import time
 
 from . import ha_tools as ht, paths
+from .battery_forecast import EMPTY, REPLACED, forecast
 from .engines.base import Engine
 
 GROUP = "ha"
@@ -29,15 +27,12 @@ SLOW = 3600                       # реєстри Home Assistant
 DAILY = 86400                     # статистика розряду
 RETRY = 1800
 DOUBT = 6 * 3600
-EMPTY, LOW, SOON_DAYS, FAR_DAYS = 10, 20, 30, 120
-HISTORY, WINDOW = 200, 60         # днів
-REPLACED = 25                     # стрибок рівня вгору, який означає нову батарейку
-CHARGED = 4                       # стільки стрибків за WINDOW — це акумулятор, який заряджають, а не батарейка
+LOW, SOON_DAYS = 20, 30
+HISTORY = 200                     # днів
 SILENT_BATTERY, SILENT_MAINS = 3 * 86400, 86400
 LQI_KEEP, LQI_WEAK, LQI_DROP = 40, 40, 0.6
 ORDER = {"now": 0, "soon": 1, "later": 2, "ok": 3}
 BATCH = 50                        # стільки датчиків — один запит статистики
-RECENT = 14                       # днів: розряд, що пришвидшився, видно на них, а не на WINDOW
 _STATE = paths.STATE / "device_health.json"
 _IEEE = re.compile(r"^zigbee2mqtt_(0x[0-9a-f]{16})$")
 _LQI = re.compile(rb'"linkquality"\s*:\s*(\d{1,3})\b')
@@ -60,48 +55,6 @@ def _pct(v) -> float | None:
     except (TypeError, ValueError):
         return None
     return x if 0 <= x <= 100 else None
-
-
-def _jumps(days: list[tuple[float, float]]) -> list[int]:
-    """Місця, де рівень піднявся й лишився вищим: порівнюємо по три доби, щоб один хибний замір не рахувався заміною."""
-    out: list[int] = []
-    for i in range(1, len(days)):
-        before, after = [x[1] for x in days[max(0, i - 3):i]], [x[1] for x in days[i:i + 3]]
-        if statistics.median(after) - statistics.median(before) >= REPLACED and (not out or days[i][0] - days[out[-1]][0] > 5):
-            out.append(max(range(i, min(i + 3, len(days))), key=lambda j: days[j][1] - days[j - 1][1]))      # медіана спрацьовує на добу раніше за сам стрибок
-    return out
-
-
-def forecast(days: list[tuple[float, float]], today: float, level: float | None = None) -> dict:
-    """days — [(номер доби, середній рівень)] від найстарішої. → {days: через скільки сяде | None, replaced: доба заміни | None,
-    charged: це акумулятор, dead: рівень ніколи не був вищим за 0 (датчик його не міряє)}."""
-    out = {"days": None, "replaced": None, "charged": False, "dead": bool(days) and max(x[1] for x in days) <= 0}
-    jumps = _jumps(days)
-    if sum(days[i][0] >= today - WINDOW for i in jumps) >= CHARGED:
-        return dict(out, charged=True)
-    if days and days[-1][0] >= today - 7 and level is not None and level - statistics.median(x[1] for x in days[-3:]) >= REPLACED:
-        return dict(out, replaced=today)          # щойно замінено: добова статистика цього ще не бачить
-    if jumps:
-        out["replaced"], days = days[jumps[-1]][0], days[jumps[-1]:]
-    near = [x for x in days if x[0] >= today - WINDOW]
-    if len(near) < 14 or near[-1][0] < today - 7:
-        return out
-    def fall(rows, apart, least):
-        """Нахил, %/добу, або 0, коли розряд за ці дні непомітний."""
-        slopes = [(b[1] - a[1]) / (b[0] - a[0]) for i, a in enumerate(rows) for b in rows[i + 1:] if b[0] - a[0] >= apart]
-        slope = statistics.median(slopes) if slopes else 0.0
-        drop = statistics.median(x[1] for x in rows[:3]) - statistics.median(x[1] for x in rows[-3:])
-        return slope if drop >= least and slope <= -0.05 else 0.0
-    last = statistics.median(x[1] for x in near[-3:])
-    recent = [x for x in near if x[0] >= today - RECENT]
-    drops = [a[1] - b[1] for a, b in zip(recent, recent[1:]) if a[1] - b[1] > 0.3]
-    slope = fall(near, 7, 5)
-    if len(drops) >= 3 and max(drops) <= sum(drops) / 2:      # наприкінці розряд пришвидшується; одна сходинка датчика — ще не розряд
-        slope = min(slope, fall(recent, 4, 10))
-    if not slope:
-        return out                               # розряд непомітний: дати не вигадуємо
-    left = ((last if level is None else level) - EMPTY) / -slope
-    return dict(out, days=max(0, round(left))) if left <= FAR_DAYS else out
 
 
 class DeviceHealth(Engine):
