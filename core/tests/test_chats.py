@@ -186,7 +186,7 @@ try:
         def add(self, *a): self.rows.append(a)
     class F: pass
     f = F(); f.chats = reg; f.journal = J(); f.web = None; f.agents = None
-    app = TestClient(http_api.build_app(f, "T" * 40))
+    app = TestClient(http_api.build_app(f, "T" * 40), base_url="http://127.0.0.1:8787")
     H = {"Authorization": "Bearer " + "T" * 40}
     name = ev["files"][0]["file"]
     r = app.get(f"/api/v1/chats/{cid}/files/{name}", headers=H)
@@ -465,6 +465,9 @@ check("a sub-agent's plan does not take the chat itself out of plan mode", out["
 out, th, req = plan_ask("p8"); n.answer(req, True, "", "ui"); th.join(2)
 try: n.answer(req, True, "", "ui"); twice = False
 except ch.ChatError: twice = True
+a = n.argv()
+check("every start of the CLI carries the settings file with the key guard", a.count("--settings") == 1
+      and "agent_guard.py" in pathlib.Path(a[a.index("--settings") + 1]).read_text(encoding="utf-8"))
 check("after approval the next start of the CLI is not in plan mode, and a second answer is refused", "plan" not in n.argv() and n.meta["mode"] == "manual" and twice)
 n.meta["mode"] = "plan"; out, th, req = plan_ask("p9"); n.stop(); th.join(2)
 check("stopping the chat while a plan waits is a refusal and the chat stays in plan mode", out["allow"] is False and n.meta["mode"] == "plan")

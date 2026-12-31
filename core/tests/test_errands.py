@@ -271,7 +271,7 @@ from starlette.testclient import TestClient
 from aihome_cc.adapters import http_api
 for cid in list(f.chats.chats): f.chats.close(cid)
 f.web = None; f.agents = None; f.errands = e6
-api = TestClient(http_api.build_app(f, "T" * 40)); H = {"Authorization": "Bearer " + "T" * 40}
+api = TestClient(http_api.build_app(f, "T" * 40), base_url="http://127.0.0.1:8787"); H = {"Authorization": "Bearer " + "T" * 40}
 post = lambda body: api.post("/api/v1/errands", json=body, headers=H)
 check("route needs the token", api.get("/api/v1/errands").status_code == 401 and api.post("/api/v1/errands", json={"save": good}).status_code == 401)
 r1 = post({"save": {**good, "title": "Через вікно"}}); r2 = post({"save": {**good, "title": "Щотижневе", "daily": None, "weekly": "mon 09:00"}})

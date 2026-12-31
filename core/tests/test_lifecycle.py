@@ -369,7 +369,7 @@ facade = types.SimpleNamespace(
     lifecycle=types.SimpleNamespace(activity=lambda: {"busy": [{"kind": "job", "title": "Щось"}], "hold_until": hf.until},
                                     set_hold=set_hold, shutdown=shut.append),
     web=types.SimpleNamespace(auth=lambda c, ip: {"name": "Телефон", "can_act": True, "id": "s1"}, describe=lambda: {"enabled": True, "urls": [], "host": "h", "port": 8788}))
-loc = TestClient(http_api.build_app(facade, TOKEN), client=("127.0.0.1", 5000))
+loc = TestClient(http_api.build_app(facade, TOKEN), base_url="http://127.0.0.1:8787", client=("127.0.0.1", 5000))
 H = {"Authorization": "Bearer " + TOKEN}
 check("activity needs the token", loc.get("/api/v1/activity").status_code == 401)
 r = loc.get("/api/v1/activity", headers=H)

@@ -437,6 +437,8 @@ class AgentGateway:
         if tool in data_mod.GATEWAY_TOOLS:
             return _data_call(data_mod.gateway_execute, f, tool, args, actor)
         if tool == "action_run":
+            if self._action(args["id"])["risk"] == "dangerous":   # стала небезпечною, поки запит чекав на власника
+                raise GatewayError("Відколи запит створено, дія стала небезпечною: її виконує лише власник у вікні застосунку.")
             rec = f.actions.run(args["id"], actor, args["params"], confirmed=True)
             if not rec["ok"]:
                 raise GatewayError(rec["result"])
@@ -450,6 +452,8 @@ class AgentGateway:
             return text
         if tool == "job_pause":
             j = self._job(args["id"])
+            if j["risk"] == "dangerous":                          # стало небезпечним, поки запит чекав на власника
+                raise GatewayError("Відколи запит створено, завдання стало небезпечним: ним керує лише власник у вікні застосунку.")
             f.jobs.set_paused(args["id"], args["paused"])
             text = f"Завдання «{j['title']}» " + ("поставлено на паузу" if args["paused"] else "увімкнено")
             f.journal.add(actor, "jobs.pause", True, text)
@@ -609,7 +613,18 @@ class AgentGateway:
                 raise GatewayError("На цю дію сталого дозволу немає: її дозволяють щоразу.")
         rec = self.approvals.decide(rid, approve, by)
         granted = None
-        if keep:
+        if not approve:
+            self.facade.journal.add(by, "mcp.deny", True, f"Відхилено запит {rec['actor']}: {rec['title']} — {rec['target']}")
+            return rec
+        self.facade.journal.add(by, "mcp.approve", True, f"Дозволено запит {rec['actor']}: {rec['title']} — {rec['target']}")
+        try:
+            # Виконується рівно те, що лежить у записі: параметри зафіксовано в момент запиту.
+            # Клас ризику дій і завдань та захист пристроїв HA виконавець звіряє ще раз, уже на зараз (_execute).
+            ok, result = True, self._execute(rec["tool"], rec["args"], f"{rec['actor']} (дозволив {by})")
+        except Exception as e:           # noqa: BLE001
+            ok, result = False, str(e) or repr(e)
+            self.log.warning("схвалення %s: виконання не вдалося: %s", rid, result)
+        if keep and ok:                  # дозвіл наперед — лише на те, що справді виконалось: відмовлена дія правилом не стає
             try:
                 granted = self.rules.add(rule, by, minutes)
             except GatewayError as e:      # правил забагато: сама дія дозволена, без правила
@@ -617,16 +632,6 @@ class AgentGateway:
             if granted and ("until" in granted) == (minutes is not None):
                 self.facade.journal.add(by, "mcp.rule", True, (f"Дозвіл агентам на {minutes} хв" if minutes else "Сталий дозвіл агентам")
                                         + f": {rule['title']} — {rule['target']}")
-        if not approve:
-            self.facade.journal.add(by, "mcp.deny", True, f"Відхилено запит {rec['actor']}: {rec['title']} — {rec['target']}")
-            return rec
-        self.facade.journal.add(by, "mcp.approve", True, f"Дозволено запит {rec['actor']}: {rec['title']} — {rec['target']}")
-        try:
-            # Виконується рівно те, що лежить у записі: параметри зафіксовано в момент запиту.
-            ok, result = True, self._execute(rec["tool"], rec["args"], f"{rec['actor']} (дозволив {by})")
-        except Exception as e:           # noqa: BLE001
-            ok, result = False, str(e) or repr(e)
-            self.log.warning("схвалення %s: виконання не вдалося: %s", rid, result)
         out = self.approvals.finish(rid, ok, result)
         if granted:                      # що саме запам'ятано — вікно показує це, а не те, що просило
             out["granted"] = {"until": granted["until"]} if "until" in granted else {"always": True}

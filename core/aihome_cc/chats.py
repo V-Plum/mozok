@@ -28,6 +28,7 @@ import uuid
 
 from . import difftext, paths, snapshot
 from .agents import DEFAULT_CWD, EFFORTS, MODELS, MODES, AgentError, _claude_exe, _pick
+from .agents import guard_selftest as _guard_selftest, guard_settings as _guard_settings
 
 STATE = paths.STATE
 MAX_CHATS = 12
@@ -205,7 +206,8 @@ class Chat:
         m = self.meta
         argv = [exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                 "--include-partial-messages", "--replay-user-messages", "--mcp-config", str(self.reg.perm_config(self)),
-                "--permission-prompt-tool", "mcp__mozok_ask__ask"]
+                "--permission-prompt-tool", "mcp__mozok_ask__ask",
+                "--settings", self.reg.guard_settings()]     # запобіжник: ключі Mozok агентові недоступні
         # назва — аргумент командного рядка: без знаків, що мають силу в оболонці (CLI може виявитись .cmd)
         argv += ["--resume", m["id"]] if m.get("started") else ["--session-id", m["id"], "--name", m["title"].translate(_ARG_DROP).strip() or "Mozok"]
         for flag, key in (("--model", "model"), ("--effort", "effort"), ("--permission-mode", "mode")):
@@ -894,8 +896,18 @@ class ChatRegistry:
         except (OSError, ValueError, KeyError, TypeError):
             pass
         if reaper:
+            threading.Thread(target=self._guard_check, daemon=True, name="chat-guard-check").start()
             threading.Thread(target=self._reap, daemon=True, name="chat-reaper").start()
             threading.Thread(target=self._watch, daemon=True, name="chat-budget").start()
+
+    def _guard_check(self) -> None:
+        problem = _guard_selftest()
+        if problem:
+            self.log.warning("запобіжник ключів для агентів не працює (%s): сесії йдуть без нього", problem)
+
+    def guard_settings(self) -> str:
+        """Файл налаштувань із запобіжником (ключі Mozok агентові недоступні) — для кожного запуску розмови."""
+        return _guard_settings(self.dir)
 
     @staticmethod
     def _spawn(argv: list[str], cwd: str) -> subprocess.Popen:

@@ -90,7 +90,7 @@ facade = types.SimpleNamespace(web=web, links=m.Links(tmp / "l2.json"), gateway=
 import socket
 host = socket.gethostname().lower() + ":8788"
 lan = TestClient(http_api.build_app(facade, "shelltoken-" + "x" * 32, lan=True), base_url="http://" + host, client=("192.168.1.7", 5000))
-loc = TestClient(http_api.build_app(facade, "shelltoken-" + "x" * 32), client=("127.0.0.1", 5000))
+loc = TestClient(http_api.build_app(facade, "shelltoken-" + "x" * 32), base_url="http://127.0.0.1:8787", client=("127.0.0.1", 5000))
 SH = {"Authorization": "Bearer shelltoken-" + "x" * 32}
 r = loc.post("/api/v1/agent-links", json={"name": "Office-PC"}, headers=SH)
 T = r.json()["token"]; lid = r.json()["created"]["id"]

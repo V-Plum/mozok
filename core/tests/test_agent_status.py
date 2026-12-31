@@ -92,7 +92,7 @@ cfg = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
 check("settings keep base", cfg["model"] == "opus" and cfg["enabledPlugins"] == {"x": True})
 check("settings status line", cfg["statusLine"]["command"].endswith("status t9") and "agent_status.py" in cfg["statusLine"]["command"])
 check("settings hooks appended", len(cfg["hooks"]["Stop"]) == 2 and cfg["hooks"]["Stop"][0]["hooks"][0]["command"] == "own"
-      and set(cfg["hooks"]) == set(st.EVENTS) and cfg["hooks"]["SubagentStart"][0]["hooks"][0]["command"].endswith("hook t9"))
+      and set(cfg["hooks"]) == set(st.EVENTS) | {"PreToolUse"} and cfg["hooks"]["SubagentStart"][0]["hooks"][0]["command"].endswith("hook t9"))
 
 # ---- реєстр ----
 log = logging.getLogger("t"); log.addHandler(logging.NullHandler())

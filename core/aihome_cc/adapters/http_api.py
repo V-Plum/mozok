@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import ipaddress
 import json
 import pathlib
 import secrets
@@ -64,6 +65,57 @@ def _host_ok(host: str) -> bool:
         return True
     me = socket.gethostname().lower()
     return bool(h) and (h == me or h.startswith(me + "."))
+
+
+def _host_name(host: str) -> str:
+    h = host.strip().lower()
+    if h.startswith("["):
+        return h[1:].split("]")[0]
+    return h.rsplit(":", 1)[0] if h.count(":") == 1 else h
+
+
+LOCAL_SUFFIXES = ("local", "lan", "home", "home.arpa", "internal", "localdomain")
+
+
+def _loopback(addr: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(addr)
+    except ValueError:
+        return False
+    return ip.is_loopback or bool(getattr(ip, "ipv4_mapped", None) and ip.ipv4_mapped.is_loopback)
+
+
+def local_host_ok(host: str, client: str) -> bool:
+    """Основний порт: Host — цей комп'ютер за петлевою адресою (захист від DNS rebinding: чужий сайт у
+    браузері власника може навести своє ім'я на 127.0.0.1, але Host тоді буде його іменем).
+
+    Якщо власник сам відкрив основний порт у мережу (http.host), для непетлевих клієнтів діє правило мережевого порту."""
+    h = _host_name(host)
+    if h in ("127.0.0.1", "localhost", "::1"):
+        return True
+    if _loopback(client):
+        return False
+    # Ім'я цього комп'ютера — лише точне або з місцевим суфіксом: «мій-пк.чужий.сайт» теж починається з імені.
+    me = socket.gethostname().lower()
+    return is_private(h) or (bool(h) and (h == me or any(h == f"{me}.{s}" for s in LOCAL_SUFFIXES)))
+
+
+class _LocalGuard:
+    """Основний порт: запит із невідомим Host не доходить до жодного шляху, зокрема тих, що без токена."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] not in ("http", "websocket"):
+            return await self.app(scope, receive, send)
+        host = next((v.decode("latin-1") for k, v in scope.get("headers", []) if k == b"host"), "")
+        if local_host_ok(host, (scope.get("client") or ("", 0))[0]):
+            return await self.app(scope, receive, send)
+        if scope["type"] == "websocket":
+            await send({"type": "websocket.close", "code": 4403})
+            return
+        return await PlainTextResponse("403: невідома адреса сервера", status_code=403)(scope, receive, send)
 
 
 class _LanGuard:
@@ -1604,7 +1656,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         Route("/api/agent/mcp", agent_mcp, methods=["POST"]),
         *api,
     ]
-    return Starlette(routes=routes, middleware=[Middleware(
+    return Starlette(routes=routes, middleware=[Middleware(_LocalGuard), Middleware(
         CORSMiddleware, allow_origins=ORIGINS, allow_methods=["GET", "POST"],
         allow_headers=["authorization", "content-type"])])
 

@@ -132,6 +132,19 @@ rec = gw.decide(rid, True, "ui")
 check("approved → done", rec["state"] == "done" and rec["ok"] is True and rec["result"] == "готово" and rec["decided_by"] == "ui")
 check("exact stored args", ran[-1][:3] == ("action", "plex.restart", {"x": 1}) and "mcp:Jarvis" in ran[-1][3] and "ui" in ran[-1][3] and len(ran) == n + 1)
 check("second decision refused", refused(gw.decide, rid, True, "ui") and refused(gw.decide, rid, False, "ui") and len(ran) == n + 1)
+
+# поки запит чекав, дію перевели в небезпечні: дозвіл її вже не запускає
+late = gw.call("action_run", {"id": "plex.restart", "params": {"late": 1}}, "mcp:Jarvis")["approval_id"]
+Actions.A[1]["risk"] = "dangerous"
+rec = gw.decide(late, True, "ui", True)
+check("risk is re-read at approval: now dangerous → failed, nothing ran", rec["state"] == "failed" and "небезпечн" in rec["result"] and len(ran) == n + 1)
+check("a refused action leaves no standing permission behind", rules.list() == [] and "granted" not in rec)
+Actions.A[1]["risk"] = "confirm"
+late = gw.call("job_pause", {"id": "j.conf", "paused": True}, "mcp:Jarvis")["approval_id"]
+Jobs.J[1]["risk"] = "dangerous"
+rec = gw.decide(late, True, "ui")
+check("a job that became dangerous is not paused on approval either", rec["state"] == "failed" and "небезпечн" in rec["result"] and len(ran) == n + 1)
+Jobs.J[1]["risk"] = "confirm"
 check("status done for agent", gw.call("approval_status", {"id": rid}, "mcp:Jarvis")["result"] == dict(
       approval_id=rid, status="done", title="Перезапустити Plex", target="Plex", expires_in_sec=0, ok=True, result="готово"))
 check("after decision a repeat is a NEW request", gw.call("action_run", {"id": "plex.restart", "params": {"x": 1}}, "mcp:Jarvis")["approval_id"] != rid)

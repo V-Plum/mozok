@@ -231,8 +231,28 @@ w.configure(enabled=False); check("disabled → 401", c.get("/api/v1/state").sta
 w.configure(enabled=True)
 
 # ---- основний застосунок: керування ----
-la = TestClient(http_api.build_app(f, "SHELLTOKEN" * 4))
+la = TestClient(http_api.build_app(f, "SHELLTOKEN" * 4), base_url="http://127.0.0.1:8787")
 H = {"Authorization": "Bearer " + "SHELLTOKEN" * 4}
+rb = TestClient(http_api.build_app(f, "SHELLTOKEN" * 4), base_url="http://evil.example:8787", client=("127.0.0.1", 5))
+check("main port: a foreign Host is refused before any route, even the token-free ones (DNS rebinding)",
+      rb.get("/telemetry").status_code == 403 and rb.get("/health").status_code == 403 and rb.get("/api/v1/web", headers={"Authorization": "Bearer " + "SHELLTOKEN" * 4}).status_code == 403)
+try:
+    with rb.websocket_connect("ws://evil.example:8787/api/v1/events?token=" + "SHELLTOKEN" * 4) as ws: ws.receive_json()
+    ws_refused = False
+except Exception as e:      # noqa: BLE001 — будь-яка відмова з'єднання
+    ws_refused = getattr(e, "code", None) == 4403
+check("main port: a websocket with a foreign Host is closed before the token is even looked at", ws_refused)
+check("main port: loopback names pass", all(TestClient(http_api.build_app(f, "S" * 40), base_url=u, client=("127.0.0.1", 5)).get("/health").status_code == 200
+                                            for u in ("http://127.0.0.1:8787", "http://localhost:8787")) and http_api.local_host_ok("[::1]:8787", "::1"))
+check("main port: a private Host from the loopback client is still foreign (a rebinding name can be private)", not http_api.local_host_ok("192.168.1.5:8787", "127.0.0.1")
+      and http_api.local_host_ok("192.168.1.5:8787", "192.168.1.9") and not http_api.local_host_ok("evil.example", "192.168.1.9") and not http_api.local_host_ok("", "127.0.0.1"))
+import socket as _socket
+_me = _socket.gethostname().lower()
+check("main port opened to the network: this computer's name passes alone or with a local suffix, never as a prefix of a foreign name",
+      http_api.local_host_ok(_me + ":8787", "192.168.1.9") and http_api.local_host_ok(_me + ".local:8787", "192.168.1.9")
+      and not http_api.local_host_ok(_me + ".evil.example:8787", "192.168.1.9"))
+check("main port: an IPv4-mapped loopback client is a loopback client", not http_api.local_host_ok("192.168.1.5:8787", "::ffff:127.0.0.1")
+      and http_api.local_host_ok("127.0.0.1:8787", "::ffff:127.0.0.1"))
 check("local web get", la.get("/api/v1/web", headers=H).json()["enabled"] is True and la.get("/api/v1/web").status_code == 401)
 d = la.post("/api/v1/web/code", headers=H).json(); check("local code", len(d["code"]["code"]) == 6)
 check("local pair route absent", la.post("/api/v1/web/pair", json={"code": d["code"]["code"]}).status_code == 404)

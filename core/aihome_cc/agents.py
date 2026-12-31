@@ -30,7 +30,7 @@ import urllib.request
 import uuid
 
 from . import paths
-from . import agent_status, ptyhost
+from . import agent_guard, agent_status, ptyhost
 
 _TABS = paths.STATE / "agent_tabs.json"
 _JARVIS_STATE = paths.STATE / "agent_jarvis.json"
@@ -75,6 +75,50 @@ def claude_session_args(session: str, name: str, config_dir: str | None = None) 
     return (["--resume", session] if exists else ["--session-id", session]) + ["--name", name], exists
 
 
+_GUARD_LOCK = threading.Lock()
+
+
+def _py() -> str:
+    exe = pathlib.Path(sys.executable).with_name("python.exe")
+    return str(exe if exe.exists() else sys.executable)
+
+
+def guard_hook() -> dict:
+    """Хук PreToolUse: агент не читає й не пише файли з ключами Mozok (agent_guard.py). Діє в усіх режимах дозволів."""
+    return {"matcher": "*", "hooks": [{"type": "command", "timeout": 5,
+                                       "command": f'"{_py()}" "{pathlib.Path(agent_guard.__file__).resolve()}" "{paths.STATE}"'}]}
+
+
+def guard_selftest() -> str | None:
+    """Чи справді хук відмовляє: запуск тією самою командою, яку отримують сесії. None — так; інакше — що не так.
+    Хук, який не запускається, для CLI не помилка — агент просто працює без запобіжника, тож перевіряємо самі."""
+    probe = json.dumps({"tool_name": "Read", "tool_input": {"file_path": str(paths.STATE / agent_guard.STATE_FILES[0])}})
+    try:
+        p = subprocess.run(guard_hook()["hooks"][0]["command"], input=probe.encode(), capture_output=True, timeout=20,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError) as e:
+        return repr(e)
+    return None if p.returncode == 2 else f"код {p.returncode}: {p.stderr.decode('utf-8', 'replace')[:200]}"
+
+
+def guard_settings(directory: pathlib.Path | None = None) -> str:
+    """Файл `--settings` лише із запобіжником — для розмов, яким рядок стану не потрібен."""
+    directory = directory or _STATUS_DIR
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "guard.settings.json"
+    text = json.dumps({"hooks": {"PreToolUse": [guard_hook()]}}, ensure_ascii=False)
+    with _GUARD_LOCK:                   # кілька розмов стартують разом: CLI не має побачити файл наполовину записаним
+        try:
+            same = path.read_text(encoding="utf-8") == text
+        except (OSError, ValueError):
+            same = False
+        if not same:
+            tmp = path.with_name(f"guard.settings.{os.getpid()}.tmp")
+            tmp.write_text(text, encoding="utf-8")
+            tmp.replace(path)
+    return str(path)
+
+
 def status_settings(key: str, base: dict | None = None, directory: pathlib.Path | None = None) -> str:
     """Файл налаштувань для `--settings`: рядок стану й хуки, що ведуть state/agents/<ключ>.json.
 
@@ -89,6 +133,7 @@ def status_settings(key: str, base: dict | None = None, directory: pathlib.Path 
     for ev in agent_status.EVENTS:
         hooks[ev] = list(hooks.get(ev) or []) + [
             {"hooks": [{"type": "command", "command": f"{cmd} hook {key}", "timeout": 5}]}]
+    hooks["PreToolUse"] = list(hooks.get("PreToolUse") or []) + [guard_hook()]
     cfg["hooks"] = hooks
     directory = directory or _STATUS_DIR
     directory.mkdir(parents=True, exist_ok=True)

@@ -829,3 +829,4 @@ if __name__ == "__main__":   # яких перекладів бракує
                     and n.value not in skip and tr(n.value, "en") == n.value):
                 missing.add(f"{f}: {n.value}")
     print("\n".join(sorted(missing)) or "усе перекладено")
+    raise SystemExit(1 if missing else 0)
