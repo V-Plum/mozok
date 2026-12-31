@@ -332,6 +332,7 @@ EN = {
     "Відновлено": "Resolved",
     "Сповіщення працюють.": "Notifications work.",
     "Сповіщення на цьому пристрої вимкнено.": "Notifications on this device are off.",
+    "Браузер скасував сповіщення для Mozok. Увімкніть їх знову.": "The browser cancelled notifications for Mozok. Turn them on again.",
     "Сповіщення вмикають лише зі сторінки https.": "Notifications can only be turned on from the https page.",
     "Служба сповіщень браузера не прийняла сповіщення. Перевірте, чи має комп'ютер із Mozok інтернет, і спробуйте ще раз.": "The browser's notification service did not accept the notification. Check that the computer with Mozok has internet access and try again.",
     "Home Assistant НЕ ВІДПОВІДАЄ (~3 хв). Вартовий (ядро Control Center) не достукався. Перевір HA-машину/мережу.": "Home Assistant is NOT ANSWERING (~3 min). Check its computer and the network.",

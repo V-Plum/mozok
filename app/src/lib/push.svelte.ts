@@ -71,7 +71,11 @@ export async function pushSync(): Promise<void> {
     synced = push.ready = push.on = false;
     return;
   }
-  if (!isWeb || inShell || synced || !core.online) return;
+  if (!core.online) {      // з новим з'єднанням ключ пристрою міг змінитись, а з ним і підписка: звіримо знову
+    synced = false;
+    return;
+  }
+  if (!isWeb || inShell || synced) return;
   synced = true;
   push.why = blocker();
   try {

@@ -152,7 +152,7 @@ except Exception: good = False
 c = json.loads(wp.unb64(claims))
 check("signed for that service only, for less than a day, without the owner's name", good and c["aud"] == "https://web.push.apple.com" and 0 < c["exp"] - now[0] <= 86400 and c["sub"] == wp.CONTACT)
 check("the key the page subscribes with is the same", p.view(act["id"])["key"] == k and h["Content-Encoding"] == "aes128gcm" and int(h["TTL"]) > 0)
-answer[0] = OSError("x"); now[0] += 60; check("a test with no internet says so", _raises(lambda: p.test(act["id"])))
+answer[0] = OSError("x"); now[0] += 60; check("a test with no internet says so", _raises(lambda: p.test(act["id"])) and _raises(lambda: p.test(act["id"])))
 def say(text): p.alert(text)
 web.set_level(view["id"], "view"); p.set(view["id"], V.sub(), "all", False, "en"); p.set(full["id"], P.sub(), "all", False, "en")
 say("⚠️ first"); say("✅ Відновлено: first"); wait = p.flush()
@@ -166,6 +166,9 @@ answer[0] = 403; say("⚠️ x"); p.flush(); check("a refusal is not repeated an
 answer[0] = 410; say("⚠️ x"); p.flush(); check("410: the subscription is erased", act["id"] not in p.on_ids()); answer[0] = 201; sent.clear()
 wp.KEEP = 3; p.set(act["id"], A.sub(), "all", True, "uk"); answer[0] = OSError("x"); [say(f"⚠️ {n}") for n in range(5)]; p.flush(); answer[0] = 201; now[0] += 6
 check("a long outage: the newest are kept", [m["body"] for _, m in flush()] == ["2", "3", "4"]); wp.KEEP = 30
+web.set_level(full["id"], "full"); p.set(full["id"], P.sub(), "all", True, "en"); talk[:] = [{"id": "done:c:50", "kind": "done", "title": "G", "text": "half \ud83d"}]; p.tick(); now[0] += 9; p.tick(); say("⚠️ x")
+check("a broken character does not stop the rest", len(flush()) == 3); talk.clear(); enc, wp.encrypt = wp.encrypt, lambda *a: 1 / 0; say("⚠️ x"); p.flush(); wp.encrypt = enc; say("⚠️ y")
+check("…nor does anything else in one message", len(flush()) == 2 and not p._out); p.set(full["id"], P.sub(), "all", False, "en")
 tags = []; [say("⚠️ same") for _ in range(2)]; tags = [m["tag"] for _, m in flush()]; check("the same problem again is a new notification", len(set(tags)) == 2)
 for uk, en in {"🚨 Home Assistant НЕ ВІДПОВІДАЄ (~3 хв). Вартовий (ядро Control Center) не достукався. Перевір HA-машину/мережу.": ("Problem at home", "Home Assistant is NOT"),
                "✅ Home Assistant знову відповідає.": ("Resolved", "Home Assistant answers again."),
@@ -186,7 +189,7 @@ def stuck(*a): raise OSError("busy")
 pathlib.Path.replace = stuck; held = _raises(lambda: p.set(act["id"], A.sub(), "asks", True, "uk")); pathlib.Path.replace = real_replace
 q = mk(); q.tick(); check("a write that failed loses nothing at the next start", held and q.on_ids() == {full["id"], act["id"]} and p.view(act["id"])["what"] == "all")
 ring.down = True; q = mk(); q.tick(); check("the password store is silent: no notifications, a clear refusal", q.on_ids() == set() and _raises(lambda: q.view(full["id"])))
-ring.down = False; q.tick(); check("…and everything is back with it", q.on_ids() == {full["id"], act["id"]})
+q.forget(act["id"]); ring.down = False; q.tick(); check("…a key replaced meanwhile is not forgotten", q.on_ids() == {full["id"]}); q.set(act["id"], A.sub()); good_file = f.read_bytes(); check("…and everything is back with it", q.on_ids() == {full["id"], act["id"]})
 (tmp / "p-new.json").write_bytes(good_file); q = mk("new"); q.tick(); check("a planted file where there was none is not used", q.on_ids() == set())
 d = json.loads(good_file); d[full["id"]]["endpoint"] = G + "thief"; f.write_text(json.dumps(d))
 q = mk(); q.tick(); check("a file changed by someone else is not used", q.on_ids() == set() and q.view(full["id"])["on"] is False)
@@ -211,6 +214,7 @@ check("bad bodies are refused in the device's language", app.post(U, content=b"[
 check("another site cannot do it for the device", app.post(U, json={"off": True}, headers={**C2, "Origin": "http://evil.example"}).status_code == 403 and p.on_ids() == {s2["id"]})
 check("a sniffed key over plain http cannot plant a subscription", plain.post(U, json={"sub": A.sub()}, headers=C2).status_code == 400 and p._subs[s2["id"]]["endpoint"] == P.end)
 web.on_rekey = p.forget; fresh = web.rotate(tok2); web.auth(fresh); check("the key was replaced: what was done with the old one is gone", p.on_ids() == set())
+check("…and in its last minute the old key plants nothing", app.get(U, headers=C2).status_code == 200 and app.post(U, json={"sub": A.sub()}, headers=C2).status_code == 409 and p.on_ids() == set())
 C2 = {"Cookie": f"{http_api.COOKIE_TLS}={fresh}"}; app.post(U, json={"sub": P.sub()}, headers=C2)
 n = len(journal); web.push_ids = p.on_ids
 check("the owner sees which devices get them", [s["push"] for s in web.describe()["sessions"] if s["id"] == s2["id"]] == [True])

@@ -170,6 +170,7 @@ class WebPush:
         self._user = "push:" + hashlib.sha256(str(home or paths.DATA).lower().encode("utf-8")).hexdigest()[:16]
         self._lock = threading.RLock()
         self._subs: dict[str, dict] = {}
+        self._gone: set[str] = set()               # чию підписку забути, щойно файл прочитано
         self._loaded = False                       # файл прочитано й звірено; доки сховище мовчить — ні
         self._key = None                           # приватний ключ VAPID
         self._tokens: dict[str, tuple[float, str]] = {}
@@ -215,7 +216,7 @@ class WebPush:
                     if st == "off":
                         raise RuntimeError("store is off")
                     if st == "ok" and not fresh:      # новий ключ = старі підписки мертві: служби приймають лише той, на який підписано
-                        subs = {k: v for k, v in json.loads(raw).items() if isinstance(v, dict) and self._valid(v)}
+                        subs = {k: v for k, v in json.loads(raw).items() if isinstance(v, dict) and self._valid(v) and k not in self._gone}
                     elif st != "ok":
                         self.log.warning("сповіщення на пристрої: файл підписок змінено не через Mozok — підписки почато заново")
             except Exception as e:               # noqa: BLE001 — сховище чи диск: без ключа сповіщень немає
@@ -288,6 +289,7 @@ class WebPush:
         """Ключ пристрою замінено (AH-187): старий ходив без шифрування, тож і підписку за ним міг зробити хтось інший.
         Сторінка справжнього пристрою підпишеться знову сама. Не записалось — у пам'яті її однаково вже немає."""
         if not self._ready():
+            self._gone.add(sid)      # сховище ще мовчить: приберемо, коли прочитаємо файл
             return
         try:
             self.drop(sid)
@@ -304,8 +306,13 @@ class WebPush:
                 raise PushError("Сповіщення на цьому пристрої вимкнено.")
             if self._now() - self._tested.get(sid, 0) < 3:      # щойно надіслано: подвійне натискання
                 return
+        code = self._post(s, "Mozok", i18n.tr("Сповіщення працюють.", s["lang"]), "inbox", "test", True, 60)
+        if code in (404, 410):
+            self.drop(sid, s["endpoint"])
+            raise PushError("Браузер скасував сповіщення для Mozok. Увімкніть їх знову.")
+        if code == 201:
             self._tested[sid] = self._now()
-        if self._post(s, "Mozok", i18n.tr("Сповіщення працюють.", s["lang"]), "inbox", "test", True, 60) != 201:
+        else:
             raise PushError("Служба сповіщень браузера не прийняла сповіщення. Перевірте, чи має комп'ютер із Mozok інтернет, і спробуйте ще раз.")
 
     def on_ids(self) -> set[str]:
@@ -430,7 +437,11 @@ class WebPush:
                     if items is None:
                         items = {i["id"] for i in self._waiting()}
                     fits = m["tag"] in items and self.facade.mute_until() is None
-                code = self._post(s, m["title"], m["body"], m["page"], m["tag"], m["urgent"], m["until"] - now) if fits else 0
+                try:
+                    code = self._post(s, m["title"], m["body"], m["page"], m["tag"], m["urgent"], m["until"] - now) if fits else 0
+                except Exception as e:           # noqa: BLE001 — одне незвичне сповіщення не має спинити решту
+                    self.log.warning("сповіщення на пристрої: одне пропущено (%s)", type(e).__name__)
+                    code = 0
                 with self._lock:
                     if code is None or code == 429 or code >= 500:
                         n = self._pause.get(sid, (0, 0))[0]
@@ -467,7 +478,7 @@ class WebPush:
     def _post(self, s: dict, title: str, body: str, page: str, tag: str, urgent: bool, life: float) -> int | None:
         """Одна спроба: код відповіді (будь-який успіх — 201) або None, коли служба не відповіла. Адреси пристрою в журнал не
         пишемо: вона — ключ до його сповіщень."""
-        msg = json.dumps({"title": _short(title, MAX_TITLE), "body": _short(body, MAX_TEXT), "page": page, "tag": tag}, ensure_ascii=False).encode("utf-8")
+        msg = json.dumps({"title": _short(title, MAX_TITLE), "body": _short(body, MAX_TEXT), "page": page, "tag": tag}, ensure_ascii=False).encode("utf-8", "replace")
         try:
             code = self._send(s["endpoint"], encrypt(msg, unb64(s["p256dh"]), unb64(s["auth"])),
                               {"Authorization": self._auth(s["endpoint"]), "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream",
@@ -547,6 +558,8 @@ def routes(facade, session_of, lang_of) -> list:
                 elif r.url.scheme != "https" and not (r.client and r.client.host == "127.0.0.1"):
                     # Без шифрування браузер підписки не дає взагалі: така спроба — чийсь перехоплений ключ пристрою.
                     return JSONResponse({"error": i18n.tr("Сповіщення вмикають лише зі сторінки https.", lang)}, status_code=400)
+                elif sess.get("late"):      # ключ щойно замінено: новий уже в пристрою, а старий міг хтось перехопити
+                    return JSONResponse({"error": "late key"}, status_code=409)
                 elif await run_in_threadpool(push.set, sess["id"], body.get("sub"), body.get("what"), body.get("alerts"), lang):
                     facade.journal.add(who, "web.push", True, "Сповіщення на пристрій увімкнено")
             return JSONResponse(await run_in_threadpool(push.view, sess["id"]), headers={"Cache-Control": "no-store"})

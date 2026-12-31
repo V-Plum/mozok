@@ -465,7 +465,7 @@ class WebAccess:
                         self._commit(self._sessions, "")
                     except (OSError, WebAccessError) as e:
                         self.log.warning("доступ із мережі: «востаннє бачили» не записано (%r)", e)
-                return self._public(s)
+                return {**self._public(s), "late": True} if h in self._late else self._public(s)      # late — замінений ключ у свою останню хвилину
         return None
 
     def revoke(self, sid: str) -> str:
