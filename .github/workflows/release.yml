@@ -61,11 +61,16 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: Mozok ${{ github.ref_name }}
           generateReleaseNotes: true
-          releaseDraft: false
+          releaseDraft: true      # published below, once the installer has been tried
+          retryAttempts: 2        # a timestamp server that did not answer fails the build
           prerelease: false
           uploadUpdaterJson: true
           updaterJsonPreferNsis: true
-      - name: The published installer is signed
-        if: steps.signing.outputs.args != ''
+      - name: The installer installs and is signed
         shell: pwsh
-        run: scripts/signing.ps1 -Check app/src-tauri/target/release/bundle/nsis/*-setup.exe
+        run: scripts/signing.ps1 -Install app/src-tauri/target/release/bundle/nsis/*-setup.exe
+      - name: Publish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
