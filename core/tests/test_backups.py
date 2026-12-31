@@ -223,17 +223,23 @@ check("english: describe keeps its shape; check result translated", d_en["check"
 import ast, re as _re
 src = ast.parse((pathlib.Path(b.__file__).with_name("backup_run.py")).read_text(encoding="utf-8"))
 sample = lambda n: n.value if isinstance(n, ast.Constant) else "".join(str(v.value) if isinstance(v, ast.Constant) else "7" for v in n.values) if isinstance(n, ast.JoinedStr) else None
+log_en = lambda x: i18n.tr_log("03:00  " + x, "en")[7:]
 said = [sample(a) for n in ast.walk(src) if isinstance(n, ast.Call) and n.args and (getattr(n.func, "attr", "") == "log" or getattr(n.func, "id", "") == "Stop") for a in n.args[:1]]
 said = [x.strip() for x in said if x and cyr(x)]
-left = [x for x in said if cyr(i18n.tr(x, "en")) and not x.startswith("7:")]
+left = [x for x in said if cyr(log_en(x)) and not x.startswith("7:")]
 if left: print("журнал копій не перекладено:", *left, sep="\n  ")
 check("english: every line the backup runner writes has a translation", len(said) > 25 and not left)
-check("english: a summary of several parts", i18n.tr("нових даних: 0.00 ГБ; robocopy OK, код 1", "en") == "new data: 0.00 GB; robocopy OK, code 1"
-      and i18n.tr(r"архів зібрано: a_1.tar.gz, файлів 5, 0.00 ГБ; записано C:\x\a_1.tar.gz; старих прибрано: 0", "en") == r"archive built: a_1.tar.gz, files: 5, 0.00 GB; written to C:\x\a_1.tar.gz; old ones removed: 0"
-      and i18n.tr("файлів 10, 1.50 ГБ; додано 0.02 ГБ; 12 с", "en") == "files: 10, 1.50 GB; added 0.02 GB; 12 s")
-check("english: an unknown part leaves the whole line as it was", i18n.tr("нових даних: 0.00 ГБ; щось своє 5", "en") == "нових даних: 0.00 ГБ; щось своє 5")
+check("english: a summary of several parts", log_en("нових даних: 0.00 ГБ; robocopy OK, код 1") == "new data: 0.00 GB; robocopy OK, code 1"
+      and log_en(r"архів зібрано: a_1.tar.gz, файлів 5, 0.00 ГБ; записано C:\x\a_1.tar.gz; старих прибрано: 0") == r"archive built: a_1.tar.gz, files: 5, 0.00 GB; written to C:\x\a_1.tar.gz; old ones removed: 0"
+      and log_en("файлів 10, 1.50 ГБ; додано 0.02 ГБ; 12 с") == "files: 10, 1.50 GB; added 0.02 GB; 12 s")
+check("english: an unknown part leaves the whole line as it was", log_en("нових даних: 0.00 ГБ; щось своє 5") == "нових даних: 0.00 ГБ; щось своє 5")
 check("log lines: only stamped ones are touched, the stamp and the indent stay", i18n.tr_log("2026-12-31 03:00:01    не прочитано: a.db", "en") == "2026-12-31 03:00:01    not read: a.db"
       and i18n.tr_log("копію зроблено", "en") == "копію зроблено" and i18n.tr_log("03:00  копію зроблено", "uk") == "03:00  копію зроблено")
+check("english: names people give are not backup lines", all(i18n.tr(x, "en") == x for x in ("Роутер не відповідає", "записано покази", "не прочитано: листи", "12 с")))
+check("english: the run header of any job, and a runner that died silently", i18n.tr_run("--- 2026-12-31 03:00:00 · 12.3 с · код 1", "en") == "--- 2026-12-31 03:00:00 · 12.3 s · code 1"
+      and i18n.tr_run("--- 2026-12-31 03:00:00 · 0.1 с · своє", "en") == "--- 2026-12-31 03:00:00 · 0.1 с · своє" and log_en("ПОМИЛКА: restic завершився з кодом 1: ") == "ERROR: restic exited with code 1: ")
+check("english: a title with a dot and a path with a semicolon", log_en("=== старт: Дім · NAS ===") == "=== started: Дім · NAS ===" and log_en(r"записано D:\a; b\c.gz; старих прибрано: 2") == r"written to D:\a; b\c.gz; old ones removed: 2")
+check("english: a copy's summary is translated, the same words elsewhere are not", i18n.localize({"detail": "12 с", "last_ok": 1}, "en")["detail"] == "12 s" and i18n.localize({"detail": "12 с"}, "en")["detail"] == "12 с")
 check("the 'lines' of a copy are translated, the 'lines' of a file diff are not", i18n.localize({"lines": ["03:00  копію зроблено"]}, "en") == {"lines": ["03:00  backup complete"]}
       and i18n.localize({"lines": ["+копію зроблено", " записано x"]}, "en") == {"lines": ["+копію зроблено", " записано x"]})
 

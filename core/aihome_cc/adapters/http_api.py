@@ -682,7 +682,11 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
                                            min(_num(r.query_params.get("lines"), 200), 1000))
         except KeyError:
             return _Json({"error": "unknown job"}, status_code=404)
-        return _Json({"log": "\n".join(i18n.tr_log(x, lang_of(r)) for x in text.split("\n")) if text else text})
+        # Перекладаємо лише своє: заголовок запуску — в усіх, рядки — тільки в журналах копій. Вивід чужих скриптів лишається дослівно.
+        lang, copies = lang_of(r), getattr(facade, "backups", None)
+        ours = copies is not None and any(b["job"] == r.path_params["job_id"] for b in copies.targets)
+        one = lambda x: i18n.tr_log(x, lang) if ours and not x.startswith("---") else i18n.tr_run(x, lang)
+        return _Json({"log": "\n".join(map(one, text.split("\n"))) if text else text})
 
     async def telegram_get(_r):
         return _Json(await run_in_threadpool(facade.telegram.describe))

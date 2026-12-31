@@ -1156,6 +1156,8 @@ _LOG = [(re.compile("^" + rx + "$", re.S), fmt, rec) for rx, fmt, rec in (
     (r"robocopy OK, код (\d+)", "robocopy OK, code {0}", ()),
     (r"архів зібрано: (.+), файлів (\d+), ([\d.]+) ГБ", "archive built: {0}, files: {1}, {2} GB", ()),
     (r"в архів пішло б файлів: (\d+), ([\d.]+) ГБ до стиснення", "files that would go into the archive: {0}, {1} GB before compression", ()),
+    (r"записано (.+); старих прибрано: (\d+)", "written to {0}; old ones removed: {1}", ()),
+    (r"передано на (\S+): (.+); старих прибрано: (\d+)", "sent to {0}: {1}; old ones removed: {2}", ()),
     (r"записано (.+)", "written to {0}", ()),
     (r"старих прибрано: (\d+)", "old ones removed: {0}", ()),
     (r"передано на (\S+): (.+)", "sent to {0}: {1}", ()),
@@ -1186,13 +1188,14 @@ _LOG = [(re.compile("^" + rx + "$", re.S), fmt, rec) for rx, fmt, rec in (
     (r"(\S+) не відповідає", "{0} does not respond", ()),
     (r"robocopy не порахував обсяг змін", "robocopy did not report the size of the changes", ()),
     (r"robocopy завершився з кодом (\d+): частину файлів не скопійовано", "robocopy exited with code {0}: some files were not copied", ()),
-    (r"сховище не створилось: (.+)", "the repository was not created: {0}", ()),
-    (r"сховище не читається: (.+)", "the repository cannot be read: {0}", ()),
-    (r"restic завершився з кодом (-?\d+): (.+)", "restic exited with code {0}: {1}", ()),
-    (r"старі знімки не прибрано: (.+)", "old snapshots were not removed: {0}", ()),
-    (r"перевірка цілісності не пройшла: (.+)", "the integrity check failed: {0}", ()),
+    (r"сховище не створилось: (.*)", "the repository was not created: {0}", ()),
+    (r"сховище не читається: (.*)", "the repository cannot be read: {0}", ()),
+    (r"restic завершився з кодом (-?\d+): (.*)", "restic exited with code {0}: {1}", ()),
+    (r"старі знімки не прибрано: (.*)", "old snapshots were not removed: {0}", ()),
+    (r"перевірка цілісності не пройшла: (.*)", "the integrity check failed: {0}", ()),
     (r"ПОМИЛКА: (.+)", "ERROR: {0}", (0,)),
 )]
+_LONE = (r"^записано (.+)$", r"^передано на (\S+): (.+)$")
 _STAMP = re.compile(r"^(\d\d:\d\d  |\d{4}-\d\d-\d\d \d\d:\d\d:\d\d  )( *)(.*)$", re.S)
 
 
@@ -1200,8 +1203,8 @@ def _log_text(s: str) -> str | None:
     """Один вислів журналу копії або кілька через «; ». Незнайоме — None: наполовину перекладений рядок гірший за цілий."""
     for rx, fmt, recursive in _LOG:
         m = rx.match(s)
-        if m and not ("; " in s and rx.pattern.startswith(("^записано", "^передано"))):     # ці два — завжди частина ряду
-            return fmt.format(*[tr(x, "en") if i in recursive else x for i, x in enumerate(m.groups())])
+        if m and not ("; " in s and rx.pattern in _LONE):     # ці два — завжди частина ряду
+            return fmt.format(*[(_log_text(x) or tr(x, "en")) if i in recursive else x for i, x in enumerate(m.groups())])
     if "; " in s:
         parts = [_log_text(p) for p in s.split("; ")]
         if all(parts):
@@ -1210,9 +1213,21 @@ def _log_text(s: str) -> str | None:
 
 
 def tr_log(line: str, lang: str = "uk") -> str:
-    """Рядок журналу з часом на початку; не журнал копії — без змін."""
+    """Рядок журналу копії з часом на початку; решта — без змін. Кликати лише для журналів копій: у журналі скрипта
+    користувача такі самі слова — його текст, а не наш."""
     m = _STAMP.match(line) if lang != "uk" else None
-    return m.group(1) + m.group(2) + tr(m.group(3), lang) if m else line
+    return m.group(1) + m.group(2) + (_log_text(m.group(3)) or tr(m.group(3), lang)) if m else line
+
+
+_RUN = re.compile(r"^(--- \d{4}-\d\d-\d\d \d\d:\d\d:\d\d · [\d.]+) с · (?:(ok)|код (-?\d+)|(таймаут)|не запустилось: (.*))$")
+
+
+def tr_run(line: str, lang: str = "uk") -> str:
+    """Заголовок запуску, який ядро ставить у журнал кожного завдання перед виводом скрипта."""
+    m = _RUN.match(line) if lang != "uk" else None
+    if not m:
+        return line
+    return f"{m.group(1)} s · " + ("ok" if m.group(2) else f"code {m.group(3)}" if m.group(3) else "timeout" if m.group(4) else f"did not start: {m.group(5)}")
 
 
 def pick(header: str | None, query: str | None = None) -> str:
@@ -1235,7 +1250,7 @@ def tr(s, lang: str = "uk"):
         if m:
             g = [tr(x, lang) if i in recursive else x for i, x in enumerate(m.groups())]
             return fmt.format(*g)
-    return _log_text(s) or s
+    return s
 
 
 _RAW = ("records", "input")   # налаштування копій (їх редагують) і дані інструмента агента (їх схвалюють): як є
@@ -1247,7 +1262,9 @@ def localize(obj, lang: str = "uk"):
     if lang == "uk":
         return obj
     if isinstance(obj, dict):
-        return {k: (v if k in _RAW else [tr_log(x, lang) if isinstance(x, str) else localize(x, lang) for x in v] if k == "lines" and isinstance(v, list) else tr(v, lang) if k in _FIELDS and isinstance(v, str) else localize(v, lang))
+        return {k: (v if k in _RAW else [tr_log(x, lang) if isinstance(x, str) else localize(x, lang) for x in v] if k == "lines" and isinstance(v, list)
+                    else (_log_text(v) or tr(v, lang)) if k == "detail" and "last_ok" in obj and isinstance(v, str)      # стан копії: підсумок із її журналу
+                    else tr(v, lang) if k in _FIELDS and isinstance(v, str) else localize(v, lang))
                 for k, v in obj.items()}
     if isinstance(obj, list):
         return [localize(v, lang) for v in obj]

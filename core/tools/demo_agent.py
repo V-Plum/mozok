@@ -33,6 +33,7 @@ class Agent:
         self.bridge, self.out = bridge, out or sys.stdout
         self.halt = threading.Event()
         self.n = 0
+        self.waiting = 0                  # ходів у черзі й у роботі
         self.used = 18_000
         self._lock = threading.Lock()
 
@@ -130,14 +131,13 @@ class Agent:
 
     def turn(self, text: str) -> None:
         low, began = text.lower(), time.time()
-        self.halt.clear()
         self.send(type="system", subtype="init", model=MODEL, permissionMode="default", claude_code_version="demo", slash_commands=["compact", "context"], mcp_servers=[{"name": "mozok", "status": "connected"}])
         self.send(type="system", subtype="status", status="requesting")
         try:
             (self.boiler if "котел" in low or "котл" in low or "boiler" in low else self.automation if "автоматизац" in low or "automation" in low
              else self.heating if "опаленн" in low or "heating" in low else self.plain)()
         except Stopped:
-            pass
+            self.halt.clear()             # зупинено цей хід; наступний із черги піде як звичайно
         self.send(type="result", subtype="success", is_error=False, duration_ms=round((time.time() - began) * 1000), num_turns=1, usage={"output_tokens": 240},
                   modelUsage={MODEL: {"contextWindow": 200_000}})
 
@@ -162,6 +162,7 @@ def main(argv: list[str]) -> int:
                 return
             agent.send(**dict(m, isReplay=True))              # «повідомлення взято» — як --replay-user-messages
             agent.turn(text_of((m.get("message") or {}).get("content")))
+            agent.waiting -= 1
     worker = threading.Thread(target=work, daemon=True)
     worker.start()
     for line in sys.stdin:
@@ -170,6 +171,9 @@ def main(argv: list[str]) -> int:
         except ValueError:
             continue
         if m.get("type") == "user":
+            if not agent.waiting:
+                agent.halt.clear()        # зупинка, що прийшла без ходу, нового не стосується
+            agent.waiting += 1
             todo.put(m)
         elif m.get("type") == "control_request":
             agent.halt.set()

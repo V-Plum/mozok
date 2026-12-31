@@ -1392,7 +1392,7 @@
   .go { flex: none; width: 44px; height: 44px; border: 0; border-radius: 50%; background: var(--accent); color: var(--on-accent); font-size: 20px; font-weight: 700; line-height: 1; }
   .go:disabled { opacity: 0.45; }
   .go.stop { background: var(--crit); color: #fff; font-size: 14px; }
-  .rules:has(.shut) { position: relative; padding-right: 52px; }
+  .rules:has(.shut) { position: relative; padding-right: 52px; min-height: 48px; }
   .shut { position: absolute; top: 4px; right: 8px; width: 40px; height: 40px; font-size: 20px; }
   .ring { border: 0; background: none; padding: 5px; border-radius: 50%; }
   .hotline { color: var(--warn); }

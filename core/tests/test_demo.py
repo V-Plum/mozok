@@ -184,7 +184,9 @@ def until(cond, sec=30):
         time.sleep(0.3)
     return None
 try:
-    check("with the stand-in agent the window shows the agents page", api("GET", "/api/v1/home")[1]["features"]["agents"] is True)
+    st, homeinfo = api("GET", "/api/v1/home")
+    if "features" not in (homeinfo or {}): print("відповідь ядра:", st, str(homeinfo)[:300])
+    check("with the stand-in agent the window shows the agents page", st == 200 and homeinfo["features"]["agents"] is True and homeinfo["features"]["demo"] is True)
     codes = [api("GET", "/api/v1/mcp"), api("POST", "/api/v1/agents", {"open": {}}), api("POST", "/api/v1/updates/review", {"id": "x"})] + [api("POST", "/api/v1/setup", {"action": a_}) for a_ in http_api.AGENT_SETUP]
     check("...but terminals, MCP servers and the wizard's agent steps stay closed", all(c == 403 and b.get("code") == "agents_off" for c, b in codes) and not demo.busy(port + 2))
     check("three conversations are seeded", demo_seed.chats(port, token, data, "en") == [])
