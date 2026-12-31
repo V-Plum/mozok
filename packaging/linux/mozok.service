@@ -16,6 +16,8 @@ Environment=MOZOK_DATA=/var/lib/mozok
 Environment=MOZOK_AGENT_SOCKET=/run/mozok-agent/launch.sock
 Environment=MOZOK_AGENT_HOME=/var/lib/mozok-agent
 Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# The key to the password store (AH-317): root's file, given to this service alone. Without it the core does not start.
+LoadCredential=vault-key:/etc/mozok/vault.key
 Restart=on-failure
 RestartSec=2
 

@@ -226,6 +226,8 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s", stream=sys.stdout)
     logging.getLogger("websockets").setLevel(logging.WARNING)
     log = logging.getLogger("collector")
+    from . import vault_file
+    vault_file.install()                             # окремий процес: паролі бере зі сховища сам (AH-317)
     child = Child(log)
     C = child.engine.module()
     if C is None:

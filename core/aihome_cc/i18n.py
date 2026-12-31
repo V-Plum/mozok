@@ -146,6 +146,10 @@ EN = {
     "Сторінка дашборда не відповіла вчасно.": "The dashboard page did not answer in time.",
     "Вікно Mozok не дало знімка.": "The Mozok window gave no picture.", "Вікно Mozok не відповідає.": "The Mozok window does not respond.",
     "Знімок вікна працює лише у Windows.": "A window picture works only on Windows.",
+    # сховище паролів у Linux (AH-317)
+    "Немає ключа сховища паролів: Mozok запущено не службою systemd. Запустіть його так: systemctl start mozok.": "There is no key to the password store: Mozok was not started as a systemd service. Start it with: systemctl start mozok.",
+    "Ключ сховища паролів закороткий. Поверніть справжній ключ у /etc/mozok/vault.key.": "The key to the password store is too short. Put the real key back into /etc/mozok/vault.key.",
+    "Файл паролів завеликий: зміну не збережено.": "The password file is too large: the change was not saved.",
     # Linux (AH-316)
     "Для знімка дашборда потрібен Chromium або Google Chrome, а їх на цьому комп'ютері немає.": "A dashboard picture needs Chromium or Google Chrome, and this computer has neither.",
     "Задачі Планувальника є лише у Windows.": "Task Scheduler tasks exist only on Windows.",
@@ -1191,6 +1195,10 @@ def _adapt_text(body: str) -> str:
 
 
 _PATTERNS = [
+    (re.compile(r"^Ключ сховища паролів не читається \((\w+)\)\. Перевірте /etc/mozok/vault\.key\.$"), "The key to the password store cannot be read ({0}). Check /etc/mozok/vault.key.", ()),
+    (re.compile(r"^Файл паролів не (читається|записується) \((\w+)\): (.+)\.$"), lambda how, e, p: f"The password file cannot be {'read' if how == 'читається' else 'written'} ({e}): {p}.", ()),
+    (re.compile(r"^Файл паролів не відкривається: ключ від іншої установки або файл зіпсовано \((.+)\)\. Поверніть ключ відновлення або файл із копії\.$"),
+     "The password file does not open: the key is from another installation or the file is damaged ({0}). Put back the recovery key or the file from a backup.", ()),
     (re.compile(r"^Завдання «(.+)» не запускається\. (.+)$", re.S), "The job “{0}” does not run. {1}", (0, 1)),
     (re.compile(r"^Було → стане:\n(.*)$", re.S), _adapt_text, ()),
     (re.compile(r"^Вкладення не передано агентові: (.+)$"), "The attachment did not reach the agent: {0}", (0,)),

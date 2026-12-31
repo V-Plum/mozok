@@ -71,6 +71,8 @@ def connect(name="launch.sock"):
 def swap():
     os.rename("/run/mozok-agent/launch.sock", "/run/mozok-agent/x"); os.rename("/run/mozok-agent/x", "/run/mozok-agent/launch.sock"); return True
 tries("reads the core's token", lambda: open("/var/lib/mozok/state/api_token").read())
+tries("reads the key to the passwords", lambda: open("/etc/mozok/vault.key").read())
+tries("reads the key the core was given", lambda: open("/run/credentials/mozok.service/vault-key").read())
 tries("lists the core's folder", lambda: os.listdir("/var/lib/mozok"))
 tries("writes into the core's folder", lambda: open("/var/lib/mozok/state/x", "w"))
 tries("connects to the core's channel", connect)
@@ -127,6 +129,9 @@ def install():
     must("chmod", "-R", "u=rwX,go=rX", str(OPT))
     (CORE / "config.yaml").write_text("http: {enabled: true}\nagents: {enabled: false}\nengines: {watchdog: {enabled: false}, collector: {enabled: false}}\nmqtt: {enabled: false}\n")
     shutil.chown(CORE / "config.yaml", "mozok", "mozok")
+    must("install", "-d", "-m", "0755", "/etc/mozok")
+    pathlib.Path("/etc/mozok/vault.key").write_text("vault-" + CANARY + "x" * 40 + "\n")
+    os.chmod("/etc/mozok/vault.key", 0o600)
     for f in (REPO / "packaging/linux").glob("mozok*.*"):
         shutil.copy(f, UNITS / f.name)
     must("systemctl", "daemon-reload")
@@ -141,7 +146,7 @@ def boundary():
     check("the agents' processes run under their own user", r.get("who") == pwd.getpwnam("mozok-agent").pw_uid and r.get("home") == str(AGENT), r)
     for name, could in got.items():
         check(("the agent " if name in ALLOWED else "the agent never ") + name, could == (name in ALLOWED), r)
-    check("every probe ran", len(got) == 21, r)
+    check("every probe ran", len(got) == 23, r)
 
 
 def core_ports():
@@ -157,6 +162,8 @@ def core_ports():
             time.sleep(0.5)
     log = sh("journalctl", "-u", "mozok", "-n", "60", "--no-pager").stdout
     check("the core serves the port systemd holds", '"mozok"' in got, got + log)
+    vault = CORE / "state/vault.bin"
+    check("the core opened its password store with the key from systemd", vault.is_file() and vault.stat().st_mode & 0o777 == 0o600, log)
     pid = sh("systemctl", "show", "-p", "MainPID", "--value", "mozok").stdout.strip()
     check("the core runs as its own user", pid not in ("", "0") and os.stat(f"/proc/{pid}").st_uid == pwd.getpwnam("mozok").pw_uid, pid)
     with socket.create_connection(("127.0.0.1", 8788), timeout=5) as s:
@@ -166,9 +173,32 @@ def core_ports():
         except OSError as e:
             answer = repr(e)
         check("access from the network is off: a visitor is let go at once", answer == b"" or "reset" in str(answer), answer)
+    live = probe().get("got") or {}
+    check("the core runs: its key and passwords are not for the agent", os.path.exists("/run/credentials/mozok.service/vault-key") and live.get("reads the key the core was given") is False and live.get("reads the key to the passwords") is False, live)
     must("systemctl", "stop", "mozok.service")
     again = probe().get("got") or {}
     check("the core is stopped: its ports are still not for the agent", again and not any(v for k, v in again.items() if "port" in k and k not in ALLOWED), again)
+
+
+def lost_key():
+    """Без ключа чи з чужим ключем ядро не стартує й каже чому, а файл паролів лишається цілим."""
+    key, vault = pathlib.Path("/etc/mozok/vault.key"), CORE / "state/vault.bin"
+    was, before = key.read_text(), vault.read_bytes()
+    key.write_text("another-key-" + "z" * 40)
+    sh("systemctl", "start", "mozok.service")
+    end, log = time.time() + 30, ""
+    while time.time() < end and "не відкривається" not in log:
+        time.sleep(0.5)
+        log = sh("journalctl", "-u", "mozok", "-n", "80", "--no-pager").stdout
+    check("another key: the core does not start and says why", "не відкривається" in log and vault.read_bytes() == before, log)
+    sh("systemctl", "stop", "mozok.service")
+    key.unlink()
+    r = sh("systemctl", "start", "mozok.service")
+    time.sleep(1)
+    check("no key: systemd does not start the core", sh("systemctl", "is-active", "mozok.service").stdout.strip() != "active" and vault.read_bytes() == before, r)
+    sh("systemctl", "stop", "mozok.service")
+    key.write_text(was)
+    key.chmod(0o600)
 
 
 def replaced_claude():
@@ -274,6 +304,7 @@ if __name__ == "__main__":
     replaced_claude()
     conversation()
     terminals()
+    lost_key()
     crash_loop()
     core_dies()
     sandbox()
