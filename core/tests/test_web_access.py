@@ -912,6 +912,15 @@ for x_ in rows:
 keep_ss = f2.read_text(encoding="utf-8"); f2.write_text(json.dumps(rows), encoding="utf-8")
 check("seal: a «last seen» edited in the file is a change: the stale session does not come back", nw().changed == ["sessions"] and nw().auth(t_old) is None)
 f2.write_text(keep_ss, encoding="utf-8"); check("…and the untouched file is still fine", nw().changed == [] and nw().auth(t_new) is not None)
+# файл, запечатаний першою збіркою з печаткою (без доби), приймається один раз і перепечатується
+r10 = Ring(); d10 = pathlib.Path(tempfile.mkdtemp()); k1, k2 = d10 / "s.json", d10 / "ss.json"
+def w10(): return WebAccess(log, k1, k2, clock=lambda: now[0], seal=sl.Seal(None, lambda: r10, "T", home="h10"))
+e10 = w10(); e10.configure(enabled=True); t10 = pair_one(e10, "full")
+sl.Seal(None, lambda: r10, "T", home="h10").stamp(wa.SEAL_SESSIONS, wa._sessions_payload(json.loads(k2.read_text(encoding="utf-8")), legacy=True))
+up = w10()
+check("seal: a sessions file sealed in the earlier shape keeps its devices", up.changed == [] and up.auth(t10) is not None and w10().changed == [])
+rows10 = json.loads(k2.read_text(encoding="utf-8")); rows10[0]["seen"] = now[0] - 5 * 86400; k2.write_text(json.dumps(rows10), encoding="utf-8")
+check("…and after that the earlier shape no longer passes", w10().changed == ["sessions"])
 # рецензія (другий прохід): файл із версії без печатки з рядком проміжної версії, і перший запис не вдався — пристрої лишаються
 r9 = Ring(); d9 = pathlib.Path(tempfile.mkdtemp()); h1, h2 = d9 / "s.json", d9 / "ss.json"
 h1.write_text(json.dumps({"enabled": True, "port": 8788}), encoding="utf-8")

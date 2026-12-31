@@ -407,15 +407,20 @@ ALL.append(r)
 ops3b, ha3b, x3b = make(tmp=x.tmp); ha3b.late = {7: 10 ** 6}; r = run(ops3b, ops3b.plan_restart("core")); t_b = ha3b.t
 ops3c, ha3c, x3c = make(tmp=x.tmp); ha3c.late = {7: 10 ** 6}; t_c0 = ha3c.t; r = run(ops3c, ops3c.plan_restart("core"))
 check("an entity that keeps missing its time is no longer waited for", r["state"] == "warn" and r["report"]["newly_unavailable"] == ["sensor.s7"] and ha3c.t - t_c0 < 200)
+# один невдалий раз після вдалих нічого не вимикає: наступного разу її чекають, як завжди
+ops3e, ha3e, x3e = make(); ops3e._learn("core", {"sensor.s7": 300}); ops3e._learn("core", {}, missed=["sensor.s7"])
+check("one miss after a good time does not switch the waiting off", ops3e._typical("core", "sensor.s7") == 300 and ops3e._allow("core", {"sensor.s7"}, 180) == (480, True))
+ops3e._learn("core", {}, missed=["sensor.s7"])
+check("…two in a row do", ops3e._typical("core", "sensor.s7") > 600 and ops3e._allow("core", {"sensor.s7"}, 180)[0] == 0)
 # …а якщо повернулась під час стеження, справжній час замінює пропуск
 ops3d, ha3d, x3d = make(); ha3d.late = {7: 420}; r = run(ops3d, ops3d.plan_restart("core"))
 miss = learned(x3d.tmp)["core"]["sensor.s7"]; ops3d._follow(r)
 check("a miss is replaced by the real time once the follow-up sees the entity back", miss == [601] and len(learned(x3d.tmp)["core"]["sensor.s7"]) == 1 and 400 <= learned(x3d.tmp)["core"]["sensor.s7"][0] <= 500)
 # 4б. HA перезапустили не з Mozok, і він ще запускається: сутностей просто немає — це не «повернулись»
 ops8, ha8, x8 = make(follow_sec=600); ha8.late = {7: 10 ** 6, 8: 10 ** 6}; r = run(ops8, ops8.plan_restart("core"))
-ha8.gone = {7, 8}; ha8.core_state = "NOT_RUNNING"; ops8._follow(r)
-check("a starting Home Assistant where the entities do not exist yet does not clear the report", r["state"] == "warn" and r["report"]["worse"] == 2 and "sensor.s7" not in learned(x8.tmp).get("core", {}) or learned(x8.tmp)["core"]["sensor.s7"] == [601])
-r["follow_until"] = ha8.t + 600; ha8.core_state = "RUNNING"; ops8._follow(r)
+ha8.late = {}; ha8.core_state = "NOT_RUNNING"; ops8._follow(r)      # сутності вже відповідають, але HA ще каже «запускаюсь»
+check("while Home Assistant is still starting the report is not touched, even if the entities answer", r["state"] == "warn" and r["report"]["worse"] == 2 and learned(x8.tmp)["core"]["sensor.s7"] == [601])
+r["follow_until"] = ha8.t + 600; ha8.core_state = "RUNNING"; ha8.gone = {7, 8}; ops8._follow(r)
 check("…nor does a removed or disabled entity in a running one", r["state"] == "warn" and r["report"]["newly_unavailable"] == ["sensor.s7", "sensor.s8"])
 # 4в. поки інший прогін щось перезапускає, звіт не чіпають
 ops9, ha9, x9 = make(follow_sec=300); ha9.late = {7: 250}; r = run(ops9, ops9.plan_restart("core"))

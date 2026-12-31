@@ -128,14 +128,14 @@ def _read(path: pathlib.Path):
         return None, True
 
 
-def _sessions_payload(items) -> bytes:
+def _sessions_payload(items, legacy: bool = False) -> bytes:
     """Те, що покриває печатка сеансів: хто під'єднаний і з яким рівнем, і доба, коли пристрій востаннє бачили
     (від неї залежить, чи сеанс іще чинний: давно не бачений зникає сам). Точний час і адреса змінюються щохвилини
     й прав не дають."""
     def day(v):
         return int(v // 86400) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
-    rows = [{**{k: s.get(k) for k in ("id", "hash", "level", "can_act", "name", "created")}, "seen_day": day(s.get("seen"))}
-            for s in items if isinstance(s, dict)]
+    rows = [{**{k: s.get(k) for k in ("id", "hash", "level", "can_act", "name", "created")}, **({} if legacy else {"seen_day": day(s.get("seen"))})}
+            for s in items if isinstance(s, dict)]      # legacy — вигляд перших збірок із печаткою, без доби
     return json.dumps(sorted(rows, key=lambda r: str(r.get("id"))), ensure_ascii=False, sort_keys=True).encode("utf-8")
 
 
@@ -177,6 +177,10 @@ class WebAccess:
         raw, there_ss = _read(sessions_path)
         raw_ss = _sessions_payload(raw if isinstance(raw, list) else [])
         st_ss = self._verdict(SEAL_SESSIONS, raw_ss, there_ss and not isinstance(raw, list))
+        if st_ss == "bad" and isinstance(raw, list):      # запечатано першою збіркою з печаткою (без доби «востаннє бачили»):
+            old = _sessions_payload(raw, legacy=True)     # приймаємо один раз і нижче перепечатуємо по-новому
+            if seal.check(SEAL_SESSIONS, old) == "ok":
+                st_ss, raw_ss = "new", old
         if st_ss == "bad":
             self.changed.append("sessions")
             self.log.error("доступ із мережі: файл сеансів змінено не через Mozok — жоден пристрій із нього не має доступу")

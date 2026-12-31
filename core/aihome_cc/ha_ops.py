@@ -260,9 +260,9 @@ class HaOps:
                     threading.Thread(target=self._follow, args=(r,), daemon=True, name="ha-op-follow").start()
         stale = [r for r in self.runs if "follow_until" in r and not (resume and follow and r["state"] == "warn"
                                                                       and isinstance(r["follow_until"], (int, float)) and r["follow_until"] > self._now())]
-        for r in stale:                  # стеження скінчилось, поки ядро не працювало: позначка «стежу далі» не має висіти вічно
+        for r in stale if resume else ():      # стеження скінчилось, поки ядро не працювало: позначка «стежу далі» не має висіти вічно
             self._gave_up(r)
-        if stale:
+        if stale and resume:
             self._save()
 
     def _save(self) -> None:
@@ -471,9 +471,14 @@ class HaOps:
 
     # ---- після прогону: час, який потрібен сутностям, і стеження за звітом (AH-290) ----
     def _typical(self, kind: str, entity: str) -> float | None:
-        """Скільки цій сутності зазвичай треба, щоб повернутись після такого прогону: медіана останніх разів."""
-        got = sorted((self._times.get(kind) or {}).get(entity) or [])
-        return got[len(got) // 2] if got else None
+        """Скільки цій сутності зазвичай треба, щоб повернутись після такого прогону: медіана вдалих разів.
+        None — нічого не відомо. Більше за settle_max — двічі поспіль не вклалась: на неї прогін не чекає
+        (один невдалий перезапуск, коли не піднявся весь Zigbee, ще нічого не значить)."""
+        got = (self._times.get(kind) or {}).get(entity) or []
+        if len(got) >= 2 and min(got[-2:]) > self.settle_max:
+            return float(got[-1])
+        good = sorted(t for t in got if t <= self.settle_max)
+        return good[len(good) // 2] if good else None
 
     def _allow(self, kind: str, missing, floor: float) -> tuple[float, bool]:
         """(скільки чекати на ці сутності від моменту, коли HA відповів; чи хоч про одну щось відомо).
