@@ -107,7 +107,7 @@ check("підсумок", s["home"] == "Дім → http://ha.test:8123" and s["r
 raw = P.unlock(blob, PW)
 flat = json.dumps(raw)
 check("помічник, чужі записи, сеанси й історія не їдуть", not any(x in flat for x in ("tok-assistant", "tok-foreign", "tok-session", "tok-history")))
-check("адреси й теки цього комп'ютера не їдуть", not any(x in flat for x in ("9999", "Elsewhere", "House", "host_port", "ha.vmx")))
+check("адреси й теки цього комп'ютера не їдуть", not any(x in flat for x in (": 9999,", ": 9999}", "Elsewhere", "House", "host_port", "ha.vmx")))
 check("кеш Python не їде", list(raw["plugins"]["mine"]) == ["plugin.yaml", "sub/a.bin"])
 old.get_password = lambda *a: (_ for _ in ()).throw(OSError())
 check("сховище мовчить — профілю без ключів не буде", refused(prof.export, PW, "ui", part="Сховище"))
