@@ -199,9 +199,14 @@ def inside(path: str, root: str) -> bool:
 def _setup(path: str, root: str) -> bool:
     """Чи веде шлях у теці доручення до файла, який CLI, редактор чи git виконують самі (хуки, скіли, сервери MCP).
     Дивимось і на написаний шлях, і на розгорнутий: посилання не має обійти перевірку, а дивний запис — теж."""
-    for full in (os.path.normpath(os.path.join(root, path)), os.path.realpath(os.path.join(root, path))):
-        parts = [p.lower().rstrip(". ") for p in pathlib.PurePath(full).parts]      # Windows відкидає кінцеві крапки й пробіли
-        parts = [p.split(":", 1)[0] if i else p for i, p in enumerate(parts)]       # «.git::$INDEX_ALLOCATION», потоки NTFS
+    for full, base in ((os.path.normpath(os.path.join(root, path)), os.path.normpath(root)),
+                       (os.path.realpath(os.path.join(root, path)), os.path.realpath(root))):
+        try:                             # лише частина шляху всередині теки: сама тека доручення може лежати й у «.claude»
+            rel = os.path.relpath(full, base)
+        except ValueError:
+            rel = full
+        parts = [p.lower().rstrip(". ") for p in pathlib.PurePath(rel).parts]       # Windows відкидає кінцеві крапки й пробіли
+        parts = [p.split(":", 1)[0] for p in parts]                                 # «.git::$INDEX_ALLOCATION», потоки NTFS
         if any(p in ERRAND_SETUP_DIRS for p in parts) or (parts and parts[-1] in ERRAND_SETUP_FILES):
             return True
     return False
@@ -211,10 +216,10 @@ def errand_refusal(tool: str, tool_input, root: str) -> str | None:
     """Чому доручення не може зробити цей виклик (None — може)."""
     data = tool_input if isinstance(tool_input, dict) else {}
     if tool in WRITERS:
-        path = data.get("file_path") or data.get("notebook_path")
-        if not root or not isinstance(path, str) or not path.strip() or not inside(path, root):
+        given = [data[k] for k in ("file_path", "notebook_path") if data.get(k)]     # кожен названий шлях, а не лише перший
+        if not root or not given or any(not isinstance(p, str) or not p.strip() or not inside(p, root) for p in given):
             return ERRAND_FILES.format(root=root)
-        if _setup(path, root):
+        if any(_setup(p, root) for p in given):
             return ERRAND_SETUP
     command = data.get("command")
     if isinstance(command, str) and _DOORS.search(command):

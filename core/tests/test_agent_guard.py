@@ -128,6 +128,11 @@ check("errand: ordinary commands pass", all(E("Bash", command=c) is None for c i
 for bad in (".claude/settings.local.json", ".CLAUDE/skills/x/SKILL.md", "sub/.git/hooks/pre-commit", ".mcp.json", ".vscode/tasks.json",
             ".git./config", ".codex/config.toml", "a/../.claude/agents/x.md"):
     check(f"errand: no edits of files the CLI, the editor or git run by themselves ({bad})", E("Write", file_path=str(work / bad)) == g.ERRAND_SETUP)
+inner = work / ".claude" / "worktrees" / "job"; inner.mkdir(parents=True)
+check("errand: a folder that itself lies under .claude is still its own to edit", g.errand_refusal("Write", {"file_path": str(inner / "notes.md")}, str(inner)) is None
+      and g.errand_refusal("Write", {"file_path": str(inner / ".git" / "config")}, str(inner)) == g.ERRAND_SETUP)
+check("errand: every named path is checked, not only the first", E("NotebookEdit", file_path=str(work / "a.ipynb"), notebook_path=str(work / ".claude" / "x.ipynb")) == g.ERRAND_SETUP
+      and E("NotebookEdit", notebook_path=str(work / ".vscode" / "x.ipynb")) == g.ERRAND_SETUP)
 for fine in ("notes/claude.md", "src/git.py", "mcp.json.txt", ".gitignore", ".github/workflows/ci.yml"):
     check(f"errand: an ordinary file with a similar name is still editable ({fine})", E("Write", file_path=str(work / fine)) is None)
 check("errand: a folder that cannot be made out means no edits at all", bool(g.errand_refusal("Edit", {"file_path": str(work / "a.txt")}, "")))

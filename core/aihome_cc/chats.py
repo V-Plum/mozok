@@ -821,6 +821,11 @@ class Chat:
                 self.emit("note", text=f"Доручення хотіло правити файл поза своєю текою ({str(path)[:300]}): відмовлено.")
                 return {"allow": False, "message": f"Доручення править файли лише у своїй теці ({root}). Цю правку не виконано й власника про неї не питали: "
                                                    "якщо вона потрібна, напишіть про це у відповіді."}
+            from . import agent_guard as _guard
+            why = _guard.errand_refusal(tool, data, root)       # те саме, що в хуку: налаштування агента, редактора й git (AH-276)
+            if why:
+                self.emit("note", text=f"Доручення хотіло правити файл налаштувань у своїй теці ({str(path)[:300]}): відмовлено.")
+                return {"allow": False, "message": why}
         asks = tool == QUESTION_TOOL and bool(questions_of(data))
         # План (AH-223) — рішення власника щоразу: жодне правило «завжди» чи «на годину» його не покриває.
         plans = tool == PLAN_TOOL

@@ -474,12 +474,12 @@ class HaOps:
         """Друга половина прогону — усе після дії. `start` — з якого кроку (поновлення починає не з першого)."""
         kind, todo = plan["kind"], AFTER[AFTER.index(start):]
 
-        def rearm() -> None:
+        def rearm(waited: bool = False) -> None:
             # Вікно тиші почалось до дії. Якщо дія чи очікування тривали довго (оновлення з копією, перезавантаження
             # машини), до кінця стабілізації його могло б не вистачити — тоді починаємо відлік заново, і «тихе вікно»
             # огляду рахується від того ж моменту.
             q = next((s for s in run["steps"] if s["id"] == "quiet" and s["state"] == "done"), None)
-            if resumed is None and QUIET.get(kind) and q and q.get("at") is not None and self._now() - q["at"] > 120:
+            if (resumed is None or waited) and QUIET.get(kind) and q and q.get("at") is not None and self._now() - q["at"] > 120:
                 try:
                     self._hush(QUIET[kind])
                     with self._lock:
@@ -493,7 +493,7 @@ class HaOps:
             cur[0] = "wait"
             self._step(run, cur[0], "running")
             self._step(run, cur[0], "done", self._wait(plan, before, resumed))
-            rearm()                      # HA повернувся: стабілізація попереду, а вікно рахувалось від початку
+            rearm(True)                  # HA повернувся: стабілізація попереду, а вікно рахувалось від початку
         if "settle" in todo:
             cur[0] = "settle"
             self._step(run, cur[0], "running")
@@ -601,7 +601,7 @@ class HaOps:
         except Exception as e:           # noqa: BLE001 — HA знову зник посеред перевірки: цього прогону ніхто не запускав, «збій» тут ні до чого
             self.log.warning("прогін %s: перевірку після чужого перезапуску не завершено: %r", run["id"], e)
             try:
-                lost = isinstance(e, (ConnectionError, TimeoutError)) or not self._alive()
+                lost = isinstance(e, (OpsError, OSError)) or not self._alive()     # URLError теж OSError
             except Exception:            # noqa: BLE001
                 lost = True
             text = EXTERNAL_LOST if lost else EXTERNAL_BROKE.format(e=str(e) if isinstance(e, OpsError) else repr(e))
