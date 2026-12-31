@@ -11,7 +11,7 @@ import socket
 import time
 
 from . import paths
-from .home import REFUSED, TokenRefused, link
+from .home import BLOCKED, REFUSED, TokenRefused, link
 
 CFG: dict = {}
 HOLD_PREFIXES = ("integration:", "ha:")
@@ -60,8 +60,8 @@ def check_ha_reachable(tries: int = 6, pause: float = 30) -> bool:
             _refused = str(e)
             return False
         except Exception as e:           # noqa: BLE001
-            if getattr(e, "code", None) == 401:
-                _refused = REFUSED
+            if getattr(e, "code", None) in (401, 403):
+                _refused = REFUSED if e.code == 401 else BLOCKED
                 return False
             if i < tries - 1:
                 time.sleep(pause)

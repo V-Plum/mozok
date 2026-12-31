@@ -119,6 +119,12 @@ class WatchdogEngine(Engine):
     def tick(self) -> dict:
         wd = self._load()
         if wd is generic_watch and not generic_watch.link.configured():
+            if self._ha_down or self._refused:     # від'єднали: за цим більше не стежимо, тож і тривоги тихо знімаємо
+                self._ha_down = self._refused = False
+                self._save_state()
+                store = getattr(self.facade, "incidents", None)
+                if store is not None:
+                    store.withdraw(["ha:down", "ha_login:refused"])
             return {"ha_reachable": None, "not_configured": True, "problem_count": 0, "problems": {}, "ha_down": False,
                     "checks": {}, "checked_at": time.strftime("%Y-%m-%d %H:%M:%S")}
         # authoritative читається ЖИВЦЕМ (switch «Notifications» у HA)

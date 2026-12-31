@@ -98,8 +98,8 @@ b._down = None; W.slow = 3; b = fresh(); took = []
 def one(): t = time.time(); refused(b.request, "GET", "/api/", None, 0.5, kind=OSError); took.append(time.time() - t)
 ts = [threading.Thread(target=one) for _ in range(5)]; [t.start() for t in ts]; [t.join() for t in ts]; check("HA мовчить: ніхто не чекає довше за свій час", max(took) < 1.6); W.slow = 0; b._down = None; time.sleep(0.1)
 check("і потім працює", b.request("GET", "/api/") == {"message": "ok"})
-W.code = 400; b = fresh(); k = asked(); check("вхід відкликано: просить увійти знову", refused(b.request, "GET", "/api/", part="Увійдіть знову", kind=h.TokenRefused)); refused(b.request, "GET", "/api/"); check("і не стукає щоразу", asked() == k + 1 and b.configured()); check("картка знає про відмову", "Увійдіть знову" in b.describe()["refused"] and not link.describe()["refused"])
-W.err = "x"; b = fresh(); check("400 з іншої причини — не «увійдіть знову»", refused(b.request, "GET", "/api/", part="ip_bans")); W.code = 403; b = fresh(); check("і 403 теж", refused(b.request, "GET", "/api/", part="ip_bans"))
+W.code = 400; b = fresh(); k = asked(); check("вхід відкликано: просить увійти знову", refused(b.request, "GET", "/api/", part="Увійдіть знову", kind=h.TokenRefused)); refused(b.request, "GET", "/api/"); check("і не стукає щоразу", asked() == k + 1 and b.configured()); h.time = types.SimpleNamespace(time=lambda: time.time() + 7200); refused(b.request, "GET", "/api/"); h.time = time; check("і за дві години теж: відкликане саме не оживе", asked() == k + 1); check("картка знає про відмову", "Увійдіть знову" in b.describe()["refused"] and not link.describe()["refused"])
+W.err = "x"; b = fresh(); check("400 з іншої причини — не «увійдіть знову»", refused(b.request, "GET", "/api/", part="trusted_proxies")); W.code = 403; b = fresh(); check("і 403 теж", refused(b.request, "GET", "/api/", part="ip_bans"))
 
 # ---- вартовий: відмова — окрема проблема, решта перевірок мовчить ----
 from aihome_cc import generic_watch as gw, state as st
@@ -111,6 +111,8 @@ eng._load(); eng._prev_problems = {"integration:e1": "стара"}; t = eng.tick
 check("одна тривога про вхід, а не «HA не відповідає»", [(a.key, a.severity) for a in out] == [("ha_login:refused", "critical")] and t["login_refused"] and t["problems"] == {"integration:e1": "стара"})
 W.code = None; b._refused = None; reg.set_enabled("integrations", False); reg.set_enabled("ha_backup", False); out.clear(); t = eng.tick(); check("вхід повернувся — тривогу знято", t["ha_reachable"] and [(a.key, a.kind) for a in out] == [("ha_login:refused", "resolved")])
 b.request = lambda *a, **k: (_ for _ in ()).throw(urllib.error.HTTPError(U, 401, "", {}, None)); check("ручний токен відкинуто — те саме, без трьох хвилин повторів", gw.check_ha_reachable() is False and gw.login_refused() == h.REFUSED)
+b.request = lambda *a, **k: (_ for _ in ()).throw(urllib.error.HTTPError(U, 403, "", {}, None)); check("і блокування — не «не відповідає»", gw.check_ha_reachable() is False and gw.login_refused() == h.BLOCKED)
+gone = []; eng.facade.incidents = types.SimpleNamespace(withdraw=gone.extend); out.clear(); eng.tick(); b.configured = lambda: False; eng.tick(); check("від'єднали — тривогу знято тихо", "ha_login:refused" in gone and not eng._refused and [a.kind for a in out] == ["new"])
 W.code = None
 cfg.set("ha.url", "http://127.0.0.1:9"); k = len(W.calls); check("на іншу адресу вхід не йде", link.token() is None and not link.configured() and refused(link.connect, U + "0", None) and len(W.calls) == k); cfg.set("ha.url", U)
 check("та сама адреса без токена лишає вхід", link.connect(U, None)["version"] == "2026.12.3" and link.describe()["login"])
@@ -123,22 +125,23 @@ r = L.start(U); r2 = L.start(U); check("другий вхід зачиняє п�
 ha_login.LIMIT, keep = 0.3, ha_login.LIMIT; r = L.start(U); check("не дочекались", closed(r["open"]) and "10 хвилин" in L.status()["error"]); ha_login.LIMIT = keep
 real_set = KR.set_password; KR.set_password = lambda *a: 1 / 0; r = L.start(U); code, page = back(r["open"]); KR.set_password = real_set
 check("сховище не працює — зайвого входу в HA не лишаємо", "сховищі" in page and W.revoked[-1] not in ("refresh1", "refresh2") and "refresh2" in vault() and link.configured())
-real_cfg = cfg.set
-def full(*a): raise OSError("диск")
-cfg.set = full; r = L.start(U); code, page = back(r["open"]); cfg.set = real_cfg; check("диск не пише — все як було", "на диск" in page and "refresh2" in vault() and link.request("GET", "/api/"))
+srv2 = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); srv2.to = ""; threading.Thread(target=srv2.serve_forever, daemon=True).start(); U2 = f"http://127.0.0.1:{srv2.server_port}"
+def full(): raise OSError("диск")
+cfg._save_locked = full; r = L.start(U2); code, page = back(r["open"]); del cfg._save_locked; check("диск не пише — все як було, і адреса теж", "на диск" in page and "refresh2" in vault() and cfg.get("ha.url") == U and link.request("GET", "/api/"))
 def slow_back(r): t = threading.Thread(target=back, args=(r["open"],)); W.slow = 0.6; t.start(); time.sleep(0.3); return t
 r = L.start(U); t = slow_back(r); L.cancel(); t.join(); W.slow = 0; check("скасовано посеред перевірки — нічого не збережено", "refresh2" in vault() and L.status()["state"] == "none" and len(W.refresh) == 1)
 r = L.start(U); t = slow_back(r); W.slow = 0; r2 = L.start(U); back(r2["open"]); now2 = vault(); t.join(); check("старий вхід не перетирає новий", vault() == now2 and len(W.refresh) == 1 and link.request("GET", "/api/")); two = json.loads(vault())["refresh"]
 r = L.start(U); check("сторінку відкрили наново — посилання є", L.status()["open"] == r["open"] and L.status()["url"] == U); L.cancel()
 srv.to = U + "/x"; k = len(opened); check("переспрямування — пояснення ще до входу", refused(L.start, U, part="переспрямовує") and len(opened) == k); srv.to = ""
 import os
-os.environ["HA_URL"] = U; check("адресу задає змінна — вхід нічого не дасть", refused(L.start, U, part="змінними середовища")); del os.environ["HA_URL"]
+os.environ["HA_URL"] = U + "0"; check("іншу адресу задає змінна — вхід нічого не дасть", refused(L.start, U, part="змінними середовища")); os.environ["HA_URL"] = U; check("та сама адреса — можна", L.start(U)["state"] == "waiting"); L.cancel(); del os.environ["HA_URL"]
 L._browser = lambda u: 1 / 0; r = L.start(U); check("немає браузера — є посилання", r["opened"] is False and r["open"]); L.cancel()
 
 # ---- ручний токен лишається ----
 W.access.add("manual"); link.connect(U, "manual"); check("ручний токен замінює вхід і відкликає його", W.revoked[-1] == two and link.token() == "manual" and link.describe()["login"] is False)
+W.access.discard("manual"); refused(link.request, "GET", "/api/", kind=urllib.error.HTTPError); check("картка знає й про відкинутий ручний токен", link.describe()["refused"] == h.REFUSED); W.access.add("manual"); link.request("GET", "/api/"); check("і що він знову діє", link.describe()["refused"] == "")
 r = L.start(U); L._browser = lambda u: True; back(r["open"]); last = json.loads(vault())["refresh"]; link.forget(); check("від'єднали — вхід відкликано", W.revoked[-1] == last and not KR.d and not link.configured())
-said = [h.REFUSED, h.BLOCKED, "Home Assistant не приймає вхід Mozok", "Вхід не завершено за 10 хвилин. Спробуйте ще раз.", "Цей вхід уже завершено. Поверніться до Mozok.", "Вхід скасовано.", "Mozok під'єднано до Home Assistant. Цю вкладку можна закрити."]
+said = [h.REFUSED, h.BLOCKED, h.PROXY, "Home Assistant не приймає вхід Mozok", "Вхід не завершено за 10 хвилин. Спробуйте ще раз.", "Цей вхід уже завершено. Поверніться до Mozok.", "Вхід скасовано.", "Mozok під'єднано до Home Assistant. Цю вкладку можна закрити."]
 check("перекладено", all(i18n.tr(x, "en") != x for x in said))
 srv.shutdown()
 print(f"{ok} ok, {fail} fail")

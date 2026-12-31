@@ -1614,7 +1614,7 @@ export const EN: Record<string, string> = {
   "не вдалося записати стан на диск": "the state could not be written to disk",
   "повертатись уже нема до чого": "there is nothing to go back to any more",
   "невідома помилка": "unknown error",
-  "Вхід перервано: Mozok перезапустився. Почніть ще раз.": "The sign-in was interrupted: Mozok restarted. Start again.",
+  "Вхід перервано. Почніть ще раз.": "The sign-in was interrupted. Start again.",
   "Увійдіть у Home Assistant у браузері, що відкрився, і дозвольте доступ для Mozok.": "Sign in to Home Assistant in the browser that opened, and allow access for Mozok.",
   "Сторінка не відкрилась або ви її закрили? Скопіюйте посилання й відкрийте на цьому комп'ютері:": "The page did not open, or you closed it? Copy the link and open it on this computer:",
   "Дозвіл покаже адресу http://127.0.0.1 — це Mozok на цьому комп'ютері.": "The page will show the address http://127.0.0.1 — that is Mozok on this computer.",
