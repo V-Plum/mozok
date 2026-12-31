@@ -90,6 +90,8 @@ class Incidents:
             return False
         if not (i.get("ended") is None or num(i["ended"])) or not num(i.get("last", 0)) or not num(i.get("grace", 0)):
             return False
+        if not num(i.get("dropped", 0)) or not isinstance(i.get("cause", ""), str):
+            return False
         return all(isinstance(e, dict) and e.get("kind") in (NEW, RESOLVED) and isinstance(e.get("key"), str) and isinstance(e.get("message"), str)
                    and num(e.get("ts")) for e in i["events"])
 

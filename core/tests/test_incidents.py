@@ -210,7 +210,7 @@ s2 = inc.Incidents(log, passed.append, bad_say, group_of, types.SimpleNamespace(
 check("a notification or journal that fails does not lose the incident", s2.current() is not None)
 # облік зламався — алерти йдуть, як без модуля
 for n, raw in enumerate(({"items": [{"id": "i1", "started": 1, "events": [{"ts": 1}]}]}, {"items": [{"id": "i1", "events": []}]}, {"items": [{"id": 5, "started": "x", "events": [1]}]},
-                         {"items": "x"}, [1, 2], {"seq": "x", "items": [{"id": "i1", "started": 1.0, "ended": None, "events": [{"ts": 1.0, "kind": "new", "key": "a:1", "message": 7}]}]})):
+                         {"items": "x"}, [1, 2], {"items": [{"id": "i1", "started": 1.0, "events": [], "dropped": "x"}]}, {"items": [{"id": "i1", "started": 1.0, "events": [], "cause": 5}]}, {"seq": "x", "items": [{"id": "i1", "started": 1.0, "ended": None, "events": [{"ts": 1.0, "kind": "new", "key": "a:1", "message": 7}]}]})):
     (tmp / f"w{n}.json").write_text(json.dumps(raw), encoding="utf-8")
     got = []
     w = inc.Incidents(log, got.append, lambda *a: None, group_of, None, tmp / f"w{n}.json", timer=Timer)
@@ -256,7 +256,10 @@ s6 = inc.Incidents(log, n0.on_alert, n0.announce, group_of, None, tmp / "q.json"
 bus = AlertBus(log); bus.subscribe(s6.on_alert)
 [bus.publish(Alert(key=f"zigbee:{i}", message=f"Датчик {i}")) for i in range(5)]
 import time as _time
-_time.sleep(0.6)
+for _ in range(100):                             # чекаємо на справжній таймер, але не довше за 5 с
+    if real_sent: break
+    _time.sleep(0.05)
+_time.sleep(0.2)
 inc.HOLD = old_hold
 check("through the real bus and timer: five alerts give one incident message and no ordinary ones", len(real_sent) == 1 and "збоїв одразу — 5" in real_sent[0][0])
 
