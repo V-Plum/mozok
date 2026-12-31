@@ -348,6 +348,8 @@ EN = {
     "Home Assistant так і не пішов на перезапуск.": "Home Assistant never went down for the restart.",
     "Задача планового перезапуску не стартувала.": "The planned restart task did not start.",
     "Home Assistant перезапустили не з Mozok": "Home Assistant was restarted outside Mozok",
+    "Home Assistant повернувся після перерви": "Home Assistant is back after an outage",
+    "Home Assistant знову перестав відповідати посеред перевірки: порівняння не завершено.": "Home Assistant stopped answering again in the middle of the check: the comparison was not finished.",
     "Перезапустити Home Assistant": "Restart Home Assistant", "Перезавантажити хост Home Assistant": "Reboot the Home Assistant host",
     "Перезапустити цей комп'ютер": "Restart this computer", "Перезапустити додаток": "Restart the add-on",
     "Перезавантажити інтеграцію": "Reload the integration",

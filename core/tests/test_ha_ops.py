@@ -530,6 +530,37 @@ check("no «before» picture yet (the core has just started): nothing to compare
 ops, ha, x = make(); ops._watch_step(); ops.runs.append({"id": "op_x", "state": "running", "steps": [], "kind": "core"})
 outage(ha, ops, 70)
 check("while our own run is running the watcher stays out of it", len(ops.runs) == 1 and ops._w_base is None)
+# довга перерва (збій живлення, холодний старт): звіт і стеження є, але огляд нічого не ховає, сповіщення не приглушено, часи не вчаться
+seen.clear(); ops, ha, x = make(on_sleep=lambda op: seen.append((op.ha.t, op.settling()))); ops._watch_step(); ha.t += 30
+outage(ha, ops, 1500, late={7: 100})
+r = ops.runs[-1] if ops.runs else {}
+check("a long outage is not an ordinary restart: a run with a report, but no hush and no hold", r.get("title") == o.OUTAGE_TITLE and r["state"] == "done" and x.quiet == [] and not any(h for _, h in seen))
+check("…and nothing is learned from it", not (x.tmp / "recovery.json").exists())
+ALL.append(r)
+# комп'ютер спав: що було з HA за цей час, не бачили — давній перезапуск не стає щойним
+ops, ha, x = make(); ops._watch_step(); ha.t += 30; ops._watch_step()
+ha.t += 4 * 3600; ha.boot = ha.t - 3600; ha.down_until = ha.t + 20; ops._watch_step(); ha.t += 30; ops._watch_step(); ha.t += 30; ops._watch_step()
+check("after the computer slept an old restart is not taken for a fresh one", ops.runs == [])
+# HA знову зник посеред перевірки: «невідомо» людською мовою, а не «збій»
+ops, ha, x = make(); ops._watch_step(); ha.t += 30
+real_get = ha.get
+def flaky(path, timeout=30):
+    if ops.runs and ops.runs[-1]["state"] == "running" and path == "/api/config/config_entries/entry": raise ConnectionError("gone again")
+    return real_get(path, timeout)
+ha.down_until = ha.t + 70; ha.boot = ha.t + 65; ops._watch_step(); ha.t += 30; ops._watch_step(); ha.t += 30; ops._watch_step(); ha.t += 30; ha.get = flaky; ops._watch_step()
+r = ops.runs[-1] if ops.runs else {}
+check("Home Assistant vanishing again mid-check ends as «unknown» in plain words", r.get("state") == "unknown" and r["result"] == o.EXTERNAL_LOST and "ConnectionError" not in json.dumps(r))
+ALL.append(r)
+# довше вікно тиші, яке поставив власник, не вкорочуємо
+ops, ha, x = make(); ops._quiet_left = lambda: 7200.0; r = run(ops, ops.plan_restart("core"))
+check("a longer quiet window that is already in force is never shortened", r["state"] == "done" and x.quiet == [])
+# дія тривала довго (оновлення з копією): вікно тиші починається заново, щоб вистачило на стабілізацію
+ops, ha, x = make(); act0 = ops._act
+def slow_act(plan): ha.t += 900; return act0(plan)
+ops._act = slow_act; r = run(ops, ops.plan_restart("core"))
+check("after a long action the quiet window is started afresh", r["state"] == "done" and x.quiet == [20, 20])
+ops, ha, x = make(); r = run(ops, ops.plan_restart("core"))
+check("…and after a quick one it is not", x.quiet == [20])
 
 for r_ in ALL:
     en = i18n.localize(o.HaOps._public(r_), "en")

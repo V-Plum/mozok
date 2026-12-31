@@ -168,6 +168,15 @@ def _quiet(minutes: int) -> None:
         raise OpsError("Вікно тиші не ввімкнулось: " + ((r.stderr or r.stdout).strip().splitlines() or ["?"])[-1][:200])
 
 
+def quiet_left() -> float:
+    """Скільки секунд іще триває вікно тиші вартового щодо HA (0 — його немає)."""
+    path = MAINTENANCE.with_name("maintenance.json") if MAINTENANCE.is_file() else generic_watch.QUIET_FILE
+    try:
+        return max(0.0, float(json.loads(path.read_text(encoding="utf-8")).get("ha_until") or 0) - time.time())
+    except (OSError, ValueError, TypeError, AttributeError):
+        return 0.0
+
+
 PC_REBOOT_JOB = "planned_reboot"
 jobs_registry = None            # AH-177: реєстр завдань ядра — ставить HaOps; None у тестах і поза ядром
 
@@ -199,6 +208,9 @@ def _pc_reboot() -> None:
 
 AFTER = ["wait", "settle", "compare"]
 EXTERNAL_TITLE = "Home Assistant перезапустили не з Mozok"
+OUTAGE_TITLE = "Home Assistant повернувся після перерви"
+EXTERNAL_LOST = "Home Assistant знову перестав відповідати посеред перевірки: порівняння не завершено."
+OUTAGE_SEC = 600         # довша перерва — це збій живлення чи холодний старт, а не перезапуск
 INTERRUPTED_NOT_SENT = "Ядро перезапустилось до дії: команду не надіслано. Запустіть прогін ще раз."
 INTERRUPTED_UNKNOWN = "Ядро перезапустилось під час прогону. Дію Home Assistant міг завершити сам — перевірте стан."
 INTERRUPTED_PC = "Ядро перезапустилось під час прогону. Плановий перезапуск комп'ютера міг запуститись — перевірте."
@@ -220,8 +232,10 @@ class HaOps:
         self._w_down: float | None = None       # відколи HA не відповідає
         self._w_up: float | None = None         # коли востаннє бачили його робочим
         self._w_base: dict | None = None
+        self._w_last: float | None = None       # коли був попередній крок спостереження
         self._w_base_at = 0.0
         self._quiet, self._pc_reboot, self._sleep, self._now = quiet, pc_reboot, sleep, now
+        self._quiet_left = quiet_left if quiet is _quiet else (lambda: 0.0)      # тестове вікно тиші файлів не має
         self.poll, self.settle_gap, self.settle_max = poll, settle_gap, settle_max
         # AH-290: скільки чекати на сутності, про які ще нічого не відомо; скільки й як часто стежити за звітом «із погіршеннями»
         self.settle_floor, self.follow_sec, self.follow_gap, self.follow = settle_floor, follow_sec, follow_gap, follow
@@ -393,6 +407,11 @@ class HaOps:
                 run.setdefault("sent_at", self._now())      # один раз: від цього рахується «тихе вікно» огляду
             self._save()
 
+    def _hush(self, minutes: int) -> None:
+        """Вікно тиші вартового — але ніколи не коротше за те, що вже діє (власник міг поставити довше на час робіт)."""
+        if self._quiet_left() < minutes * 60:
+            self._quiet(minutes)
+
     def _alive(self) -> bool:
         try:
             return self.ha.get("/api/config", 8).get("state") == "RUNNING"
@@ -435,7 +454,7 @@ class HaOps:
             if QUIET[kind]:
                 cur[0] = "quiet"
                 self._step(run, cur[0], "running")
-                self._quiet(QUIET[kind])
+                self._hush(QUIET[kind])
                 self._step(run, cur[0], "done", f"Вартовий і Home Assistant мовчать про перезапуск {QUIET[kind]} хв")
             cur[0] = "act"
             self._step(run, cur[0], "running")
@@ -453,6 +472,17 @@ class HaOps:
     def _after(self, run: dict, plan: dict, before: dict, start: str, cur: list, resumed: dict | None = None) -> None:
         """Друга половина прогону — усе після дії. `start` — з якого кроку (поновлення починає не з першого)."""
         kind, todo = plan["kind"], AFTER[AFTER.index(start):]
+        if start == "wait" and resumed is None and QUIET.get(kind):
+            # Вікно тиші почалось до дії. Якщо дія тривала довго (оновлення з копією), до кінця стабілізації його
+            # могло б не вистачити — тоді починаємо відлік заново, і «тихе вікно» огляду рахується від того ж моменту.
+            q = next((s for s in run["steps"] if s["id"] == "quiet" and s["state"] == "done"), None)
+            if q and q.get("at") is not None and self._now() - q["at"] > 120:
+                try:
+                    self._hush(QUIET[kind])
+                    with self._lock:
+                        q["at"] = self._now()
+                except Exception as e:   # noqa: BLE001 — прогін уже відбувся: без довшого вікна він усе одно має дійти до звіту
+                    self.log.warning("прогін %s: вікно тиші не подовжилось: %r", run["id"], e)
         if "wait" in todo:
             cur[0] = "wait"
             self._step(run, cur[0], "running")
@@ -494,6 +524,9 @@ class HaOps:
         (з його власного вікна, автооновленням, після збою живлення). Тоді те саме, що й після нашого перезапуску:
         вікно тиші, очікування за вивченим часом, звіт і стеження — прогоном «не з Mozok»."""
         now = self._now()
+        gap, self._w_last = now - self._w_last if self._w_last is not None else 0, now
+        if gap > max(3 * self.watch_gap, 120):      # комп'ютер спав чи ядро зависало: що було з HA за цей час, ми не бачили —
+            self._w_down = self._w_up = self._w_base = None      # давній перезапуск не видаємо за щойний
         with self._lock:
             busy = any(r["state"] == "running" for r in self.runs)
             last_end = max((r.get("finished") or 0 for r in self.runs), default=float("-inf"))
@@ -519,15 +552,25 @@ class HaOps:
                 pass
 
     def _external(self, before: dict, down_at: float) -> None:
-        plan = {"op": "restart", "kind": "core", "title": EXTERNAL_TITLE, "target": "Home Assistant Core", "name": "Home Assistant Core",
-                "external": True}
         now = self._now()
+        # Довга перерва — це вже не перезапуск, а збій живлення чи холодний старт: огляд тоді нічого не ховає,
+        # сповіщення не приглушуються, а часи повернення не вчаться (вид «outage» не має ні вікна тиші, ні пам'яті).
+        cold = now - down_at > OUTAGE_SEC
+        plan = {"op": "restart", "kind": "outage" if cold else "core", "title": OUTAGE_TITLE if cold else EXTERNAL_TITLE,
+                "target": "Home Assistant Core", "name": "Home Assistant Core", "external": True}
         steps = {"act": ("done", f"Не з Mozok: Home Assistant не відповідав {_mins(now - down_at)} хв"), "wait": ("done", "Home Assistant знову працює"),
                  "settle": ("pending", ""), "compare": ("pending", "")}
+        rid = "op_" + secrets.token_hex(4)
+        try:                             # знімок «до» — раніше за сам прогін: поновлення після збою має з чим порівняти
+            self.dir.mkdir(parents=True, exist_ok=True)
+            (self.dir / f"{rid}-before.json").write_text(json.dumps(before, ensure_ascii=False), encoding="utf-8")
+        except OSError as e:
+            self.log.warning("прогони: знімок «до» для чужого перезапуску не записався: %r", e)
+            return
         with self._lock:
             if any(r["state"] == "running" for r in self.runs):
                 return
-            run = {"id": "op_" + secrets.token_hex(4), "op": "restart", "kind": "core", "title": plan["title"], "target": plan["target"],
+            run = {"id": rid, "op": "restart", "kind": "core", "title": plan["title"], "target": plan["target"],
                    "by": "Home Assistant", "started": now, "finished": None, "state": "running", "result": "", "from": None, "to": None,
                    "report": None, "plan": dict(plan), "external": True, "sent_at": now,
                    "steps": [{"id": s, "title": STEP_TITLES[s], "state": st, "note": note, "at": now if st == "done" else None}
@@ -536,16 +579,17 @@ class HaOps:
             self._save()
         cur = ["settle"]
         try:
-            self.dir.mkdir(parents=True, exist_ok=True)
-            (self.dir / f"{run['id']}-before.json").write_text(json.dumps(before, ensure_ascii=False), encoding="utf-8")
-            self.facade.journal.add("ядро", "ops.restart", True, f"Помічено: {EXTERNAL_TITLE} — стежу, чи все повернеться")
-            try:                         # сповіщення мовчать стільки ж, як після нашого перезапуску (AH-292)
-                self._quiet(QUIET["core"])
-            except Exception as e:       # noqa: BLE001 — без вікна тиші прогін усе одно корисний
-                self.log.warning("прогін %s: вікно тиші не ввімкнулось: %r", run["id"], e)
+            self.facade.journal.add("ядро", "ops.restart", True, f"Помічено: {plan['title']} — стежу, чи все повернеться")
+            if not cold:
+                try:                     # сповіщення мовчать стільки ж, як після нашого перезапуску (AH-292)
+                    self._hush(QUIET["core"])
+                except Exception as e:   # noqa: BLE001 — без вікна тиші прогін усе одно корисний
+                    self.log.warning("прогін %s: вікно тиші не ввімкнулось: %r", run["id"], e)
             self._after(run, plan, before, "settle", cur)
-        except Exception as e:           # noqa: BLE001
-            self._fail(run, cur[0], e)
+        except Exception as e:           # noqa: BLE001 — HA знову зник посеред перевірки: цього прогону ніхто не запускав, «збій» тут ні до чого
+            self.log.warning("прогін %s: перевірку після чужого перезапуску не завершено: %r", run["id"], e)
+            self._step(run, cur[0], "unknown", EXTERNAL_LOST)
+            self._finish(run, "unknown", EXTERNAL_LOST)
 
     # ---- після прогону: час, який потрібен сутностям, і стеження за звітом (AH-290) ----
     def _typical(self, kind: str, entity: str) -> float | None:
@@ -571,6 +615,8 @@ class HaOps:
         їм пишемо «довше за межу» (settle_max + 1), інакше пам'ять знала б лише вдалі рази й наступні прогони чекали б
         даремно. late=True — повернулась уже після звіту (стеження): справжній час замінює щойно записаний пропуск,
         а довший за межу нічого не міняє."""
+        if kind == "outage":             # після збою живлення часи нічого не кажуть про звичайний перезапуск
+            return
         over = self.settle_max + 1
         fresh = {e: round(float(s)) for e, s in back.items() if 0 < s <= self.settle_max}
         fresh.update({e: over for e in missed if e not in fresh})
