@@ -137,6 +137,9 @@ def wording(item: dict, lang: str) -> tuple[str, str, str]:
     if kind == "approval":
         who = re.sub(r"^mcp:", "", str(item.get("actor") or ""))
         return f"{who} — {tr('просить дозволу')}", f"{tr(name)}: {tr(item.get('target') or '')}", "inbox"
+    if kind == "board":
+        head = tr("Агент питає") if item.get("ask") else tr("Агент пропонує задачу")
+        return head, str(item.get("name") or "") + (f": {item['body']}" if item.get("body") else ""), "inbox"
     if kind == "ask":
         if item.get("question"):
             qs = (item.get("input") or {}).get("questions") if isinstance(item.get("input"), dict) else None
@@ -369,7 +372,8 @@ class WebPush:
         """Те, що чекає на людину, крім проблем дому (їх несе alert)."""
         gw, chats = getattr(self.facade, "gateway", None), getattr(self.facade, "chats", None)
         out = [dict(a, id="approval:" + a["id"], kind="approval", since=a.get("created")) for a in (gw.approvals.pending() if gw else [])]
-        return out + (chats.inbox() if chats is not None else [])
+        board = getattr(self.facade, "board", None)
+        return out + (chats.inbox() if chats is not None else []) + (board.inbox() if board is not None else [])
 
     def tick(self) -> None:
         targets = self._targets() if self._ready() else []
@@ -392,7 +396,7 @@ class WebPush:
                     self._item(items[iid], targets)
 
     def _item(self, item: dict, targets) -> None:
-        kind = item["kind"]
+        kind = "ask" if item["kind"] == "board" and item.get("ask") else item["kind"]
         for sid, s, lv in targets:
             if not self._may(kind, s, lv):
                 continue

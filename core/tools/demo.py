@@ -107,7 +107,7 @@ def stand_in_agent(data: pathlib.Path) -> None:
 
     chats.ChatRegistry = Registry
     facade.ServiceFacade.agents_shown = True
-    http_base.AGENT_WRITES = tuple(p for p in http_base.AGENT_WRITES if p not in ("/api/v1/chats", "/api/v1/memory", "/api/v1/errands", "/api/v1/mentions"))
+    http_base.AGENT_WRITES = tuple(p for p in http_base.AGENT_WRITES if p not in ("/api/v1/chats", "/api/v1/memory", "/api/v1/errands", "/api/v1/board", "/api/v1/mentions"))
 
 
 def made_up_machine(agent: bool) -> None:

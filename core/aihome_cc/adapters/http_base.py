@@ -16,7 +16,7 @@ VIEW_ONLY = "Цей пристрій під'єднано лише для пер�
 LOCAL_ONLY = "Це доступно лише у вікні застосунку на самому комп'ютері."
 AGENTS_OFF = "Агентів у цьому Mozok вимкнено (agents.enabled у налаштуваннях ядра)."
 # Без агентів (agents.enabled: false): усе, що запускає Claude Code, хост терміналів чи читає їхні налаштування.
-AGENT_WRITES = ("/api/v1/agents", "/api/v1/chats", "/api/v1/memory", "/api/v1/errands", "/api/v1/mentions", "/api/v1/updates/review", "/api/v1/voice/turn")
+AGENT_WRITES = ("/api/v1/agents", "/api/v1/chats", "/api/v1/memory", "/api/v1/errands", "/api/v1/board", "/api/v1/mentions", "/api/v1/updates/review", "/api/v1/voice/turn")
 AGENT_ALL = ("/api/v1/mcp",)
 AGENT_SETUP = ("assistant_plugin", "terminal", "host_start", "chat")     # кроки майстра, що запускають агента чи пишуть у його налаштування
 
@@ -30,7 +30,7 @@ def agent_path(path: str, method: str) -> bool:
 NO_AGENTS = "Цей пристрій не має права на розмови й термінал агентів. Дати його можна у вікні застосунку на самому комп'ютері."
 FULL_ONLY = "Для цього потрібен повний рівень пристрою. Дати його можна у вікні застосунку на самому комп'ютері."
 # Рядки журналу з назвами розмов, доручень і сесій агентів: пристрій без повного рівня їх не бачить (AH-257).
-AGENT_ROWS = ("failed.agent_send", "chats.", "memory.", "errand.", "errands.", "agents.", "updates.review")
+AGENT_ROWS = ("failed.agent_send", "failed.board_", "board.", "chats.", "memory.", "errand.", "errands.", "agents.", "updates.review")
 LEVEL_TEXT = {"view": "лише перегляд", "act": "перегляд і дії", "full": "повний контроль, з розмовами й терміналом агентів"}
 DISK_FAILED = "Зміну не вдалося записати. Спробуйте ще раз."
 OWNER_ONLY = "Зміни приймаються лише з вікна Mozok: токена з файлу для цього не досить."

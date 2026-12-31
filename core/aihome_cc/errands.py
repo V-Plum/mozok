@@ -655,10 +655,11 @@ class Errands:
         with self._lock:
             self._detach()
             live = self._chats(r)
+            board = getattr(self.facade, "board", None)
             spare = []                             # прочитані й без запитів — можна закрити; непрочитані лишаються власникові
             for c in live:
                 pub = c.public()
-                if not c.busy and not pub.get("unread") and not pub.get("waiting"):
+                if not c.busy and not pub.get("unread") and not pub.get("waiting") and not (board is not None and board.asks(c.meta["id"])):
                     spare.append(c)
             close = spare[:max(0, len(live) - KEEP_CHATS + 1)]
             if len(live) - len(close) >= KEEP_CHATS:

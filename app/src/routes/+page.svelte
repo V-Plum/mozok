@@ -9,7 +9,7 @@
   import Backups from "$lib/pages/Backups.svelte";
   import Chats from "$lib/pages/Chats.svelte";
   import Data from "$lib/pages/Data.svelte";
-  import Errands from "$lib/pages/Errands.svelte";
+  import Errands from "$lib/pages/ErrandsHome.svelte";
   import Inbox from "$lib/pages/Inbox.svelte";
   import Jobs from "$lib/pages/Jobs.svelte";
   import Journal from "$lib/pages/Journal.svelte";
@@ -249,7 +249,7 @@
         {:else if page === "overview"}
           <Overview {overall} headline={head} subline={subline(noHome)} {noHome} {canAsk} {asking} {toast} onrequest={request} onask={askAgent} onconnect={() => (page = core.features?.setup ? "setup" : "settings")} />
         {:else if page === "inbox"}
-          <Inbox {toast} onchat={openChat} onoverview={() => (page = "overview")} onask={canAsk ? askAgent : undefined} {asking} />
+          <Inbox {toast} onchat={openChat} onoverview={() => (page = "overview")} onboard={() => { localStorage.setItem("cc.errands", "board"); openPlace("agents.errands"); }} onask={canAsk ? askAgent : undefined} {asking} />
         {:else if page === "jobs"}
           <Jobs {toast} />
         {:else if page === "backups"}

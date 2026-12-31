@@ -8,14 +8,15 @@
   import Button from "$lib/ui/Button.svelte";
   import Dot from "$lib/ui/Dot.svelte";
 
-  let { toast, onchat, onoverview, onask, asking = "" }: {
-    toast: (ok: boolean, text: string) => void; onchat: (id: string) => void; onoverview: () => void;
+  let { toast, onchat, onoverview, onboard, onask, asking = "" }: {
+    toast: (ok: boolean, text: string) => void; onchat: (id: string) => void; onoverview: () => void; onboard: () => void;
     onask?: (kind: "alert", id: string) => void; asking?: string;       // «Спитати агента про це» (AH-212)
   } = $props();
 
   const items = $derived(core.state?.inbox ?? []);
   const blocking = $derived(items.filter((i) => i.kind === "approval" || i.kind === "ask"));
   const news = $derived(items.filter((i) => i.kind === "done" || i.kind === "failed"));
+  const board = $derived(items.filter((i) => i.kind === "board")); // питання агентів і пропозиції з дошки доручень (AH-234)
   const alerts = $derived(items.filter((i) => i.kind === "alert"));
   const canAct = $derived(!isWeb || core.web.can_act);
   const full = $derived(!isWeb || core.web.level === "full"); // розмова з агентом — лише повний рівень
@@ -45,6 +46,27 @@
 {#if blocking.length}
   <h4 class="rise">{t("Чекає на ваше рішення")} <span class="muted num">{blocking.length}</span></h4>
   <Approvals {toast} inline {onchat} />
+{/if}
+
+{#if board.length}
+  <div class="head rise">
+    <h4>{t("Дошка доручень")} <span class="muted num">{board.length}</span></h4>
+    <Button kind="ghost" onclick={onboard}>{t("До дошки")}</Button>
+  </div>
+  <article class="card glass-2 rise">
+    <ul>
+      {#each board as i (i.id)}
+        <li>
+          <Dot state={i.ask ? "warn" : "unknown"} size="s" />
+          <div class="it">
+            <span><b>{i.name}</b> · {i.ask ? t("питає {who}", { who: i.who ?? "" }) : t("пропонує агент {who}", { who: i.who ?? "" })} <span class="muted num">· {when(i.since)}</span></span>
+            {#if i.body}<span class="muted selectable body">{i.body}</span>{/if}
+          </div>
+          <Button onclick={onboard}>{i.ask ? t("Відповісти") : t("Переглянути")}</Button>
+        </li>
+      {/each}
+    </ul>
+  </article>
 {/if}
 
 {#if news.length}

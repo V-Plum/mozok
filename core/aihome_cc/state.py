@@ -273,6 +273,9 @@ def badges(facade, groups: list, box: list, restart_wanted=(), reach: bool = Tru
             note("inbox", "warn")
             if i["kind"] == "ask":                 # запит дозволу в розмові відповідають у самій розмові; схвалення — у «Вхідних»
                 note("agents", "warn")
+        elif i["kind"] == "board":                 # питання агента чекає на відповідь; пропозиція — просто нове
+            note("inbox", "warn" if i["ask"] else "info")
+            note("agents", "warn" if i["ask"] else "info")
         elif i["kind"] in ("done", "failed"):      # хід, зупинений межею витрат, теж чекає на рішення
             note("inbox", "warn" if i["kind"] == "failed" or i.get("budget") else "info")
     try:
@@ -352,6 +355,8 @@ def inbox(facade, groups: list, approvals: list) -> list[dict]:
     rename = {"title": "name", "text": "body"}
     talk = [{rename.get(k, k): v for k, v in i.items()} for i in talk]
     out += [i for i in talk if i["kind"] == "ask"] + [i for i in talk if i["kind"] != "ask"]
+    board = getattr(facade, "board", None)
+    out += board.inbox() if board is not None else []          # AH-234: питання агентів і пропозиції на дошці
     out += [{"id": "alert:" + it["id"], "kind": "alert", "state": it["state"], "title": it["title"], "detail": it.get("detail", ""),
              "group": g["id"]} for g in groups for it in g["items"] if it["state"] in ("warn", "crit") and not it.get("paused")]
     return out

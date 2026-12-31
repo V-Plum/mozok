@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-from . import adapt, data, eyes, ha_ops, ha_tools, network, onboarding
+from . import adapt, board, board_mcp, data, eyes, ha_ops, ha_tools, network, onboarding
 
 
 class Part:
@@ -32,6 +32,7 @@ PARTS = (
     Part(onboarding, onboarding.MCP_TOOLS, onboarding.ERRORS),        # AH-183: майстер першого запуску
     Part(adapt, adapt.MCP_TOOLS, (adapt.AdaptError, ha_tools.HaToolError)),    # AH-197: шар адаптації
     Part(ha_ops, ha_ops.MCP_TOOLS, ha_ops.OpsError),                  # AH-171: оновлення й перезапуски під наглядом
+    Part(board_mcp, board_mcp.MCP_TOOLS, board.BoardError),           # AH-234: дошка доручень
 )
 
 

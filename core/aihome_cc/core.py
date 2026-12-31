@@ -148,6 +148,8 @@ class AppCore:
         for action, ok, text in self.facade.errands.notes:                           # що печатка сказала про сталі дозволи доручень
             self.facade.journal.add("ядро", action, ok, text)
         self.facade.errands.notes = []
+        from .board import Board
+        self.facade.board = Board(self.facade, self.log)                             # AH-234
         self.facade.chats.on_rule = self.facade.errands.rule_changed                 # AH-295: дозвіл із розмови доручення — в усі його запуски
         self.facade.chats.snapshot_fn = lambda: snapshot_mod.build(self.facade)      # AH-229
         self.facade.chats.limits_fn = lambda: self.facade.agents.limits() if self.facade.agents else None   # AH-176

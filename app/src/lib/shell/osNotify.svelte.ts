@@ -29,6 +29,8 @@ export function watchInbox() {
       if (i.kind === "approval") {
         const a = st?.approvals?.find((x) => x.id === i.approval);
         osNotify(t("{name} просить дозволу", { name: (a?.actor ?? "").replace(/^mcp:/, "") }), a ? `${a.title}: ${a.target}` : "");
+      } else if (i.kind === "board") {
+        if (i.ask || prefs.osNotify === "all") osNotify(i.ask ? t("Агент питає") : t("Агент пропонує задачу"), `${i.name}${i.body ? ": " + i.body.slice(0, 160) : ""}`);
       } else if (i.kind === "ask" && i.question) osNotify(t("Агент питає"), `${i.name}: ${questionsOf(i.input)[0]?.question ?? ""}`);
       else if (i.kind === "ask" && i.plan) osNotify(t("Агент подав план"), `${i.name}${i.body ? ": " + i.body.slice(0, 160) : ""}`);
       else if (i.kind === "ask") osNotify(t("Агент просить дозволу"), `${i.name}: ${toolName(i.tool)}`);
