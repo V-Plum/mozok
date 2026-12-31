@@ -11,6 +11,7 @@ import hashlib
 import json
 import re
 import ssl
+import time
 from typing import Any
 
 import aiohttp
@@ -173,12 +174,11 @@ class Client:
         """None — notifications on; 0 — off until turned on."""
         await self._call("POST", "/api/v1/notifications/mute", {"minutes": minutes})
 
-    async def ask(self, text: str, device: str, limit: float = 180) -> str:
-        """Ask the agent and wait for its short answer."""
+    async def ask(self, text: str, device: str, limit: float = 240) -> str:
+        """Ask the agent and wait for its short answer. Mozok itself gives up sooner: a minute in its queue, two for the answer."""
         turn, _ = await self._call("POST", "/api/v1/voice/turn", {"text": text, "device": device, "speak": False})
-        left = int(limit // 20) + 1
-        while turn.get("state") not in ("done", "failed") and left:
-            left -= 1
+        end = time.monotonic() + limit
+        while turn.get("state") not in ("done", "failed") and time.monotonic() < end:
             turn, _ = await self._call("GET", f"/api/v1/voice/turn/{turn['id']}?state={turn['state']}&wait=20", timeout=35)
         if turn.get("state") != "done":
             raise MozokError(str(turn.get("error") or "timeout"))

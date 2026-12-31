@@ -21,7 +21,9 @@ import time
 # Без імпорту paths.py: скрипт запускає CLI на кожну подію, він має лишатись самостійним і швидким.
 DIR = pathlib.Path(os.environ.get("MOZOK_DATA")
                    or os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "MozokData")) / "state" / "agents"
-EVENTS = ("SessionStart", "UserPromptSubmit", "Stop", "SubagentStart", "SubagentStop", "Notification")
+# Перерваний людиною хід і помилку API CLI не вважає за Stop: без цих подій сесія «працювала» б і далі.
+INTERRUPT, INTERRUPT_FROM = "Interrupt", (2, 1, 335)      # старіший CLI про невідому подію каже окремим вікном на старті
+EVENTS = ("SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "SubagentStart", "SubagentStop", "Notification")
 
 
 class _Lock:
@@ -126,7 +128,7 @@ def apply_hook(st: dict, d: dict, now: float) -> None:
             st["mode"] = None
     elif ev == "UserPromptSubmit":
         st.update(working=True, since=now, attention=None, turns=int(st.get("turns") or 0) + 1)
-    elif ev == "Stop":
+    elif ev in ("Stop", "StopFailure", INTERRUPT):
         st.update(working=False, since=now, attention=None)
     elif ev == "SubagentStart" and d.get("agent_id"):
         subs[str(d["agent_id"])] = {"type": d.get("agent_type") or "", "started": now}
@@ -152,12 +154,13 @@ def voice_reply(key: str, d: dict, now: float) -> None:
 
     Поза зверненням файла-позначки немає, і відповіді агента нікуди не пишуться.
     """
-    if d.get("hook_event_name") != "Stop":
+    ev = d.get("hook_event_name")
+    if ev not in ("Stop", "StopFailure", INTERRUPT):
         return
     path = DIR / f"{key}.voice.json"
     w = _load(path)
     if w.get("id") and "reply" not in w and now >= (_num(w.get("at")) or now):
-        _save(path, {**w, "reply": str(d.get("last_assistant_message") or "")[:8000]})
+        _save(path, {**w, "reply": str(d.get("last_assistant_message") or "")[:8000] if ev == "Stop" else "", **({"broken": True} if ev != "Stop" else {})})
 
 
 def main(argv: list[str]) -> int:

@@ -62,7 +62,7 @@ export function stopAudio(): void {
 /** Веде звернення до кінця: чекає розпізнавання, відповіді агента й озвучення. */
 export async function follow(first: VoiceTurn, mine = ++turnNo): Promise<VoiceTurn> {
   let turn = first;
-  const until = Date.now() + 8 * 60_000 // разом із чергою;
+  const until = Date.now() + 5 * 60_000;
   while (turn.state !== "done" && turn.state !== "failed") {
     if (mine !== turnNo) return turn;
     if (Date.now() > until) throw new ApiError(504, t("Відповіді немає надто довго."));

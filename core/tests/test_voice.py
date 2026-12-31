@@ -62,7 +62,7 @@ class Agents:
         if body["data"] == "\r" and self.answer is not None:      # сесія відповіла: Claude Code викликає хук Stop
             threading.Timer(0.05, lambda: agent_status.voice_reply("jarvis", {"hook_event_name": "Stop", "last_assistant_message": self.answer}, time.time())).start()
 class Chat:
-    def __init__(self): self.lock = threading.Condition(); self.seq = 0; self.busy = False; self.events = []; self.sent = []; self.meta = {"id": "c1"}; self.script = None; self.pending = []; self.replays = True; self.rev = 0
+    def __init__(self): self.lock = threading.Condition(); self.seq = 0; self.busy = False; self.events = []; self.sent = []; self.meta = {"id": "c1"}; self.script = None; self.pending = []; self.replays = True; self.rev = 0; self.owed = []
     def add(self, *rows):                                      # події, як їх пише chats.py
         with self.lock:
             for kind, kw in rows: self.seq += 1; self.events.append({"seq": self.seq, "kind": kind, **kw})
@@ -140,10 +140,14 @@ def busy(**kw): (tmp / "agents" / "jarvis.json").write_text(json.dumps({"working
 busy(); n = len(f.agents.typed); t = vo.submit("ПК", "ui", text="почекай"); time.sleep(0.4)
 check("помічник у ході — звернення в черзі", vo.turn(t.id)["state"] == "queued" and len(f.agents.typed) == n and not (tmp / "agents" / "jarvis.voice.json").exists())
 busy(working=False); check("помічник звільнився", done(t)["reply"] == "Так." and len(f.agents.typed) == n + 2)
-busy(working=False, attention={"type": "permission_prompt", "text": "?"}); n = len(f.agents.typed); p = done(vo.submit("ПК", "ui", text="так"))
+busy(attention={"type": "permission_prompt", "text": "?"}); n = len(f.agents.typed); p = done(vo.submit("ПК", "ui", text="так"))
 check("голос не відповідає на запит дозволу в терміналі", "чекає на вашу відповідь" in p["error"] and len(f.agents.typed) == n)
 f.config.set("voice.timeout", 0.5); busy(); p = done(vo.submit("ПК", "ui", text="агов")); check("помічник не звільнився вчасно", "ще зайнятий" in p["error"] and len(f.agents.typed) == n); f.config.set("voice.timeout", 120)
-busy(updated=time.time() - 3600); check("перерваний хід не тримає черги вічно", done(vo.submit("ПК", "ui", text="агов"))["reply"] == "Так.")
+f.config.set("voice.timeout", 0.5); busy(updated=time.time() - 9999); n = len(f.agents.typed); p = done(vo.submit("ПК", "ui", text="так")); f.config.set("voice.timeout", 120)
+check("скільки б сесія не мовчала — посеред ходу не набираємо", "ще зайнятий" in p["error"] and len(f.agents.typed) == n)
+st = {}; [agent_status.apply_hook(st, {"hook_event_name": x}, 1.0) for x in ("UserPromptSubmit", "Interrupt")]; busy(**st); check("Esc звільняє чергу", done(vo.submit("ПК", "ui", text="агов"))["reply"] == "Так.")
+f.agents.answer = None; t = vo.submit("ПК", "ui", text="агов"); time.sleep(0.7); agent_status.voice_reply("jarvis", {"hook_event_name": "StopFailure"}, time.time())
+check("хід обірвався — сказати одразу", "зупинено" in done(t)["error"]); f.agents.answer = "Так."
 busy(working=False, attention={"type": "idle_prompt"}); check("помічник просто чекає", done(vo.submit("ПК", "ui", text="агов"))["reply"] == "Так."); (tmp / "agents" / "jarvis.json").unlink()
 p = done(vo.submit("ПК", "ui", text="скажи без голосу", speak=False)); check("лише текст (для Home Assistant)", p["state"] == "done" and p["reply"] == "Так." and not p["audio"])
 n = len(f.agents.typed); p = done(vo.submit("ПК", "ui", say="Перевірка **голосу**")); check("перевірка голосу агента не турбує", p["audio"] and p["reply"] == "Перевірка голосу" and len(f.agents.typed) == n)
@@ -166,12 +170,46 @@ check("чужий хід — не відповідь", vo.turn(t.id)["state"] ==
 c.add(("taken", {"of": mine()}), ("text", {"text": "Дев'ята."}), ("result", {"ok": True})); check("відповідь — після взяття з черги", done(t)["reply"] == "Дев'ята.")
 t = queued("а завтра"); c.add(("text", {"text": "Досі чуже"}), ("taken", {"of": mine()}), ("result", {"ok": True})); check("сказане до взяття не озвучується", "без відповіді" in done(t)["error"])
 t = queued("ще"); c.add(("dropped", {"of": [mine()]})); check("агента зупинили", "зупинено раніше" in done(t)["error"])
+c.pending = ["r1"]; p = done(vo.submit("ПК", "ui", text="і ще")); check("чужий хід чекає дозволу — сказати про це", p["state"] == "done" and "чекає на ваш дозвіл" in p["reply"]); c.pending = []
+t = queued("ліміт"); c.add(("result", {"ok": False, "text": "Ліміт вичерпано."})); c.busy = False; check("наш хід навіть не почався", done(t)["error"] == "Ліміт вичерпано."); c.busy = True
 c.replays = False; t = queued("старий CLI"); c.add(("text", {"text": "Чуже"}), ("result", {"ok": True}), ("text", {"text": "Наше"}), ("result", {"ok": True})); check("CLI без підтверджень", done(t)["reply"] == "Наше"); c.replays = True
 f.config.set("voice.timeout", 0.4); p = done(vo.submit("ПК", "ui", text="довго")); check("не взяв вчасно — звернення в черзі, а не помилка", p["state"] == "done" and "в черзі" in p["reply"] and p["audio"] and "довго" in c.sent[-1][0])
 f.config.set("voice.language", "en-US"); check("те саме мовою голосу", "in the queue" in done(vo.submit("ПК", "ui", text="long"))["reply"]); f.config.set("voice.language", "uk-UA")
 n = len(c.sent); a, b = vo.submit("ПК", "ui", text="раз"), vo.submit("ПК", "ui", text="два"); done(a); check("обидва дійшли до розмови по порядку", "в черзі" in done(b)["reply"] and [x[0].split("\n")[0] for x in c.sent[n:]] == ["раз", "два"])
 f.config.set("voice.timeout", 120); c.busy = False
 f.agents.name = None; vo.save({"target": "chat"}, True); check("без помічника адресат — розмова", [t["id"] for t in vo.describe()["targets"]] == ["chat"])
+
+# ---- справжня розмова (chats.Chat) із підставним CLI ----
+import queue
+from aihome_cc import chats as ch
+class Pipe:
+    def __init__(self): self.q = queue.Queue()
+    def __iter__(self): return self
+    def __next__(self):
+        x = self.q.get()
+        if x is None: raise StopIteration
+        return x
+class Proc:
+    def __init__(self, *_): self.stdout, self.stderr, self.sent, self.code = Pipe(), Pipe(), [], None; self.stdin = self; procs.append(self)
+    def write(self, x): self.sent.append(json.loads(x))
+    def flush(self): pass
+    def poll(self): return self.code
+    def wait(self):
+        while self.code is None: time.sleep(0.01)
+        return self.code
+    def kill(self): self.code = -9; self.stdout.q.put(None); self.stderr.q.put(None)
+    def out(self, **m): self.stdout.q.put(json.dumps(m) + "\n")
+    def took(self): self.out(**[m for m in self.sent if m["type"] == "user"][-1], isReplay=True)
+    def says(self, text): self.out(type="assistant", message={"content": [{"type": "text", "text": text}]}); self.out(type="result", subtype="success", is_error=False)
+procs = []; f.chats = ch.ChatRegistry(log, state=tmp / "real", exe=lambda: "claude.exe", spawn=Proc, reaper=False); f.config.set("voice.chat", None)
+def real(text):
+    n = r.seq; t = vo.submit("ПК", "ui", text=text); end = time.time() + 5
+    while time.time() < end and not any(e["kind"] == "user" and e["seq"] > n for e in list(r.events)): time.sleep(0.01)
+    time.sleep(0.1); return t
+r = f.chats.create("Голос", str(tmp)); f.config.set("voice.chat", r.meta["id"])
+r.send("набране", "ui"); procs[-1].took(); t = real("голосом"); check("справжня черга", vo.turn(t.id)["state"] == "queued")
+procs[-1].says("Чуже."); time.sleep(0.1); procs[-1].took(); procs[-1].says("Наше."); check("відповідь на наше", done(t)["reply"] == "Наше.")
+t = real("довго думай"); procs[-1].took(); time.sleep(0.2); r.stop("Зупинено"); t0 = time.time(); p = done(t); check("агента зупинили під час відповіді", "зупинено" in p["error"] and time.time() - t0 < 4)
 
 # ---- текст для озвучення ----
 s = v.spoken("## Стан\n- **Світло** у `kitchen` увімкнено\n- Див. [журнал](http://x/y) та https://example.com/z\n```\ncode\n```\nУсе гаразд!", 500)

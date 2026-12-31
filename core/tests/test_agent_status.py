@@ -94,6 +94,13 @@ check("settings status line", cfg["statusLine"]["command"].endswith("status t9")
 check("settings hooks appended", len(cfg["hooks"]["Stop"]) == 2 and cfg["hooks"]["Stop"][0]["hooks"][0]["command"] == "own"
       and set(cfg["hooks"]) == set(st.EVENTS) | {"PreToolUse"} and cfg["hooks"]["SubagentStart"][0]["hooks"][0]["command"].endswith("hook t9"))
 
+(tmp / "cfg" / "t9.json").write_text(json.dumps({"version": "2.1.334"})); old = json.loads(pathlib.Path(ag.status_settings("t9", {}, tmp / "cfg")).read_text(encoding="utf-8"))["hooks"]
+(tmp / "cfg" / "t9.json").write_text(json.dumps({"version": "2.1.358"})); new = json.loads(pathlib.Path(ag.status_settings("t9", {}, tmp / "cfg")).read_text(encoding="utf-8"))["hooks"]
+check("Interrupt only for a CLI that knows it", "Interrupt" not in old and "Interrupt" in new)
+for ev in ("StopFailure", "Interrupt"):
+    s = {"working": True, "attention": {"type": "permission_prompt"}}; st.apply_hook(s, {"hook_event_name": ev}, 5.0)
+    check(f"{ev} ends the turn", s["working"] is False and s["attention"] is None)
+
 # ---- реєстр ----
 log = logging.getLogger("t"); log.addHandler(logging.NullHandler())
 reg = ag.AgentRegistry(log, 8798, tmp / "tabs.json", spawn_host=False, status_dir=st_dir)

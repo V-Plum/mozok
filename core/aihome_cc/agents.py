@@ -198,7 +198,12 @@ def status_settings(key: str, base: dict | None = None, directory: pathlib.Path 
     cfg = dict(base or {})
     cfg["statusLine"] = {"type": "command", "command": f"{cmd} status {key}"}
     hooks = dict(cfg.get("hooks") or {})
-    for ev in agent_status.EVENTS:
+    try:                                 # версія CLI — з попереднього запуску цієї сесії; невідома — подію не просимо
+        seen = json.loads(((directory or _STATUS_DIR) / f"{key}.json").read_text(encoding="utf-8")).get("version")
+        fresh = tuple(int(x) for x in str(seen).split(".")[:3]) >= agent_status.INTERRUPT_FROM
+    except (OSError, ValueError, AttributeError):
+        fresh = False
+    for ev in agent_status.EVENTS + ((agent_status.INTERRUPT,) if fresh else ()):
         hooks[ev] = list(hooks.get(ev) or []) + [
             {"hooks": [{"type": "command", "command": f"{cmd} hook {key}", "timeout": 5}]}]
     hooks["PreToolUse"] = list(hooks.get("PreToolUse") or []) + [guard_hook()]

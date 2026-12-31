@@ -1062,7 +1062,9 @@ EN = {
     "Уся розмова — у вікні Mozok, розділ «Вхідні».": "The whole conversation is in the Mozok window, in Inbox.",
     "Забагато звернень у черзі: зачекайте на відповідь.": "Too many requests in the queue: wait for a reply.",
     "Агент ще зайнятий. Ваше звернення в черзі: відповідь буде в розмові «Голос».": "The agent is still busy. Your request is in the queue: the reply will be in the “Voice” conversation.",
-    "Агента зупинено раніше, ніж він узяв звернення. Повторіть його.": "The agent was stopped before it took the request. Say it again.",
+    "Агента зупинено раніше, ніж він відповів.": "The agent was stopped before it answered.",
+    "Агент чекає на ваш дозвіл у вікні Mozok, у розмові «Голос». Ваше звернення — наступне в черзі.":
+        "The agent is waiting for your approval in the Mozok window, in the “Voice” conversation. Your request is next in the queue.",
     "Не розчув. Спробуйте ще раз.": "I did not catch that. Please try again.",
     "Не вдалося обробити звернення.": "The request could not be processed.",
     "Агент не відповів.": "The agent did not answer.",
