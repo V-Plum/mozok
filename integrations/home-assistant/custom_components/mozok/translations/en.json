@@ -16,7 +16,7 @@
       },
       "pair": {
         "title": "Pair with {name}",
-        "description": "1. In the Mozok window open Settings → Network access and choose Connect a device. The level decides what Home Assistant gets: View is enough for the state, Actions adds the notifications switch, Full adds the agent for voice assistants.\n2. Compare the key of this server under Encryption: **{key}**. If it differs, stop here: something else is answering.\n3. Enter the code.\n\nFull level means the command line of that computer. Home Assistant keeps the key in its settings and backups, so choose Full only if you trust everyone who manages this Home Assistant.",
+        "description": "1. In the Mozok window open Settings → Network access and choose Connect a device. The level decides what Home Assistant gets: View is enough for the state, Actions adds quiet mode, Full makes it possible to talk to the agent from voice assistants.\n2. Compare the key of this server under Encryption: **{key}**. If it differs, stop here: something else is answering.\n3. Enter the code.\n\nFull level means the command line of that computer. Home Assistant keeps the key in its settings and backups, so choose Full only if you trust everyone who manages this Home Assistant. The agent stays off until you turn it on in the options of this integration.",
         "data": {
           "code": "Code"
         },
@@ -26,7 +26,7 @@
       },
       "reauth_confirm": {
         "title": "Connect to Mozok again",
-        "description": "{name} no longer accepts this Home Assistant: the device was revoked, network access was turned off, or Mozok has a new certificate. Get a new code in the Mozok window and continue."
+        "description": "{name} does not accept this Home Assistant: the device was revoked, or Mozok has a new certificate. Get a new code in the Mozok window and continue. If the connection comes back by itself, this request disappears."
       }
     },
     "error": {
@@ -45,6 +45,26 @@
       "wrong_name": "The certificate does not match this address."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Mozok agent in voice assistants",
+        "description": "The agent works on the computer where Mozok runs. It can read what Mozok sees at home, and whatever you have allowed it for good in Mozok it does without asking. Everyone who can use the assistant of this Home Assistant includes people without administrator rights, voice devices, and those who come in from outside the home.\n\nThe agent appears when the level is Full and voice requests are turned on in Mozok.",
+        "data": {
+          "agent": "Who may talk to the agent"
+        }
+      }
+    }
+  },
+  "selector": {
+    "agent": {
+      "options": {
+        "off": "Nobody",
+        "admins": "Only administrators",
+        "everyone": "Everyone, voice devices included"
+      }
+    }
+  },
   "entity": {
     "sensor": {
       "state": {
@@ -52,6 +72,7 @@
         "state": {
           "running": "Running",
           "stopped": "Switched off",
+          "access_off": "Network access turned off",
           "restarting": "Restarting",
           "lost": "Not answering"
         }
@@ -71,8 +92,8 @@
       }
     },
     "switch": {
-      "notifications": {
-        "name": "Notifications"
+      "quiet": {
+        "name": "Quiet mode"
       }
     },
     "conversation": {
@@ -89,7 +110,7 @@
   "issues": {
     "gone": {
       "title": "{name} is not answering",
-      "description": "{name} has been silent for more than five minutes and did not say it was being switched off. Check the computer it runs on: it may be off, asleep, or disconnected from the network. Until then nobody watches the home for problems.\n\nThis message goes away by itself when Mozok answers."
+      "description": "{name} has been silent for more than five minutes and did not say it was being switched off. Check the computer it runs on: it may be off, asleep, or disconnected from the network. Mozok does not say goodbye when Windows itself shuts down.\n\nWhile it is not running, nobody watches the home for problems. This message goes away by itself when Mozok answers."
     }
   }
 }

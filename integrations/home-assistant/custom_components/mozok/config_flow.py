@@ -8,13 +8,15 @@ from typing import Any
 
 import voluptuous as vol
 
-from homeassistant.config_entries import SOURCE_REAUTH, ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import SOURCE_REAUTH, ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
 from homeassistant.const import CONF_CODE, CONF_HOST, CONF_PORT, CONF_TOKEN
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.core import callback
+from homeassistant.helpers.selector import SelectSelector, SelectSelectorConfig
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 from .client import CannotConnect, Client, MozokError, NotEncrypted, WrongServer, fetch_ca, short_key
-from .const import API, CONF_CA, CONF_LEVEL, CONF_MQTT, DEFAULT_PORT, DOMAIN
+from .const import AGENT_ADMINS, AGENT_ALL, AGENT_OFF, API, CONF_AGENT, CONF_CA, CONF_ELSEWHERE, CONF_LEVEL, CONF_VOICE, DEFAULT_PORT, DOMAIN
+from .session import session_of
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -27,10 +29,16 @@ class MozokConfigFlow(ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         self._host, self._port, self._ca, self._name = "", DEFAULT_PORT, "", "Mozok"
 
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        """Who may talk to the agent."""
+        return MozokOptions()
+
     async def _reach(self) -> str | None:
         """Read the certificate; returns an error key."""
         try:
-            self._ca = await fetch_ca(async_get_clientsession(self.hass), self._host, self._port)
+            self._ca = await fetch_ca(session_of(self.hass), self._host, self._port)
         except CannotConnect:
             return "cannot_connect"
         except NotEncrypted:
@@ -57,11 +65,24 @@ class MozokConfigFlow(ConfigFlow, domain=DOMAIN):
         uid = discovery_info.properties.get("id")
         if not uid:
             return self.async_abort(reason="not_encrypted")
-        self._host, self._port = str(discovery_info.ip_address), discovery_info.port or DEFAULT_PORT
-        await self.async_set_unique_id(uid)
-        # A known Mozok at a new address. Anyone can announce this, but nothing is sent before the certificate matches.
-        self._abort_if_unique_id_configured(updates={CONF_HOST: self._host, CONF_PORT: self._port})
-        if error := await self._reach():
+        port = discovery_info.port or DEFAULT_PORT
+        hosts = [str(ip) for ip in discovery_info.ip_addresses or [discovery_info.ip_address]]
+        if known := await self.async_set_unique_id(uid):
+            # Anyone can announce this id, so the address changes only when the one we have does not work and the new
+            # one proves the certificate we paired with.
+            link = getattr(known, "runtime_data", None)
+            if (link is None or not link.connected) and not (known.data[CONF_PORT] == port and known.data[CONF_HOST] in hosts):
+                for host in hosts:
+                    if await Client(session_of(self.hass), host, port, known.data[CONF_CA]).proves():
+                        self.hass.config_entries.async_update_entry(known, data={**known.data, CONF_HOST: host, CONF_PORT: port})
+                        break
+            return self.async_abort(reason="already_configured")
+        error: str | None = "cannot_connect"
+        for host in hosts:
+            self._host, self._port = host, port
+            if (error := await self._reach()) is None:
+                break
+        if error:
             return self.async_abort(reason=error)
         self._name = str(discovery_info.properties.get("name") or self._host)[:60]
         self.context["title_placeholders"] = {"name": self._name}
@@ -88,7 +109,7 @@ class MozokConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         refusal = ""
         if user_input is not None:
-            client = Client(async_get_clientsession(self.hass), self._host, self._port, self._ca, lang=self.hass.config.language)
+            client = Client(session_of(self.hass), self._host, self._port, self._ca, lang=self.hass.config.language)
             try:
                 token = await client.pair("".join(user_input[CONF_CODE].split()), "Home Assistant")
                 info = await client.info()
@@ -120,7 +141,7 @@ class MozokConfigFlow(ConfigFlow, domain=DOMAIN):
             return await undo("not_supported")
         data = {
             CONF_HOST: self._host, CONF_PORT: self._port, CONF_CA: self._ca, CONF_TOKEN: token,
-            CONF_LEVEL: info.get("level"), CONF_MQTT: bool(info.get("mqtt")),
+            CONF_LEVEL: info.get("level"), CONF_ELSEWHERE: bool(info.get(CONF_ELSEWHERE)), CONF_VOICE: bool(info.get(CONF_VOICE)),
         }
         await self.async_set_unique_id(info["id"], raise_on_progress=False)
         if self.source == SOURCE_REAUTH:
@@ -130,3 +151,15 @@ class MozokConfigFlow(ConfigFlow, domain=DOMAIN):
         if any(entry.unique_id == info["id"] for entry in self._async_current_entries()):
             return await undo("already_configured")
         return self.async_create_entry(title=f"Mozok ({info.get('name') or self._name})", data=data)
+
+
+class MozokOptions(OptionsFlow):
+    """The agent works on the computer of Mozok, so letting it into voice assistants is a separate decision."""
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Off until someone chooses."""
+        if user_input is not None:
+            return self.async_create_entry(data=user_input)
+        choose = SelectSelector(SelectSelectorConfig(options=[AGENT_OFF, AGENT_ADMINS, AGENT_ALL], translation_key=CONF_AGENT))
+        now = self.config_entry.options.get(CONF_AGENT, AGENT_OFF)
+        return self.async_show_form(step_id="init", data_schema=vol.Schema({vol.Required(CONF_AGENT, default=now): choose}))

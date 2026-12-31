@@ -77,6 +77,12 @@ def base_url(host: str, port: int) -> str:
     return f"https://[{host}]:{port}" if ":" in host else f"https://{host}:{port}"
 
 
+def cookieless() -> aiohttp.DummyCookieJar:
+    """The key travels only in our own header. A shared jar would send it to whoever answers at the same name next time,
+    even before the certificate is checked, and to other integrations."""
+    return aiohttp.DummyCookieJar()
+
+
 async def fetch_ca(session: aiohttp.ClientSession, host: str, port: int) -> str:
     """The certificate of the installation, checked to be the one this server really uses."""
     base = base_url(host, port)
@@ -144,6 +150,15 @@ class Client:
             raise NotEncrypted("no key")
         self._token = cookie.value
         return self._token
+
+    async def proves(self) -> bool:
+        """Does the server at this address hold the certificate we trust? Sends no key."""
+        try:
+            async with self._session.get(self.base + "/api/v1/web/hello", ssl=self._ssl, allow_redirects=False, timeout=TIMEOUT) as answer:
+                hello = json.loads(await answer.content.read(20000))
+        except (aiohttp.ClientError, ssl.SSLError, TimeoutError, OSError, ValueError):
+            return False
+        return isinstance(hello, dict) and hello.get("product") == "mozok"
 
     async def info(self) -> dict[str, Any]:
         """Who answers: install id, name, version, level of this device."""

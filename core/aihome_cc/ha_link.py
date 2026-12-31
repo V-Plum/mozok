@@ -4,16 +4,19 @@
 установки. Нового входу немає; тут лише три речі, яких сторінці не треба:
 
   * оголошення mDNS `_mozok._tcp`, доки порт відкритий: HA сам пропонує під'єднати Mozok;
-  * канал `/api/v1/ha/events` — короткий підсумок (не весь стан сторінки) і, головне, прощання: перед завершенням ядро
-    каже, чи його вимкнули свідомо, чи воно зараз повернеться. Без прощання HA вважає, що Mozok зник;
+  * канал `/api/v1/ha/events` — короткий підсумок (не весь стан сторінки) і, головне, прощання: Mozok вимкнули свідомо
+    (`stopped`), він зараз повернеться (`restarting`) або закрили доступ із мережі (`access_off`). Без прощання HA
+    вважає, що Mozok зник;
   * `/api/v1/ha/info` — хто це: сталий id установки, версія, рівень пристрою.
 
 Що видно в підсумку, вирішує рівень пристрою (state.trim), як і на сторінці.
 """
 from __future__ import annotations
 import asyncio
-import hashlib
 import json
+import logging
+import re
+import secrets
 import socket
 import threading
 
@@ -27,9 +30,37 @@ SHOWN = 20                # скільки проблем називаємо
 ADVERT_SEC = 5.0
 
 
-def install_id(home=None) -> str:
-    """Сталий id цієї установки: HA впізнає її за новою адресою. З нього не дізнатись ні імені, ні шляху."""
-    return hashlib.sha256(f"mozok-ha:{socket.gethostname().lower()}:{str(home or paths.DATA).lower()}".encode("utf-8")).hexdigest()[:16]
+log = logging.getLogger("aihome_cc.ha_link")
+_id_lock = threading.Lock()
+
+
+def install_id(folder=None) -> str:
+    """Сталий випадковий id цієї установки: HA впізнає її після зміни адреси чи імені комп'ютера."""
+    path = (folder or paths.STATE) / "install_id"
+    with _id_lock:
+        try:
+            got = path.read_text(encoding="ascii").strip()
+            if re.fullmatch(r"[0-9a-f]{16}", got):
+                return got
+        except (FileNotFoundError, UnicodeDecodeError):
+            pass
+        got = secrets.token_hex(8)          # інша помилка читання йде вгору: новий id поверх чинного зробив би з Mozok «інший»
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(got, encoding="ascii")
+        tmp.replace(path)
+        return got
+
+
+def flags(facade) -> dict:
+    """Що в HA про Mozok уже є і що ввімкнено. `state_elsewhere`: стан самого Mozok уже приходить іншим шляхом — через MQTT
+    чи серцебиття (beat.py). None — MQTT увімкнено, але брокер за цей запуск ще не відповів: інтеграція лишає, як було."""
+    elsewhere: bool | None = bool(facade.config.get("ha.beat", False))
+    if not elsewhere and facade.config.get("mqtt.enabled", False):
+        if getattr(facade, "mqtt_connected", lambda: False)():
+            facade.ha_mqtt_seen = True
+        elsewhere = True if getattr(facade, "ha_mqtt_seen", False) else None
+    return {"state_elsewhere": elsewhere, "voice": bool((facade.config.get("voice", {}) or {}).get("enabled")) and bool(getattr(facade, "agents_on", True))}
 
 
 def summary(facade, level: str, lang: str = "uk") -> dict:
@@ -38,7 +69,7 @@ def summary(facade, level: str, lang: str = "uk") -> dict:
     bad = [i for g in st["groups"] for i in g["items"] if i["state"] in ("warn", "crit") and not i.get("paused")]
     return {"type": "state", "state": st["state"], "problems": len(bad), "titles": [i["title"] for i in bad[:SHOWN]],
             "waiting": sum(1 for i in st["inbox"] if i["kind"] in ("approval", "ask")), "mute": st["mute"], "level": level,
-            "mqtt": bool(facade.config.get("mqtt.enabled", False)), "version": __version__}
+            "version": __version__, **flags(facade)}
 
 
 def routes(facade, session_of, lang_of) -> list:
@@ -51,8 +82,8 @@ def routes(facade, session_of, lang_of) -> list:
         sess = session_of(r)
         if sess is None:
             return JSONResponse({"error": "unauthorized"}, status_code=401)
-        return JSONResponse({"api": API, "id": install_id(), "name": socket.gethostname(), "version": __version__, "level": sess["level"],
-                             "mqtt": bool(facade.config.get("mqtt.enabled", False))})
+        return JSONResponse({"api": API, "id": await run_in_threadpool(install_id), "name": socket.gethostname(), "version": __version__,
+                             "level": sess["level"], **flags(facade)})
 
     async def events(ws):
         if session_of(ws) is None:
@@ -61,10 +92,14 @@ def routes(facade, session_of, lang_of) -> list:
         await ws.accept()
         lang, clock = lang_of(ws), asyncio.get_running_loop().time
         gone = asyncio.create_task(_drain(ws))           # інтеграція нічого не шле: читаємо, лише щоб помітити розрив
-        last, next_state, sent = None, 0.0, clock()
+        last, next_state, sent, port, failed = None, 0.0, clock(), facade.web.port, False
         try:
             while not gone.done():
                 closing = getattr(facade.lifecycle, "closing", None)
+                if not closing and not facade.web.enabled:      # порт закриється за мить: сказати, що це не аварія
+                    closing = "access_off"
+                elif not closing and facade.web.port != port:
+                    closing = "restarting"
                 if closing:
                     await ws.send_text(json.dumps({"type": "bye", "state": closing}))
                     await ws.close(code=1001)
@@ -75,7 +110,14 @@ def routes(facade, session_of, lang_of) -> list:
                         await ws.close(code=4401)
                         return
                     next_state = clock() + STATE_SEC
-                    text = json.dumps(await run_in_threadpool(summary, facade, sess["level"], lang), ensure_ascii=False, sort_keys=True)
+                    text = last
+                    try:
+                        text = json.dumps(await run_in_threadpool(summary, facade, sess["level"], lang), ensure_ascii=False, sort_keys=True)
+                        failed = False
+                    except Exception as e:               # noqa: BLE001 — збій у підсумку не означає, що Mozok зник
+                        if not failed:
+                            log.warning("підсумок для Home Assistant не склався: %r", e)
+                        failed = True
                     if text != last:
                         last, sent = text, clock()
                         await ws.send_text(text)
@@ -118,8 +160,10 @@ class Advert:
         tls = self.web.tls
         if not (self.web.listening and tls is not None and tls.context is not None):
             return None
-        ips = tuple(sorted(self._addresses()))
-        return (self.web.port, ips) if ips else None
+        # Лише адреса, з якої комп'ютер ходить у мережу: віртуальні адаптери HA однак не досяжні, а він бере першу-ліпшу.
+        # І лише коли сертифікат її вже знає: інакше HA прийде туди, де перевірка не пройде.
+        ip = next(iter(self._addresses()), None)
+        return (self.web.port, (ip,)) if ip and tls.covers(ip) else None
 
     def tick(self) -> None:
         want = self._want()
