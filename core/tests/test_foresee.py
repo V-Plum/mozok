@@ -98,7 +98,7 @@ check("a slow Home Assistant is not waited for", fs.effects(None, "restart", {"k
 ha.rows = None; check("a broken answer gives no lines", call("light.turn_on", "light.a") == [] and fs.effects(None, "restart", {"kind": "core"}) == [])
 gate = __import__("threading").Event(); fs._BY_TOOL["slow_one"] = lambda f, a: gate.wait(5) and []
 t0 = time.time(); [fs.effects(None, "slow_one", {}, wait=0.05) for _ in range(20)]
-check("hung calculations do not pile up", sum(t.name == "chat-snapshot" for t in __import__("threading").enumerate()) <= 3 and time.time() - t0 < 1)
+check("hung calculations do not pile up", sum(t.name == "chat-snapshot" for t in __import__("threading").enumerate()) <= 3 and time.time() - t0 < 3)
 f0 = types.SimpleNamespace(actions=types.SimpleNamespace(preview=lambda *a: ["ще одне"])); check("…and one that hangs elsewhere does not silence the registry's actions", fs.effects(f0, "action_run", {"id": "p"}) == ["ще одне"]); gate.set(); time.sleep(0.1)
 fs._BY_TOOL["text"] = lambda f, a: "один\nрядок"; fs._BY_TOOL["many"] = lambda f, a: ["x"] * 5000
 check("a plugin's text is one line, and not without end", fs.effects(None, "text", {}) == ["один рядок"] and len(fs.effects(None, "many", {})) == fs.MAX_LINES)

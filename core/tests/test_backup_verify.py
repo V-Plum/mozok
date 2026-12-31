@@ -1,5 +1,5 @@
 """Перевірка відновлення копій (AH-262): справжні архів, дзеркало й restic у тимчасовій теці."""
-import json, logging, os, pathlib, random, subprocess, sys, time, types
+import json, logging, os, pathlib, random, re, subprocess, sys, time, types
 import _env
 from aihome_cc import backup_records as br, backup_run as run, backups as b, backup_verify as v, i18n, paths
 from aihome_cc.actions import ActionRegistry, Journal
@@ -118,8 +118,35 @@ check("a cut archive is caught", r["ok"] is False and "пошкоджений" i
 arc_file.write_bytes(b"not a gzip at all")
 r = ver.run("тест", ["bv-arc"])["bv-arc"]
 check("an archive that is not an archive is caught, in plain words, in both languages", r["ok"] is False and "пошкоджений" in r["result"] and not cyr(i18n.tr(r["result"], "en").split(":", 1)[0].replace("Дім", "")))
+arc_file.write_bytes(whole[:-8] + bytes([whole[-8] ^ 1]) + whole[-7:])
+r = ver.run("тест", ["bv-arc"])["bv-arc"]
+check("the sampled files are fine but the checksum of the whole is not: caught", r["ok"] is False and "пошкоджений" in r["result"])
 arc_file.write_bytes(whole)
 check("and a whole one passes again", ver.run("тест", ["bv-arc"])["bv-arc"]["ok"] is True)
+
+older = arc_file.with_name(re.sub(r"\d{8}", "20200102", arc_file.name)); older.write_bytes(b"old"); os.utime(older, (time.time() + 9e5,) * 2); os.utime(arc_file, (OLD - 9e6,) * 2); bk._archives.clear()
+r = ver.run("тест", ["bv-arc"])["bv-arc"]
+check("the storage has shuffled the file times: the newest archive is the one its name says", r["copy"] == arc_file.name and r["ok"] is True and r["matched"] == 4)
+older.unlink(); os.utime(arc_file); bk._archives.clear()
+gone = H / "docs/b.bin"; run.write_state("bv-mir", skipped=[f"error: open {str(gone).upper()}: зайнято"]); (M / "docs/b.bin").rename(T / "b.off")
+r = ver.run("тест", ["bv-mir"])["bv-mir"]
+check("a file the copy itself could not read is not «missing»", r["ok"] is True and r["missing"] == 0 and r["changed"] == 1)
+run.write_state("bv-mir", skipped=[]); check("…but any other one is", ver.run("тест", ["bv-mir"])["bv-mir"]["missing"] == 1); (T / "b.off").rename(M / "docs/b.bin"); ver.run("тест", ["bv-mir"])
+if have:
+    t_res = next(t for t in bk.targets if t["id"] == "bv-res"); snap = bk.copies("bv-res")[0]
+    if os.name == "nt":
+        rec_low = dict(t_res["rec"], sources=[t_res["rec"]["sources"][0].swapcase()]); full = t_res["rec"]; t_res["rec"] = rec_low
+        r = ver.run("тест", ["bv-res"])["bv-res"]; t_res["rec"] = full
+        check("the folder is written in another letter case than in the snapshot: still restored", r["ok"] is True and r["matched"] == 4)
+    pw = T / "res" / "restic-password.txt"; word = pw.read_text(encoding="ascii"); pw.write_text("other", encoding="ascii"); bk._snaps.clear()
+    r = ver.run("тест", ["bv-res"])["bv-res"]
+    check("the storage is there but does not open: a failed check with the reason, not «unreachable»", r["ok"] is False and r["result"].startswith("Сховище не відкрилось: ") and "другої" not in r["result"] and not cyr(i18n.tr(r["result"], "en")))
+    (T / "res").rename(T / "res-off"); r = ver.run("тест", ["bv-res"])["bv-res"]; (T / "res-off").rename(T / "res")
+    check("the folder is away: unreachable, no alarm", r["ok"] is None and r["result"] == v.OFFLINE)
+    pw.write_text(word, encoding="ascii"); keep_exe, bk._run = bk._run, lambda *a, **k: (_ for _ in ()).throw(b.BackupError("Програму restic не знайдено на цьому комп'ютері."))
+    r = ver.run("тест", ["bv-res"])["bv-res"]; bk._run = keep_exe
+    check("no restic: said in so many words", r["ok"] is None and "restic не знайдено" in r["result"] and not cyr(i18n.tr(r["result"], "en"))); ver.run("тест", ["bv-res"])
+check("a bare exit code at the end is translated too", i18n.tr("restic не відновив вибірку: код 3", "en").endswith("code 3"))
 
 # архів на іншій машині читається потоком через ssh — тут його заступає python
 picks = v.sample([str(H)], ex, time.time())
@@ -217,12 +244,16 @@ for _ in range(600):
     if not ver.running: break
     time.sleep(0.05)
 check("the button starts it in the background for one copy", rec_["ok"] is True and not ver.running and [r[3].split("»")[0] for r in journal[n_j:] if r[1] == v.ACTION] == ["Перевірка відновлення копії «Дві теки"])
-ver.running = True
-check("a second run at the same time is refused", F.actions.run(v.ACTION, "ui", {})["ok"] is False)
+holder = subprocess.Popen([sys.executable, "-X", "utf8", "-c", "import sys,pathlib; from aihome_cc import sole_writer; k = sole_writer.take(sys.argv[1], pathlib.Path(sys.argv[2])); print(k is not None, flush=True); sys.stdin.read()",
+                           ver._name, str(T)], cwd=str(_env.CORE), stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+held = holder.stdout.readline().strip() == b"True"
+check("a second run at the same time is refused, also when the first one is another process: the page sees it running", held and ver.running and ver.state()["running"]
+      and F.actions.run(v.ACTION, "ui", {})["ok"] is False and ver.scheduled() is None)
+holder.kill(); holder.wait()
+check("the other process died: nothing is left behind", not ver.running)
 try: F.actions.run(v.ACTION_FULL, "mcp:Agent", {}); asked = False
 except PermissionError: asked = True
 check("«full restore tested» is a person's statement: it needs a confirmation", asked and ver.state()["full"]["at"] is None)
-ver.running = False
 
 # ---- час ----
 clock[0] += 28 * 86400

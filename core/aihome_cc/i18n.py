@@ -549,6 +549,7 @@ EN = {
     "ядро перезапустилось під час запуску: підсумок невідомий": "the core restarted during the run: the outcome is unknown",
     "Ядро перезапустилось під час прогону. Плановий перезапуск комп'ютера міг запуститись — перевірте.":
         "The core restarted during the run. The planned restart of the computer may have started — check.",
+    "невідома помилка": "unknown error", "Сховище не відповіло за 90 с.": "The storage did not answer within 90 s.",
     "Сховище зараз недоступне: перевірку відкладено.": "The storage is not reachable now: the check is postponed.",
     "Копія саме робиться: перевірку відкладено.": "The copy is being made right now: the check is postponed.",
     "Ядро перезапустилось до дії: команду не надіслано. Запустіть прогін ще раз.":
@@ -1628,7 +1629,7 @@ _PATTERNS = [
     (re.compile(r"^Home Assistant відповів (\d+): (.*)$", re.S), "Home Assistant returned {0}: {1}", ()),
     (re.compile(r"^Вікно тиші не ввімкнулось: (.*)$", re.S), "The quiet window did not turn on: {0}", ()),
     (re.compile(r"^щотижня, (пн|вт|ср|чт|пт|сб|нд) о (\d\d:\d\d)$"), "weekly, {0} at {1}", (0,)),
-    (re.compile(r"^restic знайшов помилки: (.*)$", re.S), "restic found errors: {0}", ()),
+    (re.compile(r"^restic знайшов помилки: (.*)$", re.S), "restic found errors: {0}", (0,)),
     (re.compile(r"^Не вдалося перевірити: (.*)$", re.S), "Could not run the check: {0}", ()),
     (re.compile(r"^Перевірка сховища restic: (.+)$", re.S), "Restic repository check: {0}", (0,)),
     (re.compile(r"^Перевірка відновлення копії «(.+?)»: (.+)$", re.S), "Restore check of the copy “{0}”: {1}", (1,)),
@@ -1641,9 +1642,11 @@ _PATTERNS = [
      "Of {0} files, {1} are missing from the copy and {2} differ. For example: {3} If these files were just moved into the folder, the next copy will fix it.", ()),
     (re.compile(r"^Із (\d+) файлів у копії немає (\d+), відрізняються (\d+)\. Наприклад: (.+)$", re.S),
      "Of {0} files, {1} are missing from the copy and {2} differ. For example: {3}", ()),
-    (re.compile(r"^restic не відновив вибірку: (.+)$", re.S), "restic did not restore the sample: {0}", ()),
+    (re.compile(r"^restic не відновив вибірку: (.+)$", re.S), "restic did not restore the sample: {0}", (0,)),
     (re.compile(r"^Архів (\S+) пошкоджений або не читається: (.+)$", re.S), "Archive {0} is damaged or cannot be read: {1}", ()),
-    (re.compile(r"^Архів не прочитався через SSH: (.+)$", re.S), "The archive could not be read over SSH: {0}", ()),
+    (re.compile(r"^Сховище не відкрилось: (.+)$", re.S), "The storage did not open: {0}", (0,)),
+    (re.compile(r"^(.+[.]) Перевірку відкладено\.$", re.S), "{0} The check is postponed.", (0,)),
+    (re.compile(r"^Архів не прочитався через SSH: (.+)$", re.S), "The archive could not be read over SSH: {0}", (0,)),
     (re.compile(r"^Перевірку не вдалося провести: (.+)$", re.S), "The check could not be carried out: {0}", ()),
     # AH-183
     (re.compile(r"^Крок «(.+)» пропущено$", re.S), "Step “{0}” skipped", (0,)),

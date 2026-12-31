@@ -19,6 +19,15 @@ def take(name: str, store=None):
         return object()
 
 
+def release(lock) -> None:
+    """Віддати замок, узятий take(): для роботи, що триває хвилини, а не все життя процесу."""
+    if hasattr(lock, "close"):
+        lock.close()
+    elif isinstance(lock, int):
+        import ctypes
+        ctypes.WinDLL("kernel32").CloseHandle(ctypes.c_void_p(lock))
+
+
 def _windows(name: str):
     import ctypes
     k = ctypes.WinDLL("kernel32", use_last_error=True)

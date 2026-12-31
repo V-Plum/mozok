@@ -137,6 +137,7 @@ class Runner:
         self.root = None if rec["dest"]["kind"] == "ssh" else pathlib.Path(rec["dest"]["path"])
         self.remote_log = False
         self.report: dict = {}
+        self.skipped: list[str] = []         # чого ця копія не прочитала: у ній цих файлів немає, і це відомо
 
     # ---- журнал ----
     def log(self, text: str) -> None:
@@ -195,7 +196,7 @@ class Runner:
             self.log(f"ПОМИЛКА: {text}")
         if not self.plan:
             now = time.time()
-            write_state(rid, last_end=now, ok=ok, error=text, alert=not ok and alert, **({"last_ok": now, "mount": mount_point.of(self.root) if self.root is not None else ""} if ok else {}))
+            write_state(rid, last_end=now, ok=ok, **({"skipped": self.skipped[:500]} if ok else {}), error=text, alert=not ok and alert, **({"last_ok": now, "mount": mount_point.of(self.root) if self.root is not None else ""} if ok else {}))
         return 0 if ok else 1
 
     def guard(self, new: float, first: bool) -> None:
@@ -249,6 +250,7 @@ class Runner:
         staging = tmpdir / f"mozok-{self.rec['id']}-{os.getpid()}.tar.gz"
         try:
             files, unread, changed = self.pack(staging)
+            self.skipped = [*unread, *changed]
             size = staging.stat().st_size
             self.log(f"архів зібрано: {name}, файлів {files}, {size / GB:.2f} ГБ")
             for what, rows in (("не прочитано", unread), ("змінився під час читання", changed)):
@@ -440,6 +442,7 @@ class Runner:
         self.log(f"файлів {s['total_files_processed']}, {s['total_bytes_processed'] / GB:.2f} ГБ; "
                  f"додано {s.get('data_added_packed', 0) / GB:.2f} ГБ; {s['total_duration']:.0f} с")
         if r.returncode == 3:                         # знімок є, але частину файлів тримала інша програма
+            self.skipped = [line[:1000] for line in r.stderr.strip().splitlines()]
             for line in r.stderr.strip().splitlines()[:10]:
                 self.log(f"  не прочитано: {line[:300]}")
         self.log(f"restic OK, знімок {s['snapshot_id'][:8]}")

@@ -11,6 +11,8 @@
   * звірка — розмір і SHA-256 з оригіналом. Файл, що встиг змінитись, не рахується ні в плюс, ні в мінус;
   * тимчасова тека — у системній теці тимчасових файлів; прибирається після перевірки, а покинута перерваним
     запуском — на початку наступного;
+  * одна перевірка за раз на весь Mozok: кнопка працює в ядрі, завдання за розкладом — окремим процесом, тож замок спільний;
+  * файл, якого сама копія не прочитала (його тримала інша програма), — не «немає в копії»: виконавець копії записав його назву;
   * сховище недоступне або копія саме робиться — це «без висновку», а не тривога: за свіжістю копій стежить
     інша перевірка, а тут про себе нагадає давність останнього справжнього висновку;
   * нічого не змінює ні в копії, ні в робочих теках.
@@ -19,11 +21,15 @@
 підніметься вся система.
 """
 from __future__ import annotations
+import contextlib
+import datetime
+import gzip
 import hashlib
 import json
 import os
 import pathlib
 import random
+import re
 import shlex
 import shutil
 import subprocess
@@ -32,10 +38,11 @@ import tarfile
 import tempfile
 import threading
 import time
+import zlib
 
 from . import backup_records as br
 from . import backup_run as run
-from . import paths
+from . import paths, sole_writer
 from .os_process import NO_WINDOW
 
 FILE = paths.STATE / "restore_verify.json"
@@ -50,6 +57,7 @@ AT = "13:30"                   # удень: уночі йдуть самі ко
 SSH_SEC = 2 * 3600             # скільки щонайдовше читати архів з іншої машини
 STALE_TMP = 6 * 3600           # тимчасова тека, старша за це, — покинута перерваним запуском
 OFFLINE = "Сховище зараз недоступне: перевірку відкладено."
+RUNNING = "Перевірка відновлення вже виконується."
 BUSY = "Копія саме робиться: перевірку відкладено."
 WARN_DAYS = 45
 FULL_DAYS = 365
@@ -72,6 +80,25 @@ def sha(path, chunk: int = 1 << 20) -> str:
             if not block:
                 return h.hexdigest()
             h.update(block)
+
+
+def named_day(name: str) -> float | None:
+    """Початок дня з назви архіву (…-РРРРММДД.tar.gz)."""
+    m = re.search(r"-(\d{8})\.tar\.gz$", name)
+    try:
+        return datetime.datetime.strptime(m[1], "%Y%m%d").timestamp() if m else None
+    except (ValueError, OSError):
+        return None
+
+
+def newest(copies: list[dict], archives: bool) -> dict:
+    """Найновіша копія. Архів — за датою в назві: час файла сховище могло переставити (відновили, переїхали), і тоді
+    «найновішим» став би старий, а межа «файли, давніші за копію» — хибною."""
+    if not archives:
+        return max(copies, key=lambda c: c["time"])
+    best = max(copies, key=lambda c: (named_day(c["id"]) or 0, c["time"]))
+    day = named_day(best["id"])
+    return best if day is None or day <= best["time"] < day + 2 * 86400 else dict(best, time=day)
 
 
 def remove_tree(path) -> None:
@@ -121,7 +148,8 @@ class Verify:
     def __init__(self, backups, log, path: pathlib.Path = FILE, now=time.time, rng: random.Random | None = None, tmp_root: str | None = None):
         self.backups, self.log, self.path, self._now, self._rng, self._tmp = backups, log, path, now, rng, tmp_root
         self._lock = threading.Lock()
-        self.running = False
+        self._mine = False                                 # перевірка йде в цьому процесі
+        self._name = "Mozok-verify-" + hashlib.sha256(str(path).lower().encode("utf-8")).hexdigest()[:16]
         data = self._read()
         if "since" not in data:                            # відлік для «ще ні разу не перевіряли» і для щорічного нагадування
             data["since"] = self._now()
@@ -129,6 +157,35 @@ class Verify:
                 self._write(data)
             except OSError as e:
                 log.warning("перевірка відновлення: стан не записано: %r", e)
+
+    # ---- замки: перевірку веде й ядро, і завдання за розкладом ----
+    def _take(self, name: str, tries: int = 10):
+        for i in range(tries):                             # на мить замок бере й той, хто лише дивиться, чи йде перевірка
+            lock = sole_writer.take(self._name + name, self.path.parent)
+            if lock is not None:
+                return lock
+            time.sleep(0.05)
+        return None
+
+    @property
+    def running(self) -> bool:
+        if self._mine:
+            return True
+        lock = sole_writer.take(self._name, self.path.parent)
+        if lock is None:
+            return True
+        sole_writer.release(lock)
+        return False
+
+    @contextlib.contextmanager
+    def _file(self):
+        """Прочитати, змінити й записати стан так, щоб інший процес не вклинився. Не дочекались — пишемо й так: підсумок важливіший."""
+        with self._lock:
+            lock = self._take("-file", 100)
+            try:
+                yield
+            finally:
+                sole_writer.release(lock)
 
     # ---- стан ----
     def _read(self) -> dict:
@@ -195,7 +252,7 @@ class Verify:
         return [tid for tid, x in st.items() if x["last"] is None or x["last"].get("ok") is None or x["days"] >= EVERY_DAYS or x["bad"]]
 
     def mark_full(self, by: str) -> dict:
-        with self._lock:
+        with self._file():
             data = self._read()
             data["full"] = self._now()
             self._write(data)
@@ -203,22 +260,42 @@ class Verify:
 
     # ---- запуск ----
     def start(self, by: str = "ui", tids: list[str] | None = None) -> dict:
-        with self._lock:
-            if self.running:
-                raise VerifyError("Перевірка відновлення вже виконується.")
-            if not self._targets():
-                raise VerifyError("Копій, які веде Mozok, ще немає: перевіряти нічого.")
-            self.running = True
-        threading.Thread(target=self._guarded, args=(by, tids), daemon=True, name="backup-verify").start()
+        if not self._targets():
+            raise VerifyError("Копій, які веде Mozok, ще немає: перевіряти нічого.")
+        lock = self._begin()
+        threading.Thread(target=self._guarded, args=(by, tids, lock), daemon=True, name="backup-verify").start()
         return self.state()
 
-    def _guarded(self, by: str, tids) -> None:
+    def _begin(self):
+        with self._lock:
+            lock = None if self._mine else self._take("")
+            if lock is None:
+                raise VerifyError(RUNNING)
+            self._mine = True
+            return lock
+
+    def _end(self, lock) -> None:
+        sole_writer.release(lock)
+        self._mine = False
+
+    def scheduled(self, by: str = "розклад") -> dict | None:
+        """Для завдання за розкладом: перевірити, кому час. None — перевірка вже йде (її запустили з вікна)."""
+        try:
+            lock = self._begin()
+        except VerifyError:
+            return None
+        try:
+            return self.run(by, todo) if (todo := self.due()) else {}
+        finally:
+            self._end(lock)
+
+    def _guarded(self, by: str, tids, lock) -> None:
         try:
             self.run(by, tids)
         except Exception:                                   # noqa: BLE001
             self.log.exception("перевірка відновлення впала")
         finally:
-            self.running = False
+            self._end(lock)
 
     def _sweep(self) -> None:
         """Тимчасові теки, покинуті перерваним запуском (завдання зупинили, комп'ютер вимкнули)."""
@@ -235,7 +312,7 @@ class Verify:
 
     def run(self, by: str = "розклад", tids: list[str] | None = None) -> dict:
         """Перевірити копії одну за одною в цьому потоці. Повертає {id: підсумок}."""
-        from .backups import BackupError
+        from .backups import BackupError, RepoError
         self._sweep()
         out = {}
         for t in self._targets():
@@ -248,9 +325,11 @@ class Verify:
                 row = {"ok": False, "result": str(e)}
             except _Offline:
                 row = {"ok": None, "result": OFFLINE}
-            except BackupError as e:                         # перелік копій не дістався: сховище не відповідає
+            except RepoError as e:                           # сховище на місці, а restic його не відкриває: з такої копії не відновити
+                row = {"ok": False if self._there(t) else None, "result": str(e) if self._there(t) else OFFLINE}
+            except BackupError as e:                         # перелік копій не дістався: чому саме — словами причини
                 self.log.info("перевірка відновлення %s: %s", t["id"], e)
-                row = {"ok": None, "result": OFFLINE}
+                row = {"ok": None, "result": f"{e} Перевірку відкладено." if self._there(t) else OFFLINE}
             except subprocess.TimeoutExpired:
                 row = {"ok": False, "result": "Копія не відповіла вчасно: перевірку зупинено."}
             except Exception as e:                           # noqa: BLE001 — підсумок має дійти до людини
@@ -259,7 +338,7 @@ class Verify:
             row = {"checked": 0, "matched": 0, "changed": 0, "missing": 0, "differ": 0, "copy": None, **row,
                    "at": self._now(), "took": round(self._now() - started, 1), "by": by}
             try:
-                with self._lock:
+                with self._file():
                     data = self._read()
                     rows = data.get("rows") if isinstance(data.get("rows"), dict) else {}
                     prev = rows.get(t["id"]) if isinstance(rows.get(t["id"]), dict) else {}
@@ -282,6 +361,14 @@ class Verify:
         return out
 
     # ---- одна копія ----
+    @staticmethod
+    def _there(t: dict) -> bool:
+        """Чи тека сховища зараз на місці (архів через SSH — невідомо, тож так)."""
+        if "restic" in t:
+            return os.path.isfile(run.long(pathlib.Path(t["restic"]["repo"]) / "config"))
+        a = t.get("archives") or {}
+        return bool(a.get("host")) or "dir" not in a or os.path.isdir(run.long(a["dir"]))
+
     def _one(self, t: dict) -> dict:
         rec = t["rec"]
         st = run.read_state(t["id"])
@@ -293,7 +380,7 @@ class Verify:
             return {"ok": None, "result": "Копії ще немає: перевіряти нічого."}
         if "mirror" in t and not os.path.isdir(run.long(t["mirror"])):
             return {"ok": None, "result": OFFLINE}
-        copy = max(copies, key=lambda c: c["time"])
+        copy = newest(copies, "archives" in t)
         # Файл, що змінився, поки копія робилась, міг потрапити в неї ще старим: межа — початок копіювання.
         began = st.get("last_start") if isinstance(st.get("last_start"), (int, float)) else copy["time"]
         picks = sample(list(rec["sources"]), br.Excludes(self.backups.shared, rec["exclude"]), min(copy["time"], began), rng=self._rng)
@@ -306,7 +393,7 @@ class Verify:
         else:
             tmp = pathlib.Path(tempfile.mkdtemp(prefix="mozok-verify-", dir=self._tmp))
             try:
-                self._pull_restic(t, copy["id"], picks, tmp)
+                self._pull_restic(t, copy, picks, tmp)
                 got = {}
                 for p in picks:
                     f = tmp.joinpath(*p["arc"].split("/"))
@@ -318,16 +405,18 @@ class Verify:
                 except OSError as e:
                     self.log.warning("перевірка відновлення: тимчасову теку %s не прибрано: %r", tmp.name, e)
         n = {"matched": 0, "changed": 0, "missing": 0, "differ": 0}
-        names = []
+        names, skipped = [], "\n".join(x for x in st.get("skipped") or [] if isinstance(x, str)).lower()
         for p in picks:
             try:
-                st = os.stat(run.long(p["full"]))
-                same = (st.st_size, st.st_mtime) == (p["size"], p["mtime"])
-                want = (st.st_size, sha(p["full"])) if same else None
+                now = os.stat(run.long(p["full"]))
+                same = (now.st_size, now.st_mtime) == (p["size"], p["mtime"])
+                want = (now.st_size, sha(p["full"])) if same else None
             except OSError:
                 want = None
             if want is None:
                 n["changed"] += 1                           # оригінал змінився чи зник, поки йшла перевірка
+            elif p["arc"] not in got and p["full"].lower() in skipped:
+                n["changed"] += 1                           # копія робилась, коли файл тримала інша програма: вона про це сказала
             elif p["arc"] not in got:
                 n["missing"] += 1
                 names.append(p["arc"])
@@ -363,23 +452,27 @@ class Verify:
             raise _Offline()
         return got
 
-    def _pull_restic(self, t: dict, sid: str, picks: list[dict], tmp: pathlib.Path) -> None:
+    def _pull_restic(self, t: dict, snap: dict, picks: list[dict], tmp: pathlib.Path) -> None:
+        # Шлях беремо таким, як він записаний у знімку: restic розрізняє регістр, а «c:\\дім» і «C:\\Дім» для Windows одне.
+        known = {br.norm(x): x for x in snap.get("paths") or [] if isinstance(x, str)}
+        include = "--iinclude" if os.name == "nt" else "--include"
         for source in dict.fromkeys(p["source"] for p in picks):
-            s = pathlib.PurePath(source)
+            s = pathlib.PurePath(known.get(br.norm(source), source))
             inner = "/" + "/".join(x for x in (s.drive.strip("\\:").replace("\\", "/"), *s.parts[1:]) if x)
-            args = ["restore", f"{sid}:{inner}", "--target", str(tmp / s.name), "--no-lock"]
+            args = ["restore", f"{snap['id']}:{inner}", "--target", str(tmp / pathlib.PurePath(source).name), "--no-lock"]
             for p in picks:
                 if p["source"] == source:
-                    args += ["--include", "/" + p["arc"].split("/", 1)[1]]
+                    args += [include, "/" + p["arc"].split("/", 1)[1]]
             code, out, err = self.backups._run(t["restic"], args, 3600)
             if code != 0:
                 raise VerifyError("restic не відновив вибірку: " + ((err or out or "").strip().splitlines() or [f"код {code}"])[-1][:300])
 
     def _read_archive(self, t: dict, name: str, picks: list[dict]) -> dict:
-        """Прочитати архів наскрізь: розмір і SHA-256 потрібних файлів. Заодно це перевірка, що архів цілий."""
+        """Прочитати архів наскрізь: розмір і SHA-256 потрібних файлів. Заодно це перевірка, що архів цілий:
+        gzip дочитується до кінця разом із контрольною сумою, тож видно й пошкодження у файлах, яких немає у вибірці."""
         a = t["archives"]
         want = {p["arc"].lower(): p["arc"] for p in picks}
-        got, proc, killer = {}, None, None
+        got, proc, killer, raw = {}, None, None, None
         try:
             if a.get("host"):
                 proc = subprocess.Popen(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15",
@@ -388,12 +481,12 @@ class Verify:
                 killer = threading.Timer(SSH_SEC, proc.kill)      # зв'язок завис — не чекати вічно
                 killer.daemon = True
                 killer.start()
-                stream = tarfile.open(fileobj=proc.stdout, mode="r|gz")
+                raw = proc.stdout
             else:
                 if not os.path.isfile(run.long(pathlib.Path(a["dir"]) / name)):
                     raise _Offline()                        # теки з архівами зараз немає: це не «архів зіпсований»
-                stream = tarfile.open(pathlib.Path(a["dir"]) / name, "r|gz")
-            with stream as tar:
+                raw = open(run.long(pathlib.Path(a["dir"]) / name), "rb")
+            with raw, gzip.GzipFile(fileobj=raw) as gz, tarfile.open(fileobj=gz, mode="r|") as tar:
                 for m in tar:
                     arc = want.get(m.name.lower())
                     if arc is None or not m.isreg():
@@ -406,10 +499,12 @@ class Verify:
                         h.update(block)
                         size += len(block)
                     got[arc] = (size, h.hexdigest())
+                while gz.read(1 << 20):                      # хвіст: сума й довжина звіряються лише на самому кінці
+                    pass
             if proc is not None and proc.wait(60) != 0:
                 err = (proc.stderr.read() or b"").decode("utf-8", "replace").strip().splitlines()
                 raise VerifyError("Архів не прочитався через SSH: " + (err[-1][:200] if err else f"код {proc.returncode}"))
-        except (tarfile.TarError, EOFError, OSError) as e:
+        except (tarfile.TarError, zlib.error, EOFError, OSError) as e:
             if proc is not None:                             # ssh не з'єднався (255) — це «недоступне», а не «зіпсований архів»
                 try:
                     code = proc.wait(15)
@@ -470,9 +565,8 @@ if __name__ == "__main__":   # завдання за розкладом: щод�
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
     lg = logging.getLogger("backup-verify")
     v = Verify(Backups(types.SimpleNamespace(journal=Journal(), config=Config(paths.CONFIG)), lg), lg)
-    todo = v.due()
-    if not todo:
-        print("ще не час: усі копії перевірено менш ніж", EVERY_DAYS, "дн. тому")
+    res = v.scheduled()
+    if not res:
+        print("перевірка вже йде: її запустили з вікна" if res is None else f"ще не час: усі копії перевірено менш ніж {EVERY_DAYS} дн. тому")
         sys.exit(0)
-    res = v.run("розклад", todo)
     sys.exit(0 if all(r["ok"] is not False for r in res.values()) else 1)

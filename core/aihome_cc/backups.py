@@ -65,6 +65,10 @@ class BackupError(Exception):
     """Відмова з текстом для людини."""
 
 
+class RepoError(BackupError):
+    """Програма restic запустилась, але сховища не відкрила."""
+
+
 class NeedsConfirmation(Exception):
     """Зміна послаблює захист: спершу показати, чим саме."""
 
@@ -484,7 +488,7 @@ class Backups:
         except OSError as e:
             raise BackupError(f"Не вдалося запустити restic: {e}") from None
         if code != 0:
-            raise BackupError("Сховище не відкрилось: " + (err.strip().splitlines() or ["невідома помилка"])[-1][:200])
+            raise RepoError("Сховище не відкрилось: " + (err.strip().splitlines() or ["невідома помилка"])[-1][:200])
         snaps = []
         for s in json.loads(out or "[]"):
             try:
