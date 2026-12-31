@@ -197,7 +197,12 @@ for w, url, name in ((A, ua, "Archer"), (L, ul, "Archer, нова прошивк
     w.missing = {"game_accelerator", "upgrade"}; r = tplink.Archer(url, "", w.password, now=now); w.seen.clear()
     check(f"{name}: без необов'язкових сторінок", r.probe()["name"] == "TP-Link" and len(snap(r)["clients"]) == 2); check(f"{name}: чого немає, те питають раз на добу", sum(x[0] == "game_accelerator" for x in w.seen if isinstance(x, tuple)) == 1); w.missing = set()
     r = tplink.Archer(url, "", w.password, now=now); r.snapshot(); w.broken["game_accelerator"] = (502, b""); check(f"{name}: тимчасовий збій сторінки — збій знімка, а не «зникли»", says(lambda: snap(r), "502", base.RouterError)); w.broken.clear(); check(f"{name}: і далі всі на місці", len(snap(r)["clients"]) == 3)
-    w.broken["game_accelerator"] = (403, b""); r = tplink.Archer(url, "", w.password, now=now); [says(lambda: snap(r), "", base.RouterError) for _ in range(3)]; check(f"{name}: сторінка, що завжди рве сеанс, нагляду не вбиває", len(snap(r)["clients"]) == 2); w.broken.clear()
+    w.broken["game_accelerator"] = (403, b""); r = tplink.Archer(url, "", w.password, now=now); k = w.logins; check(f"{name}: сторінка, що рве сеанс, під'єднатись не заважає", r.probe() and len(r.snapshot()["clients"]) == 2 and w.logins == k + 2); w.broken.clear()
+    r = tplink.Archer(url, "", w.password, now=now); s = r.snapshot(); s["clients"].clear(); check(f"{name}: знімок не псується чужою правкою", r.snapshot()["clients"])
+    w.broken["game_accelerator"] = (502, b""); r = tplink.Archer(url, "", w.password, now=now); says(r.snapshot, "502", base.RouterError); w.broken.clear(); clock[0] += 181; check(f"{name}: збій при першому ж погляді — не «такої сторінки немає»", len(r.snapshot()["clients"]) == 3)
+    for _ in range(2): w.odd = (403, b""); says(lambda: snap(r), "", base.RouterError); clock[0] += 901; w.odd = None; ok_again = r.snapshot()["clients"]
+    w.odd = (403, b""); says(lambda: snap(r), "", base.RouterError); w.odd = None; clock[0] += 181; check(f"{name}: після вдалого входу пауза знову коротка", ok_again and r.snapshot()["clients"])
+    w.broken["all"] = (502, b""); t = clock[0]; [says(lambda: snap(r), "502", base.RouterError) for _ in range(4)]; w.broken.clear(); clock[0] += 181; check(f"{name}: збої читання — коротка пауза, а не години", r.snapshot()["clients"])
 
 r = tplink.Archer(ua, "", A.password, now=now); st = A.raw["all"]
 st["wan_ipv4_ipaddr"] = "0.0.0.0"; check("немає адреси — немає інтернету", snap(r)["wan"][0]["up"] is False)
@@ -228,9 +233,13 @@ r = tplink.Deco(ud, "", D.password, now=now); r.snapshot(); k = D.logins
 for _ in range(9): clock[0] += 60; r.snapshot()
 check("Deco: власника турбуємо не частіше ніж раз на 10 хв", D.logins == k); clock[0] += 61; r.snapshot(); check("Deco: і тоді входимо", D.logins == k + 1)
 clock[0] += 601; k = D.logins; D.drop = 1; check("Deco: сеанс забрали — назад не лізе", says(r.snapshot, "хтось інший", base.RouterBusy) and says(r.snapshot, "хтось інший", base.RouterBusy) and D.logins == k + 1); clock[0] += 901; check("Deco: за 15 хв читає знову", r.snapshot()["clients"])
-D.raw["client_list"] = lambda d: keep(d) if d["params"]["device_mac"] == ROOT else None; s = snap(r); check("Deco: одна точка збилася — її клієнти лишились", {c["id"] for c in s["clients"]} == {low(PHONE), low(TV)})
-[snap(r) for _ in range(2)]; check("Deco: але не назавжди", says(lambda: snap(r), "перелік клієнтів", base.RouterError))
-D.raw["client_list"] = lambda d: {"client_list": keep({"params": {"device_mac": ROOT}})["client_list"]} if d["params"]["device_mac"] == "default" else None; r = tplink.Deco(ud, "", D.password, now=now); check("Deco: перелік лише без точки", [c["device"] for c in r.snapshot()["clients"]] == [None]); D.raw["client_list"] = keep
+D.raw["client_list"] = lambda d: keep(d) if d["params"]["device_mac"] == ROOT else None
+for q in (r, tplink.Deco(ud, "", D.password, now=now)): s = snap(q); check("Deco: одна точка збилася — «не знаємо», і під'єднатись це не заважає", [c["id"] for c in s["clients"]] == [low(TV)] and s["blind"] == [low(FAR)] and [d["clients"] for d in s["devices"]] == [1, None, 0])
+D.raw["client_list"] = lambda d: {"client_list": keep({"params": {"device_mac": ROOT}})["client_list"]} if d["params"]["device_mac"] == "default" else None; r = tplink.Deco(ud, "", D.password, now=now); s = r.snapshot(); check("Deco: перелік лише без точки", [c["device"] for c in s["clients"]] == [None] and {d["clients"] for d in s["devices"]} == {None}); D.raw["client_list"] = keep
+D.broken["performance"] = (403, b""); b = tplink.Deco(ud, "", D.password, now=now); k = D.logins; check("Deco: сторінка рве сеанс — під'єднатись можна, і це не «хтось інший»", b.probe() and D.logins == k + 2); D.broken.clear()
+D.raw["device_list"]["device_list"][1]["inet_status"] = "offline"; b = tplink.Deco(ud, "", D.password, now=now); b.snapshot(); k = D.logins
+for _ in range(60): clock[0] += 60; b.snapshot()
+check(f"Deco: без інтернету власника не викидаємо щодві хвилини ({D.logins - k})", D.logins - k <= 7); D.raw["device_list"]["device_list"][1]["inet_status"] = "online"
 D.err = 403; k = D.logins; b = tplink.Deco(ud, "", D.password, now=now); check("Deco: увійшов інший", says(b.snapshot, "хтось інший", base.RouterBusy) and says(b.snapshot, "хтось інший", base.RouterBusy) and D.logins == k + 1); D.err = None; clock[0] += 200; check("Deco: потім входить", b.snapshot()["clients"])
 b = tplink.Deco(ud, "", "wrong", now=now); k = D.logins; check("Deco: хибний пароль", says(b.probe, "не прийняв пароль", base.RouterAuth)); clock[0] += 9e6; says(b.probe, "", base.RouterAuth); check("Deco: удруге не йде", D.logins == k + 1)
 D.err = 0; b = tplink.Deco(ud, "", D.password, now=now); check("Deco: вхід замкнено", says(b.probe, "замкнув", base.RouterAuth)); D.err = None
@@ -275,6 +284,30 @@ net._live["tplink"]._now, net._live["tplink"]._shot = now, (0.0, None); A.err = 
 for _ in range(4): clock[0] += 4 * 3600; net.tick()
 check("пів дня без нагляду — новина", net.links[0]["state"] == "warn" and "пів дня" in net.links[0]["title"] and i18n.tr(net.links[0]["title"], "en").startswith("Router"))
 check("під'єднання, коли людина на сторінці", refuses(net.connect, "tplink", ua, "", A.password, "tplink", has="Вийдіть з його сторінки")); A.err = None
+
+# ---- один поганий погляд, далі все добре: через нагляд, з годинником, що йде під час сеансу ----
+def watch(w, url, cls, kind, spoil, mend, minutes=60):
+    net = n.Network(types.SimpleNamespace(config=Conf(), journal=f.journal, run_engine_now=lambda _n: None), log, state=pathlib.Path(tempfile.mkdtemp()) / "a.json", keyring_fn=lambda: kr, now=now)
+    net.connect(kind, url, "", w.password); live = net._live[kind]; live._now, live._shot, inner = now, (0.0, None), live._look
+    def slow(): out = inner(); clock[0] += 12; return out
+    live._look = slow; net.tick(); start, looks, alarms, bad = clock[0], w.logins, set(), False
+    while clock[0] < start + minutes * 60:
+        clock[0] += 120
+        if not bad and clock[0] - live._shot[0] >= live.EVERY: spoil(); bad = True; net.tick(); mend()
+        else: net.tick()
+        net.describe(); alarms |= set(net.confirmed)
+    return alarms, [e["kind"] for e in net._own], w.logins - looks
+dl = D.raw["device_list"]["device_list"]; del dl[2]      # стала поза мережею точка тут зайва
+def one(d, key, bad): old = d[key]; return (lambda: d.__setitem__(key, bad)), (lambda: d.__setitem__(key, old))
+check("Deco: супутник перезапускався в мить погляду — без тривоги", watch(D, ud, tplink.Deco, "deco", *one(dl[0], "group_status", "disconnected"))[0] == set())
+check("Deco: інтернет мигнув — без тривоги", watch(D, ud, tplink.Deco, "deco", *one(dl[1], "inet_status", "offline"))[0] == set())
+check("Deco: клієнта не було в одному погляді — не обрив", watch(D, ud, tplink.Deco, "deco", *one(D.raw, "client_list", lambda d: {"client_list": keep(d)["client_list"] if d["params"]["device_mac"] == ROOT else []}))[1] == [])
+check("Deco: точка не віддала клієнтів — не обрив", watch(D, ud, tplink.Deco, "deco", *one(D.raw, "client_list", lambda d: keep(d) if d["params"]["device_mac"] == ROOT else None))[:2] == (set(), []))
+check("Archer: інтернет мигнув — без тривоги", watch(A, ua, tplink.Archer, "tplink", *one(A.raw["all"], "wan_ipv4_ipaddr", "0.0.0.0"))[0] == set())
+check("Archer: клієнта не було в одному погляді — не обрив", watch(A, ua, tplink.Archer, "tplink", *one(A.raw["all"], "access_devices_wired", []))[1] == [])
+down = watch(D, ud, tplink.Deco, "deco", lambda: dl[1].update(inet_status="offline"), lambda: None); check("Deco: інтернету справді немає — тривога є", any("wan" in x for x in down[0])); dl[1]["inet_status"] = "online"
+down = watch(D, ud, tplink.Deco, "deco", lambda: dl[0].update(group_status="disconnected"), lambda: None); check("Deco: точки справді немає — тривога є", any("dev" in x for x in down[0])); dl[0]["group_status"] = "connected"
+got = watch(A, ua, tplink.Archer, "tplink", lambda: A.broken.update(all=(502, b"")), A.broken.clear); check("Archer: одна помилка читання — без тривоги", got[0] == set())
 check("зміни агентам недоступні", refuses(net.plan, "net_client_reconnect", {"client": "Телефон"}))
 
 for mod, hints in ((tplink, [tplink.Archer.hint, tplink.Deco.hint, tplink.ODD, tplink.HTTPS]), (omada, [omada.Omada.hint, "Контролер Omada відхилив запит (код -1007)."])):
