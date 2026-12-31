@@ -53,6 +53,8 @@ The screenshots show a made-up home from the demo mode (see [Try it without Home
 - **From other devices at home.** Optional access from a phone or another PC on your home network, paired with a
   one-time code; agents on other computers can connect over MCP with a token. On a phone Mozok can sit on the home
   screen and send notifications without Telegram (needs the Mozok certificate added to the phone).
+- **Inside Home Assistant.** An integration shows there whether Mozok is alive, how many problems it sees, and lets
+  Mozok answer as a voice assistant — see [integrations/home-assistant](integrations/home-assistant/README.md).
 - **Plugins.** Your own checks, actions and jobs in a few lines of YAML or Python — see [docs/PLUGINS.md](docs/PLUGINS.md)
   (in Ukrainian).
 
@@ -195,6 +197,7 @@ backups page copies wherever you tell it to. Add `--lang en` for English names. 
 
 - `app/` — the window (Tauri 2, Rust) and the interface (Svelte 5, TypeScript).
 - `core/` — the core (Python): watchdog, jobs, backups, agents, API.
+- `integrations/home-assistant/` — the integration for Home Assistant.
 - `docs/ARCHITECTURE.md` — architecture, requirements, security model (in Ukrainian).
 - `docs/PLUGINS.md` — how to write a plugin. `docs/ROUTERS.md` — how to add a router (both in Ukrainian).
 
