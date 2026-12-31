@@ -1571,11 +1571,14 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         b = await _body(r)
 
         def go():
-            res = facade.protect.save(b.get("protect", []), b.get("release", []), r.state.actor, repair=b.get("repair") is True)
+            was_gone = facade.protect.vanished
+            res = facade.protect.save(b.get("protect", []), b.get("release", []), r.state.actor, repair=b.get("repair") is True,
+                                      digest=b.get("digest") if isinstance(b.get("digest"), str) else None)
             if res.get("accepted"):
                 facade.journal.add(r.state.actor, "protect.repair", True, "Список захищеного від агентів, змінений не через Mozok, переглянуто й прийнято")
             if res["repaired"]:
-                facade.journal.add(r.state.actor, "protect.repair", True, "Список захищеного від агентів почато заново: старий файл не читався"
+                facade.journal.add(r.state.actor, "protect.repair", True, "Список захищеного від агентів почато заново: старий файл зник" if was_gone else
+                                   "Список захищеного від агентів почато заново: старий файл не читався"
                                    + (f", його копія — {res['kept']}" if res["kept"] else ", а потім зник"))
             if res["added"]:
                 facade.journal.add(r.state.actor, "protect.add", True, "Закрито від агентів: " + ", ".join(res["added"][:20])
@@ -1614,6 +1617,16 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
 
     async def plugins_get(_r):
         return _Json(await run_in_threadpool(facade.plugins.describe))
+
+    async def plugins_reset(r):
+        """{"reset": true} — почати перелік увімкнених плагінів заново, коли його файл змінено не через Mozok чи він не читається."""
+        from ..plugins import PluginError
+        if (await _body(r)).get("reset") is not True:
+            return _Json({"error": "reset: true"}, status_code=400)
+        try:
+            return _Json(await run_in_threadpool(facade.plugins.reset, r.state.actor))
+        except PluginError as e:
+            return _Json({"error": str(e)}, status_code=400)
 
     async def plugins_set(r):
         from ..plugins import PluginError
@@ -1911,6 +1924,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         Route("/api/v1/voice/turn/{turn_id}", v1(voice_turn, "agents"), methods=["GET"]),
         Route("/api/v1/voice/turn/{turn_id}/audio", v1(voice_audio, "agents"), methods=["GET"]),
         Route("/api/v1/plugins", v1(plugins_get), methods=["GET"]),
+        Route("/api/v1/plugins", v1(plugins_reset, "local"), methods=["POST"]),
         Route("/api/v1/plugins/{plugin_id}", v1(plugins_set, "local"), methods=["POST"]),
         Route("/api/v1/updates", v1(updates_get), methods=["GET"]),
         Route("/api/v1/updates/notes", v1(updates_notes), methods=["GET"]),

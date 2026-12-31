@@ -328,8 +328,9 @@ export async function protect(): Promise<import("./types").ProtectInfo> {
   return call("/api/v1/protect");
 }
 /** Відмітити й зняти (AH-256); будь-яке збереження позначає список переглянутим. */
-export async function protectSave(add: string[], release: string[], repair = false): Promise<import("./types").ProtectInfo> {
-  return call("/api/v1/protect", { protect: add, release, ...(repair ? { repair: true } : {}) });
+export async function protectSave(add: string[], release: string[], repair = false, digest = ""): Promise<import("./types").ProtectInfo> {
+  // digest — відбиток списку, який людина бачила: приймає вона саме його, а не те, що встигли підкласти після.
+  return call("/api/v1/protect", { protect: add, release, ...(repair ? { repair: true, digest } : {}) });
 }
 export async function home(): Promise<import("./types").HomeInfo> {
   const h = await call<import("./types").HomeInfo>("/api/v1/home");
@@ -384,6 +385,9 @@ export async function plugins(): Promise<import("./types").PluginsInfo> {
 }
 export async function pluginSet(id: string, enabled: boolean): Promise<import("./types").PluginsInfo> {
   return call("/api/v1/plugins/" + encodeURIComponent(id), { enabled });
+}
+export async function pluginsReset(): Promise<import("./types").PluginsInfo> {
+  return call("/api/v1/plugins", { reset: true });
 }
 export async function pluginTrust(id: string, trusted: boolean): Promise<import("./types").PluginsInfo> {
   return call("/api/v1/plugins/" + encodeURIComponent(id), { trusted });

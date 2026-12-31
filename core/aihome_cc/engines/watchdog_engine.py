@@ -189,7 +189,7 @@ class WatchdogEngine(Engine):
         if off_grid or wd.in_maintenance("ha_until"):
             hold = getattr(wd, "HOLD_PREFIXES", ("integration:", "camera:", "frigate:"))
             if wd.in_maintenance("ha_until"):     # перезапуск HA чи її машини гасить і брокера, і Zigbee2MQTT
-                hold = (*hold, "mqtt:", "zigbee:", "radio:", "thread:")
+                hold = (*hold, "mqtt:", "zigbee:", "radio:", "thread:", "protect:stale")      # сутності ще не всі повернулись
             for k in list(problems):
                 if k not in self._prev_problems and k.startswith(hold):
                     self.log.info("вартовий: %s — очікувано, без нотиф.: %s",

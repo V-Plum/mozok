@@ -1,7 +1,7 @@
 <script lang="ts">
   // Налаштування → Плагіни (AH-159): перевірки, дії й завдання, написані для конкретного дому.
   import { onMount } from "svelte";
-  import { core, isWeb, plugins, pluginSet, pluginTrust, shutdownCore, why } from "$lib/core.svelte";
+  import { core, isWeb, plugins, pluginSet, pluginsReset, pluginTrust, shutdownCore, why } from "$lib/core.svelte";
   import { t } from "$lib/i18n.svelte";
   import type { PluginRow, PluginsInfo } from "$lib/types";
   import Button from "$lib/ui/Button.svelte";
@@ -48,6 +48,16 @@
       busy = null;
     }
   }
+  async function reset() {
+    busy = "*";
+    try {
+      info = await pluginsReset();
+    } catch (e) {
+      toast(false, why(e, t("Ядро не відповіло.")));
+    } finally {
+      busy = null;
+    }
+  }
   async function apply() {
     restarting = true;
     await shutdownCore(false).catch(() => {});
@@ -65,8 +75,13 @@
   <article class="card glass-2 rise form">
     <h3>{t("Плагіни")}</h3>
     <p class="muted">{t("Додають перевірки, дії й завдання для вашого дому. Плагін — тека з описом; кладуть її сюди:")} <code class="selectable">{info.folder}</code></p>
-    {#if info.unsigned}<p class="error">{t("Перелік увімкнених плагінів змінено не через Mozok, тому жоден плагін не завантажено. Увімкніть потрібні заново.")}</p>{/if}
-    {#if info.ignored?.length}<p class="error">{t("Рядок plugins.trusted у config.yaml більше не діє. Не завантажено: {list}. Увімкніть плагін тут.", { list: info.ignored.join(", ") })}</p>{/if}
+    {#if info.unsigned}
+      <p class="error">{info.unreadable
+        ? t("Перелік увімкнених плагінів не читається, тому жоден плагін не завантажено. Увімкніть потрібні заново; старий файл лишиться поруч копією.")
+        : t("Перелік увімкнених плагінів змінено не через Mozok (або Mozok встановлено заново в ту саму теку), тому жоден плагін не завантажено. Увімкніть потрібні заново.")}</p>
+      {#if !isWeb}<div class="row"><Button {...{ busy: busy === "*" }} disabled={busy !== null} onclick={reset}>{t("Зрозуміло, почати перелік заново")}</Button></div>{/if}
+    {/if}
+    {#if info.ignored?.length}<p class="error">{t("Рядок plugins.trusted у config.yaml більше не діє, його прибрано. За ним не завантажено: {list}. Якщо плагін потрібен, увімкніть його тут.", { list: info.ignored.join(", ") })}</p>{/if}
     {#each info.plugins as p (p.id)}
       <div class="plugin">
         <div class="field">
@@ -101,6 +116,7 @@
     {:else}
       <p class="muted">{t("Плагінів поки немає.")}</p>
     {/each}
+    {#if info.sealed === false && !info.unsigned && info.plugins.some((p) => p.enabled)}<p class="muted">{t("Печатки на переліку ввімкнених плагінів немає: сховище паролів Windows недоступне.")}</p>{/if}
     {#if restart && !isWeb}
       <div class="field"><span>{t("Зміни діятимуть після перезапуску ядра (кілька секунд, агенти теж перезапустяться).")}</span>
         <Button kind="accent" busy={restarting} onclick={apply}>{t("Перезапустити ядро")}</Button></div>

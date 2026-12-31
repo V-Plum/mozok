@@ -212,6 +212,8 @@ class Onboarding:
         if store is None:
             return {"state": "na", "detail": ""}
         s = store.summary()
+        if getattr(store, "unsigned", False):
+            return {"state": "error", "detail": "Список змінено не через Mozok: перегляньте його"}
         if s["broken"]:
             return {"state": "error", "detail": "Список не читається: почніть його заново"}
         if s["reviewed"]:

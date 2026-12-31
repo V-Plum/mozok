@@ -148,8 +148,12 @@ check("trust moves from config.yaml into the state file once, sealed, with a jou
       and any(e["action"] == "plugin.trust" for e in f.journal.tail(20)))
 cfg.set("plugins.trusted", ["clash"]); f, p = sload()
 check("a line added to config.yaml later no longer runs a plugin, and the owner is told", "clash" not in p.loaded and not row(p, "clash")["trusted"] and p.describe()["ignored"] == ["clash"]
-      and any(x["id"] == "plugin:config-trusted" for x in p.problems()) and cfg.get("plugins.trusted") == ["clash"])
-cfg.set("plugins.trusted", [])
+      and any(x["id"] == "plugin:config-trusted" for x in p.problems()) and cfg.get("plugins.trusted") == []
+      and any(e["action"] == "plugin.trust" and not e["ok"] for e in f.journal.tail(20)))
+f, p = sload()
+check("the dead line is removed, so the note does not come back on the next start", p.describe()["ignored"] == [] and not any(x["id"] == "plugin:config-trusted" for x in p.problems()))
+try: p.set_trusted("clash", False, "ui"); check("withdrawing trust from a plugin that is off does not switch it on", False)
+except pl.PluginError: check("withdrawing trust from a plugin that is off does not switch it on", "clash" not in p._on)
 try: p.set_trusted("clash", True, "ui"); check("trust only for a plugin that is on", False)
 except pl.PluginError: check("trust only for a plugin that is on", True)
 p.set_enabled("hello_code", True, "ui"); p.set_trusted("hello_code", True, "ui")
@@ -171,7 +175,35 @@ check("a state file edited behind Mozok's back enables nothing at all", p.unsign
 sf.write_text(json.dumps({"clash": "x"}), encoding="utf-8"); f, p = sload()
 check("an old-style file dropped in place of the sealed one is not taken for an upgrade", p.unsigned and p.loaded == {})
 sf.unlink(); f, p = sload()
-check("a deleted sealed file is told apart from a new install", p.unsigned and p.loaded == {})
+check("a deleted sealed file is told apart from a new install", p.unsigned and p.loaded == {} and not p.describe()["unreadable"])
+d = p.reset("ui"); f, p = sload()
+check("the owner starts the list anew without switching anything on: the note goes away and nothing loads", not d["unsigned"] and d["sealed"] and not p.unsigned and p.loaded == {}
+      and json.loads(sf.read_text(encoding="utf-8"))["on"] == {})
+n_set = sum(e["action"] == "plugin.set" for e in f.journal.tail(50))
+check("starting anew does nothing when there is nothing to forgive", p.reset("ui")["unsigned"] is False and sum(e["action"] == "plugin.set" for e in f.journal.tail(50)) == n_set)
+p.set_enabled("batteries", True, "ui")
+# файл не читається: нічого не вмикаємо й нічого поверх не пишемо, доки людина не скаже
+sf.write_text("{oops", encoding="utf-8"); f, p = sload()
+check("an unreadable state file enables nothing and is left as it is", p.unsigned and p.describe()["unreadable"] and p.loaded == {} and sf.read_text(encoding="utf-8") == "{oops"
+      and any(x["id"] == "plugin:unsigned" and "не читається" in x["title"] for x in p.problems()))
+p.reset("ui")
+kept = [x for x in sf.parent.glob("plugins_sealed.broken-*.json")]
+check("starting anew keeps the unreadable file as a copy", len(kept) == 1 and kept[0].read_text(encoding="utf-8") == "{oops" and not p.unsigned
+      and isinstance(json.loads(sf.read_text(encoding="utf-8")).get("seal"), str))
+# файл нового вигляду без печатки (сховище паролів тоді не працювало): запечатується, щойно сховище є
+ring3 = Ring(); sf3 = _env.DATA / "plugins_unsealed.json"
+sf3.write_text(json.dumps({"_v": 2, "on": {}, "trusted": []}), encoding="utf-8")
+p3 = pl.Plugins(facade(), log, state_file=sf3, seal=sl.Seal(log, lambda: ring3, "T"))
+check("a new-style file without a seal gets one as soon as the store works", isinstance(json.loads(sf3.read_text(encoding="utf-8")).get("seal"), str) and p3.describe()["sealed"] and not p3.unsigned)
+raw3 = json.loads(sf3.read_text(encoding="utf-8")); raw3.pop("seal"); raw3["trusted"] = ["clash"]; sf3.write_text(json.dumps(raw3), encoding="utf-8")
+check("and after that the same file without a seal is a change behind Mozok's back", pl.Plugins(facade(), log, state_file=sf3, seal=sl.Seal(log, lambda: ring3, "T")).unsigned)
+class Down:
+    def get_password(self, s, u): raise RuntimeError("no keyring")
+    def set_password(self, s, u, v): raise RuntimeError("no keyring")
+sf4 = _env.DATA / "plugins_nostore.json"
+p4 = pl.Plugins(facade(), log, state_file=sf4, seal=sl.Seal(log, lambda: Down(), "T")); p4.set_enabled("batteries", True, "ui")
+check("without the password store plugins still work, and the window says the list has no seal", not p4.unsigned and not p4.describe()["sealed"]
+      and "seal" not in json.loads(sf4.read_text(encoding="utf-8")))
 p.set_enabled("batteries", True, "ui"); f, p = sload()
 check("the owner switches a plugin on again: the file is sealed and loads", not p.unsigned and "batteries" in p.loaded and json.loads(sf.read_text(encoding="utf-8"))["on"].keys() == {"batteries"})
 from aihome_cc import agent_guard

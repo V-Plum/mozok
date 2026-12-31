@@ -24,6 +24,7 @@
 """
 from __future__ import annotations
 import fnmatch
+import hashlib
 import json
 import pathlib
 import re
@@ -37,6 +38,9 @@ FILE = paths.STATE / "ha_protected.json"
 SEAL = "ha_protected"
 REMIND_EVERY = 6 * 3600        # як часто вартовий перечитує стани HA заради нагадування
 REMIND_AFTER = 24 * 3600       # новий кандидат має провисіти добу: пристрої під час сполучення міняють назви
+REMIND_RECHECK = 600           # «запису нічого не відповідає» кажемо лише після другого читання за десять хвилин:
+                               # одразу після старту HA половини сутностей ще немає
+DISK_EVERY = 60                # як часто звіряти файл на диску з тим, що в пам'яті
 MAX_PATTERNS = 500
 PER_GROUP = 80                 # кандидатів однієї групи у вікні; решта — числом
 _ENTITY = re.compile(r"[a-z_][a-z0-9_]*\.[a-z0-9_]+")
@@ -169,17 +173,20 @@ class Protect:
     def __init__(self, facade, log, path: pathlib.Path = FILE, states=None, now=time.time, seal=None):
         self.facade, self.log, self.path, self._now = facade, log, path, now
         self.seal = seal                           # seal.Seal або None (тести без печатки)
+        self.unsealed = False                      # печатка є, але файл зараз без неї (сховище паролів недоступне)
         self.unsigned = False                      # файл читається, але змінений не через Mozok
         self.vanished = False                      # запечатаний файл зник
         self._remind: tuple[float, list] | None = None
-        self._fresh_since: float | None = None
+        self._remind_gap = REMIND_EVERY
+        self._stale_seen: set[str] = set()         # що не мало відповідників під час попереднього читання станів
+        self._disk_at = 0.0
         self._states = states                      # функція, що дає стани HA; у тестах підмінюється
         self._lock = threading.RLock()
         self.broken = False                        # файл є, але не читається цілком
         self.lost = 0                              # записів у файлі, які не вдалося прочитати (решта діє)
         self._over: set[str] = set()               # записи config.yaml, що не вмістились у файл: діють до перезапуску
         self._tried = 0.0
-        self._data = {"patterns": [], "legacy": [], "seen": [], "reviewed": None}
+        self._data = {"patterns": [], "legacy": [], "seen": [], "reviewed": None, "first": {}, "stale_ok": []}
         self._load()
         self.sync_config()
 
@@ -194,10 +201,11 @@ class Protect:
             if self.broken:                                  # зіпсований файл хтось прибрав: це не «новий дім», список усе ще втрачено
                 return
             if self.seal is not None and self.seal.missing(SEAL):     # запечатаний файл стерли: це теж не «новий дім»
+                if not self.vanished:
+                    self.log.error("захист від агентів: файл списку зник — агентам закрито всі домени, де служба щось робить")
+                    self._say("protect.broken", False, "Файл списку захищеного від агентів зник: агентам закрито всі вимикачі, кнопки, "
+                              "скрипти й автоматизації, доки власник не почне список заново")
                 self.broken = self.vanished = True
-                self.log.error("захист від агентів: файл списку зник — агентам закрито всі домени, де служба щось робить")
-                self._say("protect.broken", False, "Файл списку захищеного від агентів зник: агентам закрито всі вимикачі, кнопки, "
-                          "скрипти й автоматизації, доки власник не почне список заново")
                 return
             raw = {"patterns": []}
         except (OSError, ValueError) as e:                   # зайнятий іншою програмою або зіпсований
@@ -216,8 +224,13 @@ class Protect:
         legacy = [x.lower() for x in raw.get("legacy") or [] if isinstance(x, str) and 0 < len(x) <= 200] if isinstance(raw.get("legacy"), list) else []
         seen = [x for x in raw.get("seen") or [] if isinstance(x, str) and _ENTITY.fullmatch(x)][:5000] if isinstance(raw.get("seen"), list) else []
         rev = raw.get("reviewed")
+        num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)      # noqa: E731
+        # Позначки нагадувань (поза печаткою, на захист не впливають): коли кандидата вперше побачено й які записи
+        # вже під час перегляду не мали відповідників (про них власник знає — не нагадуємо).
+        first = {k: float(v) for k, v in raw.get("first", {}).items() if isinstance(k, str) and _ENTITY.fullmatch(k) and num(v)} if isinstance(raw.get("first"), dict) else {}
+        quiet = [x for x in raw.get("stale_ok") or [] if isinstance(x, str) and len(x) <= 200][:MAX_PATTERNS] if isinstance(raw.get("stale_ok"), list) else []
         self._data = {"patterns": sorted(pats), "legacy": sorted(set(legacy)), "seen": seen,
-                      "reviewed": rev if isinstance(rev, (int, float)) and not isinstance(rev, bool) else None}
+                      "reviewed": rev if num(rev) else None, "first": dict(sorted(first.items())[:2000]), "stale_ok": quiet}
         self.broken, self.vanished, self.lost = False, False, lost
         if lost:
             self.log.error("захист від агентів: %d записів списку не прочитано, решта діє", lost)
@@ -243,10 +256,12 @@ class Protect:
         st = self.seal.state(SEAL, self._payload(raw), raw.get("seal"))
         was = self.unsigned
         self.unsigned = st == sl.BAD
-        if st == sl.NEW and self.path.exists():              # файл із версії без печатки: приймаємо й запечатуємо
-            try:
+        self.unsealed = st in (sl.NEW, sl.OFF)
+        if st == sl.NEW and self.path.exists() and not self.lost:      # файл із версії без печатки: приймаємо й запечатуємо
+            try:                                             # (із нечитаними записами — ні: запис стер би їх; це зробить власник)
                 self._write(self._data)
-                self._say("protect.seal", True, "Список захищеного від агентів запечатано: зміни не через Mozok тепер буде видно")
+                if not self.unsealed:
+                    self._say("protect.seal", True, "Список захищеного від агентів запечатано: зміни не через Mozok тепер буде видно")
             except OSError as e:
                 self.log.error("захист від агентів: список не запечатано (%r)", e)
         elif self.unsigned and not was:
@@ -299,12 +314,15 @@ class Protect:
             if not (new_p or new_l):
                 return []
             if len(new_p) + len(new_l) > room:
-                self.log.error("захист від агентів: у config.yaml більше записів, ніж вміщає список (%d); зайві діють лише до перезапуску", MAX_PATTERNS)
+                self.log.error("захист від агентів: у config.yaml більше записів, ніж вміщає список (%d); зайві лишаються тільки там і діють, доки вони там є", MAX_PATTERNS)
                 fit_p = new_p[:max(room, 0)]
                 fit_l = new_l[:max(room - len(fit_p), 0)]
                 self._over = {*new_p[len(fit_p):], *new_l[len(fit_l):]}
                 new_p, new_l = fit_p, fit_l
             data = dict(self._data, patterns=sorted({*self._data["patterns"], *new_p}), legacy=sorted({*self._data["legacy"], *new_l}))
+            if self.lost:                                    # запис стер би нечитані рядки файла: нове діє до перезапуску, а збереже власник
+                self._over |= {*new_p, *new_l}
+                return []
             try:
                 self._write(data)
             except OSError as e:
@@ -352,8 +370,44 @@ class Protect:
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(dict(data, seal=mac) if mac else data, ensure_ascii=False, indent=1), encoding="utf-8")
         tmp.replace(self.path)
-        if mac:
-            self.seal.mark(SEAL)
+        self.unsealed = self.seal is not None and not mac
+        self._disk_at = self._now()
+
+    def _digest(self) -> str:
+        """Відбиток того, що зараз діє: власник приймає саме той список, який бачив у вікні."""
+        with self._lock:
+            return hashlib.sha256(self._payload(self._data)).hexdigest()[:24]
+
+    def _watch_disk(self) -> None:
+        """Файл підмінили чи стерли, поки ядро працює: у пам'яті — справжній список, тож повертаємо його на диск.
+        Лише коли пам'ять сама в порядку (список не зламаний і не чекає на перегляд)."""
+        if self.seal is None or self.unsealed:
+            return
+        from . import seal as sl
+        with self._lock:
+            now = self._now()
+            if self.broken or self.unsigned or 0 <= now - self._disk_at < DISK_EVERY:
+                return
+            self._disk_at = now
+            try:
+                raw = json.loads(self.path.read_text(encoding="utf-8"))
+                same = isinstance(raw, dict) and self.seal.state(SEAL, self._payload(raw), raw.get("seal")) in (sl.OK, sl.OFF)
+            except FileNotFoundError:
+                if not (self._data["patterns"] or self._data["legacy"] or self.seal.missing(SEAL)):
+                    return                                   # списку ще не було
+                same = False
+            except (OSError, ValueError):
+                return                                       # файл саме пишуть або тримає антивірус: звіримо наступного разу
+            if same:
+                return
+            try:
+                self._write(self._data)
+            except OSError as e:
+                self.log.error("захист від агентів: файл списку змінено не через Mozok, а повернути його не вдалося (%r)", e)
+                return
+        self.log.error("захист від агентів: файл списку змінено чи стерто не через Mozok під час роботи — повернуто список із пам'яті")
+        self._say("protect.restored", False, "Файл списку захищеного від агентів змінено чи стерто не через Mozok, поки ядро працювало: "
+                  "список повернуто з пам'яті, нічого не відкрилось")
 
     def describe(self) -> dict:
         """Для вікна: кандидати за групами, решта записів списку, скільки нового з останнього перегляду."""
@@ -380,54 +434,75 @@ class Protect:
         return {"groups": [{"id": g, "title": t} for g, t, _k in GROUPS], "candidates": [dict(c, new=c["id"] in fresh) for c in cands],
                 "extra": extra, "reviewed": reviewed, "new": len(fresh), "protected": len(pats), "error": error, "broken": self.broken,
                 "lost": self.lost, "hidden": hidden, "stale": sum(1 for x in extra if x["matches"] == 0),
-                "unsigned": self.unsigned, "vanished": self.vanished, "sealed": self.seal is not None and not self.unsigned and self._sealed(),
-                "over": sorted(self._over)}
-
-    def _sealed(self) -> bool:
-        try:
-            return isinstance(json.loads(self.path.read_text(encoding="utf-8")).get("seal"), str)
-        except (OSError, ValueError, AttributeError):
-            return False
+                "unsigned": self.unsigned, "vanished": self.vanished,
+                "sealed": self.seal is not None and not self.unsigned and not self.broken and not self.unsealed,
+                "over": sorted(self._over), "digest": self._digest()}
 
     def known_problems(self) -> list[tuple[str, str]]:
         """Те саме, що problems(), але лише вже відоме: без звернення до Home Assistant (для бейджа розділу, AH-273)."""
         out = []
         if self.broken or self.unsigned:
             out.append(("protect:list", ""))
-        return out + list(self._remind[1] if self._remind else [])
+        cached = self._remind
+        return out + list(cached[1] if cached else [])
 
     def problems(self) -> list[tuple[str, str]]:
         """Для вартового: список зламано чи змінено не через Mozok; є нові кандидати; записам уже нічого не відповідає.
-        Стани HA заради цього читаються раз на кілька годин, а новий кандидат має провисіти добу."""
+
+        Стани HA заради цього читаються раз на кілька годин. Новий кандидат має провисіти добу (час першої появи
+        лежить у файлі, тож перезапуск ядра відлік не скидає). «Запису нічого не відповідає» кажемо лише про те, що
+        мало відповідники під час останнього перегляду, і лише після другого читання: одразу після старту Home
+        Assistant частини сутностей ще немає."""
         self._heal()
+        self._watch_disk()
         out = []
         if self.broken:
             out.append(("protect:list", "Файл списку захищеного від агентів зник" if self.vanished else "Список захищеного від агентів не читається"))
         elif self.unsigned:
             out.append(("protect:list", "Список захищеного від агентів змінено не через Mozok: перегляньте його в налаштуваннях"))
-        now = self._now()
-        if self._remind is None or not 0 <= now - self._remind[0] < REMIND_EVERY:
-            rows = self._remind[1] if self._remind else []
+        now, cached = self._now(), self._remind
+        if cached is not None and 0 <= now - cached[0] < self._remind_gap:
+            return out + list(cached[1])
+        rows = list(cached[1]) if cached else []
+        try:
+            states = self._fetch()
+            if isinstance(states, list) and states:          # порожня відповідь — HA ще піднімається: нічого не знаємо
+                pats = self._own()
+                cands, _hidden = candidates(states, pats)
+                ids = [s["entity_id"] for s in states if isinstance(s, dict) and isinstance(s.get("entity_id"), str)]
+                with self._lock:
+                    seen, reviewed, quiet = set(self._data["seen"]), self._data["reviewed"], set(self._data["stale_ok"])
+                    first = dict(self._data["first"])
+                fresh = [c["id"] for c in cands if not c["protected"] and c["id"] not in seen]
+                born = {i: first.get(i, now) for i in fresh}
+                if born != first:                            # нові кандидати отримали час появи; зниклі — забуто
+                    self._note(first=born)
+                due = sum(1 for i in fresh if now - born[i] >= REMIND_AFTER)
+                stale = {p for p in pats if p not in quiet and not any(fnmatch.fnmatchcase(i, p) for i in ids)}
+                sure = stale & self._stale_seen              # двічі поспіль
+                self._remind_gap = REMIND_RECHECK if stale - self._stale_seen else REMIND_EVERY
+                self._stale_seen = stale
+                rows = []
+                if reviewed and due:
+                    rows.append(("protect:new", f"З'явились пристрої, які, можливо, небезпечно вмикати агентам: {due}. Перегляньте список у налаштуваннях"))
+                if sure:
+                    rows.append(("protect:stale", f"Записам списку захищеного від агентів уже нічого не відповідає: {len(sure)}. Можливо, сутності перейменовано"))
+        except Exception as e:                               # noqa: BLE001 — HA мовчить: лишаємо попереднє
+            self.log.info("захист від агентів: стани для нагадування не прочитано: %r", e)
+        self._remind = (now, rows)
+        return out + rows
+
+    def _note(self, **marks) -> None:
+        """Дописати позначки нагадувань (не захист). Не вдалося — лишаються в пам'яті до наступного разу."""
+        with self._lock:
+            if self.broken or self.unsigned or self.lost:        # із нечитаними записами файл не чіпаємо: запис стер би їх
+                return
+            data = dict(self._data, **marks)
             try:
-                states = self._fetch()
-                if isinstance(states, list) and states:      # порожня відповідь — HA ще піднімається: нічого не знаємо
-                    pats = self._own()
-                    cands, _hidden = candidates(states, pats)
-                    with self._lock:
-                        seen, reviewed = set(self._data["seen"]), self._data["reviewed"]
-                    fresh = sum(1 for c in cands if not c["protected"] and c["id"] not in seen)
-                    ids = [s["entity_id"] for s in states if isinstance(s, dict) and isinstance(s.get("entity_id"), str)]
-                    stale = sum(1 for p in pats if not any(fnmatch.fnmatchcase(i, p) for i in ids))
-                    self._fresh_since = (self._fresh_since or now) if fresh else None
-                    rows = []
-                    if reviewed and fresh and now - self._fresh_since >= REMIND_AFTER:
-                        rows.append(("protect:new", f"З'явились пристрої, які, можливо, небезпечно вмикати агентам: {fresh}. Перегляньте список у налаштуваннях"))
-                    if stale:
-                        rows.append(("protect:stale", f"Записам списку захищеного від агентів уже нічого не відповідає: {stale}. Можливо, сутності перейменовано"))
-            except Exception as e:                           # noqa: BLE001 — HA мовчить: лишаємо попереднє
-                self.log.info("захист від агентів: стани для нагадування не прочитано: %r", e)
-            self._remind = (now, rows)
-        return out + list(self._remind[1])
+                self._write(data)
+            except OSError as e:
+                self.log.info("захист від агентів: позначки нагадувань не записано: %r", e)
+            self._data = data
 
     def summary(self) -> dict:
         """Коротко для майстра: без запиту до HA."""
@@ -437,7 +512,7 @@ class Protect:
                     "broken": self.broken or self.unsigned}
 
     # ---- зміна: лише людина у вікні ----
-    def save(self, protect, release, actor: str, repair: bool = False) -> dict:
+    def save(self, protect, release, actor: str, repair: bool = False, digest: str | None = None) -> dict:
         """protect — що додати (id або шаблони), release — що прибрати (точно ті записи, що в списку).
         Щоразу позначає перегляд: усі нинішні кандидати вважаються побаченими.
         Якщо файл списку не читається, потрібна явна згода почати заново (repair): зіпсований файл лишається копією.
@@ -449,6 +524,8 @@ class Protect:
             raise ProtectError("Попередній список не прочитано. Щоб почати його заново, підтвердьте це у вікні Mozok.")
         if self.unsigned and repair is not True:
             raise ProtectError("Список змінено не через Mozok. Перегляньте його й підтвердьте у вікні Mozok, що приймаєте таким.")
+        if self.unsigned and digest != self._digest():       # файл міг змінитись ще раз, уже після того, як власник його бачив
+            raise ProtectError("Список на диску змінився, поки ви його переглядали. Перегляньте ще раз і підтвердьте.")
         add = sorted({clean_pattern(p) for p in protect})
         if not all(isinstance(p, str) for p in release):
             raise ProtectError("Очікуються два переліки: що захистити і з чого зняти захист.")
@@ -456,9 +533,11 @@ class Protect:
         if set(add) & drop:
             raise ProtectError("Той самий запис не можна і додати, і прибрати.")
         try:
-            seen = [c["id"] for c in candidates(self._fetch(), self._own())[0]]     # лише показані: сховане за межею групи ще буде «новим»
+            states = self._fetch()
+            seen = [c["id"] for c in candidates(states, self._own())[0]]            # лише показані: сховане за межею групи ще буде «новим»
+            ids = [s["entity_id"] for s in states if isinstance(s, dict) and isinstance(s.get("entity_id"), str)] or None
         except Exception:                                    # noqa: BLE001 — HA не відповів: перегляд не позначаємо
-            seen = None
+            seen = ids = None
         with self._lock:
             was_broken, was_unsigned, kept = self.broken, self.unsigned, None
             good, odd = self._from_config() if was_broken or was_unsigned else ([], [])
@@ -471,9 +550,13 @@ class Protect:
             added = sorted((pats | legacy) - had)            # разом із тим, що при відновленні взято з config.yaml
             if len(pats) + len(legacy) > MAX_PATTERNS:
                 raise ProtectError(f"У списку може бути щонайбільше {MAX_PATTERNS} записів. Об'єднайте схожі шаблоном.")
+            quiet = self._data["stale_ok"]
+            if ids is not None:                              # про записи, які вже зараз нічому не відповідають, власник знає
+                quiet = sorted(p for p in pats | legacy if not any(fnmatch.fnmatchcase(i, p) for i in ids))[:MAX_PATTERNS]
             data = {"patterns": sorted(pats), "legacy": sorted(legacy),
                     "seen": self._data["seen"] if seen is None else sorted({*self._data["seen"], *seen})[:5000],
-                    "reviewed": self._data["reviewed"] if seen is None else round(self._now())}
+                    "reviewed": self._data["reviewed"] if seen is None else round(self._now()),
+                    "first": {} if seen is not None else self._data["first"], "stale_ok": quiet}
             try:
                 if was_broken:                               # зіпсований файл не стираємо: з нього, можливо, ще щось видно
                     stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(self._now()))
@@ -489,7 +572,7 @@ class Protect:
             except OSError as e:
                 raise ProtectError(f"Список не записано на диск: {e}") from None
             self._data, self.broken, self.vanished, self.unsigned, self.lost = data, False, False, False, 0
-            self._remind = None                              # нагадування вартового перерахувати одразу
+            self._remind, self._stale_seen, self._remind_gap = None, set(), REMIND_EVERY      # нагадування вартового перерахувати одразу
             if drop:                                         # зняте має зникнути і з config.yaml, інакше старт переніс би його знову
                 try:
                     raw = self.facade.config.get("ha.protected", [])
@@ -504,7 +587,7 @@ class Protect:
 def register(reg, store: Protect) -> None:
     """Перевірка вартового: чи цілий список і чи не час його переглянути (AH-269)."""
     from .checks import Check
-    reg.register(Check("protect", "Список захищеного від агентів", "ha", ("protect:",), "Список захищеного цілий і переглянутий",
+    reg.register(Check("protect", "Список захищеного від агентів", "ha", ("protect:",), "До списку захищеного зауважень немає",
                        lambda _wd, _mem, _auth: store.problems(),
                        "Чи читається список того, що агентам заборонено вмикати, чи не змінено його не через Mozok, чи не з'явились "
                        "нові небезпечні пристрої й чи не зникли сутності, на які він посилається."))

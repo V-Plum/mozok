@@ -376,8 +376,8 @@ EN = {
         "The list protected from agents was changed outside Mozok: review it in Settings",
     "Список захищеного від агентів":
         "List protected from agents",
-    "Список захищеного цілий і переглянутий":
-        "The protected list is intact and reviewed",
+    "До списку захищеного зауважень немає":
+        "Nothing to note about the protected list",
     "Чи читається список того, що агентам заборонено вмикати, чи не змінено його не через Mozok, чи не з'явились нові небезпечні пристрої й чи не зникли сутності, на які він посилається.":
         "Whether the list of what agents must never switch can be read, whether it was changed outside Mozok, whether new risky devices have appeared and whether the entities it names still exist.",
     "Список змінено не через Mozok. Перегляньте його й підтвердьте у вікні Mozok, що приймаєте таким.":
@@ -390,6 +390,26 @@ EN = {
         "No plugin was loaded. Switch the ones you need on again in Settings.",
     "plugins.trusted у config.yaml більше не діє":
         "plugins.trusted in config.yaml no longer applies",
+    "Файл списку захищеного від агентів змінено чи стерто не через Mozok, поки ядро працювало: список повернуто з пам'яті, нічого не відкрилось":
+        "The file of the list protected from agents was changed or deleted outside Mozok while the core was running: the list was put back from memory, nothing was opened",
+    "Список на диску змінився, поки ви його переглядали. Перегляньте ще раз і підтвердьте.":
+        "The list on disk changed while you were reviewing it. Review it again and confirm.",
+    "Сховище паролів Windows зараз не відповідає: зміну не збережено. Спробуйте ще раз.":
+        "The Windows password store is not answering right now: the change was not saved. Try again.",
+    "Список змінено не через Mozok: перегляньте його":
+        "The list was changed outside Mozok: review it",
+    "Список захищеного від агентів змінено не через Mozok":
+        "The list protected from agents was changed outside Mozok",
+    "перегляньте його в налаштуваннях":
+        "review it in Settings",
+    "Перелік увімкнених плагінів не читається: жоден плагін не завантажено. Увімкніть потрібні заново в налаштуваннях; старий файл лишиться поруч копією":
+        "The list of enabled plugins cannot be read: no plugin was loaded. Switch the ones you need on again in Settings; the old file stays next to it as a copy",
+    "Перелік увімкнених плагінів не читається":
+        "The list of enabled plugins cannot be read",
+    "Перелік увімкнених плагінів почато заново: жоден не ввімкнено":
+        "The list of enabled plugins was started anew: none is on",
+    "Список захищеного від агентів почато заново: старий файл зник":
+        "The list protected from agents was started anew: the old file was gone",
     "Спершу ввімкніть плагін.":
         "Switch the plugin on first.",
     "Список захищеного від агентів не читається: агентам закрито всі вимикачі, кнопки, скрипти й автоматизації, доки файл не прочитається або власник не почне список заново":
@@ -687,7 +707,7 @@ _PATTERNS = [
     (re.compile(r"^Плагін «(.+)»: змінам файлів довіряємо без перепитування$"), "Plugin “{0}”: file changes are trusted without asking", ()),
     (re.compile(r"^Плагін «(.+)»: зміни файлів знову треба підтверджувати$"), "Plugin “{0}”: file changes need a confirmation again", ()),
     (re.compile(r"^Не завантажено за цим рядком: (.+)\. Довіру до плагіна вмикають у налаштуваннях Mozok\.$"), "Not loaded by that line: {0}. Trust in a plugin is switched on in Mozok's Settings.", ()),
-    (re.compile(r"^Не записано на диск: (.+)$"), "Not written to disk: {0}", ()),
+    (re.compile(r"^Не записано на диск: (.+)$"), "Not written to disk: {0}", (0,)),
     (re.compile(r"^Захищено записів: (\d+)$"), "Protected entries: {0}", ()),
     (re.compile(r"^Закрито від агентів: (.+) і ще (\d+)$"), "Closed to agents: {0} and {1} more", ()),
     (re.compile(r"^Закрито від агентів: (.+)$"), "Closed to agents: {0}", ()),
@@ -697,7 +717,9 @@ _PATTERNS = [
      "“{0}” does not look like an entity id. Example: switch.gate_relay or automation.gates_*.", ()),
     (re.compile(r"^У списку немає запису «(.*)»\.$"), "There is no entry “{0}” in the list.", ()),
     (re.compile(r"^У списку може бути щонайбільше (\d+) записів\. Об'єднайте схожі шаблоном\.$"), "The list can hold at most {0} entries. Join similar ones with a pattern.", ()),
-    (re.compile(r"^Список не записано на диск: (.+)$"), "The list was not written to disk: {0}", ()),
+    (re.compile(r"^Список не записано на диск: (.+)$"), "The list was not written to disk: {0}", (0,)),
+    (re.compile(r"^Рядок plugins\.trusted у config\.yaml більше не діє, його прибрано: (.+)\. Довіру до плагіна вмикають у налаштуваннях Mozok$"),
+     "The plugins.trusted line in config.yaml no longer applies and has been removed: {0}. Trust in a plugin is switched on in Mozok's Settings", ()),
     (re.compile(r"^Запит (\S+) без токена: після ([\d.]+) такі запити отримають відмову\. Перезапустіть сесію агента, яка його надсилає \(у неї старий сервер MCP\)\.$"),
      "Request {0} came without a token: after {1} such requests will be refused. Restart the agent session that sends it (it runs an old MCP server).", ()),
     (re.compile(r"^Агентові доручено розібрати оновлення: «(.+)»$"), "The agent was asked to review an update: “{0}”", ()),

@@ -174,7 +174,7 @@ def build(facade) -> dict:
         *([_group("data", "Дані", data,
                [{"label": "подій/с", "value": round(float(col["in_per_sec"]), 1)}]
                if col.get("in_per_sec") is not None else ())] if data else []),
-        _group("core", "Ядро", engines + (plugins.problems() if plugins else [])),
+        _group("core", "Ядро", engines + (plugins.problems() if plugins else []) + _protect_row(facade, reach)),
     ]
     mute_until = facade.mute_until()
     overall = worst(g["state"] for g in groups)
@@ -241,6 +241,16 @@ def badges(facade, groups: list, box: list, restart_wanted=()) -> dict:
     except Exception:                              # noqa: BLE001
         pass
     return {page: {"n": len(levels), "level": max(levels, key=_LEVELS.index)} for page, levels in seen.items()}
+
+
+def _protect_row(facade, reach) -> list:
+    """Зламаний чи змінений не через Mozok список захищеного — це не про Home Assistant: поки HA мовчить, вартовий своїх
+    перевірок не веде, тож рядок показує саме ядро. Коли HA відповідає, про те саме каже перевірка «protect»."""
+    store = getattr(facade, "protect", None)
+    if reach or store is None or not (getattr(store, "broken", False) or getattr(store, "unsigned", False)):
+        return []
+    return [_item("protect:list", "Список захищеного від агентів змінено не через Mozok" if store.unsigned else "Список захищеного від агентів не читається",
+                  "crit", "перегляньте його в налаштуваннях")]
 
 
 def trim(state: dict, level: str) -> dict:
