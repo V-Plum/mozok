@@ -331,8 +331,9 @@ class JobRegistry:
                 self._hold_unknown(defs)
             self.log.info("завдання: прочитано %d із %s", len(defs), self._defs_path.name)
         except Exception as e:      # зіпсований файл не має зупиняти вже відомі завдання
+            if self._defs_mtime != mtime:
+                self.log.warning("завдання: jobs.yaml не прочитано (%r) — лишаю попередній перелік", e)
             self._defs_mtime = mtime
-            self.log.warning("завдання: jobs.yaml не прочитано (%r) — лишаю попередній перелік", e)
 
     def add_defs(self, plugin: str, rows: list[dict]) -> None:
         """Завдання плагіна: id отримує префікс «<плагін>.», помилка в описі — ValueError."""

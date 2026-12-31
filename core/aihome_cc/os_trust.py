@@ -8,8 +8,9 @@ from __future__ import annotations
 import functools
 import os
 import pathlib
-import re
 import stat
+
+from .command_code import programs
 
 MAX_FILES = 200_000
 FIX = "Виправте її права: власник — root або mozok, запис лише йому."
@@ -116,64 +117,6 @@ def check(path: pathlib.Path | str, seen: set[str] | None = None) -> None:
                         queue.append(e.path)
     except (OSError, RecursionError) as e:
         raise Doubt(f"Mozok не може перевірити, хто змінює код, який він запускає: не читається {getattr(e, 'filename', None) or path}.") from e
-
-
-CODE = (".py", ".pyz", ".sh", ".js", ".mjs", ".cjs", ".ts", ".pl", ".rb")
-RUNS = re.compile(r"(ba|da|z|k)?sh|python[\d.]*|node|perl|ruby|deno|bun")      # перше, що не параметр, для них — сценарій
-TAKES = ("-X", "-W", "-O", "+O", "-o", "-r", "-I", "--require", "--import")     # за цими параметрами йде ще слово
-
-
-def _is_script(path: str) -> bool:
-    if path.endswith(CODE):                   # навіть якщо файла ще немає або його не видно: хто його там створить?
-        return True
-    try:
-        st = os.stat(path)
-    except (FileNotFoundError, NotADirectoryError):
-        return False
-    except OSError:                           # не видно, що там: нехай скаже перевірка
-        return True
-    return stat.S_ISREG(st.st_mode) and bool(st.st_mode & 0o111)
-
-
-def _named(words: list[str]) -> set[int]:
-    """Які слова — сценарії інтерпретатора, хоч би як вони звались: `bash /srv/job`, `env python3 -X utf8 /srv/job`."""
-    out, waits = set(), False
-    for k, w in enumerate(words):
-        if RUNS.fullmatch(os.path.basename(w)):
-            waits = True
-            if k:                             # саме слово теж могло бути сценарієм із такою назвою
-                out.add(k)
-        elif not waits:
-            continue
-        elif words[k - 1] in TAKES:
-            out.add(k)                        # node -r /srv/x: і це код, а сценарій ще попереду
-        elif w in ("-c", "-m", "-e"):         # код — у самому рядку або модуль за назвою
-            waits = False
-        elif not w.startswith(("-", "+")):
-            out.add(k)
-            waits = False
-    return out
-
-
-def programs(defs: list[dict]) -> list[str]:
-    """Що перевірити для завдань: самі програми, а для сценаріїв і робочих тек — теки цілком (сусідні модулі теж код).
-    Решта слів команди — дані (куди писати копію, який журнал читати), і бути чужими їм можна."""
-    out = []
-    for d in defs:
-        for part in (d, d.get("native") if isinstance(d.get("native"), dict) else {}):
-            cmd = part.get("command")
-            words = [w for w in (cmd if isinstance(cmd, list) else [cmd]) if isinstance(w, str)]
-            cwd = part.get("cwd") if isinstance(part.get("cwd"), str) and part["cwd"].startswith("/") else ""
-            if cwd.strip("/"):
-                out.append(cwd)
-            named = _named(words)
-            for k, w in enumerate(words):
-                full = w if w.startswith("/") else os.path.join(cwd, w) if cwd and "/" in w else ""
-                if full and k == 0:
-                    out.append(full)
-                elif full and (k in named or _is_script(full)):
-                    out.append(os.path.dirname(full) if os.path.dirname(full) != "/" else full)
-    return list(dict.fromkeys(out))
 
 
 def refusal(places, defs=()) -> str:
