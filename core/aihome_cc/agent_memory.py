@@ -118,7 +118,7 @@ def _head(lines: list[str]) -> dict:
 
 class AgentMemory:
     def __init__(self, cwds, root: pathlib.Path | None = None, trash: pathlib.Path | None = None, now=time.time):
-        self._cwds, self._now = cwds, now
+        self._cwds, self._now, self._n = cwds, now, 0
         home = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR") or pathlib.Path.home() / ".claude")
         self.root, self.settings = root or home / "projects", home / "settings.json"
         self.trash = trash or paths.STATE / "memory_trash"
@@ -357,7 +357,8 @@ class AgentMemory:
 
     # ---- кошик ----
     def _keep(self, place, name, raw: bytes, row, why: str) -> str:
-        kid = f"{int(self._now())}-{secrets.token_hex(4)}"
+        self._n = (self._n + 1) & 0xFFFF           # копії тієї самої секунди теж ідуть за порядком
+        kid = f"{int(self._now())}-{self._n:04x}{secrets.token_hex(2)}"
         rec = {"id": kid, "at": self._now(), "place": place, "file": name, "line": row, "why": why, "text": raw.decode("utf-8", errors="surrogateescape")}
         self._write(self.trash / f"{kid}.json", json.dumps(rec).encode("utf-8"))       # surrogateescape переживає JSON як \\udcXX
         self._purge()
