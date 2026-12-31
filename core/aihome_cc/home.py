@@ -2,11 +2,14 @@
 
   адреса  — HA_URL (змінна) → config.yaml: ha.url → http://homeassistant:8123, якщо є тека дому зі своїм токеном;
   токен   — HA_TOKEN → файл AIHOME_HA_CREDENTIALS → сховище облікових даних Windows → файл у теці дому.
-            Далі заголовка запиту він не йде: ні в лог, ні у відповідь API, ні агентові;
+            Далі заголовка запиту він не йде: ні в лог, ні у відповідь API, ні агентові. У сховищі — або довгостроковий
+            токен, вставлений рукою, або (окремим записом) вхід через браузер, ha_login.py: токен оновлення разом з
+            адресою, якій він належить. Короткий токен доступу з нього живе лише в пам'яті;
   види    — os | supervised | container | core: від цього залежить, які дії показувати. Додатки, хост і
             Supervisor є лише в перших двох; питаємо сам Home Assistant, а не вгадуємо.
 """
 from __future__ import annotations
+import http.client
 import ipaddress
 import json
 import os
@@ -23,6 +26,7 @@ import yaml
 from . import paths
 
 _SERVICE, _ACCOUNT = "Mozok", "home-assistant-token"
+_LOGIN = "home-assistant-login"      # окремо: версія без входу через браузер не має прийняти його за токен
 KINDS = {"Home Assistant OS": "os", "Home Assistant Supervised": "supervised",
          "Home Assistant Container": "container", "Home Assistant Core": "core"}
 KIND_TITLES = {"os": "Home Assistant OS", "supervised": "Home Assistant Supervised",
@@ -33,6 +37,16 @@ MIN_VERSION = (2024, 1)
 
 class HomeError(Exception):
     """Текст для людини; секретів не містить."""
+
+
+class TokenRefused(HomeError):
+    """Home Assistant відмовив саме цьому токену."""
+
+
+REFUSED = "Home Assistant більше не приймає вхід Mozok. Увійдіть знову в налаштуваннях Home Assistant."
+BLOCKED = "Home Assistant не пускає Mozok: він заблокував цей комп'ютер або користувача. Перевірте список заблокованих адрес (ip_bans.yaml) і самого користувача."
+GONE = 5                            # стільки секунд після невдалого зв'язку не пробуємо знову: інакше запити стоять у черзі
+HOLD = 300                          # після відмови не стукаємо частіше: це був би потік невдалих входів у журналі HA
 
 
 def _keyring():
@@ -74,7 +88,13 @@ class Link:
         self._config = None                 # Config ядра; None — окремий процес: читаємо файл
         self._service, self._kr = service, keyring_fn
         self._lock = threading.Lock()
-        self._tok: tuple[float, str | None] | None = None
+        self._tok: tuple[float, str | None, dict | None] | None = None
+        self._change = threading.RLock()                        # під'єднання змінює хтось один
+        self._ref_lock = threading.Lock()                       # оновлює хтось один, решта чекає готового
+        self._access: tuple[str, str, float] | None = None      # (токен оновлення, токен доступу, до якого часу)
+        self._refused: tuple[str, float, str] | None = None     # (токен оновлення, до якого часу не питати, пояснення)
+        self._down: tuple[float, Exception] | None = None       # щойно не було зв'язку
+        self._kept = ""                                         # токен доступу, якому відмовили й одразу після оновлення: справа в правах
         self._states: tuple[float, list[dict]] | None = None
 
     def bind(self, config) -> None:
@@ -93,35 +113,94 @@ class Link:
         u = os.environ.get("HA_URL") or self._conf().get("url") or ("http://homeassistant:8123" if _HOUSE_CRED.is_file() else "")
         return str(u).rstrip("/")
 
-    def _stored(self) -> str | None:
+    def _vault(self) -> tuple[str | None, dict | None]:
+        """(токен, вставлений рукою; вхід через браузер)."""
         with self._lock:
             if self._tok and time.time() - self._tok[0] < 60:
-                return self._tok[1]
+                return self._tok[1:]
         try:
-            t = self._kr().get_password(self._service, _ACCOUNT) or None
+            kr = self._kr()
+            t, o = kr.get_password(self._service, _ACCOUNT) or None, _login(kr.get_password(self._service, _LOGIN))
         except Exception:                   # noqa: BLE001 — сховища немає: лишаються файли
-            t = None
+            t = o = None
         with self._lock:
-            self._tok = (time.time(), t)
-        return t
+            self._tok = (time.time(), t, o)
+        return t, o
 
-    def token(self) -> str | None:
+    def token(self, timeout: float = 10) -> str | None:
+        """Токен для запиту. Вхід через браузер може потребувати нового: тоді TokenRefused або помилка мережі."""
         if os.environ.get("HA_TOKEN"):
             return os.environ["HA_TOKEN"]
         f = os.environ.get("AIHOME_HA_CREDENTIALS")
         if f:
             return _file_token(f)
-        return self._stored() or _file_token(_HOUSE_CRED)
+        stored, o = self._vault()
+        if o:
+            return self._fresh(o, timeout) if o["url"] == self.url() else None      # вхід належить одній адресі: на іншу не йде
+        return stored or _file_token(_HOUSE_CRED)
+
+    def _browser(self) -> dict | None:
+        """Вхід через браузер, якщо саме він зараз діє."""
+        if os.environ.get("HA_TOKEN") or os.environ.get("AIHOME_HA_CREDENTIALS"):
+            return None
+        return self._vault()[1]
+
+    def _fresh(self, o: dict, timeout: float) -> str:
+        """Чинний токен доступу. Немає зв'язку — звичайна помилка мережі, відмова — TokenRefused."""
+        if not self._ref_lock.acquire(timeout=timeout):
+            raise TimeoutError("Home Assistant не відповідає")
+        try:
+            now = time.time()
+            if self._access and self._access[0] == o["refresh"] and now < self._access[2]:
+                return self._access[1]
+            if self._refused and self._refused[0] == o["refresh"] and now < self._refused[1]:
+                raise TokenRefused(self._refused[2])
+            if self._down and 0 <= now - self._down[0] < GONE:
+                raise self._down[1]
+            try:
+                d = token_request(o["url"], {"grant_type": "refresh_token", "refresh_token": o["refresh"], "client_id": o["client"]}, timeout=timeout)
+            except urllib.error.HTTPError as e:
+                if e.code not in (400, 401, 403):
+                    self._down = (time.time(), e)
+                    raise
+                why = REFUSED if e.code != 403 and "invalid_grant" in e.read(2000).decode("utf-8", "replace") else BLOCKED
+                self._refused = (o["refresh"], now + HOLD, why)
+                raise TokenRefused(why) from None
+            except (OSError, http.client.HTTPException) as e:
+                self._down = (time.time(), e)
+                raise
+            self._refused = self._down = None
+            self._access = (o["refresh"], d["access_token"], now + max(30, d["expires_in"] - 60))
+            return self._access[1]
+        finally:
+            self._ref_lock.release()
 
     def configured(self) -> bool:
-        return bool(self.url() and self.token())
+        """Чи під'єднано. Без запиту в мережу: коли HA лежить, він усе одно під'єднаний."""
+        o = self._browser()
+        return bool(self.url() and (o["url"] == self.url() if o else self.token()))
 
     # ---- запити ----
+    def _with_token(self, call, timeout: float):
+        """Токен доступу могли скасувати раніше, ніж він скінчився: тоді один раз беремо новий. HA відповідає 401 і
+        тоді, коли бракує прав: новий токен цього не змінить, тож удруге за тим самим не ходимо."""
+        for attempt in (0, 1):
+            url, tok = self.url(), self.token(timeout)
+            if not url or not tok:
+                raise HomeError("Home Assistant ще не під'єднано.")
+            try:
+                return call(url, tok)
+            except (urllib.error.HTTPError, TokenRefused) as e:
+                if getattr(e, "code", 401) != 401 or tok == self._kept or not self._browser():
+                    raise
+                if attempt:
+                    self._kept = tok
+                    raise
+                if self._access and self._access[1] == tok:
+                    self._access = None
+
     def request(self, method: str, path: str, body=None, timeout: float = 20):
-        url, tok = self.url(), self.token()
-        if not url or not tok:
-            raise HomeError("Home Assistant ще не під'єднано.")
-        return request(url, tok, method, path, body, timeout)
+        return self._with_token(lambda url, tok: request(url, tok, method, path, body, timeout), timeout)
 
     def states(self, max_age: float = 20) -> list[dict]:
         with self._lock:
@@ -133,10 +212,7 @@ class Link:
         return rows
 
     def ws(self, *commands: dict, timeout: float = 20) -> list:
-        url, tok = self.url(), self.token()
-        if not url or not tok:
-            raise HomeError("Home Assistant ще не під'єднано.")
-        return ws_call(url, tok, *commands, timeout=timeout)
+        return self._with_token(lambda url, tok: ws_call(url, tok, *commands, timeout=timeout), timeout)
 
     # ---- під'єднання ----
     def connect(self, url: str, token: str | None) -> dict:
@@ -145,21 +221,80 @@ class Link:
         token = (token or "").strip() or None
         same = url == self.url()
         if token is None:
-            if not same or not self.token():      # чинний токен на іншу адресу не надсилаємо
-                raise HomeError("Для нової адреси потрібен токен.")
-        info = probe(url, token or self.token())
-        if token:
+            if not same or not self.configured():      # чинний токен на іншу адресу не надсилаємо
+                raise HomeError("Для нової адреси потрібен новий вхід або токен.")
             try:
-                self._kr().set_password(self._service, _ACCOUNT, token)
-            except Exception:               # noqa: BLE001
-                raise HomeError("Не вдалося зберегти токен у сховищі облікових даних Windows.") from None
-        with self._lock:
-            self._tok = self._states = None
+                token_now = self.token() or ""
+            except OSError:
+                raise HomeError("За цією адресою ніхто не відповідає. Перевірте адресу й чи ввімкнений Home Assistant.") from None
+        info = probe(url, token or token_now)
+        self._save(url, info, token=token)
+        return info
+
+    def fixed(self) -> bool:
+        """Адресу чи токен задано змінними середовища: сховище тоді нічого не вирішує."""
+        return any(os.environ.get(k) for k in ("HA_URL", "HA_TOKEN", "AIHOME_HA_CREDENTIALS"))
+
+    def connect_login(self, url: str, client: str, code: str, verifier: str = "", still=lambda: True) -> dict:
+        """Завершити вхід через браузер: код → токени. Зберігається лише токен оновлення; still — чи цей вхід ще потрібен."""
+        try:
+            d = token_request(url, {"grant_type": "authorization_code", "code": code, "client_id": client, "code_verifier": verifier})
+        except urllib.error.HTTPError:
+            raise HomeError("Home Assistant не підтвердив вхід. Спробуйте ще раз.") from None
+        except OSError:
+            raise HomeError("За цією адресою ніхто не відповідає. Перевірте адресу й чи ввімкнений Home Assistant.") from None
+        refresh = d.get("refresh_token")
+        if not isinstance(refresh, str) or not refresh:
+            raise HomeError("Home Assistant не підтвердив вхід. Спробуйте ще раз.")
+        login = {"url": url, "client": client, "refresh": refresh}
+        try:
+            info = probe(url, d["access_token"])
+            self._save(url, info, login=login, still=still)
+        except BaseException:
+            _revoke(login)                  # не під'єднались — зайвого входу в HA не лишаємо
+            raise
+        return info
+
+    def _put(self, account: str, value: str | None) -> None:
+        kr = self._kr()
+        if value:
+            kr.set_password(self._service, account, value)
+        elif kr.get_password(self._service, account):
+            kr.delete_password(self._service, account)
+
+    def _save(self, url: str, info: dict, token: str | None = None, login: dict | None = None, still=lambda: True) -> None:
         if self._config is None:
             raise HomeError("Немає конфігурації ядра.")
-        self._config.set("ha", {**self._conf(), "url": url, "kind": info["kind"], "name": info["name"],
-                                "version": info["version"], "admin": info["admin"]})
-        return info
+        with self._change:
+            if not still():
+                raise HomeError("Вхід скасовано.")
+            old_token, old = self._vault()
+            before = {_ACCOUNT: old_token, _LOGIN: json.dumps(old) if old else None}
+            after = {_ACCOUNT: token, _LOGIN: json.dumps(login) if login else None} if token or login else before
+            try:
+                for account in (_LOGIN, _ACCOUNT) if login else (_ACCOUNT, _LOGIN):     # спершу нове, тоді прибрати старе
+                    if after[account] != before[account]:
+                        self._put(account, after[account])
+                self._config.set("ha", {**self._conf(), "url": url, "kind": info["kind"], "name": info["name"],
+                                        "version": info["version"], "admin": info["admin"]})
+            except Exception as e:          # noqa: BLE001
+                for account, value in before.items():
+                    try:
+                        self._put(account, value)
+                    except Exception:       # noqa: BLE001
+                        pass
+                raise HomeError("Не вдалося записати налаштування Mozok на диск." if isinstance(e, OSError) else
+                                "Не вдалося зберегти токен у сховищі облікових даних Windows.") from None
+            finally:
+                self._reset()
+        if (token or login) and old and old["url"] == url:      # на стару адресу не шлемо: там уже може бути хтось інший
+            _revoke(old)
+
+    def _reset(self) -> None:
+        with self._lock:
+            self._tok = self._states = None
+        self._access = self._refused = self._down = None
+        self._kept = ""
 
     def refresh(self) -> dict:
         """Оновити відоме про установку (версія, вид) — після оновлень Home Assistant чи переїзду."""
@@ -172,21 +307,27 @@ class Link:
         return info
 
     def forget(self) -> None:
-        try:
-            self._kr().delete_password(self._service, _ACCOUNT)
-        except Exception:                   # noqa: BLE001
-            pass
-        with self._lock:
-            self._tok = self._states = None
-        if self._config is not None:
-            self._config.set("ha", {})
+        with self._change:
+            old = self._vault()[1]
+            for account in (_ACCOUNT, _LOGIN):
+                try:
+                    self._put(account, None)
+                except Exception:           # noqa: BLE001
+                    pass
+            self._reset()
+            if self._config is not None:
+                self._config.set("ha", {})
+        if old:
+            _revoke(old)
 
     def describe(self) -> dict:
-        c = self._conf()
+        c, o = self._conf(), self._browser()
         kind = c.get("kind")
+        refused = self._refused
         return {"configured": self.configured(), "url": self.url(), "kind": kind, "kind_title": KIND_TITLES.get(kind, ""),
                 "name": c.get("name") or "", "version": c.get("version") or "", "admin": c.get("admin"),
-                "own_token": bool(self._stored()), "supervisor": self.supervisor(), "token_page": self.url() + "/profile/security" if self.url() else ""}
+                "own_token": any(self._vault()), "login": bool(o),
+                "refused": refused[2] if o and refused and refused[0] == o["refresh"] else "", "supervisor": self.supervisor(), "token_page": self.url() + "/profile/security" if self.url() else ""}
 
     def supervisor(self) -> bool:
         """Чи є додатки й керування хостом. Вид ще невідомий — вважаємо, що є: дії самі скажуть, якщо ні."""
@@ -201,6 +342,36 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 _open = urllib.request.build_opener(_NoRedirect).open
+
+
+def _login(stored: str | None) -> dict | None:
+    try:
+        d = json.loads(stored or "")
+        return {k: str(d[k]) for k in ("url", "client", "refresh")}
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def token_request(url: str, form: dict, path: str = "/auth/token", timeout: float = 10) -> dict:
+    """Запит до /auth/*: форма, без заголовка з токеном і без переспрямувань."""
+    req = urllib.request.Request(url + path, method="POST", data=urllib.parse.urlencode(form).encode())
+    with _open(req, timeout=timeout) as f:
+        raw = f.read(100_000)
+    if path != "/auth/token":
+        return {}
+    try:
+        d = json.loads(raw)
+        return {**d, "access_token": str(d["access_token"]), "expires_in": float(d.get("expires_in") or 0)}
+    except (ValueError, KeyError, TypeError):
+        raise HomeError("За цією адресою відповів не Home Assistant.") from None
+
+
+def _revoke(o: dict) -> None:
+    """Прибрати вхід Mozok і в самому Home Assistant. Не вийшло — він лишиться в профілі, доки його не приберуть."""
+    try:
+        token_request(o["url"], {"token": o["refresh"]}, "/auth/revoke", timeout=5)
+    except Exception:                       # noqa: BLE001
+        pass
 
 
 def request(url: str, token: str, method: str, path: str, body=None, timeout: float = 20):
@@ -224,7 +395,7 @@ def ws_call(url: str, token: str, *commands: dict, timeout: float = 20) -> list:
         ws.recv(timeout=10)
         ws.send(json.dumps({"type": "auth", "access_token": token}))
         if json.loads(ws.recv(timeout=10)).get("type") != "auth_ok":
-            raise HomeError("Home Assistant не прийняв токен.")
+            raise TokenRefused("Home Assistant не прийняв токен.")
         for i, cmd in enumerate(commands, 1):
             ws.send(json.dumps({**cmd, "id": i}))
             res = None
@@ -245,6 +416,33 @@ def ws_call(url: str, token: str, *commands: dict, timeout: float = 20) -> list:
     return out
 
 
+def look(url: str) -> None:
+    """Чи за адресою Home Assistant, ще до входу. Причини — ті самі, що й у probe."""
+    try:
+        with _open(url + "/manifest.json", timeout=5) as f:
+            ok = "home assistant" in json.dumps(json.loads(f.read(200_000))).lower()
+    except urllib.error.HTTPError as e:
+        raise _http_error(e.code) from None
+    except ValueError:
+        ok = False
+    except Exception as e:                  # noqa: BLE001
+        raise _net_error(e) from None
+    if not ok:
+        raise HomeError("За цією адресою відповів не Home Assistant.")
+
+
+def _http_error(code: int) -> HomeError:
+    if 300 <= code < 400:
+        return HomeError("Ця адреса переспрямовує на іншу. Вкажіть кінцеву адресу Home Assistant (можливо, https://).")
+    return HomeError(f"За цією адресою відповів не Home Assistant (код {code}).")
+
+
+def _net_error(e: Exception) -> HomeError:
+    if "CERTIFICATE" in str(e).upper():
+        return HomeError("Сертифікат цієї адреси не пройшов перевірку. Спробуйте адресу, що починається з http://.")
+    return HomeError("За цією адресою ніхто не відповідає. Перевірте адресу й чи ввімкнений Home Assistant.")
+
+
 def probe(url: str, token: str) -> dict:
     """Чи це Home Assistant, чи дійсний токен і який це вид установки. Нічого не змінює."""
     try:
@@ -252,15 +450,11 @@ def probe(url: str, token: str) -> dict:
     except urllib.error.HTTPError as e:
         if e.code in (401, 403):
             raise HomeError("Home Assistant не прийняв токен. Створіть новий і вставте його повністю.") from None
-        if 300 <= e.code < 400:
-            raise HomeError("Ця адреса переспрямовує на іншу. Вкажіть кінцеву адресу Home Assistant (можливо, https://).") from None
-        raise HomeError(f"За цією адресою відповів не Home Assistant (код {e.code}).") from None
+        raise _http_error(e.code) from None
     except UnicodeError:
         raise HomeError("У токені є зайві символи. Скопіюйте його ще раз.") from None
     except Exception as e:                  # noqa: BLE001
-        if "CERTIFICATE" in str(e).upper():
-            raise HomeError("Сертифікат цієї адреси не пройшов перевірку. Спробуйте адресу, що починається з http://.") from None
-        raise HomeError("За цією адресою ніхто не відповідає. Перевірте адресу й чи ввімкнений Home Assistant.") from None
+        raise _net_error(e) from None
     if not isinstance(cfg, dict) or "version" not in cfg or "components" not in cfg:
         raise HomeError("За цією адресою відповів не Home Assistant.")
     kind, admin = None, None

@@ -353,6 +353,9 @@ export async function homeConnect(body: { url?: string; token?: string; forget?:
   core.features = h.features;
   return h;
 }
+/** Вхід у Home Assistant через браузер (AH-217). */
+export const homeLogin = (body: { url: string } | { cancel: true }) => call<import("./types").HomeLogin>("/api/v1/home/login", body);
+export const homeLoginState = () => call<import("./types").HomeLogin>("/api/v1/home/login");
 /** Мережа (AH-181): роутери, точки, клієнти. Пароль роутера йде лише в один бік. */
 export async function network(): Promise<import("./types").NetInfo> {
   return call("/api/v1/network");

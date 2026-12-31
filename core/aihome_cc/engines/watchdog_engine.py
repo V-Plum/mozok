@@ -41,6 +41,7 @@ class WatchdogEngine(Engine):
         self._prev_frigate_high: list = []
         self._prev_solar_unavail = False
         self._ha_down = False
+        self._refused = False
         # Нові проблеми інтеграцій, що чекають другого запуску поспіль (дебаунс, 11.10.2026).
         self._pending: set[str] = set()
         # Стан самолікування камер (cam_streak/cam_stage/frigate_restart_at) — для wd.check_cameras.
@@ -94,6 +95,7 @@ class WatchdogEngine(Engine):
             self._ha_down = bool(st.get("ha_down", False))
             self._prev_frigate_high = st.get("frigate_high", []) or []
             self._prev_solar_unavail = bool(st.get("solarman_unavail", False))
+            self._refused = bool(st.get("ha_refused", False))
             self._pending = set(st.get("pending", []) or [])
             self._cam_state = st.get("cam", {}) or {}
 
@@ -101,7 +103,7 @@ class WatchdogEngine(Engine):
         try:
             _CC_STATE.parent.mkdir(parents=True, exist_ok=True)
             _CC_STATE.write_text(json.dumps({
-                "ha_down": self._ha_down, "problems": self._prev_problems,
+                "ha_down": self._ha_down, "ha_refused": self._refused, "problems": self._prev_problems,
                 "frigate_high": self._prev_frigate_high,
                 "solarman_unavail": self._prev_solar_unavail,
                 "pending": sorted(self._pending),
@@ -124,6 +126,19 @@ class WatchdogEngine(Engine):
         mute = tuple(wd.CFG.get("mute_notify_prefixes", []))
         reachable = wd.check_ha_reachable()   # терпимо ~3хв на фейлі
 
+        refused = "" if reachable else getattr(wd, "login_refused", str)()
+        if refused:                           # HA живий, але вхід Mozok не приймає (AH-217): решті перевірок ходити нема з чим
+            if self._ha_down:
+                self._emit("ha:down", "✅ Home Assistant знову відповідає.", "info", RESOLVED, source="ha")
+            if not self._refused:
+                self._emit("ha_login:refused", refused, "critical", NEW, source="ha")
+            self._ha_down, self._refused = False, True
+            self._save_state()
+            return {"ha_reachable": False, "login_refused": refused, "problem_count": len(self._prev_problems), "problems": self._prev_problems,
+                    "ha_down": False, "checks": self._checks, "checked_at": time.strftime("%Y-%m-%d %H:%M:%S")}
+        if self._refused and reachable:
+            self._emit("ha_login:refused", "✅ Home Assistant знову приймає вхід Mozok.", "info", RESOLVED, source="ha")
+            self._refused = False
         if not reachable:
             if not self._ha_down:
                 if wd.in_maintenance("ha_until"):
