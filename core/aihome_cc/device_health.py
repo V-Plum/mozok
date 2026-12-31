@@ -18,6 +18,7 @@ import threading
 import time
 
 from . import ha_tools as ht, paths
+from .battery_charge import charge_forecast, says
 from .battery_forecast import EMPTY, REPLACED, forecast
 from .engines.base import Engine
 
@@ -57,6 +58,10 @@ def _pct(v) -> float | None:
     return x if 0 <= x <= 100 else None
 
 
+def _urgency(b: dict) -> tuple:
+    return ORDER[b["state"]], b["days"] if b["days"] is not None else 999, b["level"] if b["level"] is not None else 101, b["name"]
+
+
 class DeviceHealth(Engine):
     name = "device_health"
 
@@ -74,6 +79,7 @@ class DeviceHealth(Engine):
         self._lqi: dict[str, dict[str, list]] = {k: {d: x for d, x in v.items() if isinstance(x, list) and len(x) == 2 and all(map(num, x)) and re.fullmatch(r"[0-9]{1,6}", d)}
                                                  for k, v in part("lqi").items() if isinstance(v, dict)}      # ieee → доба → [сума, скільки]
         self._types: dict[str, str] = {k: v for k, v in part("types").items() if isinstance(v, str)}
+        self._charge: dict[str, bool] = {k: v for k, v in part("charge").items() if isinstance(v, bool)}      # вибір людини: вбудований акумулятор чи ні
         self._muted: dict[str, dict] = {k: v for k, v in part("muted").items() if isinstance(v, dict)}
         self._level: dict[str, float] = {k: v for k, v in part("level").items() if num(v)}      # сутність → останній відомий рівень: замовклий пристрій його вже не каже
         self._low: dict[str, bool] = {k: v for k, v in part("low").items() if isinstance(v, bool)}      # те саме для датчика «батарейка сідає»
@@ -296,25 +302,7 @@ class DeviceHealth(Engine):
             elif not blind:
                 self._gone.setdefault(did, now)
             powered = bool(d["level"] or d["low"])
-            low = False
-            for e in d["low"]:                           # замовклий датчик рівня вже не каже — віримо останньому слову
-                st = (states.get(e) or {}).get("state")
-                if st in ("on", "off"):
-                    self._low[e] = st == "on"
-                low = low or self._low.get(e, False)
-            charged = False
-            cells = []                                   # батарейок у пристрої може бути кілька (замок і клавіатура): показуємо найгіршу
-            for e in d["level"]:
-                known, fc = self._reading(e, states.get(e) or {}), {}
-                if e in self._days:
-                    fc = forecast(self._days[e], now / 86400, known)
-                charged = charged or bool(fc.get("charged"))
-                if not fc.get("charged") and not (fc.get("dead") and not known):
-                    left = fc.get("days") if known is not None else None
-                    st = ("now" if known is not None and known <= EMPTY else "soon" if (left <= SOON_DAYS if left is not None else known is not None and known <= LOW)
-                          else "later" if left is not None else "ok")
-                    cells.append((ORDER[st], known if known is not None else 101, st, known, left, fc.get("replaced")))
-            _, _, state, known, left, changed_at = min(cells, key=lambda c: c[:2], default=(0, 0, "ok", None, None, None))
+            battery, known, low = self._battery(did, d, states, now)
             heard = self._heard.get(d["ieee"] or "")
             since = self._gone.get(did)
             if powered and heard and fresh and (since is None or heard[0] < since):
@@ -326,19 +314,49 @@ class DeviceHealth(Engine):
                 self._quiet[did] = since
             else:
                 self._quiet.pop(did, None)
-            if cells or d["low"] and not charged:     # лише акумулятори — не батарейки, що б не казав їхній датчик «сідає»
-                st = "now" if low else state
-                batteries.append({**row, "level": None if known is None else round(known), "state": st, "days": left,
-                                  "replaced": round(changed_at * 86400) if changed_at else None, "type": self._types.get(did) or d["kind"]})
+            if battery:
+                batteries.append({**row, **battery})
             if quiet:
                 silent.append({**row, "since": round(since), "battery": powered, "level": None if known is None else round(known),
-                               "flat": powered and (low or known is not None and known <= LOW)})
+                               "flat": powered and (low or known is not None and known <= LOW), "charge": powered and self._charges(did, d)})
             elif d["ieee"]:
                 q = self._link(d["ieee"], today)
                 if q:
                     links.append({**row, **q})
-        batteries.sort(key=lambda b: (ORDER[b["state"]], b["days"] if b["days"] is not None else 999, b["level"] if b["level"] is not None else 101, b["name"]))
+        batteries.sort(key=_urgency)
         self._view = {"batteries": batteries, "silent": sorted(silent, key=lambda s: s["since"]), "links": sorted(links, key=lambda x: x["lqi"])}
+
+    def _charges(self, did: str, d: dict) -> bool:
+        """Вбудований акумулятор: вибір людини, а без нього — те, що сказано словами в типі."""
+        return self._charge.get(did, says(self._types.get(did) or d["kind"]))
+
+    def _battery(self, did: str, d: dict, states: dict, now: float) -> tuple[dict | None, float | None, bool]:
+        """→ (рядок картки або None, рівень, чи каже пристрій «сідає»). Порожні states — порахувати з уже відомого."""
+        low, charge = False, self._charges(did, d)
+        for e in d["low"]:                               # замовклий датчик рівня вже не каже — віримо останньому слову
+            st = (states.get(e) or {}).get("state")
+            if st in ("on", "off"):
+                self._low[e] = st == "on"
+            low = low or self._low.get(e, False)
+        hidden = False
+        cells = []                                       # батарейок у пристрої може бути кілька (замок і клавіатура): показуємо найгіршу
+        for e in d["level"]:
+            known, fc = self._reading(e, states.get(e) or {}), {}
+            if e in self._days:
+                fc = (charge_forecast if charge else forecast)(self._days[e], now / 86400, known)
+            # Часто заряджають, а людина про це нічого не казала (пилосос на базі): не батарейка, нагадувати нема про що.
+            often = bool(fc.get("charged")) and did not in self._charge
+            hidden = hidden or often
+            if not often and not (fc.get("dead") and not known):
+                left = fc.get("days") if known is not None else None
+                st = ("now" if known is not None and known <= EMPTY else "soon" if (left <= SOON_DAYS if left is not None else known is not None and known <= LOW)
+                      else "later" if left is not None else "ok")
+                cells.append((ORDER[st], known if known is not None else 101, st, known, left, fc.get("replaced")))
+        _, _, state, known, left, at = min(cells, key=lambda c: c[:2], default=(0, 0, "ok", None, None, None))
+        if not cells and (hidden or not d["low"]):       # лише акумулятори — не батарейки, що б не казав їхній датчик «сідає»
+            return None, known, low
+        return {"level": None if known is None else round(known), "state": "now" if low else state, "days": left, "replaced": round(at * 86400) if at else None,
+                "type": self._types.get(did) or d["kind"], "charge": charge}, known, low
 
     def _reading(self, eid: str, st: dict) -> float | None:
         """Рівень, якому віримо: останній відомий, якщо зараз його немає; раптовий провал — коли датчик підтвердив його
@@ -373,12 +391,23 @@ class DeviceHealth(Engine):
         bad = {}
         for b in self._view["batteries"]:
             if b["state"] == "now" and b["id"] not in self._muted:
-                bad["dev:bat:" + b["id"]] = f"Замініть батарейку: «{b['name']}»"
+                bad["dev:bat:" + b["id"]] = f"Зарядіть: «{b['name']}»" if b["charge"] else f"Замініть батарейку: «{b['name']}»"
         for s in self._view["silent"]:
             if s["id"] not in self._muted and "dev:bat:" + s["id"] not in bad:
                 bad["dev:quiet:" + s["id"]] = f"Пристрій давно мовчить: «{s['name']}»"
-        changed, self.confirmed = set(bad) != set(self.confirmed), bad
+        changed, self.confirmed = bad != self.confirmed, bad
         return changed
+
+    def _redraw(self, did: str, d: dict) -> None:
+        """Показати вибір людини одразу, не чекаючи на наступний огляд."""
+        battery = self._battery(did, d, {}, self._now())[0]
+        rows = [b for b in self._view["batteries"] if b["id"] != did]
+        if battery:
+            rows.append({"id": did, "name": d["name"], "area": d["area"], **battery})
+        self._view["batteries"] = sorted(rows, key=_urgency)
+        for s in self._view["silent"]:
+            if s["id"] == did:
+                s["charge"] = s["battery"] and self._charges(did, d)
 
     def _save(self) -> None:
         if self._hold:
@@ -386,7 +415,7 @@ class DeviceHealth(Engine):
         tmp = self._file.with_suffix(".tmp")
         try:
             self._file.parent.mkdir(parents=True, exist_ok=True)
-            tmp.write_text(json.dumps({"heard": self._heard, "gone": self._gone, "lqi": self._lqi, "types": self._types, "muted": self._muted, "level": self._level,
+            tmp.write_text(json.dumps({"heard": self._heard, "gone": self._gone, "lqi": self._lqi, "types": self._types, "charge": self._charge, "muted": self._muted, "level": self._level,
                                        "low": self._low, "quiet": self._quiet, "report": self._report_at, "up": self._up, "total": self._total},
                                       ensure_ascii=False), encoding="utf-8")
             tmp.replace(self._file)
@@ -401,7 +430,7 @@ class DeviceHealth(Engine):
             names = {d: r["name"] for d, r in self._devices.items()}
             buy: dict[str, dict] = {}
             for b in v["batteries"]:
-                if b["state"] not in ("now", "soon"):
+                if b["charge"] or b["state"] not in ("now", "soon"):
                     continue
                 m = _QTY.match(b["type"])
                 n, kind = (int(m[1]), m[2].strip()) if m else (1, b["type"])
@@ -427,15 +456,16 @@ class DeviceHealth(Engine):
             if self._at is None:
                 return [{"id": "dev:state", "state": "unknown", "title": "Пристрої: ще не перевірено", "detail": ""}]
             out = [{"id": k, "state": "warn", "title": t, "detail": ""} for k, t in self.confirmed.items()]
-            soon = sum(b["state"] == "soon" and b["id"] not in self._muted for b in self._view["batteries"])
+            soon = [b["charge"] for b in self._view["batteries"] if b["state"] == "soon" and b["id"] not in self._muted]
+            month = [f"{verb} цього місяця: {n}" for verb, n in (("замінити", soon.count(False)), ("зарядити", soon.count(True))) if n]
             if not out and self._report_at and self._blind():
                 out.append({"id": "dev:state", "state": "unknown", "title": "Датчики Zigbee: зв'язок не перевіряється", "detail": "Zigbee2MQTT не надсилає звітів"})
             elif not out:
-                out.append({"id": "dev:state", "state": "ok", "title": "Батарейки заряджені, датчики на зв'язку", "detail": f"замінити цього місяця: {soon}" if soon else ""})
+                out.append({"id": "dev:state", "state": "ok", "title": "Батарейки заряджені, датчики на зв'язку", "detail": " · ".join(month)})
             return out
 
-    def set(self, device: str, actor: str, kind: str | None = None, muted: bool | None = None) -> dict:
-        """Рішення людини: які батарейки в пристрої; не нагадувати про нього (пульт у шухляді, сезонний датчик)."""
+    def set(self, device: str, actor: str, kind: str | None = None, muted: bool | None = None, charge: bool | None = None) -> dict:
+        """Рішення людини: які батарейки в пристрої; що це вбудований акумулятор; не нагадувати про нього (пульт у шухляді, сезонний датчик)."""
         with self._lock:
             d = self._devices.get(device)
             if d is None and not (muted is False and device in self._muted):
@@ -447,10 +477,10 @@ class DeviceHealth(Engine):
                     self._types[device] = kind
                 else:
                     self._types.pop(device, None)
-                for b in self._view["batteries"]:
-                    if b["id"] == device:
-                        b["type"] = kind or d["kind"]
                 note = f"Пристрої: батарейки «{name}» — {kind or 'не вказано'}"
+            elif charge is not None:
+                self._charge[device] = charge
+                note = f"Пристрої: «{name}» заряджають" if charge else f"Пристрої: у «{name}» міняють батарейки"
             elif muted is not None:
                 if muted:
                     self._muted[device] = {"name": name, "at": round(self._now()), "by": actor}
@@ -459,6 +489,8 @@ class DeviceHealth(Engine):
                 note = f"Пристрої: про «{name}» більше не нагадувати" if muted else f"Пристрої: «{name}» знову під наглядом"
             else:
                 raise DeviceError("Нічого міняти.")
+            if d is not None and muted is None:              # тип теж може сказати «заряджається»
+                self._redraw(device, d)
             changed = self._judge()
             self._save()
         self.facade.journal.add(actor, "devices.set", True, note)

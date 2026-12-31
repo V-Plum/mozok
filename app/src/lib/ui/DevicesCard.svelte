@@ -13,6 +13,10 @@
   const canAct = $derived(!isWeb || !!core.web.can_act);
   const due = $derived((info?.batteries ?? []).filter((b) => b.state === "now" || b.state === "soon"));
   const rest = $derived((info?.batteries ?? []).filter((b) => b.state === "later" || b.state === "ok"));
+  const lists = $derived([
+    { title: t("Замінити цього місяця"), rows: due.filter((b) => !b.charge) },
+    { title: t("Зарядити цього місяця"), rows: due.filter((b) => b.charge) },
+  ].filter((x) => x.rows.length));
   const calm = $derived(!!info && !due.length && !info.silent.length && !info.links.length);
 
   let turn = 0; // відповідь на старіше запитання не має стерти щойно збережене
@@ -25,7 +29,7 @@
       /* ядро старішої версії або не відповідає: картки просто немає */
     }
   }
-  async function set(id: string, what: { type?: string; muted?: boolean }) {
+  async function set(id: string, what: { type?: string; muted?: boolean; charge?: boolean }) {
     busy = id;
     turn++;
     try {
@@ -42,6 +46,10 @@
   async function retype(el: HTMLInputElement, b: BatteryRow) {
     if (!(await set(b.id, { type: el.value.trim() }))) el.value = b.type;
   }
+  // Вбудований акумулятор (AH-327): його заряджають, тож тип батарейки не потрібен.
+  async function recharge(el: HTMLInputElement, b: BatteryRow) {
+    if (!(await set(b.id, { charge: el.checked }))) el.checked = !!b.charge;
+  }
   async function hush(d: { id: string; name: string }) {
     if (await set(d.id, { muted: true })) toast(true, t("Про «{name}» нагадувань не буде: ні про батарейку, ні про мовчання. Повернути можна внизу картки.", { name: d.name }));
   }
@@ -49,8 +57,8 @@
   const left = (d: number) => (d < 14 ? t("вистачить приблизно на {n} дн.", { n: d }) : d < 60 ? t("вистачить приблизно на {n} тиж.", { n: Math.round(d / 7) }) : t("вистачить приблизно на {n} міс.", { n: Math.round(d / 30) }));
   const quiet = (since: number) => { const h = Math.max(1, Math.round((Date.now() / 1000 - since) / 3600)); return h < 48 ? t("мовчить {n} год", { n: h }) : t("мовчить {n} дн.", { n: Math.round(h / 24) }); };
   function about(b: BatteryRow): string {
-    return [b.area, b.level == null ? t("рівень невідомий") : `${b.level} %`, b.state === "now" ? t("замініть зараз") : b.days != null ? left(b.days) : b.state === "soon" ? t("рівень низький") : "",
-            b.replaced ? t("замінено {d}", { d: day(b.replaced) }) : ""].filter(Boolean).join(" · ");
+    return [b.area, b.level == null ? t("рівень невідомий") : `${b.level} %`, b.state === "now" ? (b.charge ? t("зарядіть зараз") : t("замініть зараз")) : b.days != null ? left(b.days) : b.state === "soon" ? t("рівень низький") : "",
+            b.replaced ? (b.charge ? t("заряджено {d}", { d: day(b.replaced) }) : t("замінено {d}", { d: day(b.replaced) })) : ""].filter(Boolean).join(" · ");
   }
   // «Огляд» відкривається раніше, ніж з'являється зв'язок з ядром; і перший огляд пристроїв ядро робить не одразу.
   const known = $derived(!!info?.at);
@@ -69,10 +77,16 @@
   <li><div class="row"><Dot state={b.state === "now" ? "warn" : b.state === "soon" ? "unknown" : "ok"} size="s" />
       <div class="it"><span class="selectable">{b.name}</span><span class="muted num selectable">{about(b)}</span></div>
       {#if canAct}
-        <input class="kind" value={b.type} maxlength="20" placeholder={t("тип, напр. 2×AAA")} aria-label={t("Тип батарейок: {name}", { name: b.name })} readonly={busy === b.id}
-               onchange={(e) => retype(e.currentTarget, b)} />
+        {#if b.charge !== undefined}
+          <label class="charge"><input type="checkbox" checked={b.charge} disabled={busy === b.id} aria-label={t("Потрібно зарядити: {name}", { name: b.name })} onchange={(e) => recharge(e.currentTarget, b)} />
+            <span>{t("Потрібно зарядити")}</span></label>
+        {/if}
+        {#if !b.charge}
+          <input class="kind" value={b.type} maxlength="20" placeholder={t("тип, напр. 2×AAA")} aria-label={t("Тип батарейок: {name}", { name: b.name })} readonly={busy === b.id}
+                 onchange={(e) => retype(e.currentTarget, b)} />
+        {/if}
         {@render mute(b)}
-      {:else if b.type}<span class="muted num">{b.type}</span>{/if}
+      {:else if b.type && !b.charge}<span class="muted num">{b.type}</span>{/if}
     </div></li>
 {/snippet}
 
@@ -83,17 +97,17 @@
     {#if info.buy.length}
       <p class="buy selectable"><b>{t("Що купити:")}</b> {info.buy.map((x) => (x.type ? `${x.type} × ${x.n}` : t("тип не вказано: {names}", { names: x.names.join(", ") }))).join(" · ")}</p>
     {/if}
-    {#if due.length}
-      <h4>{t("Замінити цього місяця")}</h4>
-      <ul>{#each due as b (b.id)}{@render battery(b)}{/each}</ul>
-    {/if}
+    {#each lists as l (l.title)}
+      <h4>{l.title}</h4>
+      <ul>{#each l.rows as b (b.id)}{@render battery(b)}{/each}</ul>
+    {/each}
     {#if info.silent.length}
       <h4>{t("Давно мовчать")}</h4>
       <ul>
         {#each info.silent as s (s.id)}
           <li><div class="row"><Dot state="warn" size="s" />
               <div class="it"><span class="selectable">{s.name}</span>
-                <span class="muted num selectable">{[s.area, quiet(s.since), s.flat ? t("ймовірно, сіла батарейка") : s.battery ? t("перевірте батарейку й чи пристрій на місці") : t("перевірте живлення")].filter(Boolean).join(" · ")}</span></div>
+                <span class="muted num selectable">{[s.area, quiet(s.since), s.flat ? (s.charge ? t("ймовірно, розрядився: зарядіть") : t("ймовірно, сіла батарейка")) : s.charge ? t("перевірте заряд і чи пристрій на місці") : s.battery ? t("перевірте батарейку й чи пристрій на місці") : t("перевірте живлення")].filter(Boolean).join(" · ")}</span></div>
               {#if canAct}{@render mute(s)}{/if}
             </div></li>
         {/each}
@@ -137,11 +151,13 @@
   .it { flex: 1; display: grid; min-width: 0; gap: 1px; }
   .it > * { overflow-wrap: anywhere; }
   .it > :not(:first-child) { font-size: var(--f-xs); }
-  .kind { width: 11em; min-height: 32px; background: var(--hover); border: 0; border-radius: var(--r-s); padding: 6px 10px; color: var(--text); font: inherit; font-size: var(--f-xs); box-shadow: inset 0 0 0 1px var(--line); }
+  .charge { display: inline-flex; align-items: center; gap: var(--s2); min-height: 32px; font-size: var(--f-xs); color: var(--muted); cursor: pointer; }
+  .charge input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+  .kind { width: 15em; min-height: 32px; background: var(--hover); border: 0; border-radius: var(--r-s); padding: 6px 10px; color: var(--text); font: inherit; font-size: var(--f-xs); box-shadow: inset 0 0 0 1px var(--line); }
   p { margin: 0; }
   .buy { overflow-wrap: anywhere; }
   .note { font-size: var(--f-xs); }
   .more { justify-self: start; min-height: 32px; padding: var(--s1) var(--s3); margin-left: calc(-1 * var(--s3)); border: 0; border-radius: 999px; background: none; color: var(--muted); font: inherit; font-size: var(--f-xs); }
   .more:hover { background: var(--hover); color: var(--text); }
-  @media (max-width: 760px) { .row { flex-wrap: wrap; justify-content: flex-end; } .row .it { flex: 1 1 calc(100% - 40px); } }
+  @media (max-width: 760px) { .row { flex-wrap: wrap; justify-content: flex-end; } .row .it { flex: 1 1 calc(100% - 40px); } .kind { flex: 1 1 15em; } }
 </style>

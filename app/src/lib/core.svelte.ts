@@ -393,7 +393,7 @@ export async function security(): Promise<import("./types").SecurityInfo> {
 export async function deviceHealth(): Promise<import("./types").DeviceHealthInfo> {
   return call("/api/v1/devices");
 }
-export async function deviceSet(device: string, what: { type?: string; muted?: boolean }): Promise<import("./types").DeviceHealthInfo> {
+export async function deviceSet(device: string, what: { type?: string; muted?: boolean; charge?: boolean }): Promise<import("./types").DeviceHealthInfo> {
   return call("/api/v1/devices", { device, ...what });
 }
 /** Зміни автоматизацій, скриптів і сцен Home Assistant (AH-205). */

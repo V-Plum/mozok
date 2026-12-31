@@ -207,12 +207,13 @@ def routes(facade: ServiceFacade, g) -> list:
         return _Json(await run_in_threadpool(dev.describe) if dev else {"batteries": [], "silent": [], "links": [], "buy": [], "muted": [], "gaps": [], "at": None})
 
     async def device_health_set(r):
-        """{"device", "type": "2×AAA"} — які батарейки; {"device", "muted": bool} — не нагадувати про пристрій. Рішення людини."""
+        """{"device", "type": "2×AAA"} — які батарейки; {"device", "charge": bool} — вбудований акумулятор, його заряджають; {"device", "muted": bool} — не нагадувати про пристрій. Рішення людини."""
         from ..device_health import DeviceError
         b = await _body(r)
         try:
             return _Json(await run_in_threadpool(facade.device_health.set, str(b.get("device") or ""), r.state.actor,
-                                                 b["type"] if isinstance(b.get("type"), str) else None, b["muted"] if isinstance(b.get("muted"), bool) else None))
+                                                 b["type"] if isinstance(b.get("type"), str) else None, b["muted"] if isinstance(b.get("muted"), bool) else None,
+                                                 b["charge"] if isinstance(b.get("charge"), bool) else None))
         except DeviceError as e:
             return _Json({"error": str(e)}, status_code=400)
 
