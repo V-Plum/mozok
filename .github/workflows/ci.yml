@@ -62,3 +62,7 @@ jobs:
       - name: Shell tests
         working-directory: app/src-tauri
         run: cargo test --locked
+      # Частина коду є лише у збірці для випуску (cfg(not(debug_assertions))): тести її не компілюють.
+      - name: Shell release build compiles
+        working-directory: app/src-tauri
+        run: cargo check --release --locked

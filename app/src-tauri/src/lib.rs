@@ -3,6 +3,7 @@
 
 mod memory;
 mod mode;
+mod owner;
 mod supervisor;
 mod voice;
 mod wake;
@@ -39,6 +40,21 @@ fn core_info(sup: State<supervisor::Supervisor>) -> CoreInfo {
         .map(|s| s.trim().to_string())
         .unwrap_or_default();
     CoreInfo { url, token, token_file }
+}
+
+/// Підпис власника для одного запиту вікна до ядра (AH-253). Сам ключ сторінці не видається:
+/// токен із файлу читає будь-яка програма користувача, а зміни ядро приймає лише з таким підписом.
+/// `boot` — мітка запуску того, кому йде запит; `body` — тіло текстом або `body_sha` — його готовий відбиток.
+#[tauri::command]
+fn owner_sign(
+    sup: State<supervisor::Supervisor>,
+    boot: String,
+    method: String,
+    target: String,
+    body: Option<String>,
+    body_sha: Option<String>,
+) -> String {
+    sup.owner_sign(&boot, &method, &target, body.as_deref(), body_sha.as_deref())
 }
 
 /// Куди відкрити застосунок: `--page settings`, `--action plex.restart`.
@@ -207,8 +223,22 @@ fn show_main(app: &AppHandle) {
     }
 }
 
+/// Чужі змінні оточення не повинні відкривати вікну порт налагодження чи підміняти йому рушій або профіль:
+/// через них сторонній процес викликав би команди оболонки від імені сторінки (AH-253). У збірці для
+/// розробки лишаємо як є — там цими змінними користуються.
+fn scrub_env() {
+    if cfg!(debug_assertions) {
+        return;
+    }
+    for name in ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", "WEBVIEW2_USER_DATA_FOLDER"] {
+        // SAFETY: перший рядок run() — інших потоків у процесі ще немає, оточення ніхто не читає.
+        unsafe { std::env::remove_var(name) };
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    scrub_env();
     let args: Vec<String> = std::env::args().collect();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
@@ -233,6 +263,7 @@ pub fn run() {
         .manage(Launch(Mutex::new(parse_intent(&args))))
         .invoke_handler(tauri::generate_handler![
             core_info,
+            owner_sign,
             launch_intent,
             set_shell,
             set_tray,

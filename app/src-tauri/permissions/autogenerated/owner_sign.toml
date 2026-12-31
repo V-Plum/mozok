@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-owner-sign"
+description = "Enables the owner_sign command without any pre-configured scope."
+commands.allow = ["owner_sign"]
+
+[[permission]]
+identifier = "deny-owner-sign"
+description = "Denies the owner_sign command without any pre-configured scope."
+commands.deny = ["owner_sign"]

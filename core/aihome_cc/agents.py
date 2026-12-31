@@ -29,7 +29,7 @@ import urllib.error
 import urllib.request
 import uuid
 
-from . import paths
+from . import OWNER_KEY, owner as owner_mod, paths
 from . import agent_guard, agent_status, ptyhost
 
 _TABS = paths.STATE / "agent_tabs.json"
@@ -166,6 +166,8 @@ class AgentRegistry:
         self.kit = None                                # AH-184: скіли й сервер MCP для агентів; ставить ядро
         self.port = port
         self.url = f"http://127.0.0.1:{port}"
+        self._host_boot = ""          # мітка запуску хоста для підпису власника (AH-253)
+        self._warned_keyless = False
         self._tabs_path = tabs_path
         self._spawn_host = spawn_host
         self._status_dir = status_dir
@@ -229,11 +231,31 @@ class AgentRegistry:
     def _token(self) -> str:
         return ptyhost.TOKEN_FILE.read_text(encoding="ascii").strip()
 
-    def _call(self, path: str, body: dict | None = None, timeout: float = 6.0):
-        req = urllib.request.Request(
-            self.url + path, data=None if body is None else json.dumps(body).encode("utf-8"),
-            headers={"Authorization": "Bearer " + self._token(), "Content-Type": "application/json"},
-            method="GET" if body is None else "POST")
+    def sign_host(self, method: str, target: str, body: bytes = b"", fresh: bool = False) -> str:
+        """Підпис власника для хоста (AH-253): той самий ключ оболонки, мітка запуску — хостова, з його /info.
+        Без ключа (ядро без оболонки) — порожньо, хост тоді теж без ключа."""
+        if not OWNER_KEY:
+            return ""
+        if fresh or not self._host_boot:
+            try:
+                info = self._call("/info", timeout=2.0)
+            except AgentError:
+                info = {}
+            self._host_boot = str(info.get("boot") or "")
+            if info and not info.get("signed") and not self._warned_keyless:
+                self._warned_keyless = True      # хост підняли без оболонки: він приймає сам токен, поки його не перезапустять
+                self.log.warning("агенти: хост терміналів працює без ключа власника (запущений без оболонки Mozok) — "
+                                 "керувати терміналами можна за самим токеном із файлу, доки хост не перезапущено")
+        return owner_mod.sign(OWNER_KEY, "host", self._host_boot, method, target, body)
+
+    def _call(self, path: str, body: dict | None = None, timeout: float = 6.0, _again: bool = False):
+        data = None if body is None else json.dumps(body).encode("utf-8")
+        headers = {"Authorization": "Bearer " + self._token(), "Content-Type": "application/json"}
+        if data is not None:
+            sign = self.sign_host("POST", path, data, fresh=_again)
+            if sign:
+                headers[owner_mod.HEADER] = sign
+        req = urllib.request.Request(self.url + path, data=data, headers=headers, method="GET" if body is None else "POST")
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 return json.loads(r.read())
@@ -242,6 +264,8 @@ class AgentRegistry:
                 msg = json.loads(e.read()).get("error") or str(e.code)
             except ValueError:
                 msg = str(e.code)
+            if e.code == 403 and msg == "owner_key" and data is not None and not _again:
+                return self._call(path, body, timeout, _again=True)      # хост перезапускався: у нього нова мітка
             raise AgentError(msg) from e
         except OSError as e:
             raise AgentError("Хост терміналів не відповідає.") from e
@@ -273,7 +297,9 @@ class AgentRegistry:
             in_job = os.environ.get("MOZOK_JOB") == "1"
             for flags in ((_DETACHED,) if in_job else (_DETACHED | _BREAKAWAY, _DETACHED)):
                 try:
+                    # Ключ власника хост отримує так само, як ядро: через оточення, і одразу його звідти прибирає.
                     subprocess.Popen(cmd, cwd=str(paths.CODE), creationflags=flags, close_fds=True,
+                                     env=dict(os.environ, MOZOK_OWNER_KEY=OWNER_KEY) if OWNER_KEY else None,
                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                     break
                 except OSError as e:      # вихід із job-об'єкта задачі заборонено — пробуємо без нього

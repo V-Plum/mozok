@@ -34,7 +34,7 @@ import time
 
 import uvicorn
 
-from . import paths
+from . import OWNER_KEY, owner as owner_mod, paths
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.cors import CORSMiddleware
@@ -173,9 +173,13 @@ class Session:
                 "command": os.path.basename(self.argv[0]) if self.argv else ""}
 
 
-def build_app(token: str) -> Starlette:
+def build_app(token: str, owner: str = "") -> Starlette:
+    """owner — ключ власника (AH-253): з ним усе, крім читання, приймається лише з підписом (owner.py). Підписує
+    лише ядро (воно отримало той самий ключ від оболонки); вікно застосунку ходить сюди через ядро. Токен із
+    файлу сам дає тільки перелік."""
     sessions: dict[str, Session] = {}
     started = time.time()
+    verifier = owner_mod.Verifier(owner, "host")
 
     def authed(conn) -> bool:
         got = conn.headers.get("authorization", "")
@@ -186,6 +190,11 @@ def build_app(token: str) -> Starlette:
         async def wrapped(request):
             if not authed(request):
                 return JSONResponse({"error": "unauthorized"}, status_code=401)
+            if request.method not in ("GET", "HEAD"):
+                stamp = request.headers.get(owner_mod.HEADER)
+                if not verifier.plausible(stamp) or not verifier.check(
+                        stamp, request.method, owner_mod.target_of(request.scope), await request.body()):
+                    return JSONResponse({"error": "owner_key", "code": "owner_key"}, status_code=403)
             return await handler(request)
         return wrapped
 
@@ -198,7 +207,7 @@ def build_app(token: str) -> Starlette:
 
     async def info(_r):
         return JSONResponse({"version": VERSION, "pid": os.getpid(), "started": started,
-                             "sessions": len(sessions)})
+                             "sessions": len(sessions), "boot": verifier.boot, "signed": bool(verifier.key)})
 
     async def list_sessions(_r):
         return JSONResponse({"sessions": [s.public() for s in sessions.values()]})
@@ -268,6 +277,9 @@ def build_app(token: str) -> Starlette:
         if not authed(ws) or (ws.headers.get("origin") and ws.headers["origin"] not in ORIGINS):
             await ws.close(code=4401)
             return
+        if not verifier.check(ws.query_params.get("sign"), "GET", ws.scope.get("path", "")):
+            await ws.close(code=4403)          # у терміналі можна друкувати: канал лише з підписом
+            return
         s = sessions.get(ws.path_params["sid"])
         if s is None:
             await ws.close(code=4404)
@@ -318,7 +330,7 @@ def build_app(token: str) -> Starlette:
     ]
     return Starlette(routes=routes, middleware=[Middleware(
         CORSMiddleware, allow_origins=ORIGINS, allow_methods=["GET", "POST"],
-        allow_headers=["authorization", "content-type"])])
+        allow_headers=["authorization", "content-type", owner_mod.HEADER])])
 
 
 def main(port: int = DEFAULT_PORT) -> int:
@@ -331,7 +343,7 @@ def main(port: int = DEFAULT_PORT) -> int:
                                      "version": VERSION}), encoding="utf-8")
     _log(f"хост терміналів запущено: 127.0.0.1:{port}, pid {os.getpid()}")
     try:
-        uvicorn.run(build_app(token), host="127.0.0.1", port=port, log_config=None, access_log=False,
+        uvicorn.run(build_app(token, OWNER_KEY), host="127.0.0.1", port=port, log_config=None, access_log=False,
                     lifespan="off", ws="websockets-sansio")
     except BaseException as e:              # noqa: BLE001 — у журнал, бо вікна й stderr немає
         _log(f"хост терміналів зупинився: {e!r}")

@@ -7,6 +7,7 @@
   ],
   "permissions": [
     "allow-core-info",
+    "allow-owner-sign",
     "allow-launch-intent",
     "allow-set-shell",
     "allow-set-tray",

@@ -9,7 +9,8 @@
   import { canPaste, copyText, menu, type MenuItem } from "$lib/menu";
   import { prefs } from "$lib/prefs.svelte";
 
-  let { id, url, onexit, focus = true }: { id: string; url: string; onexit?: () => void; focus?: boolean } = $props();
+  // url — адреса хоста терміналів: сторінка показує термінал, лише коли хост є; сам канал іде через ядро.
+  let { id, onexit, focus = true }: { id: string; url?: string; onexit?: () => void; focus?: boolean } = $props();
   let box: HTMLDivElement;
   let linked = $state(false);
   let term: Terminal | null = null;
@@ -42,20 +43,44 @@
     tm.open(box);
     fit.fit();
     term = tm;
-    const ws = agentSocket(url, id);
-    const send = (m: object) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(m));
-    ws.onopen = () => {
-      linked = true;
-      // Хвіст виводу TUI міг початися з середини кадру: зміна розміру змушує програму перемалювати екран.
-      send({ t: "r", c: tm.cols, r: Math.max(5, tm.rows - 1) });
-      setTimeout(() => send({ t: "r", c: tm.cols, r: tm.rows }), 150);
+    let ws: WebSocket | null = null;
+    let gone = false;
+    let ended = false; // програма в терміналі завершилась: під'єднуватись наново нема до чого
+    let again = 0;
+    let tries = 0;
+    const send = (m: object) => ws?.readyState === WebSocket.OPEN && ws.send(JSON.stringify(m));
+    // Канал іде через ядро (підпис власника — лише для нього), тож перезапуск ядра його рве, хоча сама сесія
+    // в хості терміналів жива. Тому під'єднуємось наново, рідше з кожною невдачею; хост щоразу віддає хвіст
+    // виводу — екран перед ним очищаємо, щоб він не подвоївся.
+    const retry = () => {
+      linked = false;
+      if (gone || ended || tries > 8) return; // сесії чи хоста вже немає: кілька хвилин спроб — і досить
+      clearTimeout(again);
+      again = window.setTimeout(link, Math.min(15000, 1500 * 2 ** Math.min(tries++, 4)));
     };
-    ws.onmessage = (e) => {
-      const m = JSON.parse(e.data);
-      if (m.t === "o") tm.write(m.d);
-      else if (m.t === "x") onexit?.();
+    const link = () => {
+      // Адресу каналу підписує оболонка, тож сокет з'являється не одразу; термінал за цей час уже намальовано.
+      agentSocket(id).then((sock) => {
+        if (gone) return sock.close();
+        ws = sock;
+        let fresh = true;
+        sock.onopen = () => {
+          linked = true;
+          tries = 0;
+          // Хвіст виводу TUI міг початися з середини кадру: зміна розміру змушує програму перемалювати екран.
+          send({ t: "r", c: tm.cols, r: Math.max(5, tm.rows - 1) });
+          setTimeout(() => send({ t: "r", c: tm.cols, r: tm.rows }), 150);
+        };
+        sock.onmessage = (e) => {
+          const m = JSON.parse(e.data);
+          if (m.t === "h" && fresh) { fresh = false; tm.reset(); if (m.alive === false) ended = true; }
+          else if (m.t === "o") tm.write(m.d);
+          else if (m.t === "x") { ended = true; onexit?.(); }
+        };
+        sock.onclose = retry; // причину відмови браузер не каже (код завжди 1006), тож просто пробуємо ще
+      }).catch(retry);
     };
-    ws.onclose = () => (linked = false);
+    link();
     tm.onData((d) => send({ t: "i", d }));
     tm.onResize(({ cols, rows }) => send({ t: "r", c: cols, r: rows }));
     // Ctrl+V — вставка засобами браузера; Ctrl+C з виділенням — копіювання, без виділення — переривання.
@@ -72,7 +97,14 @@
     const watcher = new ResizeObserver(() => fit.fit());
     watcher.observe(box);
     if (focus) tm.focus();
-    return () => { watcher.disconnect(); ws.onclose = null; ws.close(); tm.dispose(); term = null; };
+    return () => {
+      gone = true;
+      clearTimeout(again);
+      watcher.disconnect();
+      if (ws) { ws.onclose = null; ws.close(); }
+      tm.dispose();
+      term = null;
+    };
   });
   $effect(() => {
     void [prefs.theme];

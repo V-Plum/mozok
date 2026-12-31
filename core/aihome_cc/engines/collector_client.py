@@ -17,7 +17,7 @@ import sys
 import threading
 import time
 
-from .. import collector_proc as proc
+from .. import OWNER_KEY, collector_proc as proc
 from .. import paths
 from ..services import BACKOFF, STABLE_SEC, ServiceSupervisor, list_processes
 from .collector_engine import CollectorEngine
@@ -81,6 +81,13 @@ class CollectorClient(CollectorEngine):
     def _alive(self) -> bool:
         return self._p is not None and self._p.poll() is None
 
+    @staticmethod
+    def _env() -> dict:
+        env = dict(os.environ, PYTHONIOENCODING="utf-8")
+        if OWNER_KEY:
+            env["MOZOK_OWNER_KEY"] = OWNER_KEY      # процес колектора забирає його з оточення першим же імпортом
+        return env
+
     def _spawn(self) -> None:
         try:
             _LOG.parent.mkdir(parents=True, exist_ok=True)
@@ -89,7 +96,7 @@ class CollectorClient(CollectorEngine):
             with open(_LOG, "ab") as out:
                 self._p = subprocess.Popen(ServiceSupervisor._argv({"command": ["python", "-m", "aihome_cc.collector_proc"]}),
                                            cwd=str(paths.CODE), creationflags=_NO_WINDOW, stdin=subprocess.DEVNULL, stdout=out,
-                                           stderr=subprocess.STDOUT, env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+                                           stderr=subprocess.STDOUT, env=self._env())
         except OSError as e:
             self._failed(f"не запустився: {e}")
             return

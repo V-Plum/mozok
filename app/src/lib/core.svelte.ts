@@ -39,6 +39,8 @@ export const ui = $state({ chat: "", openChat: "" });
 
 let base = "";
 let token = "";
+let boot = ""; // мітка запуску ядра: входить у підпис власника (AH-253), тож чужий процес на цьому порту його не використає
+let signing = false; // ядро каже, чи чекає підпису (без оболонки або старе — ні)
 
 const LINK_MS = 8000; // на під'єднання; далі — нова спроба
 const SILENCE_MS = 20000; // ядро озивається щонайменше раз на 10 с; довша тиша — з'єднання мертве
@@ -67,6 +69,7 @@ async function loadInfo() {
     const i = await invoke<{ url: string; token: string; token_file: string }>("core_info");
     base = i.url;
     token = i.token;
+    boot = ""; // ядро могло перезапуститись: мітку спитаємо наново
     core.info = { url: i.url, token_file: i.token_file };
   } else {
     // Перегляд у браузері під час розробки: ?core=http://127.0.0.1:8787&token=…
@@ -84,17 +87,54 @@ function headers(): Record<string, string> {
   return h;
 }
 
+const hex = (buf: ArrayBuffer) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+/** Підпис власника (AH-253): токен лежить у файлі, який прочитає будь-яка програма, тож зміни ядро приймає лише
+ *  з підписом. Ключ знає оболонка й сторінці його не дає — підписує кожен запит окремо: адресу, тіло, мітку запуску. */
+async function ownerSign(method: string, path: string, body?: string | Blob, signal?: AbortSignal): Promise<string> {
+  if (!inTauri) return "";
+  if (!boot) {
+    const d = await (await fetch(base + "/api/v1/boot", { headers: headers(), signal })).json().catch(() => ({}));
+    boot = typeof d.boot === "string" ? d.boot : "";
+    signing = d.signed === true;
+  }
+  if (!signing) return "";
+  const u = new URL(base + path); // у тому вигляді, в якому адресу надішле браузер
+  const bodySha = body instanceof Blob ? hex(await crypto.subtle.digest("SHA-256", await body.arrayBuffer())) : null;
+  return invoke<string>("owner_sign", { boot, method, target: u.pathname + u.search, body: typeof body === "string" ? body : null, bodySha });
+}
+
+/** Запит до ядра. У вікні застосунку — з підписом власника; пристрій із мережі ходить під своїм сеансом. */
+async function send(path: string, init: { body?: string | Blob; type?: string | null; signal?: AbortSignal } = {}): Promise<Response> {
+  const method = init.body === undefined ? "GET" : "POST";
+  const go = async () => {
+    const h = headers();
+    if (init.type === null) delete h["Content-Type"];
+    else if (init.type) h["Content-Type"] = init.type;
+    const s = await ownerSign(method, path, init.body, init.signal);
+    if (s) h["X-Mozok-Sign"] = s;
+    return fetch(base + path, { method, headers: h, body: init.body, signal: init.signal });
+  };
+  const r = await go();
+  if (r.status !== 403 || !inTauri) return r;
+  const why = await r.clone().json().catch(() => ({}));
+  if (why.code !== "owner_key") return r;
+  boot = ""; // ядро перезапускалось між запитами: нова мітка, друга спроба
+  return go();
+}
+
+/** Текст відмови: у вікні застосунку «лише з вікна Mozok» означає, що ядро запущене не цим вікном. */
+function refusal(r: Response, data: { error?: unknown; code?: string }): string {
+  if (inTauri && data.code === "owner_key") return t("Це ядро запущене не цим вікном Mozok, тому змін від нього не приймає. Вийдіть із Mozok через значок біля годинника й запустіть його знову.");
+  return typeof data.error === "string" && r.status !== 401 ? data.error : "";
+}
+
 /** `ms` — скільки чекати: без межі запит, що пішов у мертве з'єднання (телефон змінив мережу), висить хвилинами. */
 async function call<T>(path: string, body?: unknown, ms = 0): Promise<T> {
-  const r = await fetch(base + path, {
-    method: body === undefined ? "GET" : "POST",
-    headers: headers(),
-    body: body === undefined ? undefined : JSON.stringify(body),
-    signal: ms ? AbortSignal.timeout(ms) : undefined,
-  });
+  const r = await send(path, { body: body === undefined ? undefined : JSON.stringify(body), signal: ms ? AbortSignal.timeout(ms) : undefined });
   if (!r.ok) {
     const data = await r.json().catch(() => ({}));
-    throw new ApiError(r.status, typeof data.error === "string" && r.status !== 401 ? data.error : "", data.code ?? "", data);
+    throw new ApiError(r.status, refusal(r, data), data.code ?? "", data);
   }
   return r.json();
 }
@@ -369,9 +409,7 @@ export async function chatPost(id: string, body: Record<string, unknown>): Promi
 }
 /** Вкладене зображення розмови (AH-176) — для мініатюри; посилання живе, поки його не відкличуть. */
 export async function chatFile(id: string, name: string): Promise<string> {
-  const h = headers();
-  delete h["Content-Type"];
-  const r = await fetch(base + `/api/v1/chats/${id}/files/${encodeURIComponent(name)}`, { headers: h });
+  const r = await send(`/api/v1/chats/${id}/files/${encodeURIComponent(name)}`, { type: null });
   if (!r.ok) throw new ApiError(r.status, "", "");
   return URL.createObjectURL(await r.blob());
 }
@@ -391,11 +429,11 @@ export async function dataSettings(): Promise<import("./types").CollectorSetting
 /** Без згоди: або зміну застосовано (applied), або ядро повертає план — що зміниться й що потребує підтвердження. */
 export async function dataSettingsTry(patch: import("./types").CollectorPatch): Promise<
   { applied: import("./types").CollectorSettingsResult } | { plan: import("./types").CollectorPlan }> {
-  const r = await fetch(base + "/api/v1/data/collector/settings", { method: "POST", headers: headers(), body: JSON.stringify({ patch }) });
+  const r = await send("/api/v1/data/collector/settings", { body: JSON.stringify({ patch }) });
   const data = await r.json().catch(() => ({}));
   if (r.ok) return { applied: data };
   if (r.status === 409 && data.plan) return { plan: data.plan };
-  throw new ApiError(r.status, typeof data.error === "string" && r.status !== 401 ? data.error : "", data.code ?? "");
+  throw new ApiError(r.status, refusal(r, data), data.code ?? "");
 }
 /** Після згоди в діалозі; для скорочення терміну ядро звіряє введене число днів. */
 export async function dataSettingsApply(patch: import("./types").CollectorPatch, plan: import("./types").CollectorPlan): Promise<import("./types").CollectorSettingsResult> {
@@ -420,11 +458,11 @@ export async function opsTargets(): Promise<OpsTargets> {
 /** План дії без запуску: ядро відповідає 409 і описує, що саме зробить і який це рівень ризику. */
 /** Попросити операцію без підтвердження (AH-242): лагодження ядро починає одразу (ops), решта повертає план для діалогу. */
 export async function opAsk(req: OpRequest): Promise<{ plan: OpPlan; ops?: undefined } | { ops: OpsInfo; plan?: undefined }> {
-  const r = await fetch(base + "/api/v1/ops", { method: "POST", headers: headers(), body: JSON.stringify({ ...req, start: true }) });
+  const r = await send("/api/v1/ops", { body: JSON.stringify({ ...req, start: true }) });
   const data = await r.json().catch(() => ({}));
   if (r.status === 409 && data.plan) return { plan: data.plan as OpPlan };
   if (r.ok && Array.isArray(data.runs)) return { ops: data as OpsInfo };
-  throw new ApiError(r.status, typeof data.error === "string" && r.status !== 401 ? data.error : "", data.code ?? "");
+  throw new ApiError(r.status, refusal(r, data), data.code ?? "");
 }
 /** Запуск після згоди людини в діалозі; для небезпечних дій ядро звіряє введену назву цілі. */
 export async function opStart(req: OpRequest, plan: OpPlan): Promise<OpsInfo> {
@@ -496,11 +534,7 @@ export async function saveTelegram(
 ): Promise<TelegramInfo> {
   let r: Response;
   try {
-    r = await fetch(base + "/api/v1/notifications/telegram", {
-      method: "POST",
-      headers: headers(),
-      body: JSON.stringify(body),
-    });
+    r = await send("/api/v1/notifications/telegram", { body: JSON.stringify(body) });
   } catch {
     throw new Error(t("Ядро не відповіло."));
   }
@@ -600,11 +634,14 @@ export async function agentAction(
 ): Promise<AgentsInfo> {
   return call<AgentsInfo>(`/api/v1/agents/${id}`, body);
 }
-/** Живий канал термінала: вікно під'єднується до хоста напряму, тим самим токеном. */
-export function agentSocket(hostUrl: string, id: string): WebSocket {
-  // У браузері хоста не видно (він слухає лише сам комп'ютер): канал іде через ядро, під сеансом пристрою.
-  if (isWeb) return new WebSocket(location.origin.replace(/^http/, "ws") + `/api/v1/agents/${id}/io`);
-  return new WebSocket(hostUrl.replace(/^http/, "ws") + `/sessions/${id}/io?token=` + encodeURIComponent(token));
+/** Живий канал термінала. Завжди через ядро: у терміналі можна друкувати, тож канал іде з підписом власника,
+ *  а вікно підписує лише для ядра — до хоста терміналів далі ходить саме ядро. Пристрій із мережі — під своїм сеансом. */
+export async function agentSocket(id: string): Promise<WebSocket> {
+  const path = `/api/v1/agents/${encodeURIComponent(id)}/io`;
+  if (isWeb) return new WebSocket(location.origin.replace(/^http/, "ws") + path);
+  boot = ""; // канал відкривають рідко, а ядро могло щойно перезапуститись: мітку питаємо наново
+  const sign = await ownerSign("GET", path, undefined, AbortSignal.timeout(LINK_MS));
+  return new WebSocket(base.replace(/^http/, "ws") + path + "?token=" + encodeURIComponent(token) + (sign ? "&sign=" + sign : ""));
 }
 
 /** Голос (AH-196): розпізнавання й відповідь веде сервер; ключі сервісів мови йдуть лише в один бік. */
@@ -617,12 +654,10 @@ export async function voiceSet(body: Record<string, unknown>): Promise<import(".
 /** Нове звернення: запис (WAV) або текст; `say` — лише озвучити (перевірка голосу). */
 export async function voiceTurn(what: Blob | { text?: string; say?: string; speak?: boolean }, device: string): Promise<import("./types").VoiceTurn> {
   if (!(what instanceof Blob)) return call("/api/v1/voice/turn", { ...what, device });
-  const h = headers();
-  h["Content-Type"] = "audio/wav";
-  const r = await fetch(base + "/api/v1/voice/turn?device=" + encodeURIComponent(device), { method: "POST", headers: h, body: what, signal: AbortSignal.timeout(30000) });
+  const r = await send("/api/v1/voice/turn?device=" + encodeURIComponent(device), { body: what, type: "audio/wav", signal: AbortSignal.timeout(30000) });
   if (!r.ok) {
     const data = await r.json().catch(() => ({}));
-    throw new ApiError(r.status, typeof data.error === "string" && r.status !== 401 ? data.error : "", data.code ?? "", data);
+    throw new ApiError(r.status, refusal(r, data), data.code ?? "", data);
   }
   return r.json();
 }
@@ -631,7 +666,7 @@ export async function voiceWait(id: string, state: string): Promise<import("./ty
   return call(`/api/v1/voice/turn/${encodeURIComponent(id)}?state=${encodeURIComponent(state)}&wait=25`, undefined, 40000);
 }
 export async function voiceAudio(id: string): Promise<{ data: ArrayBuffer; type: string }> {
-  const r = await fetch(`${base}/api/v1/voice/turn/${encodeURIComponent(id)}/audio`, { headers: headers(), signal: AbortSignal.timeout(30000) });
+  const r = await send(`/api/v1/voice/turn/${encodeURIComponent(id)}/audio`, { signal: AbortSignal.timeout(30000) });
   if (!r.ok) throw new ApiError(r.status, "");
   return { data: await r.arrayBuffer(), type: r.headers.get("Content-Type") ?? "audio/mpeg" };
 }

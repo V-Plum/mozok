@@ -24,7 +24,7 @@ import sys
 import threading
 import time
 
-from . import paths
+from . import OWNER_KEY, paths
 
 BUSY = 3
 STOP_WAIT = 3.0
@@ -36,7 +36,10 @@ def address() -> str:
 
 
 def authkey() -> bytes:
-    return hashlib.sha256(b"mozok-collector:" + (paths.STATE / "api_token").read_bytes().strip()).digest()
+    """Ключ каналу. З оболонкою в нього входить ключ власника (AH-253): токена з файлу не досить, щоб говорити
+    з колектором напряму, повз ядро."""
+    return hashlib.sha256(b"mozok-collector:" + (paths.STATE / "api_token").read_bytes().strip()
+                          + OWNER_KEY.encode("utf-8")).digest()
 
 
 def fingerprint() -> str:

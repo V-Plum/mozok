@@ -78,13 +78,16 @@ import threading, logging
 from aihome_cc import updates as u
 calls = []; gate = threading.Event()
 def slow_states(): calls.append(1); gate.wait(5); return [{"entity_id": "update.x", "state": "on", "attributes": {"installed_version": "1", "latest_version": "2"}}]
-up = u.Updates(logging.getLogger("t"), states=slow_states)
+up = u.Updates(logging.getLogger("t"), states=slow_states, extra=lambda want_repos=True: (None, None))   # без справжнього HA: тест не чекає на мережу
 t0 = time.time()
 check("with no list in memory peek returns at once and warms the list in the background", up.peek() is None and time.time() - t0 < 0.5)
 time.sleep(0.1)
 check("while the list is being fetched peek does not wait for it", up.peek() is None and time.time() - t0 < 1.0 and len(calls) == 1)
-gate.set(); time.sleep(0.3)
-got = up.peek()
+gate.set()
+for _ in range(50):      # фонове оновлення закінчується за мить, але не за сталий час
+    got = up.peek()
+    if got: break
+    time.sleep(0.1)
 check("then the remembered list is served without another fetch", got and got["items"][0]["id"] == "update.x" and len(calls) == 1)
 t0 = time.time()
 check("a slow source is not waited for", s.within(lambda: time.sleep(3) or "пізно", wait=0.2) == "" and time.time() - t0 < 1.5)

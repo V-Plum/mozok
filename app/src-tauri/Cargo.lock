@@ -2314,9 +2314,12 @@ version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "cpal",
+ "getrandom 0.2.17",
+ "hmac",
  "rodio",
  "serde",
  "serde_json",
+ "sha2",
  "sherpa-onnx",
  "tauri",
  "tauri-build",

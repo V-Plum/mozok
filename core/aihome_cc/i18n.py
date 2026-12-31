@@ -180,6 +180,8 @@ EN = {
     "Plex працює, вебхуки завантажено": "Plex is running, webhooks loaded",
     "Plex не запущений": "Plex is not running",
     "Home Assistant чекає на перезапуск": "Home Assistant is waiting for a restart",
+    "Зміни приймаються лише з вікна Mozok: токена з файлу для цього не досить.":
+        "Changes are accepted only from the Mozok window: the token from the file is not enough for that.",
     "Jarvis працює": "Jarvis is running", "Jarvis запускається": "Jarvis is starting", "Jarvis на паузі": "Jarvis is paused",
     "файл аварійної паузи на місці": "the emergency pause file is in place",
     "Колектор запускається": "The collector is starting", "запускається": "starting",

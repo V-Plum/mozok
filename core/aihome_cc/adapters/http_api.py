@@ -12,6 +12,12 @@
 
 Токен — випадковий, у state/api_token; оболонка застосунку читає його з диска. Так сторінка
 в чужому браузері на цьому ж ПК не може керувати ядром, навіть знаючи порт.
+
+Файл токена читає будь-яка програма користувача, зокрема агент. Тому зміни (усе, крім читання) приймаються лише
+з підписом власника (AH-253, owner.py): ключ оболонка створює в пам'яті, ядро отримує через оточення свого процесу,
+а вікно підписує ним кожен запит; сам ключ мережею не йде й на диску його немає. Це закриває шлях «прочитав
+токен — схвалив власний запит». Не закриває програму того самого користувача, яка читає пам'ять процесу чи
+підміняє код ядра, — тут межею може бути лише окремий користувач Windows для агентів (AH-254).
 """
 from __future__ import annotations
 import asyncio
@@ -34,7 +40,7 @@ from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocketDisconnect
 
-from .. import home as home_mod, paths
+from .. import OWNER_KEY, home as home_mod, owner as owner_mod, paths
 from ..home import link
 from .. import chats as chats_mod, discovery, i18n
 from .. import state as state_mod
@@ -52,6 +58,7 @@ COOKIE = "mozok_session"
 COOKIE_AGE = 90 * 86400
 VIEW_ONLY = "Цей пристрій під'єднано лише для перегляду. Дозволити дії можна у вікні застосунку на самому комп'ютері."
 LOCAL_ONLY = "Це доступно лише у вікні застосунку на самому комп'ютері."
+OWNER_ONLY = "Зміни приймаються лише з вікна Mozok: токена з файлу для цього не досить."
 
 
 def _host_ok(host: str) -> bool:
@@ -199,15 +206,34 @@ class _Json(JSONResponse):
 
 
 def build_app(facade: ServiceFacade, token: str, lan: bool = False,
-              static_dir: pathlib.Path | None = None) -> Starlette:
+              static_dir: pathlib.Path | None = None, owner: str | None = None) -> Starlette:
     """lan=False — основний застосунок (127.0.0.1, токен оболонки); lan=True — мережевий
-    (сеанс пристрою з cookie, обмежені права, без v0 і без керування самим доступом)."""
+    (сеанс пристрою з cookie, обмежені права, без v0 і без керування самим доступом).
+
+    owner — ключ власника (AH-253). Токен лежить у файлі, який читає будь-яка програма користувача, зокрема агент;
+    ключ живе лише в пам'яті оболонки й ядра. З ключем токен дає тільки читання: усе, що змінює стан (дії, схвалення
+    запитів агентів, дозволи, під'єднання пристроїв), приймається лише з підписом цим ключем — тобто з вікна
+    застосунку. Без ключа (ядро запущено без оболонки, для розробки) діє сам токен."""
+    verifier = owner_mod.Verifier(OWNER_KEY if owner is None else owner, "core")
     web = facade.web
 
     def authed(conn) -> bool:
         got = conn.headers.get("authorization", "")
         got = got[7:] if got.lower().startswith("bearer ") else conn.query_params.get("token", "")
         return hmac.compare_digest(got.encode(), token.encode())
+
+    async def owner_ok(request) -> bool:
+        if not verifier.key:
+            return True
+        stamp = request.headers.get(owner_mod.HEADER)
+        if not verifier.plausible(stamp):          # без схожого на підпис заголовка тіло в пам'ять не читаємо
+            return False
+        body = b"" if request.method in ("GET", "HEAD") else await request.body()   # тіло лишається й обробникові
+        return verifier.check(stamp, request.method, owner_mod.target_of(request.scope), body)
+
+    def owner_ok_ws(ws) -> bool:
+        """Канал підписується в адресі (заголовків сторінка для WebSocket задати не може): лише шлях, без параметрів."""
+        return verifier.check(ws.query_params.get("sign"), "GET", ws.scope.get("path", ""))
 
     def client_ip(conn) -> str:
         return conn.client.host if conn.client else ""
@@ -221,9 +247,10 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
     def lang_of(conn) -> str:
         return i18n.pick(conn.headers.get("accept-language"), conn.query_params.get("lang"))
 
-    def v1(handler, need: str = "read"):
+    def v1(handler, need: str = "read", unsigned: bool = False):
         """need: read — будь-який під'єднаний; act — пристрій із дозволом на дії;
-        local — лише вікно застосунку на самому комп'ютері."""
+        local — лише вікно застосунку на самому комп'ютері. unsigned — обробник сам вирішує, коли потрібен
+        підпис власника (лише перезапуск ядра)."""
         async def wrapped(request):
             if lan:
                 sess = session_of(request)
@@ -238,6 +265,9 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             else:
                 if not authed(request):
                     return _Json({"error": "unauthorized"}, status_code=401)
+                if ((need != "read" or request.method not in ("GET", "HEAD")) and not unsigned
+                        and not await owner_ok(request)):
+                    return deny(i18n.tr(OWNER_ONLY, lang_of(request)), "owner_key")
                 request.state.actor = "ui"
             resp = await handler(request)
             lang = lang_of(request)
@@ -409,14 +439,25 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
                            f"Пауза всього на {int(minutes)} хв" if minutes else "Паузу всього знято")
         return _Json(await run_in_threadpool(facade.lifecycle.activity))
 
+    async def boot_get(_r):
+        """Мітка цього запуску ядра: вікно вкладає її в підпис, тож підпис, виданий комусь іншому на цьому
+        порту (або до перезапуску), ядро не прийме. signed — чи підпис узагалі потрібен."""
+        return _Json({"boot": verifier.boot, "signed": bool(verifier.key)})
+
     async def shutdown_post(r):
         """{"deliberate": bool} — ядро коректно завершується за ≤5 с. Лише оболонка на цьому комп'ютері."""
         try:
             deliberate = bool((await r.json()).get("deliberate"))
         except ValueError:
             deliberate = False
-        facade.journal.add(r.state.actor, "core.shutdown", True,
-                           "Вихід із Mozok: ядро зупинено свідомо" if deliberate else "Оболонка перезапускає ядро")
+        # Перезапуск ядра приймається за самим токеном: те саме вміє будь-яка програма користувача, зупинивши
+        # процес, а сесіям розробки потрібен чемний перезапуск після правок. Зупинити ядро зовсім — лише з підписом.
+        window = await owner_ok(r)
+        if deliberate and not window:
+            return _Json({"error": i18n.tr(OWNER_ONLY, lang_of(r)), "code": "owner_key"}, status_code=403)
+        facade.journal.add(r.state.actor if window else "token", "core.shutdown", True,
+                           "Вихід із Mozok: ядро зупинено свідомо" if deliberate else
+                           "Оболонка перезапускає ядро" if window else "Перезапуск ядра на запит із токеном із файлу, не з вікна")
         facade.lifecycle.shutdown(deliberate)
         return _Json({"ok": True})
 
@@ -695,7 +736,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             if sess is None or not sess["can_act"]:
                 await ws.close(code=4401 if sess is None else 4403)
                 return
-        elif not authed(ws) or (ws.headers.get("origin") and ws.headers["origin"] not in ORIGINS):
+        elif not authed(ws) or not owner_ok_ws(ws) or (ws.headers.get("origin") and ws.headers["origin"] not in ORIGINS):
             await ws.close(code=4401)
             return
         ag = facade.agents
@@ -703,10 +744,18 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         if not sid.replace("_", "").isalnum():
             await ws.close(code=4404)
             return
-        try:
-            up = await websockets.connect(
-                f"ws://127.0.0.1:{ag.port}/sessions/{sid}/io?token={ag._token()}", max_size=None, open_timeout=5)
-        except Exception:      # noqa: BLE001 — хоста немає або сесії немає
+        up, sign = None, ""
+        for fresh in (False, True):      # друга спроба — зі свіжою міткою запуску хоста (він міг перезапуститись)
+            try:
+                sign = await run_in_threadpool(ag.sign_host, "GET", f"/sessions/{sid}/io", b"", fresh)
+                up = await websockets.connect(
+                    f"ws://127.0.0.1:{ag.port}/sessions/{sid}/io?token={ag._token()}" + (f"&sign={sign}" if sign else ""),
+                    max_size=None, open_timeout=5)
+                break
+            except Exception:      # noqa: BLE001 — хоста немає, сесії немає або підпис застарів
+                if not sign:
+                    break
+        if up is None:
             await ws.close(code=4404)
             return
         await ws.accept()
@@ -1574,6 +1623,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         Route("/api/v1/mcp", v1(mcp_post, "act"), methods=["POST"]),
         Route("/api/v1/mcp/{name:path}", v1(mcp_post, "act"), methods=["POST"]),
         Route("/api/v1/state", v1(get_state)),
+        Route("/api/v1/boot", v1(boot_get)),
         Route("/api/v1/actions", v1(get_actions)),
         Route("/api/v1/actions/{action_id}/run", v1(run_action, "act"), methods=["POST"]),
         Route("/api/v1/journal", v1(get_journal)),
@@ -1583,7 +1633,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         Route("/api/v1/jobs/{job_id}/log", v1(job_log)),
         Route("/api/v1/activity", v1(activity_get), methods=["GET"]),                 # AH-177
         Route("/api/v1/hold", v1(hold_set, "act"), methods=["POST"]),
-        Route("/api/v1/shutdown", v1(shutdown_post, "local"), methods=["POST"]),
+        Route("/api/v1/shutdown", v1(shutdown_post, "local", unsigned=True), methods=["POST"]),
         Route("/api/v1/services", v1(services_get), methods=["GET"]),
         Route("/api/v1/services", v1(services_post, "act"), methods=["POST"]),
         Route("/api/v1/checks", v1(checks_get)),
@@ -1670,7 +1720,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
     ]
     return Starlette(routes=routes, middleware=[Middleware(_LocalGuard), Middleware(
         CORSMiddleware, allow_origins=ORIGINS, allow_methods=["GET", "POST"],
-        allow_headers=["authorization", "content-type"])])
+        allow_headers=["authorization", "content-type", owner_mod.HEADER])])
 
 
 class HttpApi:
@@ -1747,6 +1797,8 @@ class HttpApi:
 
     async def serve(self, stop: asyncio.Event):
         token = load_token()
+        if not OWNER_KEY:
+            self.log.warning("ядро запущено без оболонки Mozok: ключа власника немає, зміни приймаються за самим токеном із файлу")
         app = build_app(self.facade, token)
         lan_task = asyncio.create_task(self._lan_loop(stop, token))
         server = uvicorn.Server(uvicorn.Config(

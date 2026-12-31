@@ -1423,6 +1423,8 @@ export const EN: Record<string, string> = {
   "Не вдалося: буфер обміну недоступний.": "Could not do it: the clipboard is unavailable.",
   "У буфері немає тексту чи зображення. Файли вставляйте через Ctrl+V.": "The clipboard has no text or image. Paste files with Ctrl+V.",
   "Не вдалося прочитати зображення.": "Could not read the image.",
+  "Це ядро запущене не цим вікном Mozok, тому змін від нього не приймає. Вийдіть із Mozok через значок біля годинника й запустіть його знову.":
+    "This core was not started by this Mozok window, so it takes no changes from it. Quit Mozok from the icon near the clock and start it again.",
   "Вирізати": "Cut",
   "Копіювати": "Copy",
   "Вставити": "Paste",

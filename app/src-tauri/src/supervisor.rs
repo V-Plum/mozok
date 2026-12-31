@@ -126,6 +126,9 @@ pub struct Supervisor {
     epoch: AtomicU64,
     ui_alive: AtomicU64,
     core: CorePlace,
+    /// Ключ власника (AH-253): живе лише в пам'яті оболонки та ядра, на диск не пишеться. Ядро отримує його
+    /// через оточення свого процесу й одразу звідти прибирає; сторінці ключа не видають — лише підписи запитів.
+    owner_key: String,
 }
 
 /// Де ядро, яким Python його запускати й де його дані (AH-159).
@@ -173,7 +176,13 @@ impl Supervisor {
             epoch: AtomicU64::new(0),
             ui_alive: AtomicU64::new(0),
             core,
+            owner_key: crate::owner::new_key(),
         }
+    }
+
+    /// Підпис власника для одного запиту вікна (див. owner.rs). Без ключа — порожній рядок.
+    pub fn owner_sign(&self, boot: &str, method: &str, target: &str, body: Option<&str>, body_sha: Option<&str>) -> String {
+        crate::owner::sign(&self.owner_key, boot, method, target, body, body_sha)
     }
 
     /// Чи є що запускати: тека ядра на місці. Немає — оболонка працює як раніше, лише вікном.
@@ -200,6 +209,9 @@ impl Supervisor {
         cmd.env_remove("PYTHONPATH").env_remove("PYTHONHOME");
         cmd.env("MOZOK_SHELL_PID", std::process::id().to_string());
         cmd.env("MOZOK_JOB", "1"); // ядро у зв'язці: хост терміналів не намагається з неї вийти
+        if !self.owner_key.is_empty() {
+            cmd.env("MOZOK_OWNER_KEY", &self.owner_key);
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;

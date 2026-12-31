@@ -2,6 +2,7 @@ fn main() {
     // Explicit list: the server page shown by a client gets only some of these (src/mode.rs, REMOTE).
     let commands = tauri_build::AppManifest::new().commands(&[
         "core_info",
+        "owner_sign",
         "launch_intent",
         "set_shell",
         "set_tray",
