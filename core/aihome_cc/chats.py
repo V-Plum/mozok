@@ -25,7 +25,7 @@ import threading
 import time
 import uuid
 
-from . import agent_roles, paths
+from . import agent_roles, chat_rules, paths
 from .agents import DEFAULT_CWD, EFFORTS, MODELS, MODES, AgentError, _claude_exe, _pick
 from . import agent_guard
 from .agents import guard_selftest as _guard_selftest, guard_settings as _guard_settings
@@ -224,6 +224,8 @@ class ChatRegistry:
         self.chats: dict[str, Chat] = {}
         try:
             for meta in json.loads(self._stored()):
+                if meta.get("allow"):
+                    meta["allow"] = chat_rules.narrow(meta["allow"])
                 self.chats[meta["id"]] = self._kind(meta.get("provider"))(self, meta)
         except (OSError, ValueError, KeyError, TypeError):
             pass

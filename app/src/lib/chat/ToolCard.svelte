@@ -21,6 +21,7 @@
   // Правка файла: показуємо «було / стало», а не дані інструмента. Поки чекаємо на рішення — диф самого запиту: він про всі файли.
   const diffOf = (b: ToolBlock) => (waiting ? b.ask?.diff ?? b.ev.diff : b.ev.diff ?? b.ask?.diff);
   const rawToo = (b: ToolBlock) => !!(diffOf(b)?.cut || diffOf(b)?.more || (waiting && !b.ask?.diff));   // диф неповний — сирі дані інструмента теж на виду
+  const whole = $derived(b.ask?.exact === undefined);   // «завжди» — на інструмент; для командного рядка — лише на саму команду (AH-324)
   // Питання агента з варіантами (AH-222): вибір кнопками, свій варіант — текстом. Одне питання з одним вибором — одразу.
   const qk = (b: ToolBlock, k: number) => (b.ask?.req ?? "") + ":" + k;
   const qValue = (b: ToolBlock, k: number) => [...(replies.picks[qk(b, k)] ?? []), (replies.own[qk(b, k)] ?? "").trim()].filter(Boolean).join(", ");
@@ -138,11 +139,14 @@
           <Button kind="accent" onclick={() => post({ answer: { req: b.ask?.req, allow: true } })}>{t("Дозволити")}</Button>
           <Button onclick={() => post({ answer: { req: b.ask?.req, allow: false } })}>{t("Відмовити")}</Button>
           {#if b.ask?.name && !b.ask.once}
-            <span title={t("Дозволити зараз і більше не питати про цей інструмент у цій розмові. Правило можна зняти в шапці розмови. У розмові доручення дозвіл діє й у наступних його запусках, якщо так вибрано в «Налаштуваннях» → «Безпека».")}>
-              <Button kind="ghost" onclick={() => post({ answer: { req: b.ask?.req, allow: true, always: true } })}>{t("Завжди дозволяти {tool}", { tool: toolName(b.ask.name) })}</Button>
+            {#if b.ask.exact !== false}
+            <span title={whole ? t("Дозволити зараз і більше не питати про цей інструмент у цій розмові. Правило можна зняти в шапці розмови. У розмові доручення дозвіл діє й у наступних його запусках, якщо так вибрано в «Налаштуваннях» → «Безпека».")
+              : t("Дозволити зараз і більше не питати про цю саму команду в цій розмові; будь-яка інша знову спитає. Правило можна зняти в шапці розмови. У розмові доручення дозвіл діє й у наступних його запусках, якщо так вибрано в «Налаштуваннях» → «Безпека».")}>
+              <Button kind="ghost" onclick={() => post({ answer: { req: b.ask?.req, allow: true, always: true } })}>{whole ? t("Завжди дозволяти {tool}", { tool: toolName(b.ask.name) }) : t("Завжди дозволяти цю команду")}</Button>
             </span>
-            <span title={t("Дозволити зараз і годину не питати про цей інструмент у цій розмові. Потім агент знову питатиме.")}>
-              <Button kind="ghost" onclick={() => post({ answer: { req: b.ask?.req, allow: true, minutes: 60 } })}>{t("На годину")}</Button>
+            {/if}
+            <span title={whole ? t("Дозволити зараз і годину не питати про цей інструмент у цій розмові. Потім агент знову питатиме.") : t("Дозволити зараз і годину не питати про жодну команду цього інструмента в цій розмові. Потім агент знову питатиме.")}>
+              <Button kind="ghost" onclick={() => post({ answer: { req: b.ask?.req, allow: true, minutes: 60 } })}>{whole ? t("На годину") : t("Будь-які команди на годину")}</Button>
             </span>
           {/if}
         </div>

@@ -6,7 +6,7 @@ import threading
 from starlette.concurrency import run_in_threadpool
 from starlette.routing import Route
 
-from .. import chat_text, chats as chats_mod, i18n
+from .. import chat_rules, chat_text, chats as chats_mod, i18n
 from ..facade import ServiceFacade
 from .http_base import _Json, _num
 
@@ -184,7 +184,7 @@ def routes(facade: ServiceFacade, g) -> list:
                                        + ("затверджено" if a.get("allow") else "повернено на доопрацювання"))
                 if rule:                    # AH-176: «завжди дозволяти» — правило в межах цієї розмови; AH-240: на час
                     facade.journal.add(who, "chats.rule", True, f"Розмова «{chat.meta['title']}»: "
-                                       + (f"дозволяти {rule} без запиту {mins} хв" if mins else f"завжди дозволяти {rule}"))
+                                       + (f"дозволяти {rule} без запиту {mins} хв" if mins else f"завжди дозволяти {chat_rules.short(rule)}"))
             elif "seen" in body:
                 await run_in_threadpool(chat.mark_seen, int(_num(body.get("seen"), 0)))
             elif isinstance(body.get("undo"), dict):            # AH-225: скасувати правки файлів від повідомлення
@@ -202,7 +202,7 @@ def routes(facade: ServiceFacade, g) -> list:
                 return _Json(dict(reg.describe(), opened=new.meta["id"]))
             elif body.get("forget"):
                 if chat.forget(str(body["forget"]), who):
-                    facade.journal.add(who, "chats.rule", True, f"Розмова «{chat.meta['title']}»: знято правило для {body['forget']}")
+                    facade.journal.add(who, "chats.rule", True, f"Розмова «{chat.meta['title']}»: знято правило для {chat_rules.short(str(body['forget']))}")
             elif body.get("close"):
                 title = await run_in_threadpool(reg.close, cid)
                 facade.journal.add(who, "chats.close", True, f"Закрито розмову «{title}»")

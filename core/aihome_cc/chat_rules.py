@@ -1,0 +1,37 @@
+"""Що саме запам'ятовує «Завжди дозволяти» в розмові (AH-324).
+
+Інструмент, що виконує команди, дозволяється не цілком, а разом із самою командою: «завжди» на Bash означало б будь-яку
+команду без запиту, у дорученні ще й без людини поруч. Решта інструментів — як і були, за назвою. Дозвіл на час (AH-240)
+лишається на весь інструмент: він короткий, і власник зазвичай поруч.
+"""
+from __future__ import annotations
+import json
+
+COMMAND_TOOLS = ("Bash", "PowerShell", "Monitor", "CodexInput")
+MAX_RULE = 4000               # довшу команду щоразу питаємо: у переліку дозволів її однаково не прочитати
+# Поля, від яких зміст команди не залежить. Решта (тека Codex, запуск без пісочниці CLI) — частина дозволу.
+_ASIDE = {"command", "description", "reason", "timeout", "timeout_ms", "run_in_background", "persistent"}
+
+
+def rule_of(tool: str, data) -> str | None:
+    """Назва правила для цього виклику; None — сталого правила для нього не буває (команди не видно або вона задовга)."""
+    if tool not in COMMAND_TOOLS:
+        return tool or None
+    command = data.get("command") if isinstance(data, dict) else None
+    if not isinstance(command, str) or not command.strip():
+        return None
+    extra = {str(k): v for k, v in data.items() if k not in _ASIDE and v not in (None, "", False)}
+    # Додаткове — перед двокрапкою: сама команда не може прикинутись дозволом для іншої теки.
+    rule = tool + (" " + json.dumps(extra, ensure_ascii=False, sort_keys=True, default=str) if extra else "") + ": " + command.strip()
+    return rule if len(rule) <= MAX_RULE else None
+
+
+def narrow(rules) -> list[str]:
+    """Збережені правила без загальних дозволів на командний рядок: їх давали до AH-324, і тепер вони не діють."""
+    return [r for r in rules if isinstance(r, str) and r and r not in COMMAND_TOOLS] if isinstance(rules, list) else []
+
+
+def short(rule: str) -> str:
+    """Правило для журналу: перший рядок, не довше за 160 символів."""
+    line = rule.split("\n", 1)[0]
+    return line[:160] + "…" if len(line) > 160 or line != rule else rule
