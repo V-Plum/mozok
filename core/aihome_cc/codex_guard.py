@@ -27,6 +27,8 @@ except ImportError:                      # Codex запускає файл на�
     import agent_guard as guard          # type: ignore[no-redef]
 
 PATCH_TOOL = "apply_patch"
+WHERE = "Mozok: у латці всередині команди оболонки мають бути повні шляхи до файлів. Її не виконано; можна скористатись інструментом apply_patch."
+_FULL = re.compile(r"^(?:[a-z]:)?[\\/]", re.I)
 UNREAD = "Mozok: виклик інструмента не вдалося розібрати, його не виконано."
 _SELF = guard._resolve(str(pathlib.Path(__file__).resolve()))
 _FILE = re.compile(r"^\s*\*\*\*\s*(?:Add File|Update File|Delete File|Move to)\s*:\s*(.*?)\s*$", re.I)
@@ -114,6 +116,9 @@ def main(argv=None) -> int:
         return 0
     if edits and paths is None:
         return _say(UNREAD)
+    # Латка в команді оболонки: у якій теці її буде виконано, хук не знає («cd …», workdir), тож шлях має бути повним.
+    if edits and tool != PATCH_TOOL and not all(_FULL.match(p) for p in paths or []):
+        return _say(WHERE)
     state = argv[0] if argv else ""
     if any(guard.blocked({"file_path": p}, state, cwd, "Edit") or _own(p, cwd) for p in paths or []):
         return _say(guard.REASON)

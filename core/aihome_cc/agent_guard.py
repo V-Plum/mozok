@@ -38,6 +38,12 @@ import stat
 import sys
 import time
 
+try:
+    from . import agent_guard_wild as wild
+except ImportError:                      # хук запущено файлом: сусідній модуль лежить поруч
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import agent_guard_wild as wild      # type: ignore[no-redef]
+
 # Файли теки стану: ключі, сеанси, а також схвалення й сталі дозволи (запис у них дорівнює схваленню).
 STATE_FILES = ("api_token", "agent_token", "agent_links", "web_sessions", "web_access", "web_tls", "web_push", "ptyhost", "approvals", "approval_rules", "open_read_until", "ha_protected", "plugins", "shell_update", "security", "errands", "agent_chats", "ha_changes", "device_health", "tg_approve", "tg_approve_open", "adapt", "adapt_boot", "profile_import", "profile_secrets")
 # Імена, які означають ключ Mozok, де б вони не лежали.
@@ -80,7 +86,7 @@ UNDO_MAX_TOTAL = 50 * 2 ** 20               # стеля копій на одн�
 _TOKEN = re.compile(r"[^\s\"'`;|&()<>=,]+")
 _CD = frozenset({"cd", "pushd", "chdir", "set-location", "sl", "push-location"})
 _WILD = re.compile(r"[*?\[{]")
-_SELF = frozenset(posixpath.normpath(str(pathlib.Path(__file__).resolve().with_name(n)).replace("\\", "/").lower()) for n in ("agent_guard.py", "codex_guard.py", "agent_roles.py"))
+_SELF = frozenset(posixpath.normpath(str(pathlib.Path(__file__).resolve().with_name(n)).replace("\\", "/").lower()) for n in ("agent_guard.py", "agent_guard_wild.py", "codex_guard.py", "agent_roles.py"))
 
 
 def _resolve(text: str, cwd: str = "") -> str:
@@ -116,10 +122,7 @@ def _hit(path: str, state: str, writer: bool = False) -> bool:
         return False
     name = path.rsplit("/", 1)[-1]
     if _WILD.search(path):
-        # Шаблон: чи підпадає під нього хоч один із файлів, які бережемо (зірочка тут перетинає й теки — із запасом).
-        if any(fnmatch.fnmatchcase(n, name) for n in ANY_FILES):
-            return True
-        return bool(state) and (fnmatch.fnmatchcase(state, path) or any(fnmatch.fnmatchcase(s, path) for s in _samples(state)))
+        return wild.names_key(path, ANY_FILES) or bool(state) and wild.reaches(path, [state, *_samples(state)])
     if name in ANY_FILES or (writer and path in _SELF):
         return True
     if not state or not (path == state or path.startswith(state + "/")):
@@ -138,6 +141,8 @@ def _hit(path: str, state: str, writer: bool = False) -> bool:
 
 def _command_hit(command: str, state: str, cwd: str) -> bool:
     here, moving = cwd, False
+    bare, folders = [], [cwd]                              # шаблони без тек і теки, про які йдеться в команді
+    below = wild.deep(command)
     command = re.sub(r"\{[^{}\s/\\]*\}", "*", command)     # {a,b} оболонки — як будь-яка назва (до поділу за комами)
     for tok in _TOKEN.findall(command):
         if moving:                                         # «cd тека»: решта команди працює вже там
@@ -146,14 +151,22 @@ def _command_hit(command: str, state: str, cwd: str) -> bool:
                 here = _resolve(tok, here)
                 if _hit(here, state):
                     return True
+                folders.append(here)
                 continue
         if tok.lower() in _CD:
             moving = True
             continue
         # Назва ключа як слово (пошук по коду, текст коміту) адресою не стає: шлях до неї має справді вести в теку стану.
-        if _hit(_resolve(tok, here), state):
+        path = _resolve(tok, here)
+        if _hit(path, state):
             return True
-    return False
+        if _WILD.search(tok):
+            if not re.search(r"[/\\]", tok):
+                bare.append(tok.lower())
+        elif os.path.isdir(path) or below and re.match(r"[$%~]", tok):
+            folders.append(path)
+    # «find .. -name *.yaml», «git -C тека grep x -- *»: шаблон стосується названої теки, а не робочої.
+    return any(_hit(p, state) for b in set(bare) for p in wild.places(b, dict.fromkeys(folders), below))
 
 
 def _walk(value, key="", depth=0):
@@ -187,7 +200,8 @@ def blocked(tool_input, state_dir: str = "", cwd: str = "", tool: str = "") -> b
             if isinstance(glob, str) and glob.strip():
                 base = _resolve(value["path"], cwd) if isinstance(value.get("path"), str) and value["path"].strip() else cwd
                 pat = _resolve(glob, base)
-                if _hit(pat, state) or (state and any(fnmatch.fnmatchcase(s, pat) or fnmatch.fnmatchcase(s, base + "/*/" + glob.lower().replace("\\", "/"))
+                deep = wild.places(pat.rsplit("/", 1)[-1], [base], True) if not re.search(r"[/\\]", glob) else []      # такий шаблон пошук прикладає на будь-якій глибині
+                if _hit(pat, state) or any(_hit(p, state) for p in deep) or (state and any(fnmatch.fnmatchcase(s, pat) or fnmatch.fnmatchcase(s, base + "/*/" + glob.lower().replace("\\", "/"))
                                                       for s in _samples(state))):
                     return True
         elif key in PATH_KEYS and (_hit(_resolve(value, cwd), state, writer) or _hit(_real(value, cwd), state, writer)):

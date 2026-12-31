@@ -459,6 +459,10 @@ for what, ls in (("зміна", [f"*** Update File: {key}", "@@", "-a", "+b"]), 
     check("латка, " + what + ": ключі закриті", guard(patch(*ls)) == 2)
 check("сам запобіжник правити не можна", guard(patch(f"*** Update File: {G.__file__}", "@@", "+b")) == 2 and guard(patch(f"*** Update File: {CG.__file__}", "@@", "+b")) == 2)
 check("латка в команді оболонки перевіряється так само", guard({"tool_name": "Bash", "cwd": str(work), "tool_input": {"command": f"apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: {rel}\n+x\n*** End Patch\nEOF"}}) == 2)
+def in_shell(path, **more): return guard({"tool_name": "Bash", "cwd": str(work), "tool_input": {"command": f"apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: {path}\n+x\n*** End Patch\nEOF", **more}})
+check("латка в команді оболонки: повний шлях до звичайного файла — так, до ключа — ні", in_shell(work / "b.txt") == 0 and in_shell(key) == 2)
+check("латка в команді оболонки: відносний шлях — ні, бо теки не знаємо", in_shell("b.txt") == 2 and in_shell("b.txt", workdir=str(work)) == 2 and in_shell(key.name, workdir=str(S)) == 2)
+check("зірочка у звичайній теці — не ключ (AH-304)", guard({"tool_name": "Bash", "cwd": str(work), "tool_input": {"command": "ls *"}}) == 0)
 for what, ev in (("без файлів", patch("@@", "+b")), ("не текст", {"tool_name": "apply_patch", "tool_input": {"command": 5}}), ("незнайомий керівний рядок", patch("*** Link File: a", "*** Update File: a.txt")), ("без назви інструмента", {"tool_input": {}}), ("порожній шлях", patch("*** Update File: ")), ("входу немає", {"tool_name": "apply_patch"})):
     check("незрозуміле — відмова: " + what, guard(ev) == 2)
 check("не JSON — відмова", guard(None, raw=b"{oops") == 2 and guard(None, raw=b"") == 2)
