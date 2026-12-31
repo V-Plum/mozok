@@ -83,11 +83,11 @@ class ChatSeal:
             st = self.seal.check(NAME, self._unchecked)
             if st != "off":
                 was, self._unchecked = self._unchecked, None
-                self._judge(st, was, metas, [r for r in metas if r.get("id") in self._doubt])
-                self._doubt = set()
+                if self._judge(st, was, metas, [r for r in metas if r.get("id") in self._doubt]):
+                    self._doubt = set()
 
-    def _judge(self, st: str, was: bytes, rows: list, old: list) -> None:
-        """rows — усі розмови, old — ті з них, що прочитано з файла."""
+    def _judge(self, st: str, was: bytes, rows: list, old: list) -> bool:
+        """rows — усі розмови, old — ті з них, що прочитано з файла. False — сховище змовкло на півдорозі: звіримо іншим разом."""
         if st == "new":                                   # файл ще з версії без печатки (або його немає): приймаємо один раз
             for r in old:
                 r.pop("sig", None)
@@ -96,19 +96,24 @@ class ChatSeal:
             self._first = self.dropped = bool(old)        # відбиток ляже після файла з підписами: зірветься — приймемо ще раз
             if was != payload([]):
                 self._say("chat.allow.seal", True, SEALED)
-            return
-        self._roles(old)
+            return True
+        if not self._roles(old):
+            self._unchecked, self._doubt = was, {r.get("id") for r in old}
+            return False
         if st == "bad":
             self._refuse(rows)
         else:
             self._sealed = was
+        return True
 
-    def _roles(self, rows: list) -> None:
+    def _roles(self, rows: list) -> bool:
         want = self.seal.sign(ROLES, [_role(r) for r in rows], make=False)
-        if want is None:                                  # запис сховища зіпсовано: звіряти нема з чим, підпишемо наново
+        if want is None:
+            return False
+        if not want:                                      # запис сховища зіпсовано: звіряти нема з чим, підпишемо наново
             for r in rows:
                 r.pop("sig", None)
-            return
+            return True
         for r, sig in zip(rows, want):
             if r.get("unsure") or not (isinstance(r.get("sig"), str) and hmac.compare_digest(r["sig"].encode("utf-8", "replace"), sig.encode("ascii"))):
                 r.pop("sig", None)
@@ -118,6 +123,11 @@ class ChatSeal:
                     continue
                 r["unsure"] = True
                 self._say("chat.role.unsigned", False, ROLE_CHANGED + f"«{str(r.get('title') or '')[:60]}»")
+        return True
+
+    def silent(self) -> bool:
+        """Прочитане з файла ще не звірено: сховище мовчить."""
+        return self._unchecked is not None
 
     def sign(self, metas) -> None:
         """Підписати ролі розмов; сховище мовчить — іншим разом. Разом із новою підписуємо всі: у сховищі міг з'явитись новий ключ."""

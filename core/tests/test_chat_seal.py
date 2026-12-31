@@ -235,6 +235,24 @@ check("created while the store was silent: signed by the next save", runs(start(
 r = start(); ring.d = {}; grant(r.get(n), "Bash", LS, always=True)
 check("a new key in the store: every conversation is signed again", all(runs(start().get(y["id"])) for y in rows() if not y.get("unsure")) and start().get(n).meta["allow"] == ["Bash: ls"])
 
+# Знахідки другого проходу
+u = stripped("watcher")
+try: r.branch(u, 1); check("an unconfirmed conversation cannot be branched", False)      # noqa: E701
+except ChatError as e: check("an unconfirmed conversation cannot be branched", "підтвердьте" in str(e))      # noqa: E701
+x = rows(); y = next(y for y in x if y["id"] == u); y["sig"] = sl.Seal(log, lambda: ring, "T", home="h").sign("chat_role", [json.dumps([u, True, "watcher"], sort_keys=True).encode()])[0]; put(x)
+check("a flagged row stays flagged even with a good signature", not runs(start().get(u)))
+ring.down = True
+try: r.confirm_role(u, "watcher"); check("store silent: a confirmation is not promised", False)      # noqa: E701
+except ChatError: check("store silent: a confirmation is not promised", not runs(r.get(u)))      # noqa: E701
+ring.down = False; check("…and works once it answers", r.confirm_role(u, "watcher") and runs(start().get(u)))
+x = rows(); y = next(y for y in x if y["id"] == u); y.pop("role"); y.pop("sig"); put(x); g = Ring.get_password; at = ring.reads + 2
+def blink(self, s, u):
+    if self.reads + 1 == at: self.reads += 1; raise RuntimeError("blink")      # noqa: E702
+    return g(self, s, u)
+Ring.get_password = blink; r = start(); Ring.get_password = g; r.save()
+check("the store went silent between two questions: the role is still checked, not signed", not runs(r.get(u)) and "sig" not in next(y for y in rows() if y["id"] == u))
+ring.down = True; r = start(); ring.down = False; r.perms.sign([z.meta for z in r.chats.values()]); check("rows not checked yet are not signed", "sig" not in r.get(u).meta and not runs(r.get(u)))
+
 # Перше запечатування: обірвалось між файлом і сховищем
 x = [{k: v for k, v in y.items() if k not in ("sig", "unsure")} for y in rows()]; put(x); ring = Ring(); stamp = sl.Seal.stamp
 def dead(self, *a): raise KeyboardInterrupt      # noqa: E704

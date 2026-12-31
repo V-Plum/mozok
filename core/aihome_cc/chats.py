@@ -284,6 +284,7 @@ class ChatRegistry:
         повідомленням отримає переказ попередньої до цього місця. Сесію CLI не копіюємо: офіційного способу
         відгалузити її від середини немає, тож гілка чесно починає з переказу, а не з повної пам'яті."""
         src = self.get(cid)
+        src._known_role()                    # гілка бере роль звідси: непідтверджену — ні (AH-326)
         text = src.digest(seq)
         m = src.meta
         chat = self.create("Гілка: " + m["title"], m.get("cwd") or "", m.get("model") or "", m.get("effort") or "", m.get("mode") or "", m.get("budget"), provider=src.PROVIDER, role=agent_roles.role_of(m))
@@ -385,6 +386,7 @@ class ChatRegistry:
     def confirm_role(self, cid: str, role: str) -> bool:
         """Людина у вікні каже, що показана роль (або її відсутність) правильна: розмова знову запускається."""
         c = self.get(cid)
+        self.verify_rules()
         with self.perms.lock:
             if not c.meta.get("unsure"):
                 return False
@@ -392,6 +394,10 @@ class ChatRegistry:
                 raise ChatError("Роль розмови тим часом змінилась. Оновіть сторінку.")
             c._known_role(sure=True)
             c.meta.pop("unsure")
+            self.perms.sign([x.meta for x in list(self.chats.values())])
+            if self.perms.seal is not None and (self.perms.silent() or "sig" not in c.meta):
+                c.meta["unsure"] = True
+                raise ChatError("Сховище паролів зараз не відповідає, тож підтвердження не записати. Спробуйте трохи згодом.")
         self.save()
         c.touch()
         return True

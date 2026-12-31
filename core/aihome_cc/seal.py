@@ -161,13 +161,13 @@ class Seal:
 
     def sign(self, name: str, payloads: list[bytes], make: bool = True) -> list[str] | None:
         """Підписи для записів, які носять їх у собі й ніколи не міняються (роль розмови, AH-326): у сховищі їх не запам'ятовуємо.
-        None — сховище мовчить або секрету в ньому немає (make=True — завести)."""
+        None — сховище мовчить; [] — секрету в ньому немає (make=True — завести)."""
         with self._lock:
             try:
                 rec = self._read()
                 if not (rec and rec["key"]):
                     if not make:
-                        return None
+                        return []
                     rec = {"key": secrets.token_hex(32), "macs": {} if rec is None else {"*": "?"}}
                     self._store(rec)
                 return [self._mac(rec["key"], name, x) for x in payloads]

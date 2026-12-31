@@ -919,6 +919,7 @@ EN = {
     "Доручення: дозвіл, даний у розмові, діє лише в цьому запуску; запам'ятані дозволи скинуто": 'Errands: a permission given in the chat holds in this run only; the remembered permissions were reset',
     "Сталі дозволи розмов запечатано: зміни не через Mozok тепер буде видно": "The standing permissions of chats are sealed: changes made outside Mozok will now be seen",
     "Роль цієї розмови не підтверджено, тож агент не запускається. Відкрийте розмову й підтвердьте її.": "The role of this chat is not confirmed, so the agent does not start. Open the chat and confirm it.",
+    "Сховище паролів зараз не відповідає, тож підтвердження не записати. Спробуйте трохи згодом.": "The password store does not answer now, so the confirmation cannot be saved. Try again a little later.",
     "Роль розмови тим часом змінилась. Оновіть сторінку.": "The role of the chat has changed meanwhile. Reload the page.",
     "Дозволи розмови щойно змінились. Надішліть повідомлення ще раз.": "The permissions of this chat have just changed. Send the message again.",
     "Дозволи розмови не підтверджено, агента зупинено.": "The permissions of this chat are not confirmed, the agent is stopped.",
