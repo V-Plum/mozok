@@ -75,7 +75,7 @@ mute[0] = 0; n = len(sent); a = run("e1"); a.end("перше"); e.digest.tick();
 e = make(); mute[0] = None; e.digest.tick(); check("ненадіслане не губиться за новими запусками й перезапуском", [k for x in sent[n:] for k in ("перше", "не працював", "друге") if k in x[2]["text"]] == ["перше", "не працював", "друге"])
 
 # ---- куди: лише підтверджений кодом чат ----
-keep = approve._conf; approve._conf = {}; n = len(sent); c = run("d1"); c.end("x"); e.digest.tick(); e.digest.tick(); d = e.describe()
+rows.clear(); keep = approve._conf; approve._conf = {}; n = len(sent); c = run("d1"); c.end("x"); e.digest.tick(); e.digest.tick(); d = e.describe()
 check("чат сповіщень його не заступає", len(sent) == n and [x[1:3] for x in rows] == [("errand.telegram", False)] and "Особистого чату" in d["telegram"]["error"] and d["items"][0]["telegram_last"]["error"])
 check("вікно англійською", i18n.localize(d, "en")["telegram"]["error"].startswith("There is no private") and i18n.localize(d, "en")["items"][0]["telegram_last"]["error"].startswith("There is no private"))
 f.tg_approve = None; check("агентів вимкнено — без збою", e.describe()["telegram"]["error"]); f.tg_approve = approve; approve._conf = keep
@@ -90,6 +90,16 @@ api_error[0] = None; clock[0] += et.RETRY_MAX; e.digest.tick(); check("дійш�
 api_error[0] = TelegramError("Telegram відповів помилкою 429: Too Many", 429, 9000); c = run("d3"); c.end("y"); e.digest.tick(); check("Telegram просить почекати", e.digest._again[eid][1] == clock[0] + 9000)
 clock[0] += et.STALE + 1; e.digest.tick(); check("доба минула: журнал і напис на дорученні", len(rows) == 1 and "429" in rows[0][3] and e.describe()["items"][0]["telegram_last"]["error"] and not e._get(eid)["tell"])
 rows.clear(); api_error[0] = TelegramError("Telegram не прийняв токен бота.", 401); c = run("d4"); c.end("z"); e.digest.tick(); check("хибний токен повтором не лікується", len(rows) == 1)
+api_error[0] = None; keep = approve._conf; approve._conf = {}; approve.changed = et.SEAL_OFF; rows.clear(); n = len(sent); c = run("d41"); c.end("після старту"); e.digest.tick()
+check("сховище мовчало на старті ядра: підсумок чекає, причина справжня", not rows and e._get(eid)["tell"] and e.describe()["telegram"]["error"] == et.SEAL_OFF and "Сховище" in e.describe()["items"][0]["telegram_last"]["error"])
+approve._conf = keep; approve.changed = ""; clock[0] += et.RETRY; e.digest.tick(); check("і доходить, коли налаштування знову діють", len(sent) == n + 1 and "після старту" in sent[-1][2]["text"])
+mute[0] = 0; c = run("d42"); c.end("тихо"); e.digest.tick(); clock[0] += et.STALE + 1; e.digest.tick(); mute[0] = None; check("тихий режим понад добу — рядок у журналі", len(rows) == 1 and et.LATE in rows[0][3] and len(sent) == n + 1)
+two = e.save({**good, "title": "Друге", "telegram": True}, "ui")["id"]; plain = e.digest._deliver; got = []
+def picky(title, x):
+    if title == "Друге": got.append(title); return
+    raise RuntimeError("зненацька")
+e.digest._deliver = picky; c = run("d43"); c.end("a"); c = f.chats.chats["d44"] = Chat("d44"); e._get(two)["last"] = {"at": round(clock[0]), "ok": True, "note": "", "chat": "d44"}; c.end("b"); e.digest.tick(); check("збій одного доручення не тримає іншого", got == ["Друге"]); e.digest._deliver = plain; e.remove(two)
+check("рядки Windows; хвіст після порожнечі", et.short("a\r\nb\r\nc") == "a\nb\nc" and et.short("start" + " " * 6000 + "END").endswith("…"))
 api_error[0] = RuntimeError("зненацька"); c = run("d5"); c.end("z"); e.digest.tick(); check("несподіване не ламає наступних проходів", e.digest._one.acquire(blocking=False)); e.digest._one.release()
 check("у файлі — без токена й чату", "222:y" not in (tmp / "errands.json").read_text(encoding="utf-8") and '"42"' not in (tmp / "errands.json").read_text(encoding="utf-8"))
 raw = json.loads((tmp / "errands.json").read_text(encoding="utf-8")); raw[0].update(telegram="yes", tell="x"); (tmp / "errands.json").write_text(json.dumps(raw), encoding="utf-8")

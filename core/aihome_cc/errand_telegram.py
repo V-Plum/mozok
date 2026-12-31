@@ -18,7 +18,7 @@ import threading
 
 from . import i18n
 from .telegram import TelegramError
-from .tg_approve import _line, visible
+from .tg_approve import NO_VAULT as SEAL_OFF, _line, visible
 
 MAX_TEXT = 1200                # знаків відповіді агента: решту читають у вікні
 RETRY, RETRY_MAX = 120, 3600   # с між спробами: щоразу вдвічі довше
@@ -26,18 +26,20 @@ KEEP = 5                       # стільки ненадісланих під�
 STALE = 24 * 3600              # підсумок, старший за добу (ядро не працювало, довгий тихий режим), у Telegram уже не новина
 NO_CHAT = "Особистого чату в Telegram ще немає: під'єднайте бота для схвалень. У канал чи групу підсумок не надсилається."
 NO_VAULT = "Сховище облікових даних Windows зараз не відповідає."
+LATE = "Підсумок чекав понад добу: сповіщення було вимкнено або Mozok не працював."
 HELD = "пропущено: Mozok на паузі"
 _END = ("result", "error", "dropped")
 
 
 def short(text: str, cap: int = MAX_TEXT) -> str:
     """Початок відповіді агента простим текстом: без знаків Markdown, обрізаний по рядку чи слову."""
-    t = re.sub(r"^[ \t]*```.*$", "", str(text or "")[:cap * 4], flags=re.M)
+    raw = str(text or "").replace("\r\n", "\n")
+    t = re.sub(r"^[ \t]*```.*$", "", raw[:cap * 4], flags=re.M)
     t = re.sub(r"^[ \t]*#{1,6}[ \t]+", "", t, flags=re.M)
     t = re.sub(r"(?<![\w*])\*\*([^*\n]+)\*\*(?![\w*])", r"\1", t)
     t = re.sub(r"\n{3,}", "\n\n", "\n".join(x.rstrip() for x in visible(t.replace("\t", " ")).splitlines())).strip()
     if len(t) <= cap:
-        return t
+        return t + " …" if raw[cap * 4:].strip() else t
     cut = t[:cap]
     end = max(cut.rfind("\n"), cut.rfind(" "))
     return cut[:end if end > cap * 0.6 else cap].rstrip() + "…"
@@ -79,12 +81,17 @@ class Digest:
 
     def describe(self) -> dict:
         c = self._conf()
-        return {"error": "" if c else NO_CHAT, "to": " · ".join(x for x in (c.get("name"), c.get("bot")) if x)}
+        return {"error": "" if c else self._why_no(), "to": " · ".join(x for x in (c.get("name"), c.get("bot")) if x)}
+
+    def _why_no(self) -> str:
+        """Чату немає — чи він є, та налаштуванням зараз не можна вірити (сховище мовчить, печатка не сходиться)."""
+        return getattr(getattr(self.facade, "tg_approve", None), "changed", "") or NO_CHAT
 
     def _deliver(self, title: str, got: dict) -> None:
         c = self._conf()
         if not c:
-            raise TelegramError(NO_CHAT, 400)
+            why = self._why_no()
+            raise TelegramError(why, 0 if why == SEAL_OFF else 400)      # сховище мовчало на старті ядра: підсумок дочекається
         token = self.facade.tg_approve.token()
         if not token:                                       # сховище мовчить: чат є, тож це минеться
             raise TelegramError(NO_VAULT)
@@ -104,7 +111,7 @@ class Digest:
             text += "\n" + bar(visible(_line(tr(got["error"])))[:300])
         if said := short(got.get("said", "")):
             text += "\n\n" + bar(said)
-        return text + "\n\n" + tr("Подробиці — у вікні Mozok, розділ «Вхідні»." if got.get("skipped") else "Уся розмова — у вікні Mozok, розділ «Вхідні».")
+        return text + "\n\n" + tr("Подробиці — у вікні Mozok, розділ «Доручення»." if got.get("skipped") else "Уся розмова — у вікні Mozok, розділ «Вхідні».")
 
     def _ready(self, x: dict) -> dict | None:
         """Підсумок запуску з черги; {} — казати нічого, None — ще працює."""
@@ -176,7 +183,13 @@ class Digest:
                 if now < after or self.facade.mute_until() is not None:
                     continue
                 try:
-                    self._deliver(title, got)
+                    try:
+                        self._deliver(title, got)
+                    except TelegramError:
+                        raise
+                    except Exception as e:                  # noqa: BLE001 — одне доручення не тримає решти
+                        self.log.warning("доручення: підсумок у Telegram: %r", e)
+                        raise TelegramError("Не вдалося надіслати підсумок у Telegram.") from None
                 except TelegramError as e:
                     self.errors[eid] = str(e)
                     if e.code in (0, 429) or e.code >= 500:
@@ -185,8 +198,8 @@ class Digest:
                     self._lost(title, str(e))
                 else:
                     self.errors.pop(eid, None)
-            elif got and eid in self._again:                # добу пробували
-                self._lost(title, self.errors.get(eid, ""))
+            elif got:                                       # добу пробували чи мовчали
+                self._lost(title, self.errors.setdefault(eid, LATE))
             self._again.pop(eid, None)
             with self.errands._lock:
                 if r in self.errands._items:
