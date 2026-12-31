@@ -12,6 +12,7 @@ import urllib.request
 from .plugin_words import remember, say
 
 MEMORY = "plugin_over."         # ключ пам'яті вартового: відколи число за межею
+EMPTY = "plugin_empty."            # ключ пам'яті: минулого разу жодної сутності не знайшлося
 GAP = 3 * 3600.0                   # с без показів (або без самої сутності), після яких відлік забуто; найрідший вартовий ходить щогодини
 
 
@@ -52,12 +53,17 @@ def _whole(v) -> bool:
             and all(isinstance(v.get(k), (int, float)) for k in ("since", "seen")) and isinstance(v.get("gone", 0), (int, float)))
 
 
-def _recall(rec, now: float, known: set[str]) -> dict:
+def _recall(rec, now: float, known: set[str] | None) -> dict:
     """Що пам'ятаємо з минулого проходу; пошкоджене чи записане іншою версією — ніби не було.
-    Перевірка довго не йшла (комп'ютер вимкнено, Home Assistant лежав): лишається те, що вартовий досі тримає відкритим."""
+    Про що сказано, вирішує вартовий (known; None — не він питає): знята з паузою проблема починається заново. Перевірка
+    довго не йшла (комп'ютер вимкнено, Home Assistant лежав): лишається лише те, що він досі тримає відкритим."""
     if not isinstance(rec, dict) or not isinstance(rec.get("at"), (int, float)) or not isinstance(rec.get("over"), dict):
         return {}
-    return {k: dict(v) for k, v in rec["over"].items() if _whole(v) and (now - rec["at"] <= GAP or k in known)}
+    long, out = now - rec["at"] > GAP, {}
+    for k, v in rec["over"].items():
+        if _whole(v) and (k in (known or ()) or not long and not (v["told"] and known is not None)):
+            out[k] = {x: y for x, y in v.items() if x != "gone" or not long}      # поки перевірка не йшла, відсутність не рахується
+    return out
 
 
 def entity_problems(cid: str, c: dict, states: list[dict], now: float, memory: dict | None = None) -> list[tuple[str, str]]:
@@ -68,8 +74,8 @@ def entity_problems(cid: str, c: dict, states: list[dict], now: float, memory: d
     Сутності немає в переліку довше за GAP — її прибрали. Перерва в показах понад GAP чи інша межа починають відлік
     заново, якщо про проблему ще не казали."""
     out, wait, limits = [], float(c.get("minutes") or 0) * 60, [c.get("below"), c.get("above")]
-    opened = (memory or {}).get("known") or {}                  # проблеми, про які вартовий уже сказав
-    known = {k[len(cid) + 1:] for k in opened if k.startswith(cid + ":")}
+    opened = (memory or {}).get("known")                        # проблеми, про які вартовий уже сказав
+    known = None if opened is None else {k[len(cid) + 1:] for k in opened if k.startswith(cid + ":")}
     was, keep = _recall((memory or {}).get(MEMORY + cid), now, known), {}
     for k in was.values():
         remember(k["text"], k["en"])        # після перезапуску: «знову гаразд» теж має бути мовою людини
@@ -86,7 +92,7 @@ def entity_problems(cid: str, c: dict, states: list[dict], now: float, memory: d
             go_on = old and (old["told"] or (now - old["seen"] <= GAP and old["limits"] == limits))
             text, english = say(c, _slots(s), "{name}: {state}{unit}")
             keep[eid] = {"since": old["since"] if go_on else _began(s, now), "seen": now, "limits": limits, "text": text, "en": english}
-            keep[eid]["told"] = eid in known or now - keep[eid]["since"] >= wait
+            keep[eid]["told"] = eid in (known or ()) or now - keep[eid]["since"] >= wait
             continue
         if numeric and n is None and old:                       # unavailable, unknown
             old.pop("gone", None)
@@ -102,8 +108,12 @@ def entity_problems(cid: str, c: dict, states: list[dict], now: float, memory: d
             out.append((f"{cid}:{eid}", k["text"]))
     if numeric and memory is not None:
         memory[MEMORY + cid] = {"at": now, "over": keep}
-    if c.get("must_exist") and not seen:
-        out.append((f"{cid}:missing", f"Сутностей для перевірки «{c['title']}» немає в Home Assistant"))
+    if c.get("must_exist"):
+        before = memory is None or memory.get(EMPTY + cid)
+        if memory is not None:
+            memory[EMPTY + cid] = not seen
+        if not seen and (before or "missing" in (known or ())):      # раз — Home Assistant ще завантажується; вдруге поспіль — справді немає
+            out.append((f"{cid}:missing", f"Сутностей для перевірки «{c['title']}» немає в Home Assistant"))
     return out
 
 

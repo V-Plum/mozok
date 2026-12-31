@@ -123,7 +123,8 @@ f, p = load()
 check("every plugin of the catalog loads", all(p.loaded[x]["error"] is None and p.loaded[x]["checks"] >= 1 for x in offers), {x: p.loaded[x]["error"] for x in offers})
 check("what is added is no longer offered; twice is refused", p.describe()["offers"] == [] and refused(p.add, "low_batteries", "ui", part="вже є") and refused(p.add, "../x", "ui") and refused(p.add, "nope", "ui"))
 states(S("sensor.b1", "10", "battery"), S("sensor.b2", "20", "battery"), S("binary_sensor.w", "on", "window"), S("binary_sensor.d", "on", "door"), S("sensor.x", "unavailable"))
-run = lambda i: [k for k, _ in f.checks.get(i).run(None, {}, True)]
+def run(i, mem=None):
+    mem = {} if mem is None else mem; f.checks.get(i).run(None, mem, True); return [k for k, _ in f.checks.get(i).run(None, mem, True)]
 check("batteries, windows, silence", run("low_batteries.low") == ["low_batteries.low:sensor.b1"] and run("open_too_long.open") == ["open_too_long.open:binary_sensor.w", "open_too_long.open:binary_sensor.d"] and run("silent_sensors.gone") == ["silent_sensors.gone:sensor.x"])
 check("the message carries the setting", f.checks.get("open_too_long.open").run(None, {}, True)[0][1] == "binary_sensor.w: відчинено довше, ніж 30 хв")
 states(S("binary_sensor.bat", "on", "battery")); check("a battery that only says low", run("low_batteries.flag") == ["low_batteries.flag:binary_sensor.bat"] and run("open_too_long.open") == ["open_too_long.open:missing"])
@@ -171,6 +172,15 @@ def open_then(v, after, **bad):
     return [x for _, x in two(v, after)]
 check("the computer was off for days: an open trouble is not a recovery", open_then("-10", 240 * H) == ["sensor.f: -10"] and open_then("unavailable", 240 * H) == ["sensor.f: -11"] and open_then(None, 240 * H) == ["sensor.f: -11"] and open_then("-18", 240 * H) == [])
 check("a damaged memory does not break the check", open_then("-10", 2700, since=None) == ["sensor.f: -10"] and open_then("unavailable", 2700, seen="x") == [] and open_then(None, 2700, gone="x") == [])
+def shut(known):
+    global m2
+    m2 = {}; two("-11", 0); two("-11", 1800); m2["known"] = {"z:sensor.f": "x"}; two(None, 2 * H); m2["known"] = known
+    return len(two(None, 60 * H)), len(two("-10", 60 * H + 900))
+check("gone just before the computer was switched off: those hours are not an absence", shut({"z:sensor.f": "x"}) == (1, 1))
+m2 = {}; two("-11", 0); two("-11", 1800); m2["known"] = {}; check("paused for an hour and resumed: the clock starts anew", two("-11.9", 5400) == [] and len(two("-11.9", 7200)) == 1)
+def gone(mem, *xs): return entity_problems("e", {"title": "t", "entity": "sensor.f", "state": "on", "must_exist": True}, list(xs), T, mem)
+m3 = {}; check("nothing found once: Home Assistant may still be loading", gone(m3) == [] and gone(m3, S("sensor.f", "off")) == [] and gone(m3) == [] and [k for k, _ in gone(m3)] == ["e:missing"])
+check("said before a restart: goes on", [k for k, _ in gone({"known": {"e:missing": "x"}})] == ["e:missing"])
 m2 = {}; two("-11", 0); two("-11", 1800); check("and does not repeat an old value", two("unavailable", 240 * H) == [])
 both, m2 = {**rule, "state": "unavailable", "minutes": 0}, {}; two("-11", 0, both)
 check("silence named in the same check does not drop the trouble", two("unavailable", 60, both) == [("z:sensor.f", "sensor.f: -11")] and len(two("unavailable", 120, both)) == 1)
