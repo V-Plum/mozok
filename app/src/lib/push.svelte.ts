@@ -21,11 +21,16 @@ function blocker(): Why {
   return Notification.permission === "denied" ? "denied" : "";
 }
 
-function remember(on: boolean) {
-  try { on ? localStorage.setItem(KEY, "1") : localStorage.removeItem(KEY); } catch {}
+type Choice = { what: "all" | "asks"; alerts: boolean };
+/** Вибір пам'ятає й пристрій: після нового під'єднання все лишається, як він хотів. null — вимкнено. */
+function remember(c: Choice | null) {
+  try { c ? localStorage.setItem(KEY, JSON.stringify(c)) : localStorage.removeItem(KEY); } catch {}
 }
-function remembered(): boolean {
-  try { return localStorage.getItem(KEY) === "1"; } catch { return false; }
+function remembered(): Choice | null {
+  try {
+    const c = JSON.parse(localStorage.getItem(KEY) ?? "null");
+    return c && typeof c === "object" ? { what: c.what === "asks" ? "asks" : "all", alerts: c.alerts !== false } : null;
+  } catch { return null; }
 }
 
 const bytes = (s: string) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
@@ -72,12 +77,14 @@ export async function pushSync(): Promise<void> {
   try {
     const v = await call<PushView>(API);
     take(v);
-    push.on = false;      // доки браузер не підтвердив: без дозволу ядро думає, що сповіщає, а телефон мовчить
-    if (!push.why && (v.on || remembered()) && Notification.permission === "granted") {
+    const want: Choice | null = v.on ? { what: v.what, alerts: v.alerts } : remembered();
+    if (push.why || !want || Notification.permission !== "granted") push.on = false;      // без дозволу ядро думає, що сповіщає, а телефон мовчить
+    else {
       try {
-        take(await call<PushView>(API, { sub: await subscribe(v.key), what: v.what, alerts: v.alerts }));
-      } catch (e) {
-        if (untrusted(e)) push.why = "cert";
+        take(await call<PushView>(API, { sub: await subscribe(v.key), ...want }));
+        remember(want);
+      } catch (e) {      // служба браузера зараз не відповіла: лишається те, що знає ядро
+        if (untrusted(e)) { push.why = "cert"; push.on = false; }
       }
     }
   } catch (e) {
@@ -96,6 +103,7 @@ export async function pushOn(): Promise<void> {
       push.why = p === "denied" ? "denied" : "";
       return;
     }
+    push.why = "";
     const v = await call<PushView>(API);
     let sub: PushSubscriptionJSON;
     try {
@@ -108,7 +116,7 @@ export async function pushOn(): Promise<void> {
       throw e;
     }
     take(await call<PushView>(API, { sub, what: push.what, alerts: push.alerts }));
-    remember(true);
+    remember({ what: push.what, alerts: push.alerts });
     await call(API, { test: true });
   } finally {
     push.busy = false;
@@ -118,6 +126,7 @@ export async function pushOn(): Promise<void> {
 export async function pushSet(what: "all" | "asks", alerts: boolean): Promise<void> {
   const v = await call<PushView>(API);
   take(await call<PushView>(API, { sub: await subscribe(v.key), what, alerts }));
+  remember({ what, alerts });
 }
 
 export const pushTest = () => call(API, { test: true });
@@ -126,7 +135,7 @@ export const pushTest = () => call(API, { test: true });
 export async function pushOff(): Promise<void> {
   push.busy = true;
   try {
-    remember(false);
+    remember(null);
     take(await call<PushView>(API, { off: true }));
     const reg = await navigator.serviceWorker?.getRegistration();
     await (await reg?.pushManager?.getSubscription())?.unsubscribe();

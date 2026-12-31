@@ -8,7 +8,7 @@ self.addEventListener("push", (e) => {
   try { m = e.data.json(); } catch {}
   // Показуємо завжди, навіть коли сторінка відкрита: iOS забирає дозвіл у тих, хто отримує сповіщення мовчки.
   e.waitUntil(self.registration.showNotification(String(m.title || "Mozok"), {
-    body: String(m.body || ""), tag: String(m.tag || "mozok"), icon: "/icon-192.png", badge: "/badge-96.png",
+    body: String(m.body || ""), tag: String(m.tag || "mozok"), renotify: true, icon: "/icon-192.png", badge: "/badge-96.png",
     data: { page: m.page === "overview" ? "overview" : "inbox" },
   }));
 });

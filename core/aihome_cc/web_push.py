@@ -24,8 +24,8 @@ import http.client
 import json
 import os
 import pathlib
-import queue
 import re
+import secrets
 import ssl
 import threading
 import time
@@ -38,10 +38,13 @@ SEAL = "web_push"
 SERVICE = "Mozok"
 POLL_SEC = 2.0
 WAIT_SEC = 8.0            # стільки нове має почекати, перш ніж іти на телефон
-TTL = 6 * 3600            # скільки служба тримає сповіщення для вимкненого телефона, с
+LIFE = {"approval": 15 * 60, "ask": 3600, "alert": 12 * 3600}      # скільки сповіщення має сенс, с: запит на схвалення живе 15 хв
+LIFE_ELSE = 3600          # завершений хід і пробне
+RECENT = 60               # запит, що з'явився за стільки секунд до старту ядра, ще новина, с
 MAX_TITLE, MAX_TEXT = 80, 400
 DONE_CAP = 20             # завершених ходів на пристрій за годину: розмова, що зациклилась, не має засипати телефон
-TRIES = (0, 5, 30)        # паузи перед спробами, с
+PAUSES = (5, 15, 60, 180, 300)      # паузи після невдалих спроб, с; далі — остання, доки сповіщення ще має сенс
+KEEP = 30                 # найбільше ненадісланих на пристрій (немає інтернету): далі найстаріші поступаються новішим
 CONTACT = "https://github.com/V-Plum/mozok"      # RFC 8292 просить адресу того, хто надсилає: це сторінка програми, не людини
 HOSTS = ("fcm.googleapis.com", "jmt17.google.com", "updates.push.services.mozilla.com", "web.push.apple.com")
 SUFFIXES = (".push.apple.com", ".notify.windows.com", ".push.services.mozilla.com")
@@ -146,10 +149,13 @@ def wording(item: dict, lang: str) -> tuple[str, str, str]:
     return head, name + (f": {item['text']}" if item.get("text") else ""), "inbox"
 
 
+SIGNS = (("✅ Відновлено: ", "Відновлено"), ("✅ ", "Відновлено"), ("⚠️ ", "Проблема в домі"), ("🚨 ", "Проблема в домі"))
+
+
 def alert_wording(text: str, lang: str) -> tuple[str, str]:
     """Сповіщення нотифікатора: знак на початку стає заголовком, рядки перекладаються кожен окремо."""
     head = "Mozok"
-    for sign, title in (("✅ Відновлено: ", "Відновлено"), ("⚠️ ", "Проблема в домі")):
+    for sign, title in SIGNS:
         if text.startswith(sign):
             head, text = i18n.tr(title, lang), text[len(sign):]
             break
@@ -171,7 +177,10 @@ class WebPush:
         self._wait: dict[str, float] = {}          # нове → коли йому йти
         self._done: dict[str, list[float]] = {}
         self._tested: dict[str, float] = {}
-        self._out: queue.Queue = queue.Queue(maxsize=200)
+        self._out: dict[str, list[dict]] = {}      # сеанс → сповіщення по черзі: «відновлено» не має випередити «проблему»
+        self._pause: dict[str, tuple[int, float]] = {}      # сеанс → (невдач поспіль, коли пробувати знову)
+        self._disk: bytes | None = None            # що справді лежить у файлі
+        self._work = threading.Event()             # є що надсилати
         self._stop = threading.Event()
 
     # ---- ключ і файл ----
@@ -212,6 +221,13 @@ class WebPush:
             except Exception as e:               # noqa: BLE001 — сховище чи диск: без ключа сповіщень немає
                 raise PushError(NO_STORE) from e
             self._key, self._subs, self._loaded = key, subs, True
+            if not subs and self._path.is_file():      # відкинуті підписки не мають ожити з наступним запуском
+                try:
+                    self._write({})
+                except PushError as e:
+                    self.log.warning("сповіщення на пристрої: старий файл підписок ще не стерто (%s)", e)
+            elif self._path.is_file():
+                self._disk = raw
 
     @staticmethod
     def _valid(v: dict) -> bool:
@@ -223,15 +239,23 @@ class WebPush:
 
     def _write(self, subs: dict) -> None:
         raw = json.dumps(subs, sort_keys=True).encode("utf-8")
+        stamped = False
         try:
             if self._seal.stamp(SEAL, raw) is None:
                 raise OSError("no store")
+            stamped = True
             self._path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self._path.with_name(self._path.name + ".tmp")
             tmp.write_bytes(raw)
             tmp.replace(self._path)
         except OSError as e:
+            if stamped and self._disk is not None:      # файл лишився старий — сховищу повертаємо його відбиток, інакше наступний старт відкине все
+                try:
+                    self._seal.stamp(SEAL, self._disk)
+                except OSError:
+                    pass
             raise PushError("Не вдалося записати налаштування сповіщень. Спробуйте ще раз.") from e
+        self._disk = raw
         self._subs = subs
 
     # ---- пристрій ----
@@ -260,15 +284,29 @@ class WebPush:
             self._write({k: v for k, v in self._subs.items() if k != sid})
             return True
 
+    def forget(self, sid: str) -> None:
+        """Ключ пристрою замінено (AH-187): старий ходив без шифрування, тож і підписку за ним міг зробити хтось інший.
+        Сторінка справжнього пристрою підпишеться знову сама. Не записалось — у пам'яті її однаково вже немає."""
+        if not self._ready():
+            return
+        try:
+            self.drop(sid)
+        except PushError as e:
+            self.log.warning("сповіщення на пристрої: підписку зі старим ключем ще не стерто (%s)", e)
+            with self._lock:
+                self._subs = {k: v for k, v in self._subs.items() if k != sid}
+
     def test(self, sid: str) -> None:
+        """Пробне — одразу й з відповіддю: людина дивиться на телефон."""
         with self._lock:
             s = self._subs.get(sid)
             if s is None:
                 raise PushError("Сповіщення на цьому пристрої вимкнено.")
-            if self._now() - self._tested.get(sid, 0) < 5:
+            if self._now() - self._tested.get(sid, 0) < 3:      # щойно надіслано: подвійне натискання
                 return
             self._tested[sid] = self._now()
-        self._queue(sid, "Mozok", i18n.tr("Сповіщення працюють.", s["lang"]), "inbox", "test")
+        if self._post(s, "Mozok", i18n.tr("Сповіщення працюють.", s["lang"]), "inbox", "test", True, 60) != 201:
+            raise PushError("Служба сповіщень браузера не прийняла сповіщення. Перевірте, чи має комп'ютер із Mozok інтернет, і спробуйте ще раз.")
 
     def on_ids(self) -> set[str]:
         with self._lock:
@@ -306,15 +344,24 @@ class WebPush:
 
     def alert(self, text: str, critical: bool = False) -> None:
         """Сповіщення про дім — від нотифікатора: Mute й групування вже враховано."""
-        for sid, s, _lv in self._targets() if self._ready() else ():
-            if s["alerts"]:
+        for sid, s, lv in self._targets() if self._ready() else ():
+            if self._may("alert", s, lv):
                 head, body = alert_wording(text, s["lang"])
-                self._queue(sid, head, body, "overview", "alert:" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:12], critical)
+                self._queue(sid, "alert", head, body, "overview", "alert:" + secrets.token_hex(6), critical)
+
+    @staticmethod
+    def _may(kind: str, s: dict, lv: str) -> bool:
+        """Чи отримує такий пристрій сповіщення цього виду. Питаємо двічі: у чергу і перед самим надсиланням."""
+        if kind == "alert":
+            return bool(lv) and s["alerts"]
+        if kind == "approval":
+            return lv in ("act", "full")
+        return lv == "full" and (kind == "ask" or s["what"] == "all")
 
     def _waiting(self) -> list[dict]:
         """Те, що чекає на людину, крім проблем дому (їх несе alert)."""
         gw, chats = getattr(self.facade, "gateway", None), getattr(self.facade, "chats", None)
-        out = [dict(a, id="approval:" + a["id"], kind="approval") for a in (gw.approvals.pending() if gw else [])]
+        out = [dict(a, id="approval:" + a["id"], kind="approval", since=a.get("created")) for a in (gw.approvals.pending() if gw else [])]
         return out + (chats.inbox() if chats is not None else [])
 
     def tick(self) -> None:
@@ -323,9 +370,8 @@ class WebPush:
             self._seen, self._wait = None, {}
             return
         items, now = {i["id"]: i for i in self._waiting()}, self._now()
-        if self._seen is None:
-            self._seen = set(items)
-            return
+        if self._seen is None:      # що чекало давніше, не новина; щойно створене могло й не дочекатись свого через перезапуск
+            self._seen = {k for k, i in items.items() if not (isinstance(i.get("since"), (int, float)) and i["since"] >= now - RECENT)}
         for iid in items:
             if iid not in self._seen:
                 self._wait[iid] = now + WAIT_SEC
@@ -341,25 +387,66 @@ class WebPush:
     def _item(self, item: dict, targets) -> None:
         kind = item["kind"]
         for sid, s, lv in targets:
-            if lv == "view" or (kind != "approval" and lv != "full"):
+            if not self._may(kind, s, lv):
                 continue
             if kind not in ("approval", "ask"):
-                if s["what"] != "all":
-                    continue
                 recent = [t for t in self._done.get(sid, []) if self._now() - t < 3600]
                 self._done[sid] = recent
                 if len(recent) >= DONE_CAP:
                     continue
                 recent.append(self._now())
-            self._queue(sid, *wording(item, s["lang"]), item["id"], kind in ("approval", "ask"))
+            self._queue(sid, kind, *wording(item, s["lang"]), item["id"], kind in ("approval", "ask"))
 
     # ---- надсилання ----
-    def _queue(self, sid: str, title: str, body: str, page: str, tag: str, urgent: bool = False) -> None:
-        msg = json.dumps({"title": _short(title, MAX_TITLE), "body": _short(body, MAX_TEXT), "page": page, "tag": tag}, ensure_ascii=False).encode("utf-8")
-        try:
-            self._out.put_nowait((sid, msg, urgent))
-        except queue.Full:
-            self.log.warning("сповіщення на пристрої: черга повна, одне пропущено")
+    def _queue(self, sid: str, kind: str, title: str, body: str, page: str, tag: str, urgent: bool = False) -> None:
+        with self._lock:
+            row = self._out.setdefault(sid, [])
+            row.append({"kind": kind, "title": title, "body": body, "page": page, "tag": tag, "urgent": urgent,
+                        "until": self._now() + LIFE.get(kind, LIFE_ELSE)})
+            if len(row) > KEEP:      # першими поступаються завершені ходи, потім найстаріші
+                row.remove(next((m for m in row if m["kind"] in ("done", "failed")), row[0]))
+        self._work.set()
+
+    def flush(self) -> float | None:
+        """Надіслати, що можна зараз. Повертає, через скільки секунд варто прийти знову; None — нема з чим."""
+        items = None
+        with self._lock:
+            sids = list(self._out)
+        for sid in sids:
+            while not self._stop.is_set():
+                now = self._now()
+                with self._lock:
+                    row = self._out.get(sid) or []
+                    m, s = row[0] if row else None, self._subs.get(sid)
+                    if m is None or s is None:
+                        self._out.pop(sid, None)
+                        self._pause.pop(sid, None)
+                        break
+                    if self._pause.get(sid, (0, 0))[1] > now:
+                        break
+                # Рівень, вибір і сама потреба — на мить надсилання: чекати в черзі без інтернету можна довго.
+                fits = now < m["until"] and self._may(m["kind"], s, self.facade.web.level(sid) or "")
+                if fits and m["kind"] != "alert":
+                    if items is None:
+                        items = {i["id"] for i in self._waiting()}
+                    fits = m["tag"] in items and self.facade.mute_until() is None
+                code = self._post(s, m["title"], m["body"], m["page"], m["tag"], m["urgent"], m["until"] - now) if fits else 0
+                with self._lock:
+                    if code is None or code == 429 or code >= 500:
+                        n = self._pause.get(sid, (0, 0))[0]
+                        self._pause[sid] = (n + 1, self._now() + PAUSES[min(n, len(PAUSES) - 1)])
+                        break
+                    self._pause.pop(sid, None)
+                    if m in row:
+                        row.remove(m)
+                if code in (404, 410):      # підписки більше немає: застосунок стерли чи дозвіл забрали
+                    self.log.info("сповіщення на пристрої: браузер скасував підписку")
+                    try:
+                        self.drop(sid, s["endpoint"])
+                    except PushError as e:
+                        self.log.warning("сповіщення на пристрої: мертву підписку ще не стерто (%s)", e)
+        with self._lock:
+            return max(0.5, min((self._pause.get(k, (0, 0))[1] for k in self._out), default=0) - self._now()) if self._out else None
 
     def _auth(self, endpoint: str) -> str:
         """Підпис ядра для служби (RFC 8292), годину той самий."""
@@ -377,43 +464,31 @@ class WebPush:
             self._tokens[aud] = (now, tok)
         return f"vapid t={tok}, k={b64(_raw(self._key.public_key()))}"
 
-    def deliver(self, sid: str, msg: bytes, urgent: bool = False) -> bool:
-        """Надіслати одному пристроєві. Адреси служби в журнал не пишемо: вона — ключ до сповіщень пристрою."""
-        for pause in TRIES:
-            if pause and self._stop.wait(pause):
-                return False
-            with self._lock:
-                s = self._subs.get(sid)
-            if s is None or not self.facade.web.level(sid):      # відкликали, доки чекало
-                return False
-            try:
-                code = self._send(s["endpoint"], encrypt(msg, unb64(s["p256dh"]), unb64(s["auth"])),
-                                  {"Authorization": self._auth(s["endpoint"]), "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream",
-                                   "TTL": str(TTL), "Urgency": "high" if urgent else "normal"})
-            except (OSError, http.client.HTTPException) as e:
-                self.log.info("сповіщення на пристрої: служба не відповіла (%s)", type(e).__name__)
-                continue
-            if 200 <= code < 300:
-                return True
-            if code in (404, 410):      # підписки більше немає: застосунок стерли чи дозвіл забрали
-                self.log.info("сповіщення на пристрої: браузер скасував підписку")
-                try:
-                    self.drop(sid, s["endpoint"])
-                except PushError as e:
-                    self.log.warning("сповіщення на пристрої: мертву підписку ще не стерто (%s)", e)
-                return False
+    def _post(self, s: dict, title: str, body: str, page: str, tag: str, urgent: bool, life: float) -> int | None:
+        """Одна спроба: код відповіді (будь-який успіх — 201) або None, коли служба не відповіла. Адреси пристрою в журнал не
+        пишемо: вона — ключ до його сповіщень."""
+        msg = json.dumps({"title": _short(title, MAX_TITLE), "body": _short(body, MAX_TEXT), "page": page, "tag": tag}, ensure_ascii=False).encode("utf-8")
+        try:
+            code = self._send(s["endpoint"], encrypt(msg, unb64(s["p256dh"]), unb64(s["auth"])),
+                              {"Authorization": self._auth(s["endpoint"]), "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream",
+                               "TTL": str(max(1, int(life))), "Urgency": "high" if urgent else "normal"})
+        except (OSError, http.client.HTTPException) as e:
+            self.log.info("сповіщення на пристрої: служба не відповіла (%s)", type(e).__name__)
+            return None
+        if 200 <= code < 300:
+            return 201
+        if code not in (404, 410):
             self.log.warning("сповіщення на пристрої: служба %s відповіла %s", urlsplit(s["endpoint"]).hostname, code)
-            if code != 429 and code < 500:
-                return False
-        return False
+        return code
 
     # ---- робота ----
     def start(self) -> None:
-        for fn, name in ((self._poll, "web-push"), (self._sender, "web-push-send"), (self._sender, "web-push-send2")):
+        for fn, name in ((self._poll, "web-push"), (self._sender, "web-push-send")):
             threading.Thread(target=fn, name=name, daemon=True).start()
 
     def stop(self) -> None:
         self._stop.set()
+        self._work.set()
 
     def _poll(self) -> None:
         said = False
@@ -428,14 +503,13 @@ class WebPush:
 
     def _sender(self) -> None:
         while not self._stop.is_set():
+            self._work.clear()
             try:
-                job = self._out.get(timeout=1.0)
-            except queue.Empty:
-                continue
-            try:
-                self.deliver(*job)
+                pause = self.flush()
             except Exception as e:               # noqa: BLE001
                 self.log.warning("сповіщення на пристрої: не надіслано (%s)", type(e).__name__)
+                pause = 30.0
+            self._work.wait(pause)
 
 
 def routes(facade, session_of, lang_of) -> list:
@@ -470,6 +544,9 @@ def routes(facade, session_of, lang_of) -> list:
                         facade.journal.add(who, "web.push", True, "Сповіщення на пристрій вимкнено")
                 elif body.get("test") is True:
                     await run_in_threadpool(push.test, sess["id"])
+                elif r.url.scheme != "https" and not (r.client and r.client.host == "127.0.0.1"):
+                    # Без шифрування браузер підписки не дає взагалі: така спроба — чийсь перехоплений ключ пристрою.
+                    return JSONResponse({"error": i18n.tr("Сповіщення вмикають лише зі сторінки https.", lang)}, status_code=400)
                 elif await run_in_threadpool(push.set, sess["id"], body.get("sub"), body.get("what"), body.get("alerts"), lang):
                     facade.journal.add(who, "web.push", True, "Сповіщення на пристрій увімкнено")
             return JSONResponse(await run_in_threadpool(push.view, sess["id"]), headers={"Cache-Control": "no-store"})

@@ -156,6 +156,7 @@ class WebAccess:
     def __init__(self, log, settings_path: pathlib.Path = _SETTINGS,
                  sessions_path: pathlib.Path = _SESSIONS, clock=time.time, seal=None, tls=None):
         self.log = log
+        self.on_rekey = None                      # WebPush.forget: що зробили зі старим ключем пристрою, з новим не діє
         self.push_ids = set                       # web_push.WebPush.on_ids: кому йдуть сповіщення (AH-210)
         self.tls = tls                            # web_tls.Tls або None: тоді порт говорить лише HTTP (тести)
         self._ways: dict[str, bool] = {}          # сеанс → чи востаннє він прийшов шифрованим каналом (лише в пам'яті)
@@ -433,6 +434,8 @@ class WebAccess:
                     return s                      # обидва ключі діють, наступний запит спробує знову
                 self._late[s["hash"]] = (s["id"], now + 60)
                 del self._new[s["id"]]
+                if self.on_rekey is not None:
+                    self.on_rekey(s["id"])
                 return fresh
         sid, until = self._late.get(h, ("", 0.0))
         if now > until:

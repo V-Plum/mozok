@@ -176,7 +176,7 @@ class AppCore:
             self.bus.subscribe(self.notifier.on_alert)
 
         self.facade.push = WebPush(self.facade, self.log, seal=self.seal)      # AH-210: ті самі сповіщення — на під'єднані телефони
-        self.notifier.also, web.push_ids = self.facade.push.alert, self.facade.push.on_ids
+        self.notifier.also, web.push_ids, web.on_rekey = self.facade.push.alert, self.facade.push.on_ids, self.facade.push.forget
         self.engines = [JobsEngine(self.facade, self.log)]
         if self.config.get("agents.enabled", True):
             self.engines.append(AgentsEngine(self.facade, self.log))

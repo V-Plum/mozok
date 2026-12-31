@@ -332,6 +332,12 @@ EN = {
     "Відновлено": "Resolved",
     "Сповіщення працюють.": "Notifications work.",
     "Сповіщення на цьому пристрої вимкнено.": "Notifications on this device are off.",
+    "Сповіщення вмикають лише зі сторінки https.": "Notifications can only be turned on from the https page.",
+    "Служба сповіщень браузера не прийняла сповіщення. Перевірте, чи має комп'ютер із Mozok інтернет, і спробуйте ще раз.": "The browser's notification service did not accept the notification. Check that the computer with Mozok has internet access and try again.",
+    "Home Assistant НЕ ВІДПОВІДАЄ (~3 хв). Вартовий (ядро Control Center) не достукався. Перевір HA-машину/мережу.": "Home Assistant is NOT ANSWERING (~3 min). Check its computer and the network.",
+    "Home Assistant знову відповідає.": "Home Assistant answers again.",
+    "Home Assistant знову приймає вхід Mozok.": "Home Assistant accepts the Mozok sign-in again.",
+    "Mozok збирає їх в одну подію й повідомить, коли все відновиться.": "Mozok collects them into one event and will tell you when everything is back.",
     "Сповіщення на пристрій увімкнено": "Notifications on the device turned on",
     "Сповіщення на пристрій вимкнено": "Notifications on the device turned off",
     "Браузер дав підписку, якої Mozok не розуміє.": "The browser gave a subscription Mozok does not understand.",
@@ -1001,6 +1007,13 @@ _PATTERNS = [
     (re.compile(r"^Запобіжник Mozok не спрацював, тож хід зупинено\. (.+)$", re.S), "The Mozok guard did not work, so the turn was stopped. {0}", ()),
     (re.compile(r"^Сервер MCP «(.*)» хотів спитати власника власною формою; Mozok таких не показує, відмовлено\.$", re.S),
      "MCP server “{0}” wanted to ask the owner with its own form; Mozok does not show those, denied.", ()),
+    # тексти інцидентів (incidents.py) у сповіщеннях на телефон, AH-210
+    (re.compile(r"^Інцидент: збоїв одразу — (\d+)\. (.+)\.$"), "Incident: {0} failures at once. {1}.", (1,)),
+    (re.compile(r"^Інцидент росте: нових збоїв — (\d+), разом (\d+), відновилось (\d+)\.$"), "The incident is growing: {0} new failures, {1} in total, {2} resolved.", ()),
+    (re.compile(r"^Інцидент триває (.+): відновилось (\d+) з (\d+)\. Лишилось:$"), lambda s, a, b: f"The incident has lasted {_span(s)}: {a} of {b} resolved. Left:", ()),
+    (re.compile(r"^Інцидент закрито через (.+): відновилось (\d+) з (\d+)\. Лишилось:$"), lambda s, a, b: f"Incident closed after {_span(s)}: {a} of {b} resolved. Left:", ()),
+    (re.compile(r"^Інцидент завершено за (.+): проблем не лишилось, збоїв було (\d+)\. (.+)\.$"), lambda s, n, c: f"Incident over in {_span(s)}: no problems left, {n} failures. {c}.", (2,)),
+    (re.compile(r"^… і ще (\d+)$"), "… and {0} more", ()),
     (re.compile('^автоматизація «(.+)»: (видалено, як і було до зміни|повернуто текст, яким він був до зміни)$', re.S), 'automation “{0}”: {1}', (1,)),
     (re.compile('^скрипт «(.+)»: (видалено, як і було до зміни|повернуто текст, яким він був до зміни)$', re.S), 'script “{0}”: {1}', (1,)),
     (re.compile('^сцена «(.+)»: (видалено, як і було до зміни|повернуто текст, яким він був до зміни)$', re.S), 'scene “{0}”: {1}', (1,)),
@@ -1523,6 +1536,10 @@ def pick(header: str | None, query: str | None = None) -> str:
         if v and v.strip()[:2].lower() in LANGS:
             return v.strip()[:2].lower()
     return "uk"
+
+
+def _span(s: str) -> str:
+    return s.replace("хв", "min").replace("год", "h")
 
 
 def tr(s, lang: str = "uk"):

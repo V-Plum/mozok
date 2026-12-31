@@ -75,13 +75,13 @@ p = mk()
 G = "https://fcm.googleapis.com/fcm/send/"
 P, A, V = Phone(G + "one"), Phone("https://web.push.apple.com/two"), Phone("https://updates.push.services.mozilla.com/three")
 def flush():
-    while not p._out.empty(): p.deliver(*p._out.get_nowait())
+    p.flush()
     got = [(e, {P.end: P, A.end: A, V.end: V}[e].read(b)) for e, b, _h in sent]
     sent.clear(); return got
 
 # ---- підписка ----
 p.tick(); p.alert("⚠️ x")
-check("nobody asked for notifications: no key, no file, nothing sent", not ring.d and not (tmp / "p-a.json").exists() and p._out.empty())
+check("nobody asked for notifications: no key, no file, nothing sent", not ring.d and not (tmp / "p-a.json").exists() and not p._out)
 bad = lambda s: _raises(lambda: p.set(full["id"], s))
 def _raises(fn):
     try: fn(); return False
@@ -126,11 +126,13 @@ p.tick(); now[0] += 9; p.tick(); got = flush()
 check("requests only: finished turns stay home", [m["tag"] for _, m in got] == ["ask:c:6"])
 p.set(full["id"], P.sub(), "all", True, "en"); mute[0] = 0; talk[:] = [{"id": "ask:c:7", "kind": "ask", "title": "G"}]
 p.tick(); now[0] += 9; p.tick(); check("muted: nothing", flush() == []); mute[0] = None; now[0] += 9; p.tick(); check("…and it does not come late", flush() == [])
-now[0] += 3601; p.tick()
-for n in range(30): talk[:] = [{"id": f"done:c:{100 + n}", "kind": "done", "title": "G"}]; p.tick(); now[0] += 9; p.tick()
+now[0] += 3601; p.tick(); wp.KEEP = 99
+for n in range(30): talk[:] = [{"id": f"done:c:{100 + n}", "kind": "done", "title": "G"}]; p.tick(); now[0] += 9; p.tick(); p.flush()
 check("a runaway conversation does not flood the phone", len(flush()) == wp.DONE_CAP)
-talk[:] = [{"id": "ask:c:8", "kind": "ask", "title": "G"}]; p.tick(); web.set_level(full["id"], "act") if hasattr(web, "set_level") else web.allow(full["id"], level="act"); now[0] += 9; p.tick()
-check("the level is the one of the moment of sending", flush() == [])
+talk[:] = [{"id": "ask:c:8", "kind": "ask", "title": "G"}]; now[0] += 9; p.tick(); now[0] += 9; p.tick(); queued = len(p._out[full["id"]]); web.set_level(full["id"], "act")
+check("already in the queue, but the level was lowered: not sent", queued == 1 and flush() == [] and not p._out)
+web.set_level(full["id"], "full"); talk.append({"id": "ask:c:9", "kind": "ask", "title": "G"}); p.tick(); now[0] += 9; p.tick(); talk.clear()
+check("…nor if it was answered meanwhile", p._out and flush() == [])
 
 # ---- дім ----
 note = Notifier(log, types.SimpleNamespace(get=lambda k, d=None: d), lambda: mute[0]); note.also = p.alert
@@ -142,8 +144,7 @@ p.set(view["id"], V.sub(), "all", False, "en"); note._send("ha_notify", ("⚠️
 note.also = lambda *a: 1 / 0; note._send("ha_notify", ("x", False)); check("a broken phone channel does not break the main one", "DRY" in lines[-1])
 
 # ---- служба ----
-p.test(act["id"]); p.test(act["id"]); p.deliver(*p._out.get_nowait())
-check("a test: one in five seconds", p._out.empty() and A.read(sent[0][1])["body"] == "Сповіщення працюють.")
+p.test(act["id"]); p.test(act["id"]); check("a test goes at once; a double click sends one", len(sent) == 1 and A.read(sent[0][1])["body"] == "Сповіщення працюють.")
 h = sent.pop()[2]; jwt, k = h["Authorization"].removeprefix("vapid t=").split(", k=")
 head, claims, sig = jwt.split("."); raw = wp.unb64(sig)
 try: ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), wp.unb64(k)).verify(utils.encode_dss_signature(int.from_bytes(raw[:32], "big"), int.from_bytes(raw[32:], "big")), f"{head}.{claims}".encode(), ec.ECDSA(hashes.SHA256())); good = True
@@ -151,32 +152,56 @@ except Exception: good = False
 c = json.loads(wp.unb64(claims))
 check("signed for that service only, for less than a day, without the owner's name", good and c["aud"] == "https://web.push.apple.com" and 0 < c["exp"] - now[0] <= 86400 and c["sub"] == wp.CONTACT)
 check("the key the page subscribes with is the same", p.view(act["id"])["key"] == k and h["Content-Encoding"] == "aes128gcm" and int(h["TTL"]) > 0)
-wp.TRIES = (0, 0, 0); tries = []
-def flaky(*a): tries.append(1); return 201 if len(tries) == 3 else 503
-p._send = flaky; check("a busy service is asked again", p.deliver(act["id"], b"{}") and len(tries) == 3)
-p._send = lambda *a: tries.append(1) or 403; tries.clear(); check("a refusal is not repeated and keeps the subscription", not p.deliver(act["id"], b"{}") and len(tries) == 1 and act["id"] in p.on_ids())
-p._send = service; answer[0] = OSError("x"); check("no internet: given up quietly", not p.deliver(act["id"], b"{}")); answer[0] = 410
-check("410: the subscription is erased", not p.deliver(act["id"], b"{}") and act["id"] not in p.on_ids()); answer[0] = 201; sent.clear()
+answer[0] = OSError("x"); now[0] += 60; check("a test with no internet says so", _raises(lambda: p.test(act["id"])))
+def say(text): p.alert(text)
+web.set_level(view["id"], "view"); p.set(view["id"], V.sub(), "all", False, "en"); p.set(full["id"], P.sub(), "all", False, "en")
+say("⚠️ first"); say("✅ Відновлено: first"); wait = p.flush()
+check("no internet: kept, tried again later", len(p._out[act["id"]]) == 2 and 0 < wait <= wp.PAUSES[0] and not sent)
+answer[0] = 503; now[0] += 6; p.flush(); answer[0] = 201; p.flush(); check("a busy service: not hammered", len(sent) == 1); sent.clear()
+now[0] += 1800; check("the internet is back: in order, the problem before its end", [m["title"] for _, m in flush()] == ["Проблема в домі", "Відновлено"] and not p._out)
+answer[0] = OSError("x"); say("⚠️ old"); p.flush(); now[0] += wp.LIFE["alert"] + 1; answer[0] = 201; check("too old: not sent any more", flush() == [] and not p._out)
+approvals[:] = [{"id": "r9", "actor": "a", "title": "t", "target": "z"}]; p.tick(); now[0] += 9; p.tick(); p.flush(); ttl = {int(h_["TTL"]) for _e, _b, h_ in sent}; sent.clear(); approvals.clear()
+check("a request is not kept by the service longer than it can be answered", ttl == {900})
+answer[0] = 403; say("⚠️ x"); p.flush(); check("a refusal is not repeated and keeps the subscription", len(sent) == 1 and not p._out and act["id"] in p.on_ids()); sent.clear()
+answer[0] = 410; say("⚠️ x"); p.flush(); check("410: the subscription is erased", act["id"] not in p.on_ids()); answer[0] = 201; sent.clear()
+wp.KEEP = 3; p.set(act["id"], A.sub(), "all", True, "uk"); answer[0] = OSError("x"); [say(f"⚠️ {n}") for n in range(5)]; p.flush(); answer[0] = 201; now[0] += 6
+check("a long outage: the newest are kept", [m["body"] for _, m in flush()] == ["2", "3", "4"]); wp.KEEP = 30
+tags = []; [say("⚠️ same") for _ in range(2)]; tags = [m["tag"] for _, m in flush()]; check("the same problem again is a new notification", len(set(tags)) == 2)
+for uk, en in {"🚨 Home Assistant НЕ ВІДПОВІДАЄ (~3 хв). Вартовий (ядро Control Center) не достукався. Перевір HA-машину/мережу.": ("Problem at home", "Home Assistant is NOT"),
+               "✅ Home Assistant знову відповідає.": ("Resolved", "Home Assistant answers again."),
+               "⚠️ Інцидент: збоїв одразу — 3. Спільну причину Mozok не визначив.\n• A\n… і ще 2\nMozok збирає їх в одну подію й повідомить, коли все відновиться.": ("Problem at home", "Incident: 3 failures at once. Mozok found no common cause.\n• A\n… and 2 more\nMozok collects"),
+               "✅ Інцидент завершено за 5 хв: проблем не лишилось, збоїв було 3. Спільну причину Mozok не визначив.": ("Resolved", "Incident over in 5 min:")}.items():
+    got = wp.alert_wording(uk, "en"); check(f"in English: {en[1][:30]}", got[0] == en[0] and got[1].startswith(en[1]) and not any("а" <= c <= "я" for c in got[1].lower()))
+src = (pathlib.Path(wp.__file__).parent / "engines" / "watchdog_engine.py").read_text(encoding="utf-8"); check("the watchdog still says it with these words", "🚨 Home Assistant НЕ ВІДПОВІДАЄ (~3 хв). Вартовий (ядро " in src and "Control Center) не достукався. Перевір HA-машину/мережу." in src)
 check("the device's secret address never gets into the log", not any("/two" in x or "/one" in x for x in lines))
 p.set(act["id"], P.sub(), "all", True, "en"); check("one address belongs to one device", p.on_ids() == {act["id"], view["id"]}); p.set(full["id"], P.sub()); p.set(act["id"], A.sub())
 
 # ---- файл, ключ, відкликання ----
 q = mk(); q.tick(); check("a restart keeps the subscriptions and the key", q.on_ids() == p.on_ids() and q.view(full["id"])["key"] == k)
-p._queue(view["id"], "t", "b", "inbox", "t"); web.revoke(view["id"]); p.deliver(*p._out.get_nowait()); check("revoked: even what was queued does not go", not sent)
+p.set(view["id"], V.sub()); p._queue(view["id"], "alert", "t", "b", "inbox", "t"); web.revoke(view["id"]); p.flush(); check("revoked: even what was queued does not go", not sent)
 p.tick(); check("…and the subscription is erased from the disk", view["id"] not in p.on_ids() and view["id"] not in (tmp / "p-a.json").read_text())
-web.configure(False); p.alert("⚠️ x"); check("access switched off: nothing goes, the subscriptions wait", p._out.empty() and full["id"] in p.on_ids()); web.configure(True)
-f = tmp / "p-a.json"; good_file = f.read_bytes(); d = json.loads(good_file); d[full["id"]]["endpoint"] = G + "thief"; f.write_text(json.dumps(d))
-q = mk(); q.tick(); check("a file changed by someone else is not used", q.on_ids() == set() and q.view(full["id"])["on"] is False); f.write_bytes(good_file)
-(tmp / "p-new.json").write_bytes(good_file); q = mk("new"); q.tick(); check("a planted file where there was none is not used", q.on_ids() == set())
+web.configure(False); p.alert("⚠️ x"); check("access switched off: nothing goes, the subscriptions wait", not p._out and full["id"] in p.on_ids()); web.configure(True)
+f = tmp / "p-a.json"; good_file = f.read_bytes(); real_replace = pathlib.Path.replace
+def stuck(*a): raise OSError("busy")
+pathlib.Path.replace = stuck; held = _raises(lambda: p.set(act["id"], A.sub(), "asks", True, "uk")); pathlib.Path.replace = real_replace
+q = mk(); q.tick(); check("a write that failed loses nothing at the next start", held and q.on_ids() == {full["id"], act["id"]} and p.view(act["id"])["what"] == "all")
 ring.down = True; q = mk(); q.tick(); check("the password store is silent: no notifications, a clear refusal", q.on_ids() == set() and _raises(lambda: q.view(full["id"])))
 ring.down = False; q.tick(); check("…and everything is back with it", q.on_ids() == {full["id"], act["id"]})
+(tmp / "p-new.json").write_bytes(good_file); q = mk("new"); q.tick(); check("a planted file where there was none is not used", q.on_ids() == set())
+d = json.loads(good_file); d[full["id"]]["endpoint"] = G + "thief"; f.write_text(json.dumps(d))
+q = mk(); q.tick(); check("a file changed by someone else is not used", q.on_ids() == set() and q.view(full["id"])["on"] is False)
+q.set(full["id"], P.sub())
 for u in [u for u in ring.d if u[1].startswith("push:")]: del ring.d[u]
 q = mk(); q.tick(); check("the key is lost: subscriptions made for it are dropped", q.on_ids() == set() and q.view(full["id"])["key"] != k)
+q = mk(); q.tick(); check("…also after one more restart", q.on_ids() == set())
+q.set(full["id"], P.sub(), "all", True, "en"); approvals[:] = [{"id": "n1", "actor": "a", "title": "t", "target": "z", "created": now[0] - 20}, {"id": "n2", "actor": "a", "title": "t", "target": "z", "created": now[0] - 600}]
+q = mk(); q.tick(); now[0] += 9; q.tick(); check("a request raised just before a restart is still told, an old one is not repeated", [m["tag"] for m in q._out[full["id"]]] == ["approval:n1"]); approvals.clear()
 check("agents may not read the file", "web_push" in agent_guard.STATE_FILES)
 
 # ---- мережевий порт ----
 facade.push = p = mk("h"); facade.agents_on = True
-app = TestClient(http_api.build_app(facade, "x" * 40, lan=True), base_url="http://192.168.1.2:8788", client=("192.168.1.5", 5000))
+app = TestClient(http_api.build_app(facade, "x" * 40, lan=True), base_url="https://192.168.1.2:8788", client=("192.168.1.5", 5000))
+plain = TestClient(http_api.build_app(facade, "x" * 40, lan=True), base_url="http://192.168.1.2:8788", client=("192.168.1.5", 5000))
 U = "/api/v1/web/push"; C = {"Cookie": f"{http_api.COOKIE}={tok_v}"}; tok2, s2 = pair("Second", "view"); C2 = {"Cookie": f"{http_api.COOKIE}={tok2}"}
 check("no pairing, no notifications", app.get(U).status_code == 401 and app.post(U, json={"sub": P.sub()}).status_code == 401 and app.get(U, headers=C).status_code == 401)
 r = app.post(U, json={"sub": P.sub(), "what": "all", "alerts": True}, headers={**C2, "Accept-Language": "en"})
@@ -184,6 +209,9 @@ check("a paired device of any level turns on its own", r.status_code == 200 and 
 check("bad bodies are refused in the device's language", app.post(U, content=b"[1]", headers=C2).status_code == 400 and app.post(U, content=b"x" * 9000, headers=C2).status_code == 413
       and "does not understand" in app.post(U, json={"sub": {}}, headers={**C2, "Accept-Language": "en"}).json()["error"])
 check("another site cannot do it for the device", app.post(U, json={"off": True}, headers={**C2, "Origin": "http://evil.example"}).status_code == 403 and p.on_ids() == {s2["id"]})
+check("a sniffed key over plain http cannot plant a subscription", plain.post(U, json={"sub": A.sub()}, headers=C2).status_code == 400 and p._subs[s2["id"]]["endpoint"] == P.end)
+web.on_rekey = p.forget; fresh = web.rotate(tok2); web.auth(fresh); check("the key was replaced: what was done with the old one is gone", p.on_ids() == set())
+C2 = {"Cookie": f"{http_api.COOKIE_TLS}={fresh}"}; app.post(U, json={"sub": P.sub()}, headers=C2)
 n = len(journal); web.push_ids = p.on_ids
 check("the owner sees which devices get them", [s["push"] for s in web.describe()["sessions"] if s["id"] == s2["id"]] == [True])
 check("turning off", app.post(U, json={"off": True}, headers=C2).json()["on"] is False and p.on_ids() == set() and len(journal) == n + 1)
