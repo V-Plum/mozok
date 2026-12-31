@@ -308,6 +308,10 @@ check("Archer: клієнта не було в одному погляді — �
 down = watch(D, ud, tplink.Deco, "deco", lambda: dl[1].update(inet_status="offline"), lambda: None); check("Deco: інтернету справді немає — тривога є", any("wan" in x for x in down[0])); dl[1]["inet_status"] = "online"
 down = watch(D, ud, tplink.Deco, "deco", lambda: dl[0].update(group_status="disconnected"), lambda: None); check("Deco: точки справді немає — тривога є", any("dev" in x for x in down[0])); dl[0]["group_status"] = "connected"
 got = watch(A, ua, tplink.Archer, "tplink", lambda: A.broken.update(all=(502, b"")), A.broken.clear); check("Archer: одна помилка читання — без тривоги", got[0] == set())
+cpu = A.raw["all"].pop("cpu_usage", None); A.broken.update(perf=(200, b'{"success": true, "data": [1]}')); at = [5e6]
+r_ = tplink.Archer(ua, "", A.password); r_._now = lambda: at[0]; was_ = A.logins, A.outs
+for _ in range(10): refuses(r_.snapshot)
+check(f"відповідь не тієї форми: один вхід, а не десять {A.logins - was_[0]}", A.logins - was_[0] == 1 and A.outs == was_[1] + 1); A.broken.clear(); A.raw["all"].update(cpu_usage=cpu)
 check("зміни агентам недоступні", refuses(net.plan, "net_client_reconnect", {"client": "Телефон"}))
 
 for mod, hints in ((tplink, [tplink.Archer.hint, tplink.Deco.hint, tplink.ODD, tplink.HTTPS]), (omada, [omada.Omada.hint, "Контролер Omada відхилив запит (код -1007)."])):

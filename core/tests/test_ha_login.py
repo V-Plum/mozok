@@ -100,6 +100,15 @@ ts = [threading.Thread(target=one) for _ in range(5)]; [t.start() for t in ts]; 
 check("і потім працює", b.request("GET", "/api/") == {"message": "ok"})
 W.code = 400; b = fresh(); k = asked(); check("вхід відкликано: просить увійти знову", refused(b.request, "GET", "/api/", part="Увійдіть знову", kind=h.TokenRefused)); refused(b.request, "GET", "/api/"); check("і не стукає щоразу", asked() == k + 1 and b.configured()); h.time = types.SimpleNamespace(time=lambda: time.time() + 7200); refused(b.request, "GET", "/api/"); h.time = time; check("і за дві години теж: відкликане саме не оживе", asked() == k + 1); check("картка знає про відмову", "Увійдіть знову" in b.describe()["refused"] and not link.describe()["refused"])
 W.err = "x"; b = fresh(); check("400 з іншої причини — не «увійдіть знову»", refused(b.request, "GET", "/api/", part="trusted_proxies")); W.code = 403; b = fresh(); check("і 403 теж", refused(b.request, "GET", "/api/", part="ip_bans"))
+k, t0 = asked(), time.time()
+for m in range(1, 300): h.time = types.SimpleNamespace(time=lambda: t0 + m * 60); refused(b.request, "GET", "/api/")
+h.time = time; check("не пускає п'ять годин — питаємо дедалі рідше", 4 <= asked() - k <= 7)
+W.code = None; b = fresh(); b.token(); kr_get, KR.get_password = KR.get_password, lambda *a: 1 / 0; b._tok = None
+check("сховище на мить замовкло — це не «від'єднали»", b.configured()); check("а нове ядро без відповіді сховища токена не вигадує", not fresh().configured()); KR.get_password = kr_get
+b = fresh(); real_get = KR.get_password
+def late(*a):
+    v = real_get(*a); b._reset(); return v
+KR.get_password = late; b._vault(); KR.get_password = real_get; check("вхід змінили, поки читали старий, — старого не запам'ятали", b._tok is None and b._known is None)
 
 # ---- вартовий: відмова — окрема проблема, решта перевірок мовчить ----
 from aihome_cc import generic_watch as gw, state as st
@@ -112,7 +121,8 @@ check("одна тривога про вхід, а не «HA не відпові
 W.code = None; b._refused = None; reg.set_enabled("integrations", False); reg.set_enabled("ha_backup", False); out.clear(); t = eng.tick(); check("вхід повернувся — тривогу знято", t["ha_reachable"] and [(a.key, a.kind) for a in out] == [("ha_login:refused", "resolved")])
 b.request = lambda *a, **k: (_ for _ in ()).throw(urllib.error.HTTPError(U, 401, "", {}, None)); check("ручний токен відкинуто — те саме, без трьох хвилин повторів", gw.check_ha_reachable() is False and gw.login_refused() == h.REFUSED)
 b.request = lambda *a, **k: (_ for _ in ()).throw(urllib.error.HTTPError(U, 403, "", {}, None)); check("і блокування — не «не відповідає»", gw.check_ha_reachable() is False and gw.login_refused() == h.BLOCKED)
-gone = []; eng.facade.incidents = types.SimpleNamespace(withdraw=gone.extend); out.clear(); eng.tick(); b.configured = lambda: False; eng.tick(); check("від'єднали — тривогу знято тихо", "ha_login:refused" in gone and not eng._refused and [a.kind for a in out] == ["new"])
+gone = []; eng.facade.incidents = types.SimpleNamespace(withdraw=gone.extend); out.clear(); eng.tick(); b.configured = lambda: False; eng._prev_problems = {"integration:e9": "того дому"}; eng._pending = {"x"}; eng._ha_down = True; eng.tick()
+check("від'єднали — тривогу знято тихо, і про той дім теж", gone == ["ha:down", "ha_login:refused", "integration:e9"] and not (eng._refused or eng._ha_down or eng._prev_problems or eng._pending) and [a.kind for a in out] == ["new"])
 W.code = None
 cfg.set("ha.url", "http://127.0.0.1:9"); k = len(W.calls); check("на іншу адресу вхід не йде", link.token() is None and not link.configured() and refused(link.connect, U + "0", None) and len(W.calls) == k); cfg.set("ha.url", U)
 check("та сама адреса без токена лишає вхід", link.connect(U, None)["version"] == "2026.12.3" and link.describe()["login"])
@@ -139,8 +149,11 @@ L._browser = lambda u: 1 / 0; r = L.start(U); check("немає браузера
 
 # ---- ручний токен лишається ----
 W.access.add("manual"); link.connect(U, "manual"); check("ручний токен замінює вхід і відкликає його", W.revoked[-1] == two and link.token() == "manual" and link.describe()["login"] is False)
-W.access.discard("manual"); refused(link.request, "GET", "/api/", kind=urllib.error.HTTPError); check("картка знає й про відкинутий ручний токен", link.describe()["refused"] == h.REFUSED); W.access.add("manual"); link.request("GET", "/api/"); check("і що він знову діє", link.describe()["refused"] == "")
-r = L.start(U); L._browser = lambda u: True; back(r["open"]); last = json.loads(vault())["refresh"]; link.forget(); check("від'єднали — вхід відкликано", W.revoked[-1] == last and not KR.d and not link.configured())
+W.access.discard("manual"); refused(link.request, "GET", "/api/", kind=urllib.error.HTTPError); check("картка знає й про відкинутий ручний токен", link.describe()["refused"] == h.REFUSED)
+k = len(W.calls); [refused(link.request, "POST", "/api/states/x", {}) for _ in range(9)]; check("і з ним більше не стукає", len(W.calls) == k)
+W.access.add("manual"); link.connect(U, "manual"); link.request("GET", "/api/"); check("під'єднали заново — діє", link.describe()["refused"] == "")
+W.access.discard("manual"); refused(link.request, "GET", "/api/", kind=urllib.error.HTTPError); W.access.add("manual"); h.time = types.SimpleNamespace(time=lambda: time.time() + 90000); link.request("GET", "/api/config"); h.time = time; check("за добу спитали, пустило — картка чиста", link.describe()["refused"] == "")
+r = L.start(U); L._browser = lambda u: True; back(r["open"]); last = json.loads(vault())["refresh"]; cfg._save_locked = full; refused(link.forget, kind=OSError); del cfg._save_locked; check("від'єднали, а диск відмовив — вхід однаково відкликано", W.revoked[-1] == last); link.forget(); check("від'єднали",  not KR.d and not link.configured())
 said = [h.REFUSED, h.BLOCKED, h.PROXY, "Home Assistant не приймає вхід Mozok", "Вхід не завершено за 10 хвилин. Спробуйте ще раз.", "Цей вхід уже завершено. Поверніться до Mozok.", "Вхід скасовано.", "Mozok під'єднано до Home Assistant. Цю вкладку можна закрити."]
 check("перекладено", all(i18n.tr(x, "en") != x for x in said))
 srv.shutdown()

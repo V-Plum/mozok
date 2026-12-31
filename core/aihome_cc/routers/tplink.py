@@ -197,6 +197,10 @@ class _Luci(Router):
                         self._odd(str(e))
                     self._refuse(str(e), WAITS[0], RouterError)       # пароль прийнято, зірвалось читання
                 raise
+            except (LookupError, TypeError, ValueError, AttributeError):      # відповідь не тієї форми: без паузи кожне відкриття сторінки було б входом
+                if inside:
+                    self._leave(True)
+                self._refuse("Роутер відповів незрозуміло.", WAITS[0], RouterError)
             else:
                 self._leave(True)
                 return out

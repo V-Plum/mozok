@@ -99,7 +99,7 @@ class Network(Engine):
         self._lock = threading.RLock()
         self._live: dict[str, routers.Router] = {}
         self._snap: dict[str, dict] = {}          # id роутера → {at, data, error, fails}
-        self._down: dict[str, float] = {}
+        self._down: dict[tuple, float] = {}        # (роутер, що саме) → відколи
         self._trouble: list[dict] = []
         self._trouble_at = 0.0
         self.confirmed: dict[str, str] = {}
@@ -110,7 +110,8 @@ class Network(Engine):
             raw = {}
         self._radio_log: dict[str, list] = raw.get("radios") or {}      # «точка|діапазон» → [[час, поріг, потужність, канал]]
         self._own: list[dict] = raw.get("events") or []
-        self._gone: dict[str, dict] = {}
+        self._gone: dict[tuple, dict] = {}        # (роутер, клієнт)
+        self._busy: dict[str, threading.RLock] = {}      # роутер питають по одному: такт рушія й сторінка порівняли б той самий погляд двічі
 
     # ---- під'єднані роутери ----
     def _records(self) -> list[dict]:
@@ -194,7 +195,7 @@ class Network(Engine):
         self.facade.config.set("network.routers", rows if old else rows + [rec])
         with self._lock:
             self._live[rid] = probe
-            self._snap.pop(rid, None)
+            self._clean(rid)
             self._trouble_at = 0.0
         self.request_run()
         return rec
@@ -210,23 +211,37 @@ class Network(Engine):
             pass
         with self._lock:
             self._live.pop(rid, None)
-            self._snap.pop(rid, None)
+            self._clean(rid)
         self.request_run()
         return rec.get("name") or rid
 
+    def _clean(self, rid: str) -> None:
+        """Під'єднали заново чи прибрали: лік простоїв і зниклих починається спочатку."""
+        self._snap.pop(rid, None)
+        for d in (self._down, self._gone):
+            for k in [k for k in d if k[0] == rid]:
+                del d[k]
+
     # ---- знімок ----
     def _refresh(self, rec: dict, max_age: float) -> dict:
-        now = self._now()
+        with self._lock:
+            one = self._busy.setdefault(rec["id"], threading.RLock())
+        with one:
+            return self._look(rec, max_age)
+
+    def _look(self, rec: dict, max_age: float) -> dict:
+        now, live = self._now(), None
         with self._lock:
             s = self._snap.get(rec["id"])
             if s and now - s["at"] < max_age and not s["error"]:
                 return s
         prev = s or {"data": None, "fails": 0, "ok_at": None}
         try:
-            data = self._router(rec).snapshot()
+            live = self._router(rec)
+            data = live.snapshot()
             seen = data.get("at") or now           # провайдер міг віддати запам'ятований знімок: той самий погляд двічі не рахуємо
             s = {"at": now, "ok_at": seen, "data": data, "error": "", "auth": False, "busy": False, "busy_at": None, "fails": 0}
-            if not data.get("at") or data["at"] != (prev["data"] or {}).get("at"):
+            if self._live.get(rec["id"]) is live and (not data.get("at") or data["at"] != (prev["data"] or {}).get("at")):
                 self._note(rec, prev["data"], data, seen)
         except RouterError as e:
             busy = isinstance(e, RouterBusy)       # на сторінці роутера людина: скільки б це не тривало, це не збій
@@ -236,7 +251,8 @@ class Network(Engine):
             self.log.warning("мережа: знімок «%s» не вдався: %r", rec["id"], e)
             s = {**prev, "at": now, "error": "Роутер відповів незрозуміло.", "auth": False, "busy": False, "busy_at": None, "fails": prev["fails"] + 1}
         with self._lock:
-            self._snap[rec["id"]] = s
+            if live is None or self._live.get(rec["id"]) is live:      # поки читали, роутер могли прибрати чи під'єднати заново
+                self._snap[rec["id"]] = s
         return s
 
     def _note(self, rec: dict, old: dict | None, new: dict, now: float) -> None:
@@ -258,13 +274,15 @@ class Network(Engine):
                                   "device_name": names.get(c.get("device")), "to": None, "to_name": None, "signal": c.get("signal"),
                                   "band": c.get("band"), "lasted": c.get("uptime"), "text": "", **kw})
             for m, c in was.items():
-                if m not in here and m not in self._gone and c.get("device") not in blind:
-                    self._gone[m] = {"at": now, "c": c, "told": False}
-            for m, g in list(self._gone.items()):
+                if m not in here and (rec["id"], m) not in self._gone and c.get("device") not in blind:
+                    self._gone[rec["id"], m] = {"at": now, "c": c, "told": False}
+            for (rid, m), g in list(self._gone.items()):
+                if rid != rec["id"]:
+                    continue
                 if m in here:
                     if g["told"]:
                         add("connected", here[m])
-                    del self._gone[m]
+                    del self._gone[rid, m]
                 elif not g["told"] and now > g["at"] and g["c"].get("device") not in blind:      # немає у двох знімках поспіль
                     add("disconnected", g["c"], g["at"])
                     g["told"] = True
@@ -297,7 +315,9 @@ class Network(Engine):
         """[(запис роутера, останній знімок або None)] — лише з пам'яті, без запиту до роутера: вартовий безпеки (AH-204)
         не має ні додавати роутерові роботи, ні впливати на лік невдалих спроб."""
         with self._lock:
-            return [(r, self._snap.get(r["id"])) for r in self._records()]
+            pairs = [(r, self._snap.get(r["id"])) for r in self._records()]
+        # Частину точок не видно — перелік клієнтів неповний: для звірки «хто новий» він не кращий за давній.
+        return [(r, {**s, "error": "partial"} if s and not s["error"] and (s["data"] or {}).get("blind") else s) for r, s in pairs]
 
     def _events(self, rec: dict, hours: float, client: str | None = None, kinds: tuple | None = None) -> list[dict]:
         r = self._router(rec)
@@ -411,7 +431,7 @@ class Network(Engine):
                 found += [t for t in self._trouble if t["router"] == rec["id"]]
                 continue
             data = s["data"]
-            self._watch(add, data, s["ok_at"], rid, name)
+            self._watch(add, data, s["ok_at"], rec["id"], name)
             if look:
                 try:
                     found += self._find_trouble(rec, data)
@@ -433,12 +453,13 @@ class Network(Engine):
         return {"links": links, "routers": len(recs), "trouble": len(t)}
 
     def _watch(self, add, data: dict, now: float, rid: str, name: str) -> None:
+        own, rid = rid, "lan:router:" + rid
         wan = data.get("wan") or []
         up = [w for w in wan if w["up"]]
         for w in wan:
             if w["up"]:
-                self._down.pop("wan:" + w["id"], None)
-            elif now - self._down.setdefault("wan:" + w["id"], now) >= TICK - 15:      # два погляди; такт може прийти трохи раніше
+                self._down.pop((own, "wan:" + w["id"]), None)
+            elif now - self._down.setdefault((own, "wan:" + w["id"]), now) >= TICK - 15:      # два погляди; такт може прийти трохи раніше
                 add(f"{rid}:wan:{w['id']}", "warn", f"Канал інтернету «{w['name']}» не працює",
                     f"дім на каналі «{up[0]['name']}»" if up else "інших каналів немає")
         if up:
@@ -447,10 +468,10 @@ class Network(Engine):
         for d in data["devices"]:
             key = "dev:" + d["id"]
             if d["state"] == "online":
-                self._down.pop(key, None)
+                self._down.pop((own, key), None)
                 continue
             lost += 1
-            since = self._down.setdefault(key, now)
+            since = self._down.setdefault((own, key), now)
             if now - since >= DOWN_SEC:
                 word = {"ap": "Точка доступу", "switch": "Комутатор", "gateway": "Шлюз"}.get(d["kind"], "Мережевий пристрій")
                 add("lan:" + key, "warn", f"{word} «{d['name']}» не на зв'язку", f"уже {_span(now - since)}" if d["state"] == "offline" else "довго переналаштовується або оновлюється")
