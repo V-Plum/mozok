@@ -285,6 +285,7 @@ check("preflight: slow checks never hold the wizard — 'checking' until the ans
 [fn() for fn in held]; check("preflight: the answer arrives", pf("home")["state"] == "ok")
 s._bg = lambda fn: fn()
 ha.on, ha.down = was_on, was_down
+s._open = lambda target: None      # на Linux її немає
 s._disk = lambda p: types.SimpleNamespace(free=300 << 20); d = note(pf("disk"))
 check("preflight: almost no space", d["state"] == "bad" and "0,3" in d["detail"] and d["fix"]["action"] == "open_storage")
 s._disk = lambda p: types.SimpleNamespace(free=3 << 30); check("preflight: little space", note(pf("disk"))["state"] == "warn")

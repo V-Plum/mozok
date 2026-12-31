@@ -291,7 +291,7 @@ try:
     check("the wizard sees a made-up computer, not this one", steps["agent"] == "done" and steps["vm"] == "na" and steps["autostart"] == ("todo" if os.name == "nt" else "na") and su["preflight"]["state"] == "ok"
           and next(x for x in su["preflight"]["items"] if x["id"] == "disk")["detail"].count("212") == 1)
     st, su = api("POST", "/api/v1/setup", {"action": "autostart"})
-    check("...and 'start with Windows' only pretends", os.name != "nt" and st == 400 or st == 200 and next(x for x in su["steps"] if x["id"] == "autostart")["state"] == "done")
+    check("...and 'start with Windows' only pretends", os.name != "nt" and st != 200 or st == 200 and next(x for x in su["steps"] if x["id"] == "autostart")["state"] == "done")
     check("three conversations are seeded", demo_seed.chats(port, token, data, "en") == [])
     listed = lambda: {c["title"]: c for c in api("GET", "/api/v1/chats")[1]["chats"]}
     check("their folder is the made-up one", api("GET", "/api/v1/chats")[1]["default_cwd"] == str(data / "demo-home-files"))

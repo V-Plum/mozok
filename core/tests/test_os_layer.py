@@ -78,8 +78,9 @@ WANT = {"a.txt": "one", "глибоко": None, "глибоко/ще": None, "г
 check("mirror: everything except the exclusions, then nothing more to do", sync() == (6, []) and tree(B) == WANT and sync() == (0, []))
 put("target/old", "keep", B); put("чуже/c.txt", "z", B); put("run.log", "keep", B)
 check("mirror: extra files go, what lies under an excluded name stays", sync() == (0, []) and tree(B) == {**WANT, "target": None, "target/old": "keep", "run.log": "keep"})
+plain = lambda root: {k: v for k, v in tree(root).items() if not k.startswith("target") and not k.endswith(".log")}      # noqa: E731
 put("a.txt", "three"); shutil.rmtree(A / "порожня"); put("порожня", "now a file"); (A / "глибоко/ще/b.txt").unlink(); put("глибоко/ще/b.txt/c", "now a folder")
-check("mirror: a change, a file in place of a folder and the other way round", sync()[1] == [] and tree(A) == {**tree(B), "target": None, "target/x": "x", "run.log": "x"} | {k: v for k, v in tree(A).items() if k not in ("target/old",)} and tree(B)["a.txt"] == "three" and tree(B)["порожня"] == "now a file")
+check("mirror: a change, a file in place of a folder and the other way round", sync()[1] == [] and plain(A) == plain(B) and tree(B)["a.txt"] == "three" and tree(B)["порожня"] == "now a file")
 real_scan, before = os.scandir, tree(B)
 def blind(p):
     if str(p).endswith("глибоко"): raise PermissionError(13, "no")

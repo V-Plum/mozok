@@ -270,7 +270,7 @@ check("open channels are closed within seconds, hanging strangers do not hold th
 def up():
     try: return get("/api/v1/web/hello")[0] == 200
     except OSError: return False
-check("the port is back", until(up))
+check("the port is back", until(lambda: all(up() and not time.sleep(0.4) for _ in range(4))))      # перша відповідь може бути ще від старого сервера
 st, hd, b = get("/settings?x=1", tls=False, headers={"Accept": "text/html,*/*", "Cookie": old_ck})
 check("a browser is led to https on the same address", st == 307 and hd["location"].startswith(f"https://127.0.0.1:{PORT}/settings") and hd["location"].endswith("?x=1"))
 check("everything else is refused in the clear", get("/api/v1/web/me", tls=False, headers={"Cookie": old_ck})[0] == 403
