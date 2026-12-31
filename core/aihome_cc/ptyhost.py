@@ -104,6 +104,7 @@ class Session:
                     break
                 time.sleep(0.1)
             code = pseudo_terminal.exit_code(self.proc)
+            pseudo_terminal.done(self.proc)
         except Exception:                   # noqa: BLE001
             pass
         self._loop.call_soon_threadsafe(self._on_exit, code)

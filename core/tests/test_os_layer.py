@@ -1,6 +1,6 @@
 """AH-316: ядро на Windows і Linux — процеси, навантаження, замок запису, псевдотермінал, шлюз, пошук браузера.
 Розбір текстів системи перевіряється всюди, справжні виклики — на тій системі, де йде набір."""
-import os, pathlib, re, shutil, subprocess, sys, tempfile, time
+import os, pathlib, re, shutil, subprocess, sys, tempfile, threading, time
 import _env  # noqa: F401 — ізольована тека даних
 from aihome_cc import backup_records as br, backup_run, default_gateway as gw, machine, os_process as op, paths, pseudo_terminal, sole_writer
 
@@ -91,6 +91,10 @@ check("mirror: a file rewritten while it was being copied is copied again", (B /
 (A / "live").write_text("tri3"); check("mirror: ...and one rewritten a moment later, with the same size", sync()[1] == [] and (B / "live").read_text() == "tri3")
 (A / "gone").write_text("x"); p_ = mc.plan(str(A), str(B), EX); (A / "gone").unlink()
 check("mirror: a temporary file deleted before its turn is not a failure", mc.apply(str(A), str(B), EX, p_) == [] and not (B / "gone").exists())
+p_ = mc.plan(str(A), str(B), EX); was_, now_ = mc._which, []
+def swapped(p): now_.append(p); return was_(p) if len(now_) < 2 else (0, 0)
+mc._which = swapped; kept = tree(B); said = mc.apply(str(A), str(B), EX, mc.plan(str(A), str(B), EX)); mc._which = was_
+check("mirror: the source was unmounted meanwhile — nothing is deleted, the run is a failure", said == ["не прочитано: ."] and tree(B) == kept)
 (A / "live").unlink(); long_ = "д" * 125; (A / long_).write_text("x"); check("mirror: a name of the greatest length", sync()[1] == [] and (B / long_).exists()); (A / long_).unlink(); sync()
 real_scan, before = os.scandir, tree(B)
 def blind(p):
@@ -105,8 +109,15 @@ if not NT:
     check("mirror: links are neither copied nor followed out of the copy", sync()[1] == [] and not (B / "link").exists() and not (B / "pipe").exists() and not os.path.lexists(B / "way out") and (tmp / "назад" / "порожня").exists()
           and not (B / "порожня").is_symlink() and (tmp / "один" / "f").read_text(encoding="utf-8") == "now a file")
 
-    os.chmod(A / "глибоко", 0o500); sync()
-    check("mirror: rights of folders, the copy stays writable for the next run", (B / "глибоко").stat().st_mode & 0o777 == 0o700)
+    os.chmod(A / "глибоко", 0o500); os.chmod(A, 0o700); os.chmod(B, 0o755); sync()
+    check("mirror: rights of folders, the copy stays writable for the next run", (B / "глибоко").stat().st_mode & 0o777 == 0o700 == B.stat().st_mode & 0o777)
+    fds = lambda: len(os.listdir("/proc/self/fd"))      # noqa: E731
+    fd0, th0 = fds(), threading.active_count()
+    for _ in range(4):
+        t_ = pseudo_terminal.spawn(["cat"], None, dict(os.environ), 24, 80); t_.write("\ud83d"); t_.write("after\n"); got_ = ""
+        while "after" not in got_: got_ += t_.read()
+        t_.terminate(force=True); pseudo_terminal.done(t_)
+    check("a terminal survives half an emoji and leaves neither a thread nor a descriptor", until(lambda: fds() <= fd0 and threading.active_count() <= th0))
 
 # ---- канал колектора ----
 from aihome_cc import collector_proc as cp, paths, startup
@@ -123,8 +134,9 @@ a1.close(); c1.close(); s1.close(); check("a port with connections just closed b
 
 # ---- служба чи лише згадка про неї ----
 from aihome_cc.services import _runs
-check("a service is a process that runs its script", all(_runs(c, "load_monitor.py", "pythonw") for c in ('"C:\\Py\\pythonw.exe" C:\\w\\load_monitor.py', '/usr/bin/python3.13 -u /srv/load_monitor.py --x', '"C:\\Program Files\\py\\python.exe" "C:\\my dir\\load_monitor.py"')))
-check("...not an editor, a shell or an agent that mentions it", not any(_runs(c, "load_monitor.py", "pythonw") for c in ("notepad.exe C:\\w\\load_monitor.py", 'claude.exe -p "fix load_monitor.py please"', "bash -c 'tail load_monitor.py'", 'python.exe -c "print(1) # load_monitor.py is fine"', "")))
+check("a service is a process that runs its script", all(_runs(c, "load_monitor.py", ["pythonw"]) for c in ('"C:\\Py\\pythonw.exe" C:\\w\\load_monitor.py', '/usr/bin/python3.13 -u /srv/load_monitor.py --x', '"C:\\Program Files\\py\\python.exe" "C:\\my dir\\load_monitor.py"', "/bin/sh /srv/load_monitor.py", 'cmd.exe /c "C:\\my dir\\load_monitor.py"')))
+check("...also when it is a program of its own, or named without an ending", _runs("C:\\t\\frpc.exe -c x.toml", "frpc", ["frpc.exe"]) and _runs('pythonw "C:\\my dir\\load_monitor.py"', "load_monitor", ["pythonw"]) and _runs("/usr/bin/node /srv/index.js", "index.js", ["/srv/index.js"]))
+check("...not an editor, a shell or an agent that mentions it", not any(_runs(c, "load_monitor.py", ["pythonw"]) for c in ("notepad.exe C:\\w\\load_monitor.py", 'claude.exe -p "fix load_monitor.py please"', "bash -c 'tail load_monitor.py'", 'python.exe -c "print(1) # load_monitor.py is fine"', "")))
 
 # ---- копії ----
 from aihome_cc import mount_point

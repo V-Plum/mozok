@@ -215,7 +215,7 @@ class Backups:
                     raise NeedsConfirmation(reasons)
                 if old["dest"] != rec["dest"]:              # нове місце — нова історія: сховище можна створити
                     rec["create"] = True
-                    run.write_state(rec["id"], last_ok=None, alert=False, error="", since=self._now())
+                    run.write_state(rec["id"], last_ok=None, mount=None, alert=False, error="", since=self._now())
             else:
                 rec["id"] = f"{rec['type']}-{uuid.uuid4().hex[:6]}"
                 rec["create"] = True
@@ -590,6 +590,7 @@ class Backups:
                 if r.returncode:
                     raise BackupError("Архів не передався через SSH: " + ((r.stderr or "").strip().splitlines() or ["невідома помилка"])[-1][:200])
             files = size = skipped = 0
+            modes = []
             with tarfile.open(tmp or pathlib.Path(a["dir"]) / name, "r|gz") as tar:
                 for m in tar:
                     low = m.name.lower()
@@ -602,6 +603,7 @@ class Backups:
                     dst = target.joinpath(*parts)
                     if m.isdir():
                         os.makedirs(run.long(dst), exist_ok=True)
+                        modes.append((dst, m.mode))
                     elif m.isreg():
                         os.makedirs(run.long(dst.parent), exist_ok=True)
                         with open(run.long(dst), "wb") as f:
@@ -610,6 +612,8 @@ class Backups:
                         if os.name != "nt" and m.mode & 0o777:
                             os.chmod(dst, m.mode & 0o777)
                         files, size = files + 1, size + m.size
+            for d, mode in reversed(modes) if os.name != "nt" else ():      # наприкінці: у теку без права запису файли вже не лягли б
+                os.chmod(d, mode & 0o777 | 0o700)
         except tarfile.TarError as e:
             raise BackupError(f"Архів пошкоджений: {e}") from None
         finally:

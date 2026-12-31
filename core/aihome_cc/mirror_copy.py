@@ -19,11 +19,13 @@ class Plan:
         self.dirs: list[str] = []                              # відносні шляхи, батьківські — раніше
         self.files: dict[str, os.stat_result] = {}
         self.unread: list[str] = []
+        self.root: tuple | None = None                         # яка саме тека під цим шляхом: відпало сховище — вона вже інша
         self.bytes = 0                                         # скільки треба скопіювати
 
 
 def plan(source: str, target: str, ex) -> Plan:
     out, stack = Plan(), [""]
+    out.root = _which(source)
     while stack:
         rel = stack.pop()
         try:
@@ -52,7 +54,17 @@ def plan(source: str, target: str, ex) -> Plan:
                 continue
             except OSError:
                 out.unread.append(at)
+    if out.root is None or _which(source) != out.root:
+        out.unread.append(".")
     return out
+
+
+def _which(folder: str) -> tuple | None:
+    try:
+        st = os.stat(folder)
+        return st.st_dev, st.st_ino
+    except OSError:
+        return None
 
 
 def _same(path: str, st: os.stat_result) -> bool:
@@ -60,7 +72,8 @@ def _same(path: str, st: os.stat_result) -> bool:
         have = os.lstat(path)
     except OSError:
         return False
-    near = COARSE_SEC if have.st_mtime_ns % 10**9 == 0 else FINE_SEC
+    ns = have.st_mtime_ns
+    near = COARSE_SEC if ns % 10**9 == 0 else 0.01 if ns % 10**7 == 0 else FINE_SEC      # соті секунди — exFAT
     return stat.S_ISREG(have.st_mode) and have.st_size == st.st_size and abs(have.st_mtime_ns - st.st_mtime_ns) <= near * 1e9
 
 
@@ -88,7 +101,7 @@ def _mode(path: str, mode: int) -> None:
 
 def apply(source: str, target: str, ex, p: Plan) -> list[str]:
     """Привести копію до плану. Повертає, що не вдалося."""
-    bad = [f"не прочитано: {x}" for x in p.unread]
+    bad, gone = [f"не прочитано: {x}" for x in p.unread], False
     os.makedirs(target, exist_ok=True)
     if not p.unread:
         bad += _prune(source, target, ex, p)
@@ -106,10 +119,13 @@ def apply(source: str, target: str, ex, p: Plan) -> list[str]:
             _clear(dst, want_dir=False)
             _copy(os.path.join(source, rel), dst)
         except OSError as e:
-            if isinstance(e, FileNotFoundError) and os.path.isdir(source) and not os.path.lexists(os.path.join(source, rel)):
+            if isinstance(e, FileNotFoundError) and not os.path.lexists(os.path.join(source, rel)):
+                gone = True
                 continue                                       # тимчасовий файл стерли, поки йшло копіювання
             bad.append(f"{rel}: {e.strerror or e}")
-    for rel in reversed(p.dirs):
+    if gone and _which(source) != p.root:
+        bad.append("не прочитано: .")
+    for rel in [*reversed(p.dirs), ""]:
         try:                                                   # собі запис лишаємо: інакше наступна копія в теку не ввійде
             _mode(os.path.join(target, rel), os.stat(os.path.join(source, rel)).st_mode | stat.S_IRWXU)
         except OSError:
