@@ -32,7 +32,7 @@ export const core = $state({
   info: { url: "", token_file: "" },
   // Що не так із ядром, якщо оболонка це знає (AH-261): port — порт тримає чужа програма; hung — зависло, перезапускається;
   // crash — не запускається (crash — запис ядра «чому»).
-  problem: "" as "" | "port" | "hung" | "crash", crash: "",
+  problem: "" as "" | "port" | "hung" | "crash" | "launch", crash: "",
   // Браузер у мережі: paired null — ще не знаємо, false — потрібен код під'єднання.
   // level (AH-257): view — перегляд; act — ще й дії; full — ще й розмови та термінал агентів.
   web: { paired: null as boolean | null, name: "", can_act: false, level: "view" as "view" | "act" | "full", host: "" },
@@ -74,7 +74,7 @@ async function loadInfo() {
     const i = await invoke<{ url: string; token: string; token_file: string; problem?: string; crash?: string }>("core_info");
     base = i.url;
     token = i.token;
-    core.problem = i.problem === "port" || i.problem === "hung" || i.problem === "crash" ? i.problem : "";
+    core.problem = i.problem === "port" || i.problem === "hung" || i.problem === "crash" || i.problem === "launch" ? i.problem : "";
     core.crash = i.crash ?? "";
     boot = ""; // ядро могло перезапуститись: мітку спитаємо наново
     core.info = { url: i.url, token_file: i.token_file };

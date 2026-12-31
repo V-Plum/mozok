@@ -11,17 +11,33 @@ def main(argv=None):
         config_path = argv[argv.index("--config") + 1]
     # AH-261: ядро, що не піднялось (зламаний імпорт після оновлення, зіпсований конфіг), лишає запис «чому» —
     # під pythonw помилки більше ніде не видно. Запис читає оболонка; вдалий запуск його прибирає.
-    from . import __version__, paths, startup
-    crash = paths.STATE / "core_crash.json"
     try:
         from .core import AppCore
         core = AppCore(config_path)
-    except SystemExit:
-        raise                                 # порт зайнятий: це не падіння, код виходу каже сам
-    except BaseException as e:
-        startup.note_crash(crash, e, __version__, "start")
+    except Exception as e:                    # SystemExit (порт зайнятий) і переривання — не падіння
+        _note(e)
         raise
     core.run_forever()
+
+
+def _note(error) -> None:
+    """Запис про падіння на старті. Сам нічого не кидає: зламаним може бути що завгодно, і власні модулі теж."""
+    try:
+        from . import __version__
+    except Exception:
+        __version__ = ""
+    try:
+        import os
+        import pathlib
+        from . import startup
+        try:
+            from . import paths
+            state = paths.STATE
+        except Exception:                     # не імпортується навіть paths (немає yaml): теку беремо з оточення
+            state = pathlib.Path(os.environ.get("MOZOK_DATA") or ".") / "state"
+        startup.note_crash(state / "core_crash.json", error, __version__, "start")
+    except Exception:
+        pass
 
 
 if __name__ == "__main__":

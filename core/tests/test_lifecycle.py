@@ -439,7 +439,7 @@ mute.close()
 core_dir = pathlib.Path(lc.__file__).resolve().parent.parent
 def start_core(port_, data):
     data.mkdir(parents=True, exist_ok=True)
-    (data / "config.yaml").write_text(f"http:\n  enabled: true\n  port: {port_}\nengines:\n  watchdog:\n    enabled: false\n", encoding="utf-8")
+    (data / "config.yaml").write_text(f"http:\n  enabled: true\n  port: {port_}\nagents:\n  enabled: false\nengines:\n  watchdog:\n    enabled: false\n", encoding="utf-8")
     env = {**os.environ, "MOZOK_DATA": str(data), "PYTHONIOENCODING": "utf-8"}
     env.pop("MOZOK_OWNER_KEY", None)
     return subprocess.run([PY, "-X", "utf8", "-m", "aihome_cc", "--config", str(data / "config.yaml")], cwd=str(core_dir), env=env, capture_output=True, timeout=60)
@@ -514,6 +514,27 @@ async def bad_mark():
     t = asyncio.create_task(st.guarded(f_, stop, log, lambda *a: 1 / 0, nap))
     await asyncio.sleep(0.2); stop.set(); await asyncio.wait_for(t, 5); return f_.runs
 check("a failing status update does not stop the restarts", asyncio.run(bad_mark()) == 3)
+
+# версія ядра в записі про падіння — та сама, що в застосунку
+import aihome_cc
+conf_ = pathlib.Path(aihome_cc.__file__).resolve().parents[2] / "app" / "src-tauri" / "tauri.conf.json"
+if conf_.exists():
+    check("the core's version is the app's version", json.loads(conf_.read_text(encoding="utf-8"))["version"] == aihome_cc.__version__)
+main_src = pathlib.Path(aihome_cc.__file__).with_name("__main__.py").read_text(encoding="utf-8")
+check("the entry point imports nothing of its own outside the guarded block", "\n    from ." not in main_src.split("def _note")[0].split("try:")[0])
+import aihome_cc.__main__ as entry
+old_env = os.environ.get("MOZOK_DATA")
+real_paths = sys.modules.pop("aihome_cc.paths", None); sys.modules["aihome_cc.paths"] = None      # «немає yaml»: paths не імпортується
+if hasattr(aihome_cc, "paths"): delattr(aihome_cc, "paths")
+os.environ["MOZOK_DATA"] = str(tmp / "nopaths")
+try: entry._note(ImportError("No module named 'yaml'"))
+finally:
+    sys.modules.pop("aihome_cc.paths", None)
+    if real_paths is not None: sys.modules["aihome_cc.paths"] = real_paths; aihome_cc.paths = real_paths
+    if old_env is None: os.environ.pop("MOZOK_DATA", None)
+    else: os.environ["MOZOK_DATA"] = old_env
+n_ = st.last_crash(tmp / "nopaths" / "state" / "core_crash.json")
+check("a start that fails before the core's own modules load still leaves a note", bool(n_) and "yaml" in n_["error"] and n_["version"] == aihome_cc.__version__)
 
 print(f"{ok} ok, {fail} fail")
 sys.exit(1 if fail else 0)

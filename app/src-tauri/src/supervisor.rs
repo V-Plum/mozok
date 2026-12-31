@@ -5,9 +5,13 @@
 //! зникає разом з оболонкою — сиріт не лишається. Вікно (WebView) у зв'язку не входить: його
 //! падіння ядро не зачіпає, наглядач просто перезавантажує сторінку.
 //!
-//! Чого наглядач не лишає без назви (AH-261): ядро живе, але не відповідає (зависло) — перезапускає його;
-//! порт ядра тримає чужа програма — не запускає нічого й не віддає їй токен; ядро раз у раз падає на старті
-//! (наприклад, після оновлення) — каже про це вікну разом із записом ядра «чому».
+//! Чого наглядач не лишає без назви (AH-261): ядро відповідало й замовкло, хоча процес живий (зависло) —
+//! перезапускає його; порт ядра тримає чужа програма — не запускає нічого й не віддає їй токен; ядро раз у раз
+//! падає на старті (наприклад, після оновлення) — каже про це вікну разом із записом ядра «чому»; ядро нема
+//! чим запустити (немає Python чи файлів) — теж каже.
+//!
+//! Оболонка питає ядро за однією сталою адресою (та сама, що й у сторінки). Ядро, яке за нею жодного разу не
+//! відповіло (інший порт у налаштуваннях, HTTP вимкнено), завислим не вважається й не завершується.
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -29,6 +33,10 @@ const PROBE_EVERY: u32 = 5;
 const HUNG_PROBES: u32 = 18; // 18 × 10 с = три хвилини повної тиші
 /// Стільки швидких падінь поспіль — ядро не запускається, а не «саме перезапускається».
 const CRASHES: u32 = 3;
+/// Нема чим запустити ядро: наступна спроба — за стільки кроків нагляду (пів хвилини), а не щокроку.
+const LAUNCH_RETRY: u32 = 15;
+/// Скільки щонайбільше триває одне питання до ядра, хоч би як повільно відповідали.
+const PROBE_DEADLINE: Duration = Duration::from_secs(3);
 /// Коди виходу ядра (startup.py): порт уже тримає інше ядро Mozok; порт тримає чужа програма.
 const EXIT_SECOND: i32 = 3;
 const EXIT_PORT: i32 = 4;
@@ -38,17 +46,62 @@ const EXIT_PORT: i32 = 4;
 pub enum Probe {
     /// Ядро Mozok (каже про себе у /health).
     Mozok,
-    /// Старіше ядро: відповідає «ok», але себе ще не називає.
-    Legacy,
-    /// Щось слухає порт, але це не ядро (або ядро, що зависло).
+    /// Щось слухає порт, але це не ядро (або ядро, що зависло). Відповідь «ok» без назви — теж не ядро:
+    /// так відповідає безліч чужих служб, а їм токен не належить.
     Other,
     /// Порт ніхто не слухає.
     Silent,
+    /// Адресу не розібрати (ім'я замість IP, https): спитати нема як, тож і висновків немає.
+    Unknown,
 }
 
-impl Probe {
-    pub fn alive(self) -> bool {
-        matches!(self, Probe::Mozok | Probe::Legacy)
+/// Лік тиші ядра, запущеного оболонкою. «Зависло» — лише про ядро, яке вже відповідало за цією адресою.
+#[derive(Default, Debug, PartialEq)]
+pub struct Watch {
+    pub answered: bool,
+    pub silent: u32,
+}
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum Verdict {
+    Alive,
+    Wait,
+    Kill,
+}
+
+impl Watch {
+    pub fn on_probe(&mut self, p: Probe) -> Verdict {
+        match p {
+            Probe::Mozok => {
+                self.answered = true;
+                self.silent = 0;
+                Verdict::Alive
+            }
+            Probe::Unknown => Verdict::Wait,
+            Probe::Other | Probe::Silent => {
+                if !self.answered {
+                    return Verdict::Wait; // ще не відповідало тут жодного разу: може, слухає деінде
+                }
+                self.silent += 1;
+                if self.silent >= HUNG_PROBES {
+                    self.silent = 0;
+                    Verdict::Kill
+                } else {
+                    Verdict::Wait
+                }
+            }
+        }
+    }
+}
+
+/// Що сказати вікну: (проблема, чи видавати токен). `probe` — свіжа відповідь адреси, якщо її питали
+/// (питають, коли ядра від оболонки немає або висить «порт зайнятий»).
+pub fn shown(problem: &'static str, has_child: bool, probe: Option<Probe>) -> (&'static str, bool) {
+    match probe {
+        Some(Probe::Mozok) => (if problem == "port" { "" } else { problem }, true), // конфлікту вже немає
+        Some(Probe::Other) if !has_child || problem == "port" => ("port", false),
+        Some(_) if problem == "port" => ("port", false),
+        _ => (problem, true),
     }
 }
 
@@ -62,8 +115,6 @@ pub fn classify(reply: &str) -> Probe {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(body.trim()) else { return Probe::Other };
     if v.get("app").and_then(|a| a.as_str()) == Some("mozok") {
         Probe::Mozok
-    } else if v.get("app").is_none() && v.get("status").and_then(|a| a.as_str()) == Some("ok") {
-        Probe::Legacy
     } else {
         Probe::Other
     }
@@ -74,6 +125,7 @@ pub fn after_exit(code: Option<i32>, lived: Duration, crashes: u32) -> (&'static
     match code {
         Some(EXIT_PORT) => ("port", crashes),
         Some(EXIT_SECOND) => ("", crashes), // порт тримає інше ядро Mozok: воно й працює
+        Some(0) => ("", crashes),           // завершилось саме й без помилки (перезапуск на прохання): не падіння
         _ if lived < Duration::from_secs(60) => {
             let n = crashes + 1;
             (if n >= CRASHES { "crash" } else { "" }, n)
@@ -190,7 +242,7 @@ pub struct Supervisor {
     epoch: AtomicU64,
     ui_alive: AtomicU64,
     core: CorePlace,
-    /// Що не так із ядром, якщо це відомо: "" | "port" | "hung" | "crash" (AH-261).
+    /// Що не так із ядром, якщо це відомо: "" | "port" | "hung" | "crash" | "launch" (AH-261).
     problem: Mutex<&'static str>,
     crashes: AtomicU32,
     /// Ключ власника (AH-253): живе лише в пам'яті оболонки та ядра, на диск не пишеться. Ядро отримує його
@@ -249,7 +301,7 @@ impl Supervisor {
         }
     }
 
-    /// Що не так із ядром — для вікна: "" (нічого або невідомо), "port", "hung", "crash".
+    /// Що не так із ядром — для вікна: "" (нічого або невідомо), "port", "hung", "crash", "launch".
     pub fn problem(&self) -> &'static str {
         *self.problem.lock().unwrap()
     }
@@ -296,15 +348,29 @@ impl Supervisor {
     /// Хто відповідає за адресою ядра (тією самою, що й у сторінки; інша буває лише в тестового екземпляра).
     pub fn probe() -> Probe {
         let url = std::env::var("CC_CORE_URL").unwrap_or_else(|_| crate::DEFAULT_CORE_URL.into());
-        let Ok(addr) = url.trim_start_matches("http://").trim_end_matches('/').parse::<SocketAddr>() else { return Probe::Silent };
+        let Ok(addr) = url.trim_start_matches("http://").trim_end_matches('/').parse::<SocketAddr>() else { return Probe::Unknown };
+        Self::probe_at(addr)
+    }
+
+    /// Питає `GET /health` за адресою. Усе разом — не довше PROBE_DEADLINE, хоч би як повільно крапала відповідь.
+    pub fn probe_at(addr: SocketAddr) -> Probe {
+        let deadline = Instant::now() + PROBE_DEADLINE;
         let Ok(mut s) = TcpStream::connect_timeout(&addr, Duration::from_millis(400)) else { return Probe::Silent };
-        let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
-        let _ = s.set_write_timeout(Some(Duration::from_secs(2)));
+        let _ = s.set_write_timeout(Some(Duration::from_secs(1)));
         if s.write_all(format!("GET /health HTTP/1.0\r\nHost: {addr}\r\nConnection: close\r\n\r\n").as_bytes()).is_err() {
             return Probe::Other;
         }
-        let mut buf = Vec::new();
-        let _ = s.take(8192).read_to_end(&mut buf);
+        let (mut buf, mut chunk) = (Vec::new(), [0u8; 2048]);
+        while buf.len() < 8192 {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() || s.set_read_timeout(Some(left)).is_err() {
+                break;
+            }
+            match s.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            }
+        }
         classify(&String::from_utf8_lossy(&buf))
     }
 
@@ -359,10 +425,10 @@ impl Supervisor {
     fn ensure(&self) -> Ensured {
         match Self::probe() {
             // Ядро вже працює поза оболонкою (старий запуск); другого не піднімаємо.
-            Probe::Mozok | Probe::Legacy => return Ensured::External,
+            Probe::Mozok => return Ensured::External,
             // Порт тримає чужа програма: ядро там не стане, а токен їй віддавати не можна.
             Probe::Other => return Ensured::Foreign,
-            Probe::Silent => {}
+            Probe::Silent | Probe::Unknown => {}
         }
         let mut slot = self.child.lock().unwrap();
         *slot = self.spawn();
@@ -430,7 +496,7 @@ pub fn start(app: AppHandle) {
         let mut started_at = Instant::now();
         let mut last_tick = Instant::now();
         let mut ticks = 0u32;
-        let mut silent = 0u32; // мовчазних відповідей живого ядра поспіль
+        let mut watch = Watch::default(); // тиша ядра, яке вже відповідало
         loop {
             std::thread::sleep(TICK);
             if sup.stopping.load(Ordering::Relaxed) || sup.epoch.load(Ordering::Relaxed) != epoch {
@@ -439,7 +505,7 @@ pub fn start(app: AppHandle) {
             // Комп'ютер спав — тиша сторінки нічого не означає, рахуємо заново.
             if last_tick.elapsed() > Duration::from_secs(15) {
                 sup.ui_beat();
-                silent = 0;
+                watch.silent = 0;
             }
             last_tick = Instant::now();
 
@@ -447,23 +513,30 @@ pub fn start(app: AppHandle) {
             match sup.child_state() {
                 ChildState::Running => {
                     // Процес живий — це ще не «працює»: питаємо саме ядро. Комп'ютер, що спав, тишею не вважається.
-                    if started_at.elapsed() > STARTUP && ticks % PROBE_EVERY == 0 {
-                        if Supervisor::probe().alive() {
-                            silent = 0;
-                            sup.crashes.store(0, Ordering::Relaxed);
-                            sup.set_problem("");
-                        } else {
-                            silent += 1;
-                            if silent >= HUNG_PROBES {
-                                silent = 0;
+                    // Доки висить якась проблема, питаємо й під час запуску: щойно ядро відповіло — її знято.
+                    let settled = started_at.elapsed() > STARTUP;
+                    if ticks % PROBE_EVERY == 0 && (settled || !sup.problem().is_empty()) {
+                        let mut seen = Watch { answered: watch.answered, silent: watch.silent };
+                        match seen.on_probe(Supervisor::probe()) {
+                            Verdict::Alive => {
+                                watch = seen;
+                                sup.crashes.store(0, Ordering::Relaxed);
+                                sup.set_problem("");
+                            }
+                            // Тишу рахуємо лише після часу на запуск.
+                            Verdict::Wait if settled => watch = seen,
+                            Verdict::Wait => {}
+                            Verdict::Kill if settled => {
+                                watch = seen;
                                 sup.set_problem("hung");
                                 sup.kill_hung();
                             }
+                            Verdict::Kill => {}
                         }
                     }
                 }
                 ChildState::Exited(code) => {
-                    silent = 0;
+                    watch = Watch::default();
                     let (problem, crashes) = after_exit(code, started_at.elapsed(), sup.crashes.load(Ordering::Relaxed));
                     sup.crashes.store(crashes, Ordering::Relaxed);
                     if !problem.is_empty() || sup.problem() != "hung" {
@@ -480,10 +553,18 @@ pub fn start(app: AppHandle) {
                                 delay = if started_at.elapsed() < Duration::from_secs(60) { (delay * 2).clamp(2, 60) } else { 0 };
                                 started_at = Instant::now();
                                 wait = delay;
+                                watch = Watch::default();
+                                if sup.problem() == "launch" {
+                                    sup.set_problem("");
+                                }
                             }
                             Ensured::External => sup.set_problem(""),
                             Ensured::Foreign => sup.set_problem("port"),
-                            Ensured::Failed => {}
+                            // Немає Python чи файлів ядра (не встановилось, прибрав антивірус): кажемо й пробуємо рідше.
+                            Ensured::Failed => {
+                                sup.set_problem("launch");
+                                wait = LAUNCH_RETRY;
+                            }
                         }
                     }
                 }
@@ -504,7 +585,9 @@ pub fn start(app: AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::{after_exit, classify, CorePlace, Probe, CRASHES, EXIT_PORT, EXIT_SECOND};
+    use super::{after_exit, classify, shown, CorePlace, Probe, Supervisor, Verdict, Watch, CRASHES, EXIT_PORT, EXIT_SECOND, HUNG_PROBES, PROBE_DEADLINE};
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
     use std::path::PathBuf;
     use std::time::Duration;
 
@@ -512,7 +595,7 @@ mod tests {
     fn health_reply() {
         let ok = |body: &str| format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\r\n{body}");
         assert_eq!(classify(&ok(r#"{"status":"ok","app":"mozok"}"#)), Probe::Mozok);
-        assert_eq!(classify(&ok(r#"{"status": "ok"}"#)), Probe::Legacy); // ядро до AH-261
+        assert_eq!(classify(&ok(r#"{"status": "ok"}"#)), Probe::Other); // так відповідає безліч чужих служб
         assert_eq!(classify(&ok(r#"{"status":"ok","app":"other"}"#)), Probe::Other);
         assert_eq!(classify(&ok("<html>router</html>")), Probe::Other);
         assert_eq!(classify(&ok(r#"["mozok"]"#)), Probe::Other);
@@ -520,7 +603,84 @@ mod tests {
         assert_eq!(classify("HTTP/1.1 200 OK\r\n"), Probe::Other); // відповідь обірвалась
         assert_eq!(classify(""), Probe::Other); // з'єднання є, відповіді немає — так виглядає й зависле ядро
         assert_eq!(classify("SSH-2.0-OpenSSH\r\n\r\n"), Probe::Other);
-        assert!(Probe::Mozok.alive() && Probe::Legacy.alive() && !Probe::Other.alive() && !Probe::Silent.alive());
+    }
+
+    #[test]
+    fn hung_only_after_an_answer() {
+        // Ядро слухає деінде (інший порт, HTTP вимкнено) або адресу не розібрати: скільки б не мовчало — не чіпаємо.
+        let mut w = Watch::default();
+        for p in [Probe::Silent, Probe::Other, Probe::Unknown] {
+            for _ in 0..HUNG_PROBES * 5 {
+                assert_eq!(w.on_probe(p), Verdict::Wait);
+            }
+        }
+        // Відповіло, потім замовкло: рівно HUNG_PROBES мовчань поспіль — зависло.
+        assert_eq!(w.on_probe(Probe::Mozok), Verdict::Alive);
+        for _ in 0..HUNG_PROBES - 1 {
+            assert_eq!(w.on_probe(Probe::Silent), Verdict::Wait);
+        }
+        assert_eq!(w.on_probe(Probe::Mozok), Verdict::Alive); // одна відповідь — лік з нуля
+        for _ in 0..HUNG_PROBES - 1 {
+            assert_eq!(w.on_probe(Probe::Other), Verdict::Wait);
+        }
+        assert_eq!(w.on_probe(Probe::Unknown), Verdict::Wait); // «не знаю» тишею не рахується
+        assert_eq!(w.on_probe(Probe::Silent), Verdict::Kill);
+        assert_eq!(w, Watch { answered: true, silent: 0 });
+    }
+
+    #[test]
+    fn what_the_window_is_told() {
+        // Ядра від оболонки немає, порт відповідає не як ядро: чужа програма, токен не видаємо.
+        assert_eq!(shown("", false, Some(Probe::Other)), ("port", false));
+        assert_eq!(shown("crash", false, Some(Probe::Other)), ("port", false));
+        // «Порт зайнятий» знімається тієї ж миті, коли там відповідає Mozok, і токен знову видається.
+        assert_eq!(shown("port", true, Some(Probe::Mozok)), ("", true));
+        assert_eq!(shown("port", false, Some(Probe::Mozok)), ("", true));
+        // Доки конфлікт не знято — токен не видаємо, навіть якщо нове ядро вже запускається.
+        assert_eq!(shown("port", true, Some(Probe::Other)), ("port", false));
+        assert_eq!(shown("port", true, Some(Probe::Silent)), ("port", false));
+        assert_eq!(shown("port", false, Some(Probe::Unknown)), ("port", false));
+        // Звичайні стани: ядро від оболонки є (не питали) або порт просто мовчить.
+        assert_eq!(shown("", true, None), ("", true));
+        assert_eq!(shown("hung", true, None), ("hung", true));
+        assert_eq!(shown("crash", false, Some(Probe::Silent)), ("crash", true));
+        assert_eq!(shown("launch", false, Some(Probe::Silent)), ("launch", true));
+    }
+
+    #[test]
+    fn probe_on_real_sockets() {
+        let serve = |reply: &'static str, drip: bool| {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = l.local_addr().unwrap();
+            std::thread::spawn(move || {
+                if let Ok((mut s, _)) = l.accept() {
+                    let mut buf = [0u8; 512];
+                    let _ = s.read(&mut buf);
+                    if drip {
+                        for b in reply.as_bytes() {
+                            if s.write_all(&[*b]).is_err() {
+                                break;
+                            }
+                            std::thread::sleep(Duration::from_millis(400));
+                        }
+                    } else {
+                        let _ = s.write_all(reply.as_bytes());
+                    }
+                }
+            });
+            addr
+        };
+        let ours = "HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n{\"status\":\"ok\",\"app\":\"mozok\"}";
+        assert_eq!(Supervisor::probe_at(serve(ours, false)), Probe::Mozok);
+        assert_eq!(Supervisor::probe_at(serve("HTTP/1.1 200 OK\r\n\r\n{\"status\":\"ok\"}", false)), Probe::Other);
+        assert_eq!(Supervisor::probe_at(serve("", false)), Probe::Other); // прийняло й мовчки закрило
+        // Відповідь по байту на 400 мс тривала б хвилину: питання обривається на межі.
+        let t = std::time::Instant::now();
+        assert_eq!(Supervisor::probe_at(serve(ours, true)), Probe::Other);
+        assert!(t.elapsed() < PROBE_DEADLINE + Duration::from_secs(1));
+        // Порт, який щойно звільнили: ніхто не слухає.
+        let free = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+        assert_eq!(Supervisor::probe_at(free), Probe::Silent);
     }
 
     #[test]
@@ -531,7 +691,8 @@ mod tests {
         assert_eq!(after_exit(Some(1), short, 0), ("", 1)); // одне швидке падіння — ще не вирок
         assert_eq!(after_exit(Some(1), short, CRASHES - 1), ("crash", CRASHES));
         assert_eq!(after_exit(None, short, CRASHES), ("crash", CRASHES + 1));
-        assert_eq!(after_exit(Some(0), long, CRASHES), ("", 0)); // довго працювало: перезапуск на прохання, лік з нуля
+        assert_eq!(after_exit(Some(0), long, CRASHES), ("", CRASHES)); // вихід без помилки лік не чіпає
+        assert_eq!(after_exit(Some(0), short, CRASHES - 1), ("", CRASHES - 1)); // три швидкі перезапуски на прохання — не «не запускається»
         assert_eq!(after_exit(Some(1), long, 1), ("", 0));
     }
 

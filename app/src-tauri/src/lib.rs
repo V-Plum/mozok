@@ -28,25 +28,34 @@ struct CoreInfo {
     url: String,
     token: String,
     token_file: String,
-    /// Що не так із ядром, якщо оболонка це знає (AH-261): "" | "port" | "hung" | "crash".
+    /// Що не так із ядром, якщо оболонка це знає (AH-261): "" | "port" | "hung" | "crash" | "launch".
     problem: String,
     /// Запис ядра про останнє падіння — лише коли воно не запускається.
     crash: String,
 }
 
 /// Адреса ядра й токен API. Токен ядро кладе у файл профілю; сторінка сама його прочитати не може.
+/// Питання до порту ядра блокує до кількох секунд, тож іде не в головному потоці.
 #[tauri::command]
-fn core_info(sup: State<supervisor::Supervisor>) -> CoreInfo {
+async fn core_info(app: AppHandle) -> Result<CoreInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || core_info_now(&app.state::<supervisor::Supervisor>()))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn core_info_now(sup: &supervisor::Supervisor) -> CoreInfo {
     let url = std::env::var("CC_CORE_URL").unwrap_or_else(|_| DEFAULT_CORE_URL.into());
     let token_file =
         std::env::var("CC_CORE_TOKEN_FILE").unwrap_or_else(|_| sup.token_file().to_string_lossy().into_owned());
     // Ядра від оболонки немає, а порт відповідає не як ядро — там чужа програма: токен їй не віддаємо (AH-261).
-    let foreign = sup.problem() == "port" || (!sup.has_child() && supervisor::Supervisor::probe() == supervisor::Probe::Other);
-    let problem = if foreign { "port" } else { sup.problem() };
-    let token = if foreign {
-        String::new()
-    } else {
+    // «Порт зайнятий» перевіряємо свіжим питанням: щойно там відповідає Mozok, токен видається знову.
+    let (held, has_child) = (sup.problem(), sup.has_child());
+    let probe = (!has_child || held == "port").then(supervisor::Supervisor::probe);
+    let (problem, give) = supervisor::shown(held, has_child, probe);
+    let token = if give {
         std::fs::read_to_string(&token_file).map(|s| s.trim().to_string()).unwrap_or_default()
+    } else {
+        String::new()
     };
     let crash = if problem == "crash" { sup.crash_note() } else { String::new() };
     CoreInfo { url, token, token_file, problem: problem.into(), crash }
