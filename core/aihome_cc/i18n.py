@@ -875,6 +875,8 @@ EN = {
     'Такого дозволу в цього доручення немає.': 'This errand has no such permission.',
     'Доручення: дозвіл, даний у розмові, діє в усіх наступних запусках': 'Errands: a permission given in the chat holds in every later run',
     "Доручення: дозвіл, даний у розмові, діє лише в цьому запуску; запам'ятані дозволи скинуто": 'Errands: a permission given in the chat holds in this run only; the remembered permissions were reset',
+    "Сталі дозволи розмов не підтверджено печаткою Mozok: жоден із них не діє, агенти знову питають про кожну дію. Потрібні дайте заново, коли агент спитає":
+        "The standing permissions of conversations are not confirmed by Mozok's seal: none of them is in force, agents ask about every action again. Grant the ones you need anew when an agent asks",
     "Сталі дозволи доручень не підтверджено печаткою Mozok: жоден із них не діє, доручення знову питають про кожну команду. Потрібні дайте заново, коли агент спитає":
         "The errands' standing permissions are not confirmed by Mozok's seal: none of them is in force, errands ask about every command again. Grant the ones you need anew when an agent asks",
     'Перелік користувачів Home Assistant отримати не вдалося: користувачів не перевірено.': 'The list of Home Assistant users could not be read: users were not checked.',

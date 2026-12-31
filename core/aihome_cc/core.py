@@ -162,8 +162,12 @@ class AppCore:
         self.facade.adapt = adapt_mod.Adapt(self.facade, self.log, seal=self.seal)
         adapt_mod.register(self.facade.checks, self.facade.adapt)
         self.facade.vitals = Vitals(self.facade, self.log)
-        self.facade.chats = ChatRegistry(self.log, f"http://127.0.0.1:{self.config.get('http.port', 8787)}", place=place,
-                                         codex=CodexCli(self.log) if place is None else CodexCli(self.log, exe=place.codex, spawn=place.spawn))   # AH-237
+        self.facade.chats = ChatRegistry(self.log, f"http://127.0.0.1:{self.config.get('http.port', 8787)}", place=place, seal=self.seal,
+                                         codex=CodexCli(self.log) if place is None else CodexCli(self.log, exe=place.codex, spawn=place.spawn))   # AH-237, AH-326
+        self.facade.chats.perms.tell = lambda action, ok, text: self.facade.journal.add("ядро", action, ok, text)
+        for action, ok, text in self.facade.chats.perms.notes:                       # що печатка сказала про дозволи розмов
+            self.facade.journal.add("ядро", action, ok, text)
+        self.facade.chats.perms.notes = []
         self.facade.errands = Errands(self.facade, self.log, seal=self.seal)         # AH-203
         for action, ok, text in self.facade.errands.notes:                           # що печатка сказала про сталі дозволи доручень
             self.facade.journal.add("ядро", action, ok, text)

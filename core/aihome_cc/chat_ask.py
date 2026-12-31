@@ -38,6 +38,7 @@ class ChatAsk:
         if why:
             self.emit("note", text=f"Роль «{agent_roles.title(role)}» не має інструмента {tool[:80]}: відмовлено.")
             return {"allow": False, "message": why}
+        self.reg.verify_rules()
         once = agent_roles.asks_always(role)                 # правила «завжди» й «на час» на таку розмову не діють
         if self.is_errand() and tool in FILE_TOOLS:      # доручення править файли лише у своїй теці (AH-244); перший рубіж — хук
             root = self.meta.get("cwd") or DEFAULT_CWD

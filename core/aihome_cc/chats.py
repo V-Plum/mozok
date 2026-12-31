@@ -26,6 +26,7 @@ import time
 import uuid
 
 from . import agent_roles, chat_rules, paths
+from .chat_seal import ChatSeal
 from .agents import DEFAULT_CWD, EFFORTS, MODELS, MODES, AgentError, _claude_exe, _pick
 from . import agent_guard
 from .agents import guard_selftest as _guard_selftest, guard_settings as _guard_settings
@@ -207,10 +208,11 @@ class Chat(ChatProcess, ChatStream, ChatSend, ChatAsk):
 
 class ChatRegistry:
     def __init__(self, log, core_url: str = "http://127.0.0.1:8787", state: pathlib.Path = STATE, exe=_claude_exe,
-                 spawn=None, now=time.time, ask_wait: float = 3600.0, reaper: bool = True, codex=None, place=None):
+                 spawn=None, now=time.time, ask_wait: float = 3600.0, reaper: bool = True, codex=None, place=None, seal=None):
         self.place = place                               # AH-321: служба агентів, коли вони живуть під власним користувачем; None — разом з ядром
         self.codex = codex                               # AH-237: CodexCli — де codex, які моделі й ліміти; None — розмов із Codex немає
         self.kit = None                                  # AH-184: скіли й сервер MCP; ставить ядро
+        self.perms = ChatSeal(log, seal)                 # AH-326: печатка на дозволах розмов
         self.on_rule = None                              # AH-295: доручення запам'ятовує сталий дозвіл; ставить ядро
         self.log, self.core_url, self.exe, self.now, self.ask_wait = log, core_url, exe if place is None else place.claude, now, ask_wait
         self.file, self.dir = state / "agent_chats.json", state / "agent_chats"
@@ -226,7 +228,9 @@ class ChatRegistry:
         self.chats: dict[str, Chat] = {}
         self.asking = 0                      # запитів дозволу, що саме чекають (AH-321)
         try:
-            for meta in json.loads(self._stored()):
+            stored = json.loads(self._stored())
+            self.perms.loaded(stored)                    # до narrow: звіряється саме те, що у файлі
+            for meta in stored:
                 if meta.get("allow"):
                     meta["allow"] = chat_rules.narrow(meta["allow"])
                 self.chats[meta["id"]] = self._kind(meta.get("provider"))(self, meta)
@@ -349,10 +353,16 @@ class ChatRegistry:
 
     def save(self):
         with self._lock:
-            rows = [c.meta for c in self.chats.values()]
+            self.verify_rules()
+            text = json.dumps([c.meta for c in self.chats.values()], ensure_ascii=False, indent=1)
+            self.perms.saving(json.loads(text))          # запечатується рівно те, що піде у файл
             tmp = self.file.with_suffix(".tmp")
-            tmp.write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
+            tmp.write_text(text, encoding="utf-8")
             tmp.replace(self.file)
+
+    def verify_rules(self) -> None:
+        """Дозволи, яких на старті не було з чим звірити, — звірити раніше, ніж вони спрацюють."""
+        self.perms.verify([c.meta for c in list(self.chats.values())])
 
     def perm_config(self, chat: Chat) -> pathlib.Path | str:
         """Файл `--mcp-config` для містка дозволів; ключ у ньому одноразовий, на час життя процесу."""

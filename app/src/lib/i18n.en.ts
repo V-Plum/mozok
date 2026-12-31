@@ -1770,6 +1770,7 @@ export const EN: Record<string, string> = {
   "Дозволи на дії самого Mozok — у розділі «Агенти» → «Дозволи».": "Permissions for Mozok's own actions are in Agents → Permissions.",
   "Дозвіл доручення": "Errand permission",
   "Дозволи доручень не підтверджено": "Errand permissions not confirmed",
+  "Дозволи розмов не підтверджено": "Conversation permissions not confirmed",
   "Довіра до доручень": "Trust in errands",
   "Він записує зміни станів у домі, щоб бачити звички: коли встають, де буває світло без людей.": "It records state changes in the home to see habits: when people get up, where the light is on with nobody there.",
   "Збирає події окрема програма behavior/collector.py у теці дому; у цьому домі її немає, а до складу Mozok вона поки не входить.": "Events are collected by a separate program, behavior/collector.py in the home folder; this home does not have it, and it is not part of Mozok yet.",
