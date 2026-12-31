@@ -261,7 +261,7 @@ mod tests {
         assert!(registered.len() > 20 && registered.contains(&"rollback".to_string()), "{registered:?}");
         let (build, caps) = (include_str!("../build.rs"), include_str!("../capabilities/default.json"));
         // сторінка сервера у вікні клієнта цих команд не має: вона не повинна ні ставити, ні повертати версії
-        let remote = include_str!("mode.rs").split("REMOTE").nth(1).unwrap_or("").split("];").next().unwrap_or("").to_string();
+        let remote = include_str!("mode.rs").split("const REMOTE").nth(1).unwrap_or("").split("];").next().unwrap_or("").to_string();
         for c in ["update_begin", "update_skipped", "update_unskip", "rollback"] {
             assert!(remote.contains("allow-set-tray") && !remote.contains(&format!("allow-{}", c.replace('_', "-"))), "{c} must stay out of REMOTE");
         }
