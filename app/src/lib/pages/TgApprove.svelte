@@ -83,6 +83,12 @@
         <div class="field"><span>{t("Надсилати, якщо у вікні не вирішено")}</span>
           <Seg value={String(info.delay ?? 60)} label={t("Надсилати, якщо у вікні не вирішено")} disabled={!!busy} onchange={(v: string) => act("delay", { delay: Number(v) })}
                options={[["0", t("Одразу")], ["60", t("За 1 хв")], ["300", t("За 5 хв")]]} /></div>
+        {#if info.chats !== undefined}
+          <div class="field"><span>{t("Також дозволи й питання з розмов")}</span>
+            <Seg value={info.chats} label={t("Також дозволи й питання з розмов")} disabled={!!busy} onchange={(v: boolean) => act("chats", { chats: v })}
+                 options={[[true, t("Так")], [false, t("Ні")]]} /></div>
+          <p class="muted">{t("Команда чи правка файлу надходить цілком. Задовге або з паролем чи ключем усередині дозволяється лише тут, у Mozok.")}</p>
+        {/if}
       {/if}
       <div class="field"><span></span><span class="acts">
         <Button kind="ghost" busy={busy === "remove"} disabled={!!busy} onclick={() => act("remove", { remove: true }, t("Від'єднано. Токен бота прибрано."))}>{t("Від'єднати")}</Button>

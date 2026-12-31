@@ -20,14 +20,15 @@ import secrets
 import re
 import threading
 import time
-import unicodedata
 
 from . import i18n, paths
 from .actions import ORIGIN
 from .approval_origin import origin_of
 from .engines.base import Engine
 from .telegram import TelegramError, TelegramSettings, _keyring
+from .tg_chats import ChatAsks, PREFIX as ASK
 from .tg_pair import Pairing, same_bot
+from .tg_text import line as _line, units as _units, visible
 
 NAME = "tg_approve"
 SEAL = "tg_approve"
@@ -53,20 +54,6 @@ OUTCOME = {"done": "✅ Дозволено", "failed": "⚠️ Дозволен�
            "denied": "❌ Відхилено", "expired": "⌛ Час минув, нічого не виконано"}
 
 
-# Літери й знаки, які виглядають порожнім місцем, хоч за класом Unicode — звичайні.
-_BLANK = {0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x2800, 0x3164, 0xFFA0, *range(0x180B, 0x1810), *range(0xFE00, 0xFE0E), *range(0xE0100, 0xE01F0)}
-
-
-def visible(s) -> str:
-    """Знаки, яких людина не побачить (керівні, перемикачі напряму письма, «порожні» літери), показуємо: сховати в запиті нічого не можна."""
-    return "".join(c if c == "\n" or unicodedata.category(c) not in ("Cc", "Cf", "Cs", "Co", "Zl", "Zp") and ord(c) not in _BLANK else "�" for c in str(s or ""))
-
-
-def _line(s) -> str:
-    """Один рядок: ім'я чи назва з розривами рядків удавала б окремий розділ повідомлення."""
-    return " ".join(str(s or "").split())
-
-
 def _shown(m: dict) -> tuple:
     """Що людина бачить у повідомленні: текст, оформлення, велика картка посилання, підписи кнопок і що за ними."""
     rows = (m.get("reply_markup") or {}).get("inline_keyboard") or []
@@ -76,10 +63,6 @@ def _shown(m: dict) -> tuple:
 def _lost(e: TelegramError) -> bool:
     """Не це повідомлення погане, а сам чат недосяжний."""
     return getattr(e, "code", 0) != 400 or bool(re.search(r"chat not found|peer_id_invalid|user (is deactivated|not found)|chat_id is empty", str(e), re.I))
-
-
-def _units(s: str) -> int:
-    return len(s.encode("utf-16-le", "replace")) // 2
 
 
 class TgApprove(Engine):
@@ -97,6 +80,7 @@ class TgApprove(Engine):
         self.told: set[str] = set()          # про ці запити вже сказано звичайним сповіщенням
         self._offset = 0
         self._open: dict[str, dict] = {}     # запит → {message, chat, shown, body, key, allow}; ключі — лише в пам'яті
+        self.chats = ChatAsks(facade, self._tr)      # дозволи й питання розмов (AH-305)
         self._gaveup: set[str] = set()       # Telegram не прийняв саме це повідомлення: вдруге не шлемо
         self._conf, self.changed = self._load()
         self._again = now() + AGAIN          # сховище мовчало на старті: коли спитати ще раз
@@ -177,6 +161,11 @@ class TgApprove(Engine):
         return bool(self._conf.get("enabled") and self._conf.get("chat"))
 
     @property
+    def with_chats(self) -> bool:
+        """Чи йдуть сюди й запити розмов (AH-305). Хто під'єднав бота раніше, на команди й правки в Telegram не погоджувався: вмикає сам."""
+        return self._conf.get("chats") is True
+
+    @property
     def healthy(self) -> bool:
         """Запит справді дійде: інакше шлюз каже про нього звичайним сповіщенням."""
         return self.on and not self.error
@@ -184,7 +173,7 @@ class TgApprove(Engine):
     def describe(self) -> dict:
         p = self.pair.public()
         c = self._conf
-        return {"configured": bool(c.get("chat")), "enabled": self.on, "bot": c.get("bot"), "owner": c.get("name"), "delay": c.get("delay", 60),
+        return {"configured": bool(c.get("chat")), "enabled": self.on, "bot": c.get("bot"), "owner": c.get("name"), "delay": c.get("delay", 60), "chats": self.with_chats,
                 "error": self.changed or self.error, "pair": p and {"bot": p["bot"], "code": p["code"], "found": p["who"]}}
 
     # ---- під'єднання й зміни: лише з вікна ----
@@ -205,7 +194,7 @@ class TgApprove(Engine):
                 except Exception:             # noqa: BLE001 — текст помилки сховища токена не показуємо
                     raise TelegramError("Не вдалося зберегти токен у сховищі облікових даних Windows.") from None
                 try:
-                    self._save({"enabled": True, "chat": c["chat"]["id"], "name": c["chat"]["title"][:60], "bot": c["bot"], "delay": self._conf.get("delay", 60), "lang": lang})
+                    self._save({"enabled": True, "chat": c["chat"]["id"], "name": c["chat"]["title"][:60], "bot": c["bot"], "delay": self._conf.get("delay", 60), "chats": self._conf.get("chats", True), "lang": lang})
                 except TelegramError:
                     self._put_back(old)
                     raise
@@ -228,6 +217,15 @@ class TgApprove(Engine):
             self._need()
             self._api(self.token(), "sendMessage", {"chat_id": self._conf["chat"], "text": self._tr("Mozok: зв'язок є. Сюди приходитимуть запити агентів на дозвіл.")})
             self.error, self._retry, self._fails = "", 0.0, 0
+        elif isinstance(body.get("chats"), bool):
+            self._need()
+            with self._turn:
+                self._need()
+                self._save(dict(self._conf, chats=body["chats"], lang=lang))
+                if not body["chats"]:         # запити на дії Mozok прийдуть наново
+                    self._strip(self.token(), self._tr("Запити розмов сюди більше не йдуть. Якщо нижче є новіше повідомлення, дивіться його."))
+            self._note(actor, "Дозволи й питання розмов у Telegram: " + ("увімкнено" if body["chats"] else "вимкнено"))
+            self.wake()
         elif isinstance(body.get("enabled"), bool) or body.get("delay") in DELAYS and not isinstance(body.get("delay"), bool):
             self._need()
             with self._turn:
@@ -294,6 +292,8 @@ class TgApprove(Engine):
 
     def render(self, rec: dict) -> tuple[str, bool]:
         """Текст запиту й чи можна дозволити його звідси: рівно те саме, що на картці у вікні."""
+        if rec.get("ask"):
+            return self.chats.render(rec)
         tr = self._tr
         who = _line(i18n.tr_actor(rec["actor"], self._conf.get("lang") or "uk")).removeprefix("mcp:")
         text = tr("Агент просить дозволу") + f": {who}\n\n{_line(tr(rec['title']))}: {_line(tr(rec['target']))}"
@@ -318,18 +318,21 @@ class TgApprove(Engine):
         row = [{"text": self._tr("Відхилити"), "callback_data": key + ":n"}]
         if allow:
             row.append({"text": self._tr("Дозволити"), "callback_data": key + ":y"})
-        p = {"chat_id": self._conf["chat"], "text": body, "link_preview_options": '{"is_disabled": true}', "reply_markup": json.dumps({"inline_keyboard": [row]})}
+        rows = self.chats.rows(rec, key, allow) if rec.get("ask") else [row]
+        p = {"chat_id": self._conf["chat"], "text": body, "link_preview_options": '{"is_disabled": true}', "reply_markup": json.dumps({"inline_keyboard": rows})}
         if o:
             o["next"] = body                  # відповідь на зміну може загубитись, а людина вже бачитиме новий текст
         got = self._api(token, "editMessageText", dict(p, message_id=o["message"])) if o else self._api(token, "sendMessage", p)
         got = got.get("result") if isinstance(got.get("result"), dict) else {}
         # Вигляд беремо з відповіді Telegram: він міг прибрати зайві пробіли, а порівнюватимемо саме з тим, що показано.
-        shown = _shown({"text": body, "reply_markup": {"inline_keyboard": [row]}, **got})
+        shown = _shown({"text": body, "reply_markup": {"inline_keyboard": rows}, **got})
+        codes = {b["callback_data"].partition(":")[2] for r in rows for b in r}
         if o:
             o.pop("next", None)
+            o["codes"] = codes
             o.update(was=o["shown"], shown=shown, body=body, allow=allow)
             return
-        self._open[rec["id"]] = {"message": got["message_id"], "chat": self._conf["chat"], "shown": shown, "body": body, "key": key, "allow": allow}
+        self._open[rec["id"]] = {"message": got["message_id"], "chat": self._conf["chat"], "shown": shown, "body": body, "key": key, "allow": allow, "codes": codes}
         self._save_open()
 
     def _edit(self, token: str, o: dict, text: str | None) -> None:
@@ -355,12 +358,16 @@ class TgApprove(Engine):
             self._open.pop(rid, None)
         self._save_open()
 
+    def _where(self, rec: dict) -> str:
+        by = str(rec.get("decided_by") or "")
+        return "" if by in ("", "telegram") else f" ({self._tr('пристрій')} «{by[4:]}»)" if by.startswith("web:") else f" ({self._tr('у вікні Mozok')})"
+
     def _outcome(self, rec: dict | None) -> str:
         if rec is None:
             return self._tr("Запит уже не діє.")
-        by = str(rec.get("decided_by") or "")
-        where = "" if by in ("", "telegram") else f" ({self._tr('пристрій')} «{by[4:]}»)" if by.startswith("web:") else f" ({self._tr('у вікні Mozok')})"
-        out = self._tr(OUTCOME.get(rec["state"], OUTCOME["expired"])) + where
+        if rec.get("ask"):
+            return self.chats.outcome(rec) + self._where(rec)
+        out = self._tr(OUTCOME.get(rec["state"], OUTCOME["expired"])) + self._where(rec)
         res = visible(self._tr(rec.get("result") or "")).strip() if rec["state"] in ("done", "failed", "unknown") else ""
         return out + (": " + (res[:MAX_RESULT] + ("…" if len(res) > MAX_RESULT else "")) if res else "")
 
@@ -371,8 +378,12 @@ class TgApprove(Engine):
         return 1.0 if self._open else 3.0
 
     def _pending_ids(self) -> list[str]:
+        return [r["id"] for r in self._pending()]
+
+    def _pending(self) -> list[dict]:
+        """Усе, що чекає на власника: запити на дії Mozok і (якщо ввімкнено) дозволи й питання розмов."""
         gw = getattr(self.facade, "gateway", None)
-        return [r["id"] for r in gw.approvals.pending()] if gw is not None else []
+        return (gw.approvals.pending() if gw is not None else []) + (self.chats.pending(self._open) if self.with_chats else [])
 
     def _closing(self) -> bool:
         return bool(getattr(getattr(self.facade, "lifecycle", None), "closing", None))
@@ -416,6 +427,8 @@ class TgApprove(Engine):
                 say(rec)
 
     def _record(self, rid) -> dict | None:
+        if str(rid).startswith(ASK):
+            return self.chats.record(rid)
         try:
             return self.facade.gateway.approvals.get(rid)
         except KeyError:
@@ -432,7 +445,7 @@ class TgApprove(Engine):
             self._save_open()
 
     def _sync(self, token: str) -> None:
-        pending = {r["id"]: r for r in self.facade.gateway.approvals.pending()}
+        pending = {r["id"]: r for r in self._pending()}
         self._gaveup &= set(pending)
         self.told &= set(pending)
         for rid, o in list(self._open.items()):
@@ -492,27 +505,34 @@ class TgApprove(Engine):
             return "Це може вирішити лише власник.", None
         key, _, verdict = str(q.get("data") or "").partition(":")
         rid, o = next(((r, o) for r, o in self._open.items() if secrets.compare_digest(o["key"].encode(), key.encode())), (None, None))
-        if o is None or o["message"] != m.get("message_id") or verdict not in ("y", "n") or o.get("pressed") or verdict == "y" and not o["allow"]:
+        if o is None or o["message"] != m.get("message_id") or verdict not in o["codes"] or o.get("pressed") or verdict != "n" and not o["allow"]:
             return DEAD, None
         if (self._record(rid) or {}).get("state") != "pending":      # щойно вирішено у вікні
             return DEAD, None
         shown = _shown(m)
         if shown != o["shown"]:
             if shown == o.get("was") or o.get("next") and str(shown[0]).strip() == o["next"].strip():      # ми самі саме доповнювали текст, коли людина натискала
-                if verdict == "y":
+                if verdict != "n":
                     return "Запит щойно доповнено. Прочитайте його ще раз.", None
             else:
                 self._note("telegram", "Повідомлення із запитом у Telegram змінено не ядром: відкличте токен бота в @BotFather")
-                if verdict == "y":
+                if verdict != "n":
                     return "Це повідомлення хтось змінив. Вирішіть запит у вікні Mozok.", None
+        if rid.startswith(ASK):
+            say, act = self.chats.press(self._record(rid), verdict)
+            o["pressed"] = act is not None    # варіанти ще вибирають: кнопки живі
+            return say, act and (rid, act)
         o["pressed"] = True
         return ("Дозволено, виконую." if verdict == "y" else "Відхилено."), (rid, verdict == "y")
 
-    def _decide(self, rid: str, approve: bool) -> None:
+    def _decide(self, rid: str, approve: bool | dict) -> None:
         from .agent_gateway import GatewayError
-        mark = ORIGIN.set(origin_of(self.facade.gateway.approvals, rid))
+        mark = ORIGIN.set({"chat": rid.split(":")[1]} if rid.startswith(ASK) else origin_of(self.facade.gateway.approvals, rid))
         try:
-            self.facade.gateway.decide(rid, approve, "telegram")
+            if isinstance(approve, dict):     # запит розмови
+                self.chats.decide(rid, approve)
+            else:
+                self.facade.gateway.decide(rid, approve, "telegram")
         except Exception as e:                # noqa: BLE001 — вирішено у вікні, запит згорів або рішення не записалось
             self.log.info("схвалення в Telegram: рішення щодо %s не прийнято: %r", rid, e if not isinstance(e, GatewayError) else str(e))
             o = self._open.get(rid)

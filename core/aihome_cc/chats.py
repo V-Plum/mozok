@@ -213,6 +213,7 @@ class ChatRegistry:
         self.codex = codex                               # AH-237: CodexCli — де codex, які моделі й ліміти; None — розмов із Codex немає
         self.kit = None                                  # AH-184: скіли й сервер MCP; ставить ядро
         self.perms = ChatSeal(log, seal)                 # AH-326: печатка на дозволах розмов
+        self.on_ask = None                               # AH-305: з'явився запит дозволу чи питання
         self.on_rule = None                              # AH-295: доручення запам'ятовує сталий дозвіл; ставить ядро
         self.log, self.core_url, self.exe, self.now, self.ask_wait = log, core_url, exe if place is None else place.claude, now, ask_wait
         self.file, self.dir = state / "agent_chats.json", state / "agent_chats"

@@ -247,7 +247,7 @@ export interface AdaptInfo {
   snaps: { id: string; at: number; by: string; title: string }[];
 }
 export interface TgApproveInfo {
-  configured?: boolean; enabled?: boolean; bot?: string | null; owner?: string | null; delay?: number; error?: string;
+  configured?: boolean; enabled?: boolean; bot?: string | null; owner?: string | null; delay?: number; chats?: boolean; error?: string;
   pair?: { bot: string; code: string; found: string | null } | null;
 }
 export interface TelegramInfo {

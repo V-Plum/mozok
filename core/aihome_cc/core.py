@@ -244,6 +244,7 @@ class AppCore:
         if self.facade.agents_on:                                                # AH-170: запити агентів — у приватний чат власника
             from .tg_approve import TgApprove
             self.facade.tg_approve = TgApprove(self.facade, self.log, seal=self.seal)
+            self.facade.chats.on_ask = self.facade.tg_approve.wake                # AH-305: дозволи й питання розмов
             self.engines.append(self.facade.tg_approve)
         self.facade.plugins.load_all()                                           # останніми — їм потрібен увесь фасад
         if ext.watch_by in self.facade.plugins.failed():

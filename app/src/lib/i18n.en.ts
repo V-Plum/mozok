@@ -314,6 +314,8 @@ export const EN: Record<string, string> = {
   "Mozok стане видно пристроям домашньої мережі за адресою цього комп'ютера. Увійти зможе лише пристрій із кодом із цього вікна; що йому дозволено, ви обираєте, коли видаєте код. Повний рівень — це й термінал агентів, тобто повний доступ до комп'ютера.": "Mozok becomes visible to devices on the home network at this computer's address. Only a device with a code from this window can sign in; you choose what it may do when you issue the code. The full level includes the agents' terminal, that is, full access to the computer.",
   "Небезпечні завдання, токен Telegram і керування доступом — лише у вікні застосунку на комп'ютері {host}.": "Dangerous jobs, the Telegram token and access management are only in the app window on the computer {host}.",
   "Що цей пристрій зможе робити, вирішено, коли видавали код: перегляд, дії або повний рівень. Змінити це можна у вікні застосунку на самому комп'ютері.": "What this device may do was decided when the code was issued: view, actions or the full level. It can be changed in the application window on the computer itself.",
+  "Також дозволи й питання з розмов": "Also permissions and questions from chats",
+  "Команда чи правка файлу надходить цілком. Задовге або з паролем чи ключем усередині дозволяється лише тут, у Mozok.": "The command or file edit is sent in full. What is too long or has a password or key inside can only be allowed here, in Mozok.",
   "{name} просить дозволу": "{name} asks for permission",
   "ще {m} хв": "{m} min left",
   "Відхилити": "Deny",

@@ -74,7 +74,7 @@ class ChatAsk:
         # Картка поверх вікна вкорочена: чого на ній не видно, на те з неї й не погоджуються — лише в розмові.
         hides = bool(short and short["more"] > diff["diff"]["more"]) or (small != full and not (short and not short["more"] and not short.get("cut")))
         p = {"req": req, "done": False, "allow": False, "message": "", "tool": tool, "t": round(self.reg.now(), 1),
-             "input": small, **({"cut": True} if hides else {}), "raw": data if asks else None, "question": asks, **({"diff": short} if short else {}), **({"once": True} if once else {}), "rule": rule if keep else None,
+             "input": small, **({"cut": True} if hides else {}), "raw": data if asks else None, "question": asks, "data": data, "shown": diff.get("diff"), **({"diff": short} if short else {}), **({"once": True} if once else {}), "rule": rule if keep else None,
              **({"plan": True, "sub": bool(sub), "plan_text": plan.strip()[:240] + ("…" if len(plan.strip()) > 240 else "")} if plans else {})}
         with self.lock:
             began, turn = self.reg.now(), self.turn      # відлік очікування — з миті, коли запит став видимим
@@ -83,6 +83,8 @@ class ChatAsk:
                   **({"full": True} if rule is not None and not keep else {}),          # перелік сталих дозволів повний
                   **({"exact": keep} if tool in chat_rules.COMMAND_TOOLS else {}),      # що пропонувати назавжди: цю команду чи нічого
                   **({"plan": True, "plan_text": plan[:MAX_PLAN], **({"plan_cut": True} if len(plan) > MAX_PLAN else {})} if plans else {}))
+        if self.reg.on_ask is not None:      # Telegram дізнається одразу, а не з наступним обходом (AH-305)
+            self.reg.on_ask()
         deadline = time.monotonic() + self.reg.ask_wait
         with self.lock:
             while not p["done"] and time.monotonic() < deadline:
@@ -117,7 +119,7 @@ class ChatAsk:
         with self.lock:
             if p["done"] or (p.get("claimed") and not claimed and not forced):
                 return
-            p.update(done=True, allow=allow, message=message, answers=answers)
+            p.update(done=True, allow=allow, message=message, answers=answers, by=by)
         self.emit("answer", req=p["req"], allow=allow, by=by, **({"message": message} if message and not allow else {}),
                   **({"always": True} if always else {}), **({"until": until} if until else {}),
                   **({"answers": answers} if answers else {}))

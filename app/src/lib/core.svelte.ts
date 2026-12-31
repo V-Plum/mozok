@@ -640,7 +640,7 @@ export async function adapt(body?: { reset?: string; rollback?: string; standard
   return call("/api/v1/adapt", body);
 }
 
-export async function tgApprove(body?: { token?: string; save?: boolean; cancel?: boolean; remove?: boolean; test?: boolean; enabled?: boolean; delay?: number }): Promise<import("./types").TgApproveInfo> {
+export async function tgApprove(body?: { token?: string; save?: boolean; cancel?: boolean; remove?: boolean; test?: boolean; enabled?: boolean; delay?: number; chats?: boolean }): Promise<import("./types").TgApproveInfo> {
   return call("/api/v1/approvals/telegram", body);
 }
 
