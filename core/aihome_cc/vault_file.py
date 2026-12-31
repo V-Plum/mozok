@@ -9,7 +9,9 @@
   * після знеструмлення дім стартує без людини;
   * агенти під своїм користувачем не читають ні файла, ні ключа.
 
-Немає ключа, він не той або файл зіпсовано — ядро не стартує й каже чому. Тихо почати порожнє сховище не можна: разом із
+Поруч із текою стану лежить позначка `vault.made`: сховище вже створювали. Є позначка, а файла немає — його втрачено.
+
+Немає ключа, він не той, файл зіпсовано або зник — ядро не стартує й каже чому. Тихо почати порожнє сховище не можна: разом із
 паролями зникли б печатки файлів стану (seal.py), і підмінений файл зійшов би за ще не запечатаний.
 
 Не захищає від root і від програм самого користувача ядра. Файл можна підмінити його ж давнішою копією: це видно лише
@@ -63,14 +65,15 @@ class FileVault:
     def __init__(self, path: pathlib.Path, key: bytes):
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
         self._path, self._aes, self._lock = path, AESGCM(key), threading.RLock()
+        self._made = path.parent.parent / "vault.made"
 
     # ---- файл ----
     def _load(self) -> dict[str, dict[str, str]]:
         try:
             with open(self._path, "rb") as f:
                 raw = f.read(MAX_FILE + 1)
-        except FileNotFoundError:
-            return {}
+        except FileNotFoundError:                 # порожнє створює лише check() і лише вперше
+            raise VaultError(f"Файл паролів зник: {self._path}. Поверніть його з копії. Щоб почати з порожнього й ввести паролі заново, видаліть {self._made}.") from None
         except OSError as e:
             raise VaultError(f"Файл паролів не читається ({type(e).__name__}): {self._path}.") from None
         from cryptography.exceptions import InvalidTag
@@ -141,11 +144,13 @@ class FileVault:
             self._save(data)
 
     def check(self) -> None:
-        """Чи відкривається. Нового ще немає — створюємо одразу: файл, що не пишеться, має бути видно на старті."""
+        """Чи відкривається. На найпершому старті створюємо порожнє: файл, що не пишеться, має бути видно одразу."""
         with self._alone():
-            if not self._path.exists():
+            if not os.path.lexists(self._path) and not self._made.exists():
                 self._save({})
             self._load()
+            if not self._made.exists():           # після файла: збій між ними не має видати нове сховище за втрачене
+                self._made.write_text("The Mozok password store has been created. See state/vault.bin.\n", encoding="ascii")
 
 
 def install() -> None:
@@ -163,8 +168,14 @@ def install() -> None:
 
     class MozokVault(KeyringBackend):
         priority = 1
-        get_password = staticmethod(vault.get_password)
-        set_password = staticmethod(vault.set_password)
-        delete_password = staticmethod(vault.delete_password)
+
+        def get_password(self, service, username):          # саме методи: keyring обгортає set_password і передає self
+            return vault.get_password(service, username)
+
+        def set_password(self, service, username, password):
+            vault.set_password(service, username, password)
+
+        def delete_password(self, service, username):
+            vault.delete_password(service, username)
 
     keyring.set_keyring(MozokVault())             # задане явно: ані оточення, ані файл налаштувань keyring його не змінять

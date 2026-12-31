@@ -180,6 +180,17 @@ def core_ports():
     check("the core is stopped: its ports are still not for the agent", again and not any(v for k, v in again.items() if "port" in k and k not in ALLOWED), again)
 
 
+def passwords():
+    """Те, що робить ядро з тим самим ключем від systemd: записати, запечатати, прочитати в іншому процесі."""
+    def unit(code):
+        return sh("systemd-run", "--wait", "--pipe", "--quiet", "-p", "User=mozok", "-p", "LoadCredential=vault-key:/etc/mozok/vault.key", "-p", f"WorkingDirectory={OPT / 'core'}",
+                  "-E", "MOZOK_DATA=/var/lib/mozok", str(OPT / "venv/bin/python"), "-X", "utf8", "-c",
+                  "from aihome_cc import vault_file; vault_file.install(); import keyring; from aihome_cc.seal import Seal\n" + code)
+    a = unit(f"keyring.set_password('t', 'x', {CANARY!r}); print(bool(Seal().stamp('t', b'1')))")
+    b = unit(f"print(keyring.get_password('t', 'x') == {CANARY!r}, Seal().check('t', b'1'), Seal().check('t', b'2')); print(any(k.startswith('seal:') for k in vault_file.FileVault(vault_file.paths.STATE / 'vault.bin', vault_file.read_key(vault_file.key_file()))._load().get('Mozok', {{}})))")
+    check("a password and a seal outlive the process", a.stdout.split() == ["True"] and b.stdout.split() == ["True", "ok", "bad", "True"], (a, b))
+
+
 def lost_key():
     """Без ключа чи з чужим ключем ядро не стартує й каже чому, а файл паролів лишається цілим."""
     key, vault = pathlib.Path("/etc/mozok/vault.key"), CORE / "state/vault.bin"
@@ -304,6 +315,7 @@ if __name__ == "__main__":
     replaced_claude()
     conversation()
     terminals()
+    passwords()
     lost_key()
     crash_loop()
     core_dies()
