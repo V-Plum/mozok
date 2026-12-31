@@ -2,7 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { lang, t } from "./i18n.svelte";
 import { inShell, isClient } from "./shell.svelte";
-import type { ErrandsInfo, ActionDef, AgentLink, AgentLinksInfo, AgentsInfo, AgentSkills, Approval, ApprovalRule, BackupSnapshot, BackupsInfo, CollectorInfo, Job, JournalEntry, McpInfo, ModelEntity, ModelInfo, OpPlan, OpRequest, OpsInfo, OpsTargets, PatternsInfo, SliceInfo, ChatsInfo, ChatView, HeatInfo, StoreInfo, SystemState, TelegramInfo, UpdatesInfo, VitalsInfo, WebAccessInfo, ActivityInfo, ServicesInfo } from "./types";
+import type { ErrandsInfo, ActionDef, AgentLink, AgentLinksInfo, AgentsInfo, AgentSkills, Approval, ApprovalRule, BackupSnapshot, BackupsInfo, CollectorInfo, Job, JournalEntry, McpInfo, ModelEntity, ModelInfo, OpPlan, OpRequest, OpsInfo, OpsTargets, PatternsInfo, SliceInfo, ChatsInfo, ChatView, HeatInfo, StoreInfo, SystemState, TelegramInfo, UpdatesInfo, VitalsInfo, WebAccessInfo, ActivityInfo, ServicesInfo, ProfileSummary } from "./types";
 
 /** Вікно застосунку на самому сервері: токен ядра дає оболонка. */
 export const inTauri = inShell && !isClient;
@@ -412,6 +412,16 @@ export async function pluginTrust(id: string, trusted: boolean): Promise<import(
 }
 export async function chats(): Promise<ChatsInfo> {
   return call<ChatsInfo>("/api/v1/chats");
+}
+/** Перенесення на інший комп'ютер (AH-218): файл під паролем; ядро пароля не зберігає. */
+export async function profileExport(password: string): Promise<{ name: string; data: string; summary: ProfileSummary }> {
+  return call("/api/v1/profile/export", { password });
+}
+export async function profileOpen(data: string, password: string): Promise<{ summary: ProfileSummary }> {
+  return call("/api/v1/profile/open", { data, password });
+}
+export async function profileImport(data: string, password: string): Promise<{ summary: ProfileSummary; restart: boolean }> {
+  return call("/api/v1/profile/import", { data, password });
 }
 /** Що зараз працює в ядрі й до якого часу система на паузі (AH-177). */
 export async function activity(): Promise<ActivityInfo> {

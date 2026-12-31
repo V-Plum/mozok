@@ -35,6 +35,7 @@
   import { initVoice, stopAudio, voice } from "$lib/voice.svelte";
   import Network from "$lib/pages/Network.svelte";
   import Plugins from "$lib/pages/Plugins.svelte";
+  import Profile from "$lib/pages/Profile.svelte";
   import NetAccess from "$lib/pages/NetAccess.svelte";
   import Pair from "$lib/pages/Pair.svelte";
   import Updates from "$lib/pages/Updates.svelte";
@@ -822,6 +823,7 @@
               <div class="field"><span>{t("Коротко про розділи: що де видно й що ще можна ввімкнути.")}</span>
                 <Button onclick={() => (tour = true)}>{t("Перші кроки")}</Button></div>
             </article>
+            <Profile {toast} />
           {/if}
           {#if isWeb}<NetAccess {toast} />{/if}
           <AgentRules {toast} />
