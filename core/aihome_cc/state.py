@@ -8,6 +8,7 @@
 from __future__ import annotations
 import time
 
+from .approval_origin import named
 from .checks import GROUPS
 from .extensions import ext
 from .jobs import STARTUP_GRACE
@@ -208,7 +209,7 @@ def build(facade) -> dict:
     n_problems = sum(1 for g in groups for i in g["items"] if i["state"] in ("warn", "crit"))
     if getattr(facade, "vitals", None) is not None:      # стрічка стану за добу (AH-173)
         facade.vitals.note_health(overall, n_problems)
-    approvals = facade.gateway.approvals.pending() if getattr(facade, "gateway", None) else []
+    approvals = named(facade, facade.gateway.approvals.pending()) if getattr(facade, "gateway", None) else []
     box = inbox(facade, groups, approvals)
     return {
         "state": overall,
@@ -333,13 +334,13 @@ def _no_errand(item: dict, prefix: str) -> dict:
 
 def slim_approvals(items, level: str):
     """Запити агентів на схвалення для пристрою без повного рівня (AH-257). «Перегляд» їх не вирішує, тож бачить лише
-    назву й ціль; «дії» вирішує й бачить усе, крім тексту, який один агент шле іншому, і другої думки зі словами агента
-    (це вже розмови агентів)."""
+    назву й ціль; «дії» вирішує й бачить усе, крім тексту, який один агент шле іншому, другої думки зі словами агента й
+    розмови, що просила (це вже розмови агентів)."""
     if level == "full" or not isinstance(items, list):
         return items
     out = []
     for a in items:
-        a = {k: v for k, v in a.items() if k != "opinion"}
+        a = {k: v for k, v in a.items() if k not in ("opinion", "chat", "chat_title")}
         if level == "view" or a.get("tool") == "agent_send":
             a = {k: v for k, v in a.items() if k not in ("args", "summary", "result", "effects")}
         out.append(a)

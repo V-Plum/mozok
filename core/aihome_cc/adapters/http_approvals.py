@@ -5,8 +5,8 @@ from starlette.routing import Route
 
 from .. import i18n, state as state_mod
 from ..actions import ORIGIN
+from ..approval_origin import origin_of
 from ..facade import ServiceFacade
-from .http_agents import _FromChat
 from .http_base import DISK_FAILED, FULL_ONLY, LOCAL_ONLY, _Json, agents_off
 
 
@@ -48,7 +48,7 @@ def routes(facade: ServiceFacade, g) -> list:
         rid = r.path_params["approval_id"]
 
         def decide():
-            token = ORIGIN.set({"approval": rid, "chat": _FromChat.ASKED.get(rid)})
+            token = ORIGIN.set(origin_of(facade.gateway.approvals, rid))
             try:
                 return facade.gateway.decide(rid, body["approve"], r.state.actor, body.get("always") is True, body.get("minutes"))
             finally:

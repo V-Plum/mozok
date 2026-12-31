@@ -62,7 +62,9 @@ new = lambda: ta.TgApprove(fac, logging.getLogger("t"), seal=seal, state=d / "tg
 def run():
     while queue: fn, a = queue.pop(0); fn(*a)
 def ask(n, summary="Опис", wait=61, fx=("Згасне світло",)):
-    rec, _ = ap.request("mcp:Помічник", "action_run", {"n": n}, "Перезапустити", f"Служба {n}", summary, "confirm")
+    mark = ORIGIN.set({"chat": "chat1"})      # просить розмова, як _FromChat
+    try: rec, _ = ap.request("mcp:Помічник", "action_run", {"n": n}, "Перезапустити", f"Служба {n}", summary, "confirm")
+    finally: ORIGIN.reset(mark)
     ap.note(rec["id"], effects=[{"note": x} for x in fx]); now[0] += wait; return rec["id"]
 def refused(fn, *a, part=""):
     try: fn(*a); return False
@@ -96,7 +98,7 @@ kb = m["kb"][0]; tg.press(1, "y", kb=[[dict(kb[1], text="Відхилити"), d
 tg.press(1, "y", extra={"entities": [{"type": "spoiler", "offset": 0, "length": 9}]}); e.tick(); check("refused: a part of the text is hidden under a spoiler", not queue and "змінив" in said())
 tg.press(1, "y", extra={"link_preview_options": {"url": "https://example.com", "show_above_text": True}}); e.tick(); check("refused: a big picture was put above the text", not queue and "змінив" in said())
 check("nothing has been decided so far", ap.get(a)["state"] == "pending")
-g.ASKED_IN[a] = "chat1"; kb = m["kb"]; tg.press(1, "y"); tg.press(1, "y"); e.tick(); check("the owner allows; a second press does nothing", len(queue) == 1); run()
+kb = m["kb"]; tg.press(1, "y"); tg.press(1, "y"); e.tick(); check("the owner allows; a second press does nothing", len(queue) == 1); run()
 check("done once, by «telegram», with the chat it came from", ran == [(a, "telegram", {"approval": a, "chat": "chat1"})] and ap.get(a)["state"] == "done")
 e.tick(); check("the result comes back, the buttons are gone, polling stops", "✅ Дозволено: Готово" in m["text"] and m["text"].startswith("Агент просить") and m["kb"] is None and e._interval() == 30 or print(m, e._interval()))
 b = ask(2); e.tick(); tg.press(2, "n"); e.tick(); run(); e.tick(); check("rejected", ap.get(b)["state"] == "denied" and "❌ Відхилено" in tg.sent[2]["text"] and len(ran) == 1)

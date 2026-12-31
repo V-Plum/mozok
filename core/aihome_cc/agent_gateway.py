@@ -25,6 +25,7 @@ import time
 from . import paths
 from . import data as data_mod
 from . import eyes as eyes_mod
+from .approval_origin import named
 from . import foresee
 from . import gateway_parts as parts
 from . import ha_tools as ha_mod
@@ -42,9 +43,6 @@ TTL_SEC = 15 * 60
 KEEP_DECIDED = 30
 MAX_PENDING = 12
 MAX_TEXT = 4000
-
-
-ASKED_IN: dict[str, str] = {}      # запит на дозвіл → розмова, що його створила; після перезапуску ядра посилання просто немає
 
 
 class GatewayError(Exception):
@@ -126,13 +124,13 @@ class Approvals:
     def request(self, actor: str, tool: str, args: dict, title: str, target: str, summary: str,
                 risk: str, rule: dict | None = None) -> tuple[dict, bool]:
         """Повертає (запис, чи він новий)."""
-        # Зображення дістане лише та розмова, що просила: вона — у самому записі, бо власник може вирішити ще до кінця виклику,
-        # а ядро — перезапуститись. Решта дій однакові для всіх: дві розмови просять той самий перезапуск — запит один.
-        chat = ((ORIGIN.get() or {}).get("chat") or "") if tool in eyes_mod.MCP_TOOLS else ""
+        # Розмова, що просила, — у самому записі: власник може вирішити ще до кінця виклику, а ядро — перезапуститись. Зображення
+        # дістане лише вона, а решта дій однакові для всіх: дві розмови просять той самий перезапуск — запит один (першої).
+        chat, own = (ORIGIN.get() or {}).get("chat") or "", tool in eyes_mod.MCP_TOOLS
         with self._lock:
             self._sweep()
             for r in self._items:           # той самий запит повторно — той самий запис, без дублів
-                if r["state"] == "pending" and (r["actor"], r["tool"], r["args"], r.get("chat") or "") == (actor, tool, args, chat) and (r.get("rule") is None) == (rule is None):      # запит майстра не позичає чужої кнопки «завжди»
+                if r["state"] == "pending" and (r["actor"], r["tool"], r["args"]) == (actor, tool, args) and (not own or (r.get("chat") or "") == chat) and (r.get("rule") is None) == (rule is None):      # запит майстра не позичає чужої кнопки «завжди»
                     return dict(r), False
             if sum(r["state"] == "pending" for r in self._items) >= MAX_PENDING:
                 raise GatewayError("Забагато запитів чекає на схвалення. Дочекайтеся рішення власника.")
@@ -886,5 +884,5 @@ class AgentGateway:
         return r
 
     def describe(self) -> dict:
-        return {"pending": self.approvals.pending(), "recent": self.approvals.recent(), "rules": self.rules.list(), "opinion": self.facade.opinions.describe() if getattr(self.facade, "opinions", None) is not None else None,
+        return {"pending": named(self.facade, self.approvals.pending()), "recent": named(self.facade, self.approvals.recent()), "rules": self.rules.list(), "opinion": self.facade.opinions.describe() if getattr(self.facade, "opinions", None) is not None else None,
                 "rules_changed": bool(getattr(self.rules, "changed", False))}      # файл дозволів змінено не через Mozok: жоден не діє

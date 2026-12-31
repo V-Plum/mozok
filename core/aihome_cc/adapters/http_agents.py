@@ -9,7 +9,7 @@ from starlette.routing import Route, WebSocketRoute
 
 from .. import agent_log, agent_memory, agent_roles, safe_json, voice_ask
 from ..actions import ORIGIN
-from ..agent_gateway import ASKED_IN, GatewayError
+from ..agent_gateway import GatewayError
 from ..facade import ServiceFacade
 from .http_base import ORIGINS, _Json
 
@@ -17,7 +17,6 @@ from .http_base import ORIGINS, _Json
 class _FromChat:
     """Шлюз для розмови Mozok: той самий, але знає, з якої розмови виклик (журнал і підсумок дій, AH-238), а виклики
     доручення позначає як «без власника поруч» (AH-244)."""
-    ASKED = ASKED_IN                       # спільний зі схваленням із Telegram (AH-170)
 
     def __init__(self, gateway, chat: str, errand: bool = False, role: str = ""):
         self._g, self._chat, self._errand, self.role = gateway, chat, errand, role      # role читає mcp_http.handle для списку інструментів
@@ -30,14 +29,10 @@ class _FromChat:
             raise GatewayError(voice_ask.CROWDED)
         token = ORIGIN.set({"chat": self._chat})
         try:
-            out = self._g.call(tool, args, actor, **({"errand": True} if self._errand else {}), **({"role": self.role} if self.role else {}))
+            return self._g.call(tool, args, actor, **({"errand": True} if self._errand else {}), **({"role": self.role} if self.role else {}))
         finally:
             ORIGIN.reset(token)
-        if isinstance(out, dict) and out.get("status") == "approval_required" and out.get("approval_id"):
-            self.ASKED.setdefault(out["approval_id"], self._chat)
-            while len(self.ASKED) > 200:
-                self.ASKED.pop(next(iter(self.ASKED)))
-        return out
+
 
 def routes(facade: ServiceFacade, g) -> list:
     greet = g.greet

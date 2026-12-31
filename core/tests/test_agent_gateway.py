@@ -523,6 +523,19 @@ gw232.rules.add({"key": "job_run:j.conf", "title": "t", "target": "Бекап"},
 check("dry run: a standing permission counts, in an errand only if marked for errands", dry("job_run", {"id": "j.conf"})["would"] == "run" and dry("job_run", {"id": "j.conf"}, errand=True)["would"] == "ask")
 gw232.call("action_run", {"id": "plex.restart"}, "mcp:X"); p232 = gw232.approvals.pending()[0]
 check("the request carries the consequences", p232["effects"] == [{"note": "Plex зараз хтось дивиться."}] and "effects" not in _st.slim_approvals([p232], "view")[0])
+# AH-308: розмова, що просила, — у самому записі
+def ask308(chat, args):
+    mark = _act.ORIGIN.set({"chat": chat} if chat else None)
+    try: return gw232.call("action_run", args, "mcp:308")["approval_id"]
+    finally: _act.ORIGIN.reset(mark)
+from aihome_cc.approval_origin import named, origin_of      # noqa: E402
+one = ask308("c1", {"id": "plex.restart"}); again = g.Approvals(gw232.approvals.path)
+check("the conversation is in the record and outlives a restart; the same request from another one stays one, with the first name", ask308("c2", {"id": "plex.restart"}) == one and origin_of(again, one) == {"approval": one, "chat": "c1"})
+chats308 = types.SimpleNamespace(chats=types.SimpleNamespace(chats={"c1": types.SimpleNamespace(meta={"title": "Сад"})})); rows = named(chats308, gw232.approvals.pending())
+check("the card names the conversation; a client without one and a deleted one have no name", [r.get("chat_title") for r in rows if r["id"] == one] == ["Сад"] and "chat_title" not in named(chats308, [p232])[0] and "chat_title" not in named(chats308, [dict(p232, chat="gone")])[0])
+check("a device without the full level sees neither the conversation nor its name", all(not {"chat", "chat_title"} & set(_st.slim_approvals(rows, lv)[-1]) for lv in ("view", "act")) and "chat_title" in _st.slim_approvals(rows, "full")[-1])
+check("no conversation, an old record and an unknown id: no reference", origin_of(gw232.approvals, p232["id"])["chat"] is None and origin_of(gw232.approvals, "nope") == {"approval": "nope", "chat": None})
+gw232.approvals.decide(one, False, "ui")
 def meanwhile(*a):
     order.append([x["kind"] if "kind" in x else x.get("action") for x in f298.journal.tail(1)]); gw232.approvals.decide(gw232.approvals.pending()[-1]["id"], False, "ui"); return ["запізно"]
 order = []; f298.actions.preview = meanwhile; r = gw232.call("action_run", {"id": "plex.restart"}, "mcp:Late")

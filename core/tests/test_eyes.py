@@ -56,8 +56,9 @@ def pics(r): return [c for c in r["content"] if c["type"] == "image"]
 
 from aihome_cc.actions import ORIGIN
 from aihome_cc.adapters.http_api import _FromChat
+from aihome_cc.approval_origin import origin_of
 def allow(rid):
-    mark = ORIGIN.set({"approval": rid, "chat": _FromChat.ASKED.get(rid)})      # так вирішує вікно (approval_post)
+    mark = ORIGIN.set(origin_of(G.approvals, rid))      # так вирішує вікно (approval_post)
     try: return G.decide(rid, True, "власник")
     finally: ORIGIN.reset(mark)
 
@@ -81,7 +82,7 @@ check("a conversation sees its own picture; another one, a watcher and a client 
 quick = []; G._effects = lambda *a: quick.append(G.approvals.pending()[-1]["id"]) or allow(quick[-1]) and []
 r = rpc("camera_look", _g=A, entity="camera.yard"); G._effects = lambda *a: []
 check("decided while the request is still being made: the conversation gets it, a client of the same name does not", len(pics(rpc("approval_status", _g=A, id=quick[0]))) == 1 and not pics(rpc("approval_status", id=quick[0])))
-late = data(rpc("camera_look", _g=A, entity="camera.yard"))["approval_id"]; _FromChat.ASKED.clear()
+late = data(rpc("camera_look", _g=A, entity="camera.yard"))["approval_id"]
 G = fac.gateway = gw.AgentGateway(fac, logging.getLogger("t"), approvals=gw.Approvals(tmp / "a.json"), rules=gw.Rules(tmp / "r.json")); G._effects = lambda *a: []; allow(late)
 A, B, W = _FromChat(G, "chat-a"), _FromChat(G, "chat-b"), _FromChat(G, "chat-w", role="watcher"); r = rpc("approval_status", id=late, _g=G)
 check("the same after a restart of the core; the other is told why", len(pics(rpc("approval_status", _g=A, id=late))) == 1 and not pics(r) and any(c.get("text") == eyes.NOT_YOURS for c in r["content"]))

@@ -24,6 +24,7 @@ import unicodedata
 
 from . import i18n, paths
 from .actions import ORIGIN
+from .approval_origin import origin_of
 from .engines.base import Engine
 from .telegram import TelegramError, TelegramSettings, _keyring
 from .tg_pair import Pairing, same_bot
@@ -508,8 +509,8 @@ class TgApprove(Engine):
         return ("Дозволено, виконую." if verdict == "y" else "Відхилено."), (rid, verdict == "y")
 
     def _decide(self, rid: str, approve: bool) -> None:
-        from .agent_gateway import ASKED_IN, GatewayError
-        mark = ORIGIN.set({"approval": rid, "chat": ASKED_IN.get(rid)})
+        from .agent_gateway import GatewayError
+        mark = ORIGIN.set(origin_of(self.facade.gateway.approvals, rid))
         try:
             self.facade.gateway.decide(rid, approve, "telegram")
         except Exception as e:                # noqa: BLE001 — вирішено у вікні, запит згорів або рішення не записалось
