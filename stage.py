@@ -1,7 +1,8 @@
 """Те, що їде в інсталятор разом із вікном: власний Python і ядро (AH-159).
 
     python stage.py           # зібрати target/stage/{python,core}; незмінне не перебудовується
-    python stage.py --lock    # перезняти core/requirements.lock із core/requirements.txt
+    python stage.py --lock    # перезняти точні версії з core/requirements.txt: на Windows — core/requirements.lock,
+                              # на Linux (x86_64) — core/requirements-linux.lock; pip знає залежності лише своєї системи
 
 Python — офіційний embeddable-архів, залежності — лише з requirements.lock зі звіркою SHA-256. Python
 ізольований (python313._pth): ні системного Python, ні PYTHONPATH користувача він не бачить.
@@ -75,16 +76,20 @@ def core_dir() -> None:
 
 
 def relock() -> None:
+    win = sys.platform == "win32"
+    if sys.version_info[:2] != (3, 13):
+        sys.exit("Перезнімати треба Python 3.13: набір коліс залежить від версії.")
     with tempfile.TemporaryDirectory() as tmp:
         venv.create(tmp, with_pip=True)
         rep = pathlib.Path(tmp) / "r.json"
-        subprocess.run([str(pathlib.Path(tmp) / "Scripts" / "python.exe"), "-m", "pip", "install", "--quiet", "--dry-run",
+        subprocess.run([str(pathlib.Path(tmp) / ("Scripts/python.exe" if win else "bin/python")), "-m", "pip", "install", "--quiet", "--dry-run",
                         "--ignore-installed", "--only-binary=:all:", "--report", str(rep), "-r", str(CORE / "requirements.txt")], check=True)
         rows = json.loads(rep.read_text(encoding="utf-8"))["install"]
-    text = "# Точне дерево залежностей ядра для вбудованого Python 3.13 (win_amd64). Не правити руками: python stage.py --lock\n"
+    where = "вбудованого Python 3.13 (win_amd64)" if win else "Python 3.13 у Linux (x86_64)"
+    text = f"# Точне дерево залежностей ядра для {where}. Не правити руками: python stage.py --lock\n"
     for i in sorted(rows, key=lambda x: x["metadata"]["name"].lower()):
         text += f"{i['metadata']['name']}=={i['metadata']['version']} --hash=sha256:{i['download_info']['archive_info']['hashes']['sha256']}\n"
-    (CORE / "requirements.lock").write_text(text, encoding="utf-8", newline="\n")
+    (CORE / ("requirements.lock" if win else "requirements-linux.lock")).write_text(text, encoding="utf-8", newline="\n")
 
 
 if __name__ == "__main__":

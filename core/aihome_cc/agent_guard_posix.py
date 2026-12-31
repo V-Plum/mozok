@@ -17,11 +17,12 @@ def _home() -> str:
 
 
 def command(text: str) -> str:
-    """Команда так, як її прочитає sh: без скісних екранування, з домашньою текою замість «~» і $HOME."""
+    """Команда так, як її прочитає sh: без скісних екранування й лапок («"$HOME"/x», «a"b"»), з домашньою текою замість «~» і $HOME."""
     text = re.sub(r"\\\r?\n", "", text)
     text = re.sub(r"\\(.)", r"\1", text)
     text = re.sub(r"\$(?:HOME\b|\{HOME\})", lambda _: _home(), text)
-    return re.sub(r"(?<![^\s\"'`;|&()<>=,:])~(?=/|$|[\s;|&)])", lambda _: _home(), text)
+    text = re.sub(r"[\"']", "", text)
+    return re.sub(r"(?<![^\s`;|&()<>=,:])~(?=/|$|[\s;|&)])", lambda _: _home(), text)
 
 
 def path(text: str, cwd: str = "") -> str:
@@ -30,8 +31,9 @@ def path(text: str, cwd: str = "") -> str:
     if not t.startswith("/"):
         return t
     while True:
-        t = os.path.normpath("/" + t.lstrip("/"))
-        short = _PROC_CWD.sub(lambda _: cwd or "/proc/self/cwd", _PROC.sub("", t) or "/")
+        # Спершу посилання /proc, і лише тоді «..»: «/proc/self/cwd/..» — тека над робочою, а не /proc/self.
+        t = re.sub(r"/(?:\.?/)+", "/", t)
+        short = os.path.normpath("/" + _PROC_CWD.sub(lambda _: cwd or "/proc/self/cwd", _PROC.sub("", t)).lstrip("/"))
         if short == t:
             return t
         t = short
@@ -43,6 +45,12 @@ def _names(folder: str) -> tuple[str, ...] | None:
         return tuple(os.listdir(folder))
     except OSError:
         return None
+
+
+def forget() -> None:
+    """Перед кожним викликом теки читаємо наново: між викликами агент міг їх створити."""
+    _names.cache_clear()
+    folders.cache_clear()
 
 
 @functools.lru_cache(maxsize=4096)

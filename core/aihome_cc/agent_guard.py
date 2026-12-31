@@ -207,6 +207,7 @@ def _real(value: str, cwd: str) -> str:
 
 def blocked(tool_input, state_dir: str = "", cwd: str = "", tool: str = "") -> bool:
     """Чи адресує виклик інструмента файл із ключами Mozok (поле шляху, шаблон файлів або рядок команди)."""
+    posix.forget()
     state, cwd, writer = _resolve(state_dir), _resolve(cwd), tool in WRITERS
     for key, value in _walk(tool_input):
         if isinstance(value, dict):

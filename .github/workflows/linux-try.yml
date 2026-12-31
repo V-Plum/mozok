@@ -20,5 +20,9 @@ jobs:
           sed -E 's/ --hash.*//; /^#/d; /^pywin/d' core/requirements.lock > /tmp/c.txt
           python -m pip install --quiet --only-binary=":all:" -c /tmp/c.txt -r core/requirements.txt
           python -m pip freeze
+      - name: Lock
+        run: |
+          python stage.py --lock
+          echo LOCKBEGIN; cat core/requirements-linux.lock; echo LOCKEND
       - name: Tests
         run: python -X utf8 core/tests/run_all.py

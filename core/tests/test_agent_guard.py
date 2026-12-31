@@ -13,6 +13,7 @@ def check(name, cond):
 
 TOKEN = "api" + "_token"          # назви складено з частин, щоб сам тест не чіплявся за запобіжники сесій розробки
 LOCAL = "secrets" + ".local.yaml"
+g.POSIX = False                    # тут написання Windows на будь-якій системі; Linux — у test_agent_guard_wild
 HOME, SD = "C:\\Home", "C:\\Home\\data\\state"
 
 

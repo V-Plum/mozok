@@ -149,6 +149,8 @@ def made_up_machine(agent: bool) -> None:
             return self._with_windows
 
         def do_autostart(self, p, actor):
+            if not onboarding.WINDOWS:
+                return super().do_autostart(p, actor)
             self._with_windows = True
             return "Mozok запускатиметься разом із Windows і повертатиметься після збою"
 
