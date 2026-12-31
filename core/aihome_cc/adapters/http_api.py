@@ -1165,7 +1165,8 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         try:
             chat = await run_in_threadpool(
                 facade.chats.create, str(body.get("title") or ""), str(body.get("cwd") or ""),
-                str(body.get("model") or ""), str(body.get("effort") or ""), str(body.get("mode") or ""), body.get("budget"), body.get("snapshot") is True, role=str(body.get("role") or ""))
+                str(body.get("model") or ""), str(body.get("effort") or ""), str(body.get("mode") or ""), body.get("budget"), body.get("snapshot") is True,
+                provider=str(body.get("provider") or ""), role=str(body.get("role") or ""))
         except AgentError as e:
             return _chat_err(e)
         facade.journal.add(r.state.actor, "chats.open", True, f"Відкрито розмову «{chat.meta['title']}»")

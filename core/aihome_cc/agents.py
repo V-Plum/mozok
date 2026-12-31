@@ -21,6 +21,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import shlex
 import shutil
 import subprocess
@@ -63,6 +64,29 @@ def _claude_exe() -> str | None:
     c = sorted(glob.glob(os.path.expandvars(
         r"%USERPROFILE%\.vscode\extensions\anthropic.claude-code-*\resources\native-binary\claude.exe")))
     return c[-1] if c else shutil.which("claude")
+
+
+def _version_key(path: str) -> list[int]:
+    """Числа з назви теки розширення: 1.10 новіше за 1.9."""
+    return [int(n) for n in re.findall(r"\d+", os.path.basename(path))]
+
+
+def codex_exe(wrapper: bool = False) -> str | None:
+    """Офіційний CLI Codex: із PATH або з розширення VS Code. Розмові потрібен сам exe — обгортку npm (.cmd) Windows
+    запускає через cmd, і зупинка обгортки лишила б справжній процес жити; wrapper=True — терміналові згодиться й вона."""
+    found = shutil.which("codex")
+    if found and not found.lower().endswith((".cmd", ".bat", ".ps1")):
+        return found
+    if found:
+        inner = glob.glob(os.path.join(glob.escape(os.path.dirname(found)), "node_modules", "@openai", "**", "codex.exe"), recursive=True)
+        if inner or wrapper:
+            return inner[0] if inner else found
+    root = os.path.expandvars(r"%USERPROFILE%\.vscode\extensions")
+    for folder in sorted(glob.glob(os.path.join(glob.escape(root), "openai.chatgpt-*")), key=_version_key, reverse=True):
+        exe = sorted(glob.glob(os.path.join(glob.escape(folder), "bin", "windows-*", "codex.exe")))
+        if exe:
+            return exe[0]
+    return None
 
 
 def claude_session_args(session: str, name: str, config_dir: str | None = None) -> tuple[list[str], bool]:
@@ -221,7 +245,7 @@ class AgentRegistry:
 
     # ---- провайдери ----
     def providers(self) -> list[dict]:
-        claude, codex = _claude_exe(), shutil.which("codex")
+        claude, codex = _claude_exe(), codex_exe(wrapper=True)
         return [
             {"id": "claude", "title": "Claude Code", "available": bool(claude), "restores": True,
              "summary": "Офіційний CLI під вашою підпискою. Розмова відновлюється після перезапуску."},
@@ -248,7 +272,7 @@ class AgentRegistry:
                 argv += self.kit.claude_args(mcp_file=self._status_dir / f"{tab['id']}.mcp.json")
             return argv
         if prov == "codex":
-            exe = shutil.which("codex")
+            exe = codex_exe(wrapper=True)
             if not exe:
                 raise AgentError("Codex не знайдено на цьому комп'ютері.")
             return _wrap(exe) + (self.kit.codex_args() if self.kit is not None else [])

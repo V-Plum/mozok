@@ -1,0 +1,111 @@
+"""Запобіжник сесій агентів Mozok для Codex (AH-237): той самий, що в agent_guard.py, але мовою викликів Codex.
+
+Codex подає хукам ті самі дані, що й Claude Code (назва інструмента, його вхід, тека), лише правка файлів у нього —
+інструмент `apply_patch` з одним текстом латки на кілька файлів. Тут латка розкладається на перелік файлів, і кожен
+проходить ті самі перевірки, що й Write / Edit: ключі Mozok закриті, перед правкою лягає копія для скасування ходу,
+після — відбиток. На відміну від хука Claude Code, незрозумілий виклик тут не пропускається: латка, у якій не видно,
+які файли вона змінить, або вхід, якого не розібрати, — відмова (код 2).
+
+Рядок, схожий на заголовок файла всередині вмісту латки, теж рахується за файл: зайва перевірка нікому не шкодить,
+а пропущений файл обійшов би запобіжник.
+
+Запуск: python codex_guard.py <тека стану> [--undo <тека в base64> | --undo-after <тека в base64>]
+"""
+from __future__ import annotations
+import json
+import pathlib
+import re
+import sys
+
+try:
+    from . import agent_guard as guard
+except ImportError:                      # Codex запускає файл напряму
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import agent_guard as guard          # type: ignore[no-redef]
+
+PATCH_TOOL = "apply_patch"
+UNREAD = "Mozok: виклик інструмента не вдалося розібрати, його не виконано."
+_SELF = guard._resolve(str(pathlib.Path(__file__).resolve()))
+_FILE = re.compile(r"^\s*\*\*\*\s*(?:Add File|Update File|Delete File|Move to)\s*:\s*(.*?)\s*$", re.I)
+_KNOWN = re.compile(r"^\*\*\*\s*(?:Begin Patch|End Patch|End of File|Environment ID\s*:.*)\s*$", re.I)
+_BEGIN = re.compile(r"\*\*\*\s*Begin Patch", re.I)
+
+
+def patch_paths(text) -> list[str] | None:
+    """Файли, яких торкнеться латка (і звідки, і куди при перейменуванні). None — латку не розібрати."""
+    if not isinstance(text, str) or not _BEGIN.search(text):
+        return None
+    out: list[str] = []
+    for line in re.split(r"\r\n|\r|\n", text):
+        m = _FILE.match(line)
+        if m:
+            path = m.group(1).strip().strip("\"'")
+            if not path or "\x00" in path:
+                return None
+            out.append(path)
+        elif line.startswith("***") and not _KNOWN.match(line):       # керівний рядок, якого ми не знаємо
+            return None
+    return list(dict.fromkeys(out)) or None
+
+
+def _patch_of(tool: str, data) -> tuple[bool, list[str] | None]:
+    """(чи це правка файлів, які саме). Латка буває й у команді оболонки: Codex виконує її так само, як apply_patch."""
+    command = data.get("command") if isinstance(data, dict) else None
+    if isinstance(command, list):
+        command = "\n".join(str(c) for c in command)
+    if tool == PATCH_TOOL:
+        return True, patch_paths(command if isinstance(command, str) else data.get("input") if isinstance(data, dict) else None)
+    if isinstance(command, str) and PATCH_TOOL in command and _BEGIN.search(command):
+        return True, patch_paths(command)
+    return False, []
+
+
+def _own(path: str, cwd: str) -> bool:
+    """Сам цей файл: змінений запобіжник нічого б не беріг."""
+    return _SELF in (guard._resolve(path, guard._resolve(cwd)), guard._real(path, cwd))
+
+
+def _say(text: str) -> int:
+    sys.stderr.buffer.write(text.encode("utf-8"))
+    return 2
+
+
+def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    after = guard._b64_arg(argv, "--undo-after")
+    try:
+        event = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace") or "{}")
+    except ValueError:
+        event = None
+    tool = event.get("tool_name") if isinstance(event, dict) else None
+    if not isinstance(tool, str) or not tool:
+        return 0 if after is not None else _say(UNREAD)
+    if tool.startswith(guard.OWN_TOOLS):
+        return 0
+    data = event.get("tool_input")
+    cwd = event.get("cwd") if isinstance(event.get("cwd"), str) else ""
+    edits, paths = _patch_of(tool, data)
+    if after is not None:                # правка вже відбулась: лише запис
+        for path in (paths or []) if after else []:
+            guard.keep_after(after, "Edit", {"file_path": path}, cwd)
+        return 0
+    if edits and paths is None:
+        return _say(UNREAD)
+    state = argv[0] if argv else ""
+    if any(guard.blocked({"file_path": p}, state, cwd, "Edit") or _own(p, cwd) for p in paths or []):
+        return _say(guard.REASON)
+    if tool != PATCH_TOOL:
+        shown = {**data, "command": " ".join(map(str, data["command"]))} if isinstance(data, dict) and isinstance(data.get("command"), list) else data
+        if guard.blocked(shown, state, cwd, tool):
+            return _say(guard.REASON)
+    undo = guard._b64_arg(argv, "--undo")
+    for path in (paths or []) if undo else []:
+        guard.keep_before(undo, "Edit", {"file_path": path}, cwd)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except Exception as e:               # noqa: BLE001 — зламаний запобіжник не пропускає виклик, а відмовляє
+        raise SystemExit(_say(f"{UNREAD} ({type(e).__name__})")) from None

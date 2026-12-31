@@ -45,6 +45,7 @@ from . import ha_ops as ha_ops_mod
 from .data import BehaviorData, HouseModel
 from .vitals import Vitals
 from .chats import ChatRegistry
+from .codex_cli import CodexCli
 from .skills import AgentKit
 from .beat import Beat
 from .assistant import Assistant, AssistantEngine
@@ -141,7 +142,7 @@ class AppCore:
         self.facade.model = HouseModel(self.facade, self.log)
         self.facade.behavior = BehaviorData(self.facade, self.log)
         self.facade.vitals = Vitals(self.facade, self.log)
-        self.facade.chats = ChatRegistry(self.log, f"http://127.0.0.1:{self.config.get('http.port', 8787)}")
+        self.facade.chats = ChatRegistry(self.log, f"http://127.0.0.1:{self.config.get('http.port', 8787)}", codex=CodexCli(self.log))   # AH-237
         self.facade.errands = Errands(self.facade, self.log, seal=self.seal)         # AH-203
         for action, ok, text in self.facade.errands.notes:                           # що печатка сказала про сталі дозволи доручень
             self.facade.journal.add("ядро", action, ok, text)

@@ -28,7 +28,7 @@
   let draft = $state("");
   let sending = $state(false);
   let adding = $state(false);
-  let form = $state({ title: "", cwd: "", model: "", effort: "", mode: "manual", role: "", snapshot: prefs.chatSnapshot });
+  let form = $state({ title: "", cwd: "", model: "", effort: "", mode: "manual", role: "", snapshot: prefs.chatSnapshot, provider: "" });
   let open = $state<Record<string, boolean>>({}); // розгорнуті картки інструментів
   let ask = $state<{ def: ActionDef; run: () => void } | null>(null);
   let feed = $state<HTMLDivElement | null>(null);
@@ -77,6 +77,18 @@
   const canAct = $derived(!isWeb || core.web.level === "full"); // розмови й термінал агентів — лише повний рівень (AH-257)
   const current = $derived(info?.chats.find((c) => c.id === active) ?? null);
   const busy = $derived(view?.chat.busy ?? false);
+  // Провайдер розмови (AH-237): моделі, зусилля й ліміти — від тієї підписки, під якою вона працює.
+  const isCodex = $derived(current?.provider === "codex");
+  const usable = $derived(!!info && (info.available || !!info.codex?.available));
+  const cli = (provider?: string) => (provider === "codex" ? "Codex" : "Claude Code");
+  const fresh = $derived(form.provider || (info?.available ? "claude" : "codex"));   // з ким буде нова розмова
+  const quota = $derived(isCodex ? info?.codex?.limits : info?.limits);
+  const planTitle = $derived(isCodex ? t("Ліміти підписки ChatGPT, як їх востаннє повідомив Codex") : t("Ліміти підписки Claude, як їх востаннє повідомила сесія в терміналі"));
+  function offer(provider: string | undefined, model: string): { models: { id: string; title: string }[]; efforts: string[] } {
+    if (provider !== "codex") return { models: (info?.models ?? []).map((m) => ({ id: m, title: MODEL[m] ?? m })), efforts: info?.efforts ?? [] };
+    const all = info?.codex?.models ?? [], one = all.find((m) => m.id === (model || all.find((x) => x.default)?.id));
+    return { models: all, efforts: one?.efforts ?? info?.codex?.efforts ?? [] };
+  }
 
   const MODEL: Record<string, string> = { fable: "Fable", opus: "Opus", sonnet: "Sonnet", haiku: "Haiku" };
   const roleOf = (id?: string) => info?.roles?.find((r) => r.id === id);
@@ -153,7 +165,10 @@
   type ToolBlock = Extract<Block, { kind: "tool" }>;
   const isWaiting = (b: ToolBlock) => !!b.ask && !b.answer && !b.ask.stale && (view?.pending ?? []).includes(b.ask.req ?? "");
   const tid = (b: ToolBlock) => b.ev.tool_id ?? String(b.ev.seq);
-  const toolName = (n: string | undefined) => (n ?? "").replace(/^mcp__([^_]+(?:_[^_]+)*?)__/, "$1 · ");
+  const RIGHTS: Record<string, () => string> = {       // дозволи, які Codex просить окремо від команд і правок
+    CodexNetwork: () => t("Codex: доступ до мережі"), CodexFolderWrite: () => t("Codex: запис у всю теку"), CodexPermissions: () => t("Codex: ширші права"),
+  };
+  const toolName = (n: string | undefined) => RIGHTS[n ?? ""]?.() ?? (n ?? "").replace(/^mcp__([^_]+(?:_[^_]+)*?)__/, "$1 · ");
   const pretty = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
   const diffOf = (b: ToolBlock) => b.ev.diff ?? b.ask?.diff;   // правка файла: показуємо «було / стало», а не дані інструмента
   // Тимчасові дозволи розмови (AH-240): показуємо те, що називає ядро, — його годинник вирішує, чи дозвіл ще діє.
@@ -585,11 +600,11 @@
   }
   async function create() {
     try {
-      info = await chatNew({ title: form.title, cwd: form.cwd, model: form.model, effort: form.effort, mode: form.mode, snapshot: form.snapshot, ...(form.role ? { role: form.role } : {}) });
+      info = await chatNew({ title: form.title, cwd: form.cwd, model: form.model, effort: form.effort, mode: form.mode, snapshot: form.snapshot, provider: fresh, ...(form.role ? { role: form.role } : {}) });
       prefs.chatSnapshot = form.snapshot;                    // вибір запам'ятовується для наступних розмов
       active = info.opened ?? null;
       adding = false;
-      form = { title: "", cwd: "", model: "", effort: "", mode: "manual", role: "", snapshot: prefs.chatSnapshot };
+      form = { title: "", cwd: "", model: "", effort: "", mode: "manual", role: "", snapshot: prefs.chatSnapshot, provider: form.provider };
       tick().then(() => input?.focus());
     } catch (e) {
       toast(false, why(e, t("Ядро не відповіло.")));
@@ -636,7 +651,7 @@
   function close(c: ChatMeta) {
     ask = {
       def: { id: "chats.close", title: t("Закрити розмову"), risk: "confirm", target: c.title, running: false,
-        summary: t("Розмова зникне зі списку Mozok разом з її стрічкою. Сама сесія Claude Code лишиться у його сховищі.") },
+        summary: t("Розмова зникне зі списку Mozok разом з її стрічкою. Сама сесія {cli} лишиться у його сховищі.", { cli: cli(c.provider) }) },
       run: () => { ask = null; post({ close: true }); },
     };
   }
@@ -705,7 +720,7 @@
     const rest = (info?.chats ?? []).filter((c) => c.id !== active);
     return { wait: rest.reduce((n, c) => n + c.waiting, 0), news: rest.some((c) => c.unread) };
   });
-  const alarm = $derived(!!current?.budget_blind || !!info?.limits?.items.some((l) => !l.expired && l.used >= 85));
+  const alarm = $derived(!!current?.budget_blind || !!quota?.items.some((l) => !l.expired && l.used >= 85));
   const ctx = $derived(view?.info.context_tokens && view.info.context_window ? (view.info.context_tokens / view.info.context_window) * 100 : null);
 
   $effect(() => {
@@ -719,9 +734,9 @@
 </script>
 
 {#snippet limits()}
-  {#if info?.limits}
-    <div class="limits" title={t("Ліміти підписки Claude, як їх востаннє повідомила сесія в терміналі")}>
-      {#each info.limits.items as l (l.id)}
+  {#if quota}
+    <div class="limits" title={planTitle}>
+      {#each quota.items as l (l.id)}
         <div class={["limit", { hot: !l.expired && l.used >= 85, old: l.expired }]} title={limitTip(l)}>
           <span>{limitName(l.id)}</span>
           <span class="meter"><i style:width={(l.expired ? 0 : Math.min(100, l.used)) + "%"}></i></span>
@@ -895,10 +910,10 @@
 
 {#if info === null}
   <p class="muted empty">{core.online ? t("Завантажую…") : t("Ядро не відповідає")}</p>
-{:else if !info.available}
+{:else if !usable}
   <article class="card glass-2 rise none">
     <h3>{t("Агента ще не встановлено")}</h3>
-    <p class="muted">{t("Тут можна розмовляти з агентом про дім. Він працює через Claude Code: його треба встановити на цьому комп'ютері й увійти у свій обліковий запис.")}</p>
+    <p class="muted">{t("Тут можна розмовляти з агентом про дім. Він працює через Claude Code або Codex: котрийсь із них треба встановити на цьому комп'ютері й увійти у свій обліковий запис.")}</p>
     {#if onsetup}<Button kind="accent" onclick={onsetup}>{t("Відкрити майстер")}</Button>{/if}
   </article>
 {:else}
@@ -927,21 +942,27 @@
           {#if form.cwd.trim() && !samePath(form.cwd, info.default_cwd)}
             <p class="hint">{t("Увага: правила й хуки, які посилаються на теку проєкту ({v}), працюють лише з робочою текою {dir}. В іншій теці вони можуть блокувати дії агента або не спрацювати.", { v: "$" + "{CLAUDE_PROJECT_DIR}", dir: info.default_cwd })}</p>
           {/if}
-          {#if info.roles?.length}
+          {#if info.codex?.available}
+            <label><span class="muted">{t("Агент")}</span>
+              <select value={fresh} onchange={(e) => { form.provider = e.currentTarget.value; form.model = form.effort = form.role = ""; }}>
+                {#if info.available}<option value="claude">Claude Code</option>{/if}<option value="codex">Codex</option></select></label>
+          {/if}
+          {#if info.roles?.length && fresh !== "codex"}
             <label><span class="muted">{t("Роль")}</span>
               <select bind:value={form.role} onchange={() => { if (!modesOf(form.role).includes(form.mode)) form.mode = "manual"; }}><option value="">{t("звичайний агент")}</option>{#each info.roles as r (r.id)}<option value={r.id}>{r.title}</option>{/each}</select></label>
             {#if form.role}<p class="muted">{roleOf(form.role)?.note ?? ""} {t("Змінити роль потім не можна: відкрийте нову розмову.")}</p>{/if}
           {/if}
           <label><span class="muted">{t("Модель")}</span>
-            <select bind:value={form.model}><option value="">{t("типова")}</option>{#each info.models as m (m)}<option value={m}>{MODEL[m] ?? m}</option>{/each}</select></label>
+            <select bind:value={form.model} onchange={() => (form.effort = "")}><option value="">{t("типова")}</option>{#each offer(fresh, form.model).models as m (m.id)}<option value={m.id}>{m.title}</option>{/each}</select></label>
           <label><span class="muted">{t("Зусилля")}</span>
-            <select bind:value={form.effort}><option value="">{t("типове")}</option>{#each info.efforts as e (e)}<option value={e}>{effortName(e)}</option>{/each}</select></label>
+            <select bind:value={form.effort}><option value="">{t("типове")}</option>{#each offer(fresh, form.model).efforts as e (e)}<option value={e}>{effortName(e)}</option>{/each}</select></label>
           <label><span class="muted">{t("Режим дозволів")}</span>
             <select bind:value={form.mode}>{#each modesOf(form.role) as m (m)}<option value={m}>{modeName(m)}</option>{/each}</select></label>
           {#if form.role !== "network"}<label class="check" title={t("Разом із першим повідомленням агент отримає коротку довідку: що зараз не так, які оновлення чекають, що сталося за добу. Її текст буде видно у стрічці.")}>
             <input type="checkbox" bind:checked={form.snapshot} /> <span>{t("Дати агентові знімок стану дому на початку")}</span></label>{/if}
           <div class="row"><Button kind="accent" onclick={create}>{t("Почати")}</Button><Button kind="ghost" onclick={() => (adding = false)}>{t("Скасувати")}</Button></div>
-          <p class="muted">{form.role ? t("Агент працює через Claude Code під вашою підпискою; із серверів MCP має лише Mozok. Інструкції робочої теки (CLAUDE.md, пам'ять) він бачить.") : t("Агент працює через Claude Code під вашою підпискою; правила й сервери MCP — ті самі, що в його терміналі.")}</p>
+          {#if fresh === "codex" && info.codex?.problem}<p class="hint" role="status">{info.codex.problem}</p>{/if}
+          <p class="muted">{form.role ? t("Агент працює через Claude Code під вашою підпискою; із серверів MCP має лише Mozok. Інструкції робочої теки (CLAUDE.md, пам'ять) він бачить.") : t("Агент працює через {cli} під вашою підпискою; правила й сервери MCP — ті самі, що в його терміналі.", { cli: cli(fresh) })}</p>
         </div>
       {:else if !current}
         <div class="hello">
@@ -972,7 +993,7 @@
             {:else}
               <h3>{current.title}</h3>
             {/if}
-            <span class="muted selectable" title={roleOf(current.role)?.note}>{current.role ? t("роль: {r}", { r: roleOf(current.role)?.title ?? t("невідома") }) + " · " : ""}{current.cwd}{view?.info.model ? " · " + view.info.model : ""}</span>
+            <span class="muted selectable" title={roleOf(current.role)?.note}>{isCodex ? "Codex · " : ""}{current.role ? t("роль: {r}", { r: roleOf(current.role)?.title ?? t("невідома") }) + " · " : ""}{current.cwd}{view?.info.model ? " · " + view.info.model : ""}</span>
           </div>
           <button class={["icon", { on: finding }]} title={t("Пошук у розмові (Ctrl+F)")} aria-label={t("Пошук у розмові (Ctrl+F)")} onclick={() => find(!finding)}>⌕</button>
           {#if !lock}<button class="icon" disabled={exporting || !events.length} title={t("Зберегти розмову як Markdown; паролі й ключі буде приховано")} aria-label={t("Експорт розмови")} onclick={exportChat}>⇩</button>{/if}
@@ -981,10 +1002,10 @@
             <button class={["icon", { on: budgetOpen || !!budgetText(current.budget) }]} title={budgetText(current.budget) ? t("Бюджет ходу: {b}", { b: budgetText(current.budget) }) : t("Бюджет ходу: межі часу, кроків і ліміту підписки")}
                     aria-label={t("Бюджет ходу")} aria-expanded={budgetOpen} onclick={openBudget}>◔</button>
             <select class="opt" value={current.model} disabled={busy} aria-label={t("Модель")} onchange={(e) => post({ options: { model: e.currentTarget.value } })}>
-              <option value="">{t("типова модель")}</option>{#each info.models as m (m)}<option value={m}>{MODEL[m] ?? m}</option>{/each}
+              <option value="">{t("типова модель")}</option>{#each offer(current.provider, current.model).models as m (m.id)}<option value={m.id}>{m.title}</option>{/each}
             </select>
             <select class="opt" value={current.effort} disabled={busy} aria-label={t("Зусилля")} onchange={(e) => post({ options: { effort: e.currentTarget.value } })}>
-              <option value="">{t("типове зусилля")}</option>{#each info.efforts as e (e)}<option value={e}>{effortName(e)}</option>{/each}
+              <option value="">{t("типове зусилля")}</option>{#each offer(current.provider, current.model).efforts as e (e)}<option value={e}>{effortName(e)}</option>{/each}
             </select>
             <select class="opt" value={current.mode || "manual"} disabled={busy} aria-label={t("Режим дозволів")} onchange={(e) => post({ options: { mode: e.currentTarget.value } })}>
               {#each modesOf(current.role) as m (m)}<option value={m}>{modeName(m)}</option>{/each}
@@ -1008,13 +1029,13 @@
             <span class="muted" title={t("Перевищив межу — хід м'яко зупиняється, а у «Вхідних» з'являється запис. Порожнє поле — без межі. Діє одразу, і на хід, що вже триває. Час, поки агент чекає на вашу відповідь, не рахується; кроки субагентів рахуються.")}>{t("Зупиняти хід, якщо:")}</span>
             <label>{t("триває довше")} <input type="number" min="0" max={info.budget_max?.minutes} step="1" bind:value={bud.minutes} placeholder="—" /> {t("хв")}</label>
             <label>{t("кроків більше")} <input type="number" min="0" max={info.budget_max?.steps} step="1" bind:value={bud.steps} placeholder="—" /></label>
-            <label title={t("П'ятигодинний ліміт підписки Claude, як його востаннє повідомила сесія в терміналі")}>{t("ліміт підписки понад")} <input type="number" min="0" max="100" step="1" bind:value={bud.limit} placeholder="—" /> %</label>
+            <label title={planTitle}>{t("ліміт підписки понад")} <input type="number" min="0" max="100" step="1" bind:value={bud.limit} placeholder="—" /> %</label>
             <Button kind="accent" disabled={budBad} onclick={() => saveBudget()}>{t("Зберегти")}</Button>
             {#if budgetText(current.budget)}<Button kind="ghost" onclick={() => saveBudget(true)}>{t("Зняти бюджет")}</Button>{/if}
             {#if phone.current && !lock}<button class="icon shut" onclick={() => (budgetOpen = false)} aria-label={t("Закрити")}>×</button>{/if}
           </div>
         {/if}
-        {#if info.limits || current.allow?.length || temps.length || running || current.files_bytes || budgetText(current.budget)}
+        {#if quota || current.allow?.length || temps.length || running || current.files_bytes || budgetText(current.budget)}
           {#if !phone.current || lock}
           <div class="strip">
             {#if running}<span class="chip live"><i></i>{t("субагентів працює: {n}", { n: running })}</span>{/if}
@@ -1246,9 +1267,9 @@
     {#if canAct}
       <div class="opts">
         <label><span>{t("Модель")}</span><select value={current.model} disabled={busy} onchange={(e) => post({ options: { model: e.currentTarget.value } })}>
-          <option value="">{t("типова")}</option>{#each info.models as m (m)}<option value={m}>{MODEL[m] ?? m}</option>{/each}</select></label>
+          <option value="">{t("типова")}</option>{#each offer(current.provider, current.model).models as m (m.id)}<option value={m.id}>{m.title}</option>{/each}</select></label>
         <label><span>{t("Зусилля")}</span><select value={current.effort} disabled={busy} onchange={(e) => post({ options: { effort: e.currentTarget.value } })}>
-          <option value="">{t("типове")}</option>{#each info.efforts as e (e)}<option value={e}>{effortName(e)}</option>{/each}</select></label>
+          <option value="">{t("типове")}</option>{#each offer(current.provider, current.model).efforts as e (e)}<option value={e}>{effortName(e)}</option>{/each}</select></label>
         <label><span>{t("Режим дозволів")}</span><select value={current.mode || "manual"} disabled={busy} onchange={(e) => post({ options: { mode: e.currentTarget.value } })}>
           {#each modesOf(current.role) as m (m)}<option value={m}>{modeName(m)}</option>{/each}</select></label>
         {#if busy}<p class="muted">{t("Модель, зусилля й режим можна змінити після завершення ходу.")}</p>{/if}
@@ -1256,9 +1277,9 @@
     {/if}
     <div class="facts muted">
       {#if ctx != null}<span class={{ hotline: ctx > 80 }}>{t("Зайнято контексту: {n} %", { n: Math.round(ctx) })}. {ctx > 80 ? t("Коли контекст заповниться, розмова стиснеться: раніше сказане лишиться в переказі.") : ""}</span>{/if}
-      {#if info.limits}
-        <span>{t("Ліміти підписки Claude")}</span>{@render limits()}
-        {#each info.limits.items as l (l.id)}{#if l.resets_at}<span>{limitName(l.id)}: {limitTip(l)}</span>{/if}{/each}
+      {#if quota}
+        <span>{isCodex ? t("Ліміти підписки ChatGPT") : t("Ліміти підписки Claude")}</span>{@render limits()}
+        {#each quota.items as l (l.id)}{#if l.resets_at}<span>{limitName(l.id)}: {limitTip(l)}</span>{/if}{/each}
       {/if}
       {#if current.budget_blind}<span class="hotline">{t("дані про ліміт несвіжі")}. {t("Mozok зараз не має свіжих даних про ліміт підписки: їх дає сесія в терміналі, поки працює. Межа ліміту може спрацювати запізно або не спрацювати. Межі часу й кроків діють завжди.")}</span>{/if}
       {#if current.files_bytes}<span>{t("Вкладення розмови: {n}", { n: sizeOf(current.files_bytes) })}</span>{/if}

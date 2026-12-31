@@ -456,7 +456,7 @@ class Chat:
             except ValueError:
                 continue
             try:
-                self.handle(msg)
+                self._take(proc, msg)
             except Exception as e:      # noqa: BLE001 — один незрозумілий рядок не має зупиняти розмову
                 self.reg.log.debug("розмова %s: рядок не розібрано: %r", self.meta["id"], e)
         code = proc.wait()
@@ -472,6 +472,10 @@ class Chat:
                 err = " ".join(getattr(self, "_stderr", []))[-300:]
                 self.emit("error", text=f"{self.CLI} завершився посеред ходу (код {code})." + (f" {err}" if err else ""))
             self.touch()
+
+    def _take(self, proc, msg):
+        """Одне повідомлення від процесу proc."""
+        self.handle(msg)
 
     def _diff(self, tool: str, data) -> dict:
         """Правка файла — ще й дифом «було / стало» (AH-224); помилка показу не має зупиняти розмову."""
@@ -1185,10 +1189,8 @@ class ChatRegistry:
 
     @staticmethod
     def _spawn(argv: list[str], cwd: str) -> subprocess.Popen:
-        env = dict(os.environ, PYTHONIOENCODING="utf-8")
-        if "app-server" in argv[1:2]:                    # Codex працює лише під підпискою: ключ API з оточення йому не передаємо
-            for k in ("OPENAI_API_KEY", "CODEX_API_KEY"):
-                env.pop(k, None)
+        from .codex_cli import clean_env
+        env = clean_env() if "app-server" in argv[1:2] else dict(os.environ, PYTHONIOENCODING="utf-8")   # Codex — без ключів API з оточення
         return subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 encoding="utf-8", errors="replace", bufsize=1, creationflags=_NO_WINDOW if os.name == "nt" else 0)
 

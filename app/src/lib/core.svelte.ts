@@ -459,7 +459,7 @@ export async function errandsGet(): Promise<ErrandsInfo> {
 export async function errandsPost(body: Record<string, unknown>): Promise<ErrandsInfo> {
   return call<ErrandsInfo>("/api/v1/errands", body);
 }
-export async function chatNew(body: { title?: string; cwd?: string; model?: string; effort?: string; mode?: string; snapshot?: boolean; role?: string }): Promise<ChatsInfo> {
+export async function chatNew(body: { title?: string; cwd?: string; model?: string; effort?: string; mode?: string; snapshot?: boolean; role?: string; provider?: string }): Promise<ChatsInfo> {
   return call<ChatsInfo>("/api/v1/chats", body);
 }
 /** «Спитати агента про це» (AH-212): ядро відкриває розмову з довідкою й першим питанням. */

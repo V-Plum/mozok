@@ -532,6 +532,7 @@ export interface ProfileSummary {
   app: string; made: number | null; home: string; routers: string[]; backups: string[]; jobs: string[]; errands: string[];
   rules: string[]; plugins: string[]; protected: number; telegram: boolean; secrets: number;
   free_jobs: string[]; mqtt: string; checks: string[]; ignored: string[]; chat: string; errand_allow: string;
+  voice: string; muted: string[]; errand_rules: string[];
 }
 export interface SetupInfo {
   fresh?: boolean;                 // тут ще нічого не налаштовано: можна прийняти профіль з іншого комп'ютера
@@ -667,7 +668,7 @@ export interface CollectorPlan {
 export interface CollectorSettingsResult { settings: CollectorSettings; collector: CollectorInfo }
 /** Розмова з агентом у власній оболонці (AH-174). */
 export interface ChatMeta {
-  id: string; title: string; cwd: string; model: string; effort: string; mode: string; role?: string;
+  id: string; title: string; cwd: string; model: string; effort: string; mode: string; role?: string; provider?: "claude" | "codex";
   created: number; last: number | null; alive: boolean; busy: boolean; waiting: number; unread?: boolean;
   allow?: string[]; allow_until?: Record<string, number>; budget?: ChatBudget; budget_blind?: boolean; files_bytes?: number; // AH-176: правила «завжди дозволяти», обсяг вкладень
 }
@@ -730,6 +731,8 @@ export interface ChatsInfo {
   chats: ChatMeta[]; models: string[]; efforts: string[]; modes: string[]; max: number;
   available: boolean; default_cwd: string; opened?: string;
   limits?: { items: AgentLimit[]; updated: number | null } | null; max_chat_bytes?: number; // AH-176
+  codex?: { available: boolean; ready: boolean; problem: string; efforts: string[]; limits: { items: AgentLimit[]; updated: number | null } | null; // AH-237
+            models: { id: string; title: string; efforts: string[]; default: boolean }[] };
 }
 export interface ChatView {
   chat: ChatMeta; rev: number; partial: string; events: ChatEvent[]; pending: string[];

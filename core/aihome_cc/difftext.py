@@ -124,6 +124,25 @@ def for_tool(name: str, data, cwd: str = "") -> dict | None:
                 body = body.replace(old, new) if e.get("replace_all") is True else body[:pos] + new + body[pos + len(old):]
             else:                         # файла немає або в ньому такого тексту не знайдено: без номерів рядків
                 lines += ["@@"] + [x for x in _hunks(old, new) if not x.startswith("@@")]
+    return _shape(path, lines, fresh, replaces, everywhere)
+
+
+def from_patch(path: str, kind: str, diff) -> dict | None:
+    """Те саме для правки Codex (AH-237): він подає вже готовий диф (для нового файла — його вміст).
+    Вилучений файл показуємо без вмісту: це дані з диска, а не слова агента."""
+    if not isinstance(diff, str) or not path or kind == "delete":
+        return None
+    if kind == "add":
+        return _shape(path, _added(diff), True)
+    lines, body = [], False
+    for ln in diff.replace("\r\n", "\n").split("\n"):
+        body = body or ln.startswith("@@")
+        if body and ln[:1] in ("+", "-", " ", "@"):
+            lines.append(ln)
+    return _shape(path, lines, False)
+
+
+def _shape(path: str, lines: list[str], fresh: bool, replaces: bool = False, everywhere: int | None = None) -> dict | None:
     if not any(x[:1] in "+-" and not x.startswith(("@@",)) for x in lines):
         return None
     added = sum(1 for x in lines if x.startswith("+"))

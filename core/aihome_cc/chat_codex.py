@@ -1,0 +1,614 @@
+"""Розмова з Codex у тій самій оболонці, що й із Claude Code (AH-237).
+
+Процес — офіційний `codex app-server`: той самий CLI під підпискою ChatGPT, що говорить рядками JSON по stdio (так
+із ним працює і розширення VS Code). Стрічка, картки дозволів, черга, бюджет, скасування правок — спільні, з chats.py;
+тут лише переклад: запити «почати хід», «додати до ходу», «перервати», події ходу й запити дозволів.
+
+Правила, які тримає цей файл:
+- вхід — лише через ChatGPT; ключів API немає ні в оточенні, ні в налаштуваннях процесу;
+- без запобіжника Mozok (codex_guard.py) розмова не починається. Codex виконує лише хуки, яким довіряють, тож довіра
+  дається рівно нашому — за відбитком, який назвав сам Codex. Не спрацював у ході — хід зупиняється;
+- назва інструмента, для якого власник натискає «завжди дозволяти», стала й означає рівно те, що на кнопці: мережа,
+  запис у цілу теку й розширені права — окремі назви, а не «Bash» чи «Edit»;
+- незнайомий запит від Codex дістає відмову.
+
+Режими: «питати» — пісочниця лише для читання, решта через запит; «правки без запиту» — запис у теці розмови без
+запиту, поза нею — запит; «план» — лише читання; «авто» — те саме, що правки без запиту, але дозволи розглядає сам Codex.
+"""
+from __future__ import annotations
+import base64
+import itertools
+import json
+import os
+import pathlib
+import re
+import secrets
+import threading
+import time
+
+from . import codex_guard, difftext, paths
+from .agents import DEFAULT_CWD, _py
+from .chats import QUESTION_TOOL, TEXT_CAP, Chat, ChatError, _count, brief, result_text
+from .codex_cli import CLIENT, login_problem
+
+HANDSHAKE = 40.0              # с на кожну відповідь під час запуску: Codex піднімає сервери MCP користувача
+REPLY = 30.0
+RULES = {                     # режим Mozok → (пісочниця, коли питати, хто відповідає)
+    "manual": ("read-only", "on-request", "user"),
+    "acceptEdits": ("workspace-write", "on-request", "user"),
+    "plan": ("read-only", "never", "user"),
+    "auto": ("workspace-write", "on-request", "auto_review"),
+}
+NETWORK_TOOL, FOLDER_TOOL, RIGHTS_TOOL = "CodexNetwork", "CodexFolderWrite", "CodexPermissions"
+REFUSED = "Власник відмовив у цій дії."
+_SHELL = re.compile(r'^\s*(?:"([^"]+)"|(\S+))(?:\s+-(?:NoProfile|NoLogo|NonInteractive))*\s+-(?:Command|c|lc)\s+(.+)$', re.S | re.I)
+_PLAN = {"inProgress": "in_progress", "completed": "completed", "pending": "pending"}
+
+
+class _Edits(dict):
+    """Дані правки для картки дозволу разом із готовим дифом усіх її файлів."""
+    diff: dict | None = None
+
+
+def shell_of(command) -> tuple[str, str]:
+    """(назва інструмента, сама команда) — без обгортки «powershell.exe -Command …», якщо її видно однозначно."""
+    text = command if isinstance(command, str) else " ".join(map(str, command)) if isinstance(command, list) else ""
+    m = _SHELL.match(text)
+    exe = os.path.basename((m.group(1) or m.group(2)).replace("\\", "/")).lower() if m else ""
+    name = "PowerShell" if exe in ("powershell.exe", "powershell", "pwsh.exe", "pwsh") else "Bash"
+    if not m or not (name == "PowerShell" or exe in ("bash", "sh", "zsh", "bash.exe", "sh.exe")):
+        return ("PowerShell" if os.name == "nt" else "Bash"), text
+    inner = m.group(3).strip()
+    if len(inner) > 1 and inner[0] == inner[-1] and inner[0] in "\"'" and inner[0] not in inner[1:-1]:
+        inner = inner[1:-1]
+    return name, inner
+
+
+def edits_of(item) -> list[dict]:
+    """Файли правки: [{path, kind, to, diff}]; незрозуміле — порожньо."""
+    out = []
+    for c in item.get("changes") or [] if isinstance(item, dict) else []:
+        path = c.get("path") if isinstance(c, dict) else None
+        kind = c.get("kind") if isinstance(c, dict) else None
+        if not isinstance(path, str) or not path:
+            return []
+        kind = kind if isinstance(kind, dict) else {"type": str(kind or "update")}
+        to = kind.get("move_path")
+        out.append({"path": path, "kind": str(kind.get("type") or "update"), "to": to if isinstance(to, str) else "", "diff": c.get("diff")})
+    return out
+
+
+def _edit_input(e: dict) -> dict:
+    return {"file_path": e["path"], **({"delete": True} if e["kind"] == "delete" else {}), **({"move_to": e["to"]} if e["to"] else {})}
+
+
+class CodexChat(Chat):
+    PROVIDER, CLI = "codex", "Codex"
+
+    def __init__(self, reg, meta: dict):
+        super().__init__(reg, meta)
+        self._ids = itertools.count(1)          # номери запитів не повторюються й між процесами
+        self._calls: dict[int, dict] = {}       # запит → {done, result, error, then}
+        self._start_lock, self._hand_lock = threading.Lock(), threading.Lock()
+        self._ready = None                      # процес, що пройшов рукостискання
+        self._thread = self._turn_id = ""
+        self._said: dict[int, dict] = {}        # повідомлення, яких агент ще не взяв: seq → {input, turn}
+        self._items: dict[str, dict] = {}       # розпочаті правки й виклики MCP: дані для карток дозволу
+        self._subs: dict[str, str] = {}         # розмова підагента → id виклику, що її відкрив
+        self._out = 0                           # токенів відповіді за хід
+        self._why = ""                          # остання остаточна помилка ходу
+
+    # ---- запуск ----
+    def argv(self) -> list[str]:
+        exe = self.reg.codex.exe() if self.reg.codex is not None else None
+        if not exe:
+            raise ChatError("Codex не знайдено на цьому комп'ютері.")
+        script = pathlib.Path(codex_guard.__file__).resolve()
+        undo = base64.urlsafe_b64encode(str(self.undo_dir).encode("utf-8")).decode("ascii")
+        # Codex виконує команду хука через PowerShell: без «&» шлях у лапках був би рядком, а не програмою.
+        call = ("& " if os.name == "nt" else "") + " ".join(f'"{x}"' for x in (_py(), script, paths.STATE))
+        out = [exe, "app-server"]
+        for event, flag in (("PreToolUse", "--undo"), ("PostToolUse", "--undo-after")):
+            out += ["-c", f'hooks.{event}=[{{matcher="*",hooks=[{{type="command",command={json.dumps(f"{call} {flag} {undo}")},timeout=15}}]}}]']
+        if self.reg.kit is not None:
+            mcp = self.reg.kit.codex_args()
+            if mcp:                             # дії Mozok питають власника самі, у шлюзі: двічі питати не треба
+                out += mcp + ["-c", 'mcp_servers.mozok.default_tools_approval_mode="approve"']
+        return out
+
+    def start(self):
+        with self._start_lock:                  # друге одночасне повідомлення чекає на кінець рукостискання
+            if self.alive() and self._ready is self.proc:
+                return
+            if self.meta.get("errand"):
+                raise ChatError("Доручення виконує лише Claude Code.")
+            if self.alive():
+                self.stop()
+            with self.lock:
+                self._turn_id, self._thread, self._ready = "", "", None
+                self._items, self._subs, self._said, self._why = {}, {}, {}, ""
+            super().start()
+            proc = self.proc
+            try:
+                self._handshake(proc)
+            except BaseException as e:
+                if self.proc is proc:
+                    self.stop()
+                if isinstance(e, (OSError, AttributeError, ValueError)):
+                    raise ChatError("Codex не запустився; спробуйте ще раз.") from e
+                raise
+            self._ready = proc
+
+    def _handshake(self, proc):
+        cwd = self.meta.get("cwd") or DEFAULT_CWD
+        self._call(proc, "initialize", CLIENT, HANDSHAKE)
+        self._write(proc, {"method": "initialized"})
+        problem = login_problem(self._call(proc, "account/read", {"refreshToken": False}, HANDSHAKE))
+        if problem:
+            raise ChatError(problem)
+        trust = self._trust(self._call(proc, "hooks/list", {"cwds": [cwd]}, HANDSHAKE))
+        sandbox, when, who = RULES.get(self.meta.get("mode") or "manual", RULES["manual"])
+        params = {"cwd": cwd, "sandbox": sandbox, "approvalPolicy": when, "approvalsReviewer": who, "modelProvider": "openai",
+                  "config": {"hooks.state": trust}, **({"model": self.meta["model"]} if self.meta.get("model") else {})}
+        old = self.meta.get("thread")
+        if old:
+            got = self._call(proc, "thread/resume", {**params, "threadId": old, "excludeTurns": True}, HANDSHAKE)
+        else:
+            got = self._call(proc, "thread/start", params, HANDSHAKE)
+        thread = (got.get("thread") or {}).get("id") if isinstance(got, dict) else None
+        if not isinstance(thread, str) or not thread:
+            raise ChatError("Codex не відкрив розмову.")
+        # тіснішу пісочницю, ніж просили (вимога організації), приймаємо; ширшу — ні
+        box = (got.get("sandbox") or {}).get("type")
+        if box not in ("readOnly", {"workspace-write": "workspaceWrite"}.get(sandbox)) or got.get("approvalPolicy") != when or got.get("approvalsReviewer") != who \
+                or got.get("modelProvider") != "openai":
+            raise ChatError("Codex не прийняв режим дозволів Mozok (його змінюють власні налаштування Codex); розмову не почато.")
+        with self.lock:
+            self._thread = thread
+            self.info.update(model=got.get("model"), mode=self.meta.get("mode"), commands=[], mcp=self.info.get("mcp") or [])
+        if thread != old:
+            self.meta.update(thread=thread, started=True)
+            self.reg.save()
+
+    def _trust(self, listed) -> dict:
+        """Довіра рівно нашим двом хукам. Немає хоч одного — запобіжника немає, розмови теж."""
+        rows = [h for e in (listed.get("data") or [] if isinstance(listed, dict) else []) if isinstance(e, dict) for h in e.get("hooks") or [] if isinstance(h, dict)]
+        name = pathlib.Path(codex_guard.__file__).name
+        ours = [h for h in rows if h.get("source") == "sessionFlags" and h.get("handlerType") == "command" and name in str(h.get("command") or "")
+                and h.get("enabled") is not False and h.get("key") and h.get("currentHash")]
+        if not {"preToolUse", "postToolUse"} <= {h.get("eventName") for h in ours}:
+            raise ChatError("Codex не прийняв запобіжник Mozok (файли з ключами були б відкриті агентові); розмову не почато. Можливо, хуки вимкнено в налаштуваннях Codex.")
+        return {h["key"]: {"trusted_hash": h["currentHash"]} for h in ours}
+
+    # ---- запити до Codex ----
+    def _post(self, proc, method: str, params: dict, then=None) -> int:
+        n = next(self._ids)
+        with self.lock:
+            self._calls[n] = {"done": False, "then": then}
+        try:
+            self._write(proc, {"method": method, "id": n, "params": params})
+        except BaseException:
+            with self.lock:
+                self._calls.pop(n, None)
+            raise
+        return n
+
+    def _call(self, proc, method: str, params: dict, timeout: float = REPLY, then=None):
+        """Запит із відповіддю; then(result) виконує читач потоку, у порядку подій. Не з потоку читача."""
+        if proc is None:
+            raise ChatError("Codex зупинено.")
+        n = self._post(proc, method, params, then)
+        end = time.monotonic() + timeout
+        with self.lock:
+            c = self._calls[n]
+            while not c["done"] and time.monotonic() < end and proc.poll() is None:
+                self.lock.wait(timeout=0.2)
+            self._calls.pop(n, None)
+        if not c["done"]:
+            tail = " ".join(getattr(self, "_stderr", []))[-300:] if proc.poll() is not None else ""
+            raise ChatError(f"Codex не відповів ({method})." + (f" {tail}" if tail else ""))
+        if c.get("error") is not None:
+            err = c["error"]
+            raise ChatError(str(err.get("message") if isinstance(err, dict) else err)[:400] or f"Codex відмовив ({method}).")
+        return c.get("result")
+
+    def _ask_halt(self, proc):
+        with self.lock:
+            thread, turn = self._thread, self._turn_id
+        if not turn:
+            raise ValueError("no turn to interrupt")        # хід ще не почався: базовий клас зупинить процес
+        self._post(proc, "turn/interrupt", {"threadId": thread, "turnId": turn})
+
+    def _limits(self) -> dict:
+        return (self.reg.codex.limits() if self.reg.codex is not None else None) or {}
+
+    def _deliver(self, seq: int, said: str, blocks: list[dict], shown: list[dict]):
+        rows = ([{"type": "text", "text": said, "text_elements": []}] if said else []) \
+            + [{"type": "localImage", "path": f["path"]} for f in shown if f.get("image")]
+        with self.lock:
+            self._said[seq] = {"input": rows, "turn": None}
+        try:
+            self._hand(seq)
+        except BaseException:
+            with self.lock:
+                self._said.pop(seq, None)
+            raise
+
+    def _hand(self, seq: int):
+        """Віддати повідомлення: у хід, що триває, або новим ходом. По одному — тоді відомо, який хід почався."""
+        with self._hand_lock:
+            proc = self.proc
+            with self.lock:
+                row, turn, thread = self._said.get(seq), self._turn_id, self._thread
+            if row is None:
+                return
+            base = {"threadId": thread, "clientUserMessageId": str(seq), "input": row["input"]}
+
+            def steered(r):
+                row["turn"] = str((r or {}).get("turnId") or turn)
+
+            def begun(r):
+                row["turn"] = str(((r or {}).get("turn") or {}).get("id") or "")
+                self._begin(row["turn"])
+            if turn:
+                try:
+                    self._call(proc, "turn/steer", {**base, "expectedTurnId": turn}, then=steered)
+                    return
+                except ChatError:                # хід саме скінчився — починаємо новий; процес помер — скаже наступний запит
+                    if proc is None or proc.poll() is not None:
+                        raise
+            effort = self.meta.get("effort")
+            self._call(proc, "turn/start", {**base, **({"effort": effort} if effort else {})}, then=begun)
+
+    def _again(self, turn: str):
+        """Повідомлення, що прийшли під кінець ходу й лишились невзятими, — наступним ходом."""
+        with self.lock:
+            left = [s for s, _q in self.owed if (self._said.get(s) or {}).get("turn") == turn]
+        for seq in left:
+            try:
+                self._hand(seq)
+            except (OSError, AttributeError, ValueError, ChatError) as e:
+                self.reg.log.info("розмова %s: чергу не передано: %s", self.meta["id"], e)
+                with self.lock:
+                    self.owed = [o for o in self.owed if o[0] != seq]
+                    self._said.pop(seq, None)
+                    if not self.owed and not self._turn_id:
+                        self.busy, self.phase = False, {}
+                self.emit("dropped", of=[seq])
+
+    # ---- події ходу ----
+    def _take(self, proc, msg):
+        if self.proc is not proc or not isinstance(msg, dict):      # хвіст зупиненого процесу
+            return
+        method, rid = msg.get("method"), msg.get("id")
+        if method is None:
+            with self.lock:
+                c = self._calls.get(rid) if isinstance(rid, int) else None
+            if c is None:
+                return
+            if "error" not in msg and c["then"] is not None:
+                c["then"](msg.get("result"))
+            with self.lock:
+                c.update(done=True, result=msg.get("result"), error=msg.get("error"))
+                self.lock.notify_all()
+        elif rid is not None:                   # Codex питає нас: власник може думати годину, читач на нього не чекає
+            threading.Thread(target=self._decide, args=(proc, rid, str(method), msg.get("params") or {}), daemon=True).start()
+        else:
+            self.handle(msg)
+
+    def _begin(self, turn: str):
+        """Хід почався: про це кажуть і відповідь на запит, і подія — хто перший."""
+        with self.lock:
+            if not turn or self._turn_id == turn:
+                return
+            self._turn_id, self._out, self._why = turn, 0, ""
+            if not self.busy:
+                self.busy, self.turn_since = True, round(self.reg.now(), 1)
+                self.steps, self.over, self.waited = 0, None, 0.0
+                self.turn += 1
+        self._phase("waiting")
+
+    def handle(self, m: dict):
+        kind, p = m.get("method"), m.get("params")
+        if not isinstance(p, dict):
+            return
+        thread = p.get("threadId")
+        main = thread is None or thread == self._thread or not self._thread
+        parent = "" if main else self._subs.get(str(thread)) or str(thread)
+        if kind == "turn/started" and main:
+            self._begin(str((p.get("turn") or {}).get("id") or ""))
+        elif kind == "turn/completed" and main:
+            self._ended(p.get("turn") or {})
+        elif kind == "item/started":
+            self._item(p.get("item") or {}, parent, False)
+        elif kind == "item/completed":
+            self._item(p.get("item") or {}, parent, True)
+        elif kind == "item/agentMessage/delta" and main:
+            with self.lock:
+                self.partial += str(p.get("delta") or "")
+                if self.phase.get("what") != "writing":
+                    self.phase = {"what": "writing", "since": round(self.reg.now(), 1)}
+                self.rev += 1
+                self.lock.notify_all()
+        elif kind == "turn/plan/updated" and main:
+            todos = [{"content": str(s.get("step") or "")[:400], "status": _PLAN.get(s.get("status"), "pending")} for s in p.get("plan") or [] if isinstance(s, dict)]
+            tid = "plan-" + secrets.token_hex(4)
+            self.emit("tool", tool_id=tid, name="TodoWrite", input={"todos": todos[:24]})
+            self.emit("tool_result", tool_id=tid, ok=True, text="", more=0)
+        elif kind == "thread/tokenUsage/updated":
+            u = p.get("tokenUsage") if isinstance(p.get("tokenUsage"), dict) else {}
+            last = u.get("last") if isinstance(u.get("last"), dict) else {}
+            self._out += _count(last.get("outputTokens"), 1, 10_000_000) or 0
+            if main:
+                with self.lock:
+                    for key, v, low in (("context_tokens", last.get("inputTokens"), 1), ("context_window", u.get("modelContextWindow"), 1000)):
+                        if _count(v, low, 10_000_000) is not None:
+                            self.info[key] = v
+                self.touch()
+        elif kind == "account/rateLimits/updated":
+            self.reg.codex.saw_limits(p)
+            self.touch()
+        elif kind == "mcpServer/startupStatus/updated" and p.get("name"):
+            with self.lock:
+                rows = {r["name"]: r for r in self.info.get("mcp") or []}
+                rows[str(p["name"])] = {"name": str(p["name"]), "status": {"ready": "connected"}.get(p.get("status"), str(p.get("status") or ""))}
+                self.info["mcp"] = list(rows.values())
+            self.touch()
+        elif kind == "error" and main and not p.get("willRetry"):
+            self._why = str((p.get("error") or {}).get("message") or "")[:TEXT_CAP]
+        elif kind == "hook/completed":
+            self._hooked(p.get("run") or {})
+
+    def _hooked(self, run: dict):
+        """Наш хук перед викликом: відмовив — видно у стрічці; не спрацював — далі без запобіжника не йдемо."""
+        if run.get("source") != "sessionFlags" or run.get("eventName") != "preToolUse":
+            return
+        said = " ".join(str(e.get("text") or "") for e in run.get("entries") or [] if isinstance(e, dict)).strip()[:400]
+        if run.get("status") == "blocked":
+            self.emit("note", text="Запобіжник Mozok не дав виконати дію агента." + (f" {said}" if said else ""))
+        elif run.get("status") in ("failed", "stopped"):
+            self.emit("error", text="Запобіжник Mozok не спрацював, тож хід зупинено." + (f" {said}" if said else ""))
+            threading.Thread(target=self.stop, daemon=True).start()
+
+    def _tool(self, tid, name: str, data, parent: str, diff: dict | None = None, count: bool = True):
+        self.emit("tool", tool_id=tid, name=name, input=brief(data), **({"diff": diff} if diff else {}), **({"parent": parent} if parent else {}))
+        if not parent:
+            self._phase("tool", name=name)
+        if count:
+            with self.lock:
+                self.steps += 1
+            self.check_budget()
+
+    def _done(self, tid, ok: bool, text: str, parent: str):
+        if not parent and self.busy:
+            self._phase("waiting")
+        self.emit("tool_result", tool_id=tid, ok=ok, text=text[:TEXT_CAP], more=max(0, len(text) - TEXT_CAP), **({"parent": parent} if parent else {}))
+
+    def _item(self, it: dict, parent: str, over: bool):
+        kind, tid = it.get("type"), str(it.get("id") or "")
+        ok = it.get("status") in (None, "completed")
+        if kind == "userMessage":
+            seq = int(it["clientId"]) if str(it.get("clientId") or "").isdigit() else 0
+            with self.lock:
+                mine = next((o for o in self.owed if o[0] == seq), None) if not parent else None
+                if mine is None:
+                    return
+                self.replays = True
+                self.owed.remove(mine)
+                self._said.pop(seq, None)
+            if mine[1]:
+                self.emit("taken", of=seq)
+        elif kind == "agentMessage":
+            if over and str(it.get("text") or "").strip():
+                if not parent:
+                    with self.lock:
+                        self.partial = ""
+                self.emit("text", text=it["text"], **({"parent": parent} if parent else {}))
+        elif kind == "reasoning":
+            if parent:
+                return
+            if not over:
+                return self._phase("thinking")
+            with self.lock:
+                ph = dict(self.phase) if self.phase.get("what") == "thinking" else {}
+            said = "\n\n".join(str(x) for x in (it.get("summary") or []) if x).strip()
+            self.emit("thought", ms=round((self.reg.now() - ph["since"]) * 1000) if ph else None, **({"text": said[:TEXT_CAP]} if said else {}))
+            self._phase("waiting")
+        elif kind == "commandExecution":
+            name, command = shell_of(it.get("command"))
+            if not over:
+                return self._tool(tid, name, {"command": command}, parent)
+            code = it.get("exitCode")
+            text = str(it.get("aggregatedOutput") or "")
+            if it.get("status") == "declined" and not text:
+                text = "Команду не виконано: дозволу не дано."
+            self._done(tid, ok and code in (0, None), text, parent)
+        elif kind == "fileChange":
+            rows = edits_of(it)
+            if not over:
+                with self.lock:
+                    self._items[tid] = {"kind": kind, "edits": rows}
+                for k, e in enumerate(rows):    # один виклик на кілька файлів: рядок на файл, а кроком є один раз
+                    self._tool(f"{tid}#{k}" if k else tid, "Edit", _edit_input(e), parent, difftext.from_patch(e["path"], e["kind"], e["diff"]), count=not k)
+                return
+            with self.lock:
+                began = (self._items.pop(tid, None) or {}).get("edits") or rows
+            for k in range(max(1, len(began))):
+                self._done(f"{tid}#{k}" if k else tid, ok, "" if ok else "Правку не застосовано.", parent)
+        elif kind == "mcpToolCall":
+            name = f"mcp__{it.get('server')}__{it.get('tool')}"
+            if not over:
+                with self.lock:
+                    self._items[tid] = {"kind": kind, "server": it.get("server"), "name": name, "input": it.get("arguments")}
+                return self._tool(tid, name, it.get("arguments"), parent)
+            with self.lock:
+                self._items.pop(tid, None)
+            err, res = it.get("error"), it.get("result")
+            text = str(err.get("message") or "") if isinstance(err, dict) else result_text(res.get("content")) if isinstance(res, dict) else ""
+            self._done(tid, ok and not err, text, parent)
+        elif kind == "webSearch":
+            if over:                            # запит відомий лише наприкінці
+                self._tool(tid, "WebSearch", {"query": str(it.get("query") or "")}, parent)
+                self._done(tid, True, "", parent)
+        elif kind == "imageView":
+            if over:
+                self._tool(tid, "Read", {"file_path": str(it.get("path") or "")}, parent)
+                self._done(tid, True, "", parent)
+        elif kind == "collabAgentToolCall":
+            for t in it.get("receiverThreadIds") or []:
+                self._subs.setdefault(str(t), tid)
+            if it.get("tool") not in (None, "spawnAgent", "sendInput"):
+                return                          # очікування й закриття підагентів — не окремі дії
+            if not over:
+                return self._tool(tid, "Agent", {"prompt": str(it.get("prompt") or "")}, parent)
+            self._done(tid, ok, "", parent)
+        elif kind == "contextCompaction" and not parent:
+            if not over:
+                return self._phase("compacting")
+            with self.lock:
+                pre = _count(self.info.pop("context_tokens", None), 1, 100_000_000)
+                self.meta.pop("context_tokens", None)
+            self._phase("waiting")
+            self.emit("compact", **({"tokens": pre} if pre else {}))
+        elif kind in ("dynamicToolCall", "imageGeneration"):
+            if not over:
+                return self._tool(tid, str(it.get("tool") or kind), it.get("arguments") or {}, parent)
+            self._done(tid, ok, "", parent)
+
+    def _ended(self, turn: dict):
+        tid = str(turn.get("id") or "")
+        with self.lock:
+            if not tid or tid != self._turn_id:
+                return
+            self._turn_id = ""
+            self._items = {}
+            waiting = [p for p in self.pending.values() if not p["done"]]
+            left = self.replays and any((self._said.get(s) or {}).get("turn") == tid for s, _q in self.owed)
+        for p in waiting:                       # хід скінчився — питати вже нема про що
+            self._settle(p, False, "Хід перервано.", "mozok")
+        err = turn.get("error") if isinstance(turn.get("error"), dict) else {}
+        fine = turn.get("status") == "completed"
+        why = "" if fine else str(err.get("message") or self._why or ("Хід перервано." if turn.get("status") == "interrupted" else "Codex не зміг завершити хід."))
+        self._finish(fine, why, ms=turn.get("durationMs"), out_tokens=self._out or None)
+        with self.lock:
+            if not self.replays or not self.owed:
+                self._said = {s: r for s, r in self._said.items() if r["turn"] is None}
+        if left:
+            threading.Thread(target=self._again, args=(tid,), daemon=True).start()
+
+    # ---- дозволи ----
+    def _diff(self, tool: str, data) -> dict:
+        if isinstance(data, _Edits):
+            return {"diff": data.diff} if data.diff else {}
+        return {}
+
+    def _reply(self, proc, rid, result=None, error: str = ""):
+        try:
+            if self.proc is proc:
+                self._write(proc, {"id": rid, **({"error": {"code": -32601, "message": error}} if error else {"result": result})})
+        except (OSError, AttributeError, ValueError):
+            pass                                # процес зник — відповідати нікому
+
+    def _decide(self, proc, rid, method: str, p: dict):
+        try:
+            result, error = self._decision(method, p)
+        except Exception as e:                  # noqa: BLE001 — не розібрали запит: відмова, а не мовчання
+            self.reg.log.warning("розмова %s: запит Codex %s не розібрано: %r", self.meta["id"], method, e)
+            result, error = None, "refused"
+        self._reply(proc, rid, result, error)
+
+    def _decision(self, method: str, p: dict) -> tuple[dict | None, str]:
+        tid = str(p.get("itemId") or "") or None
+        why = {"reason": str(p["reason"])[:500]} if p.get("reason") else {}
+        if method == "item/commandExecution/requestApproval":
+            net = p.get("networkApprovalContext")
+            name, command = shell_of(p.get("command"))
+            if isinstance(net, dict):
+                name, data = NETWORK_TOOL, {"host": str(net.get("host") or ""), "protocol": str(net.get("protocol") or ""), "command": command, **why}
+            elif not command.strip():
+                name, data = RIGHTS_TOOL, {"kind": str(p.get("kind") or ""), **why}
+            else:
+                data = {"command": command, "cwd": str(p.get("cwd") or ""), **why}
+            return {"decision": self._verdict(name, data, tid)}, ""
+        if method == "item/fileChange/requestApproval":
+            with self.lock:
+                rows = list((self._items.get(tid or "") or {}).get("edits") or [])
+            if not rows:                        # не видно, що саме зміниться, — показати власникові нічого
+                self.emit("note", text="Codex просив дозволу на правку, не назвавши файлів: відмовлено.")
+                return {"decision": "decline"}, ""
+            data = _Edits(_edit_input(rows[0]) if len(rows) == 1 else {"files": [_edit_input(e) for e in rows]}, **why)
+            root = p.get("grantRoot")
+            if root:                            # просять більше за саму правку: писати в усю теку до кінця сесії
+                data["folder"] = str(root)
+            data.diff = self._joined(rows)
+            if data.diff and (set(data) - {"file_path"}):
+                data.diff["cut"] = True         # картка показує поруч із дифом і решту: причину, теку, перейменування
+            return {"decision": self._verdict(FOLDER_TOOL if root else "Edit", data, tid)}, ""
+        if method == "item/permissions/requestApproval":
+            asked = p.get("permissions") if isinstance(p.get("permissions"), dict) else {}
+            ok = self._verdict(RIGHTS_TOOL, {**why, "permissions": asked}, tid) == "accept"
+            return {"permissions": {k: v for k, v in asked.items() if v is not None} if ok else {}, "scope": "turn"}, ""
+        if method == "mcpServer/elicitation/request":
+            return self._elicit(p), ""
+        if method == "item/tool/requestUserInput":
+            return self._questions(p, tid), ""
+        return None, f"{method} is not supported by Mozok"
+
+    def _verdict(self, tool: str, data, tid) -> str:
+        """Питання власникові через спільну картку. Його пояснення відмови їде агентові окремим рядком: у відповіді для нього немає місця."""
+        got = self.ask(tool, data, tid)
+        if got["allow"]:
+            return "accept"
+        said = got.get("message") or ""
+        if said == "Хід перервано.":
+            return "cancel"
+        with self.lock:
+            thread, turn, proc = self._thread, self._turn_id, self.proc
+        if said and said != REFUSED and turn and proc is not None:
+            text = f"[Mozok] Дію «{tool}» відхилено. Власник пояснив: {said}" if not said.startswith("Власник ") else f"[Mozok] {said}"
+            try:
+                self._post(proc, "turn/steer", {"threadId": thread, "expectedTurnId": turn, "input": [{"type": "text", "text": text, "text_elements": []}]})
+            except (OSError, AttributeError, ValueError):
+                pass
+        return "decline"
+
+    @staticmethod
+    def _joined(rows: list[dict]) -> dict | None:
+        """Один диф на всю правку: картка дозволу показує кожен файл, якого вона торкнеться."""
+        diffs = [(e, difftext.from_patch(e["path"], e["kind"], e["diff"])) for e in rows]
+        if len(rows) == 1:
+            return diffs[0][1]
+        lines: list[str] = []
+        for e, d in diffs:
+            tail = {"add": " (новий)", "delete": " (вилучити)"}.get(e["kind"], "")
+            lines += [f"@@ {e['path']}{tail}" + (f" → {e['to']}" if e["to"] else "") + " @@"] + (d["lines"] if d else [])
+        shown = [d for _e, d in diffs if d]
+        return {"path": f"{rows[0]['path']} (+{len(rows) - 1})", "lines": lines[:difftext.MAX_LINES], "new": False,
+                "added": sum(d["added"] for d in shown), "removed": sum(d["removed"] for d in shown),
+                "more": sum(d["more"] for d in shown) + max(0, len(lines) - difftext.MAX_LINES), **({"cut": True} if any(d.get("cut") for d in shown) else {})}
+
+    def _elicit(self, p: dict) -> dict:
+        no = {"action": "decline", "content": None, "_meta": None}
+        meta = p.get("_meta") if isinstance(p.get("_meta"), dict) else {}
+        server = str(p.get("serverName") or "")
+        if meta.get("codex_approval_kind") != "mcp_tool_call":
+            self.emit("note", text=f"Сервер MCP «{server[:80]}» хотів спитати власника власною формою; Mozok таких не показує, відмовлено.")
+            return no
+        with self.lock:
+            live = [i for i in self._items.values() if i.get("kind") == "mcpToolCall" and i.get("server") == server]
+        if len(live) == 1:
+            name, data = live[0]["name"], live[0]["input"] if isinstance(live[0]["input"], dict) else {}
+        else:                                   # не видно, котрий виклик: назва (і правило «завжди») — увесь сервер, як і написано на картці
+            name, data = f"mcp__{server}", {"message": str(p.get("message") or "")[:1000]}
+        return {"action": "accept", "content": None, "_meta": None} if self._verdict(name, data, None) == "accept" else no
+
+    def _questions(self, p: dict, tid) -> dict:
+        qs = [q for q in p.get("questions") or [] if isinstance(q, dict) and q.get("id") and q.get("question")]
+        if not qs or any(q.get("isSecret") for q in qs):       # секрет у стрічку розмови не просимо
+            return {"answers": {}}
+        rows = [{"question": q["question"], "header": str(q.get("header") or ""), "multiSelect": False,
+                 "options": [{"label": str(o.get("label") or ""), "description": str(o.get("description") or "")} for o in q.get("options") or [] if isinstance(o, dict)]}
+                for q in qs]
+        got = self.ask(QUESTION_TOOL, {"questions": rows}, tid)
+        said = (got.get("input") or {}).get("answers") or {} if got["allow"] else {}
+        return {"answers": {q["id"]: {"answers": [said[q["question"]]]} for q in qs if said.get(q["question"])}}
