@@ -1,0 +1,105 @@
+"""AH-236: друга думка — інший агент без інструментів пише заперечення; запит чинний і без неї, вирішує лише власник."""
+import json, logging, pathlib, subprocess, tempfile, threading, time, types
+import _env  # noqa: F401 — ізольована тека даних
+from aihome_cc import agent_gateway as gw, second_opinion as so, state as st
+from aihome_cc.actions import ORIGIN
+from aihome_cc.adapters import http_base
+
+ok = fail = 0
+def check(name, cond):
+    global ok, fail
+    if cond: ok += 1
+    else:
+        fail += 1; print("FAIL", name)
+def no(fn, *a):
+    try: fn(*a)
+    except (so.OpinionError, KeyError, ValueError) as e: return str(e) or "?"
+def settle(cond, t=5.0):
+    end = time.time() + t
+    while time.time() < end and not cond(): time.sleep(0.01)
+    return cond()
+
+log = logging.getLogger("t"); log.disabled = True
+tmp = pathlib.Path(tempfile.mkdtemp())
+good = lambda **k: json.dumps({"is_error": False, "result": "", "structured_output": {"verdict": "doubts", "uk": "Спершу спитайте.", "en": "Ask first.", **k}})
+runs, reply, gate = [], [good()], threading.Event(); gate.set()
+def run(args, data):
+    runs.append((args, json.loads(data))); gate.wait(5)
+    if isinstance(reply[0], Exception): raise reply[0]
+    return reply[0]
+class Conf(dict):
+    def set(self, k, v): self[k] = v
+chat = types.SimpleNamespace(meta={"title": "Розмова", "model": "sonnet"}, events=[
+    {"kind": "user", "text": "старе"}, {"kind": "text", "text": "старе пояснення"}, {"kind": "user", "text": "Чому не світить лампа?"},
+    {"kind": "text", "text": "Перезапущу брокер.\u202e"}, {"kind": "text", "text": "підагент", "parent": "x"}])
+f = types.SimpleNamespace(config=Conf(), agents_on=True, chats=types.SimpleNamespace(chats={"c1": chat}), journal=types.SimpleNamespace(add=lambda *a, **k: None))
+G = f.gateway = gw.AgentGateway(f, log, approvals=gw.Approvals(path=tmp / "approvals.json"))
+now = [1_800_000_000.0]
+exe = ["claude"]
+op = f.opinions = so.SecondOpinion(f, log, exe=lambda: exe[0], run=run, now=lambda: now[0])
+f.checks = types.SimpleNamespace(get=lambda cid: types.SimpleNamespace(title="Брокер " + cid))
+n = [0]
+def request(who="mcp:x", origin=None):
+    n[0] += 1
+    tok = ORIGIN.set(origin)
+    try: return G.call("check_set", {"id": f"k{n[0]}", "enabled": False}, who)["approval_id"]
+    finally: ORIGIN.reset(tok)
+opinion = lambda rid: G.approvals.get(rid).get("opinion") or {}
+done = lambda rid: settle(lambda: opinion(rid).get("state") in ("done", "failed"))
+
+# ---- сама ----
+a = request(origin={"chat": "c1"}); check("a request gets an opinion by itself", done(a) and opinion(a)["verdict"] == "doubts" and opinion(a)["uk"] == "Спершу спитайте.")
+args, data = runs[-1]
+check("the second agent has no tools, servers, settings or session", args[args.index("--tools") + 1] == "" and args[args.index("--setting-sources") + 1] == "" and {"--safe-mode", "--strict-mcp-config", "--no-session-persistence"} <= set(args) and "--mcp-config" not in args)
+check("nothing about the request goes into the command line", not any("Брокер" in x or "лампа" in x for x in args))
+check("it sees the action and this turn's words only", data["owner_said_to_agent"] == "Чому не світить лампа?" and data["agent_said"].startswith("Перезапущу брокер.") and "\u202e" not in data["agent_said"] and "старе" not in str(data) and "k1" in data["parameters"])
+check("another model than the asker's", args[args.index("--model") + 1] == "opus" and opinion(a)["model"] == "opus")
+check("the owner sees the asking agent's words too", opinion(a)["why"].startswith("Перезапущу брокер."))
+check("the request itself waits as before", G.approvals.get(a)["state"] == "pending")
+
+# ---- хто бачить ----
+row = next(x for x in G.approvals.pending() if x["id"] == a)
+check("a device without the full level sees no opinion", all("opinion" not in st.slim_approvals([row], lv)[0] for lv in ("view", "act")) and "opinion" in st.slim_approvals([row], "full")[0])
+check("the agent does not get it with the status", "opinion" not in json.dumps(G.call("approval_status", {"id": a}, "mcp:x")))
+real, st.build = st.build, lambda _f: {"approvals": [row], "inbox": [], "at": 1}
+check("nor with the state", "opinion" not in G._read("state", {})["approvals"][0] and G._read("state", {})["approvals"][0]["id"] == a); st.build = real
+
+# ---- збої ----
+for bad in ("", "x", "[]", json.dumps({"is_error": True, "result": good()}), good(verdict="allow"), good(uk=" "), good(en=5), OSError("no"), subprocess.TimeoutExpired("c", 1), subprocess.CalledProcessError(1, "c")):
+    reply[0] = bad; r = request(); check(f"no sense is a failure, not a consent: {str(bad)[:30]}", done(r) and opinion(r)["state"] == "failed" and "verdict" not in opinion(r)); G.approvals.decide(r, False, "ui")
+reply[0] = json.dumps({"result": json.dumps({"verdict": "fine", "uk": "а" * 5000, "en": "b\u202e"})}); r = request()
+check("a long or odd text is cut and made visible", done(r) and len(opinion(r)["uk"]) <= so.MAX_TEXT + 1 and "\u202e" not in opinion(r)["en"]); reply[0] = good()
+
+# ---- кнопка й налаштування ----
+f.config[so.KEY] = "ask"; k = len(runs); r = request(); time.sleep(0.05)
+check("by button: nothing by itself", len(runs) == k and opinion(r) == {})
+gate.clear(); op.ask(r); check("the button shows it is working, once", opinion(r)["state"] == "running" and "вже дивиться" in (no(op.ask, r) or "").replace("уже", "вже"))
+gate.set(); check("and brings the opinion", done(r) and opinion(r)["state"] == "done")
+check("unknown or decided requests are refused", no(op.ask, "nope") and (G.approvals.decide(r, False, "ui") or True) and no(op.ask, r))
+r = request(); op.set_mode("off"); check("off means off", no(op.ask, r) and op.describe() == {"mode": "off", "available": True})
+check("a wrong mode is refused", no(op.set_mode, "x") and no(op.set_mode, None) and op.mode() == "off")
+f.config[so.KEY] = "junk"; check("a broken setting is the default", op.mode() == so.DEFAULT)
+exe[0] = None; check("no Claude Code: no opinion", not op.available()); exe[0] = "claude"
+f.agents_on = False; k = len(runs); request(); time.sleep(0.05); check("agents off: nothing runs", len(runs) == k); f.agents_on = True
+for x in G.approvals.pending(): G.approvals.decide(x["id"], False, "ui")
+
+# ---- вирішено раніше, межі ----
+f.config[so.KEY] = "auto"; gate.clear(); ids = [request() for _ in range(4)]; settle(lambda: len(runs) >= k + so.AT_ONCE); base = len(runs)
+G.approvals.decide(ids[3], False, "ui"); G.approvals.decide(ids[2], False, "ui"); gate.set()
+check("a decided request is not looked at", done(ids[0]) and done(ids[1]) and settle(lambda: not op._busy) and len(runs) == base)
+gate.clear(); r = request(); settle(lambda: opinion(r).get("state") == "running"); G.approvals.decide(r, True, "ui"); gate.set(); settle(lambda: not op._busy)
+check("a late opinion does not change a decided request", G.approvals.get(r)["state"] == "approved" and opinion(r).get("state") == "running")
+for x in G.approvals.pending(): G.approvals.decide(x["id"], False, "ui")
+now[0] += 4000; k = len(runs)
+for i in range(so.PER_HOUR + 5):
+    x = request(); settle(lambda: not op._busy); G.approvals.decide(x, False, "ui")
+check("automatic runs are capped", len(runs) - k == so.PER_HOUR)
+r = request(); op.ask(r); check("the button works past the cap", done(r) and opinion(r)["state"] == "done")
+now[0] += 4000; k = len(runs); op.consider({"id": "x", "tool": "board_add"}); check("board entries are not worth it", len(runs) == k)
+big = so.SecondOpinion._data({"title": "t", "target": "x", "summary": "s" * 20000, "tool": "z", "args": {"a": "b" * 20000}, "actor": "m"}, {})
+check("a long action is cut and says so", len(big) < so.MAX_DATA + 1500 and "cut" in json.loads(big)["note"])
+f.gateway.approvals.note = lambda *_a, **_k: (_ for _ in ()).throw(OSError("disk")); r = None
+op.consider({"id": "y", "tool": "job_run", "title": "", "target": ""}); check("a failure never reaches the request", "y" not in op._busy)
+check("with agents off the route takes nothing", http_base.agent_path("/api/v1/opinion", "POST"))
+print(f"{ok} ok, {fail} fail")
+raise SystemExit(1 if fail else 0)

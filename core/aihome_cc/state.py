@@ -333,11 +333,13 @@ def _no_errand(item: dict, prefix: str) -> dict:
 
 def slim_approvals(items, level: str):
     """Запити агентів на схвалення для пристрою без повного рівня (AH-257). «Перегляд» їх не вирішує, тож бачить лише
-    назву й ціль; «дії» вирішує й бачить усе, крім тексту, який один агент шле іншому (це вже розмова агентів)."""
+    назву й ціль; «дії» вирішує й бачить усе, крім тексту, який один агент шле іншому, і другої думки зі словами агента
+    (це вже розмови агентів)."""
     if level == "full" or not isinstance(items, list):
         return items
     out = []
     for a in items:
+        a = {k: v for k, v in a.items() if k != "opinion"}
         if level == "view" or a.get("tool") == "agent_send":
             a = {k: v for k, v in a.items() if k not in ("args", "summary", "result", "effects")}
         out.append(a)

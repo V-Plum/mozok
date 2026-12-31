@@ -1,0 +1,47 @@
+<script lang="ts">
+  // «Друга думка» (AH-236): коли інший агент перевіряє запит, перш ніж власник вирішить.
+  import { core, isWeb, why } from "$lib/core.svelte";
+  import { t } from "$lib/i18n.svelte";
+  import { opinionInfo, opinionSet, type OpinionMode } from "$lib/approvals/opinion";
+  import { opinionKnown } from "$lib/approvals/SecondOpinion.svelte";
+  import Seg from "$lib/ui/Seg.svelte";
+
+  let { toast }: { toast: (ok: boolean, text: string) => void } = $props();
+  let info = $state<Awaited<ReturnType<typeof opinionInfo>>>(null);
+  let busy = $state(false);
+  const full = $derived(!isWeb || core.web.level === "full");
+
+  $effect(() => {
+    if (core.online && full) opinionInfo().then((v) => (info = v)).catch(() => {});
+  });
+  async function set(v: OpinionMode) {
+    if (v === info?.mode) return;
+    busy = true;
+    try {
+      info = await opinionSet(v);
+      opinionKnown(info);
+    } catch (e) {
+      toast(false, why(e, t("Ядро не відповіло.")));
+    } finally {
+      busy = false;
+    }
+  }
+</script>
+
+{#if info?.available && full}
+  <article class="card glass-2 rise">
+    <h3>{t("Друга думка")}</h3>
+    <div class="field"><span>{t("Запит агента перевіряє інший агент")}</span>
+      <Seg value={info.mode} label={t("Запит агента перевіряє інший агент")} onchange={set} disabled={busy}
+           options={[["auto", t("Кожен запит")], ["ask", t("Лише кнопкою")], ["off", t("Ніколи")]]} />
+    </div>
+    <p class="muted">{t("Перш ніж ви вирішите, інша модель Claude читає дію, її наслідки й останні слова з розмови та пише, що їй не подобається. Інструментів вона не має й нічого не вирішує: дозволяєте лише ви, і чекати на неї не треба. Кожна думка — короткий запуск Claude Code у межах вашої підписки, автоматично не більше 30 на годину.")}</p>
+  </article>
+{/if}
+
+<style>
+  h3 { font-size: var(--f-m); font-weight: 600; }
+  .card { border-radius: var(--r-m); padding: var(--s4); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s3); }
+  .field { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); min-height: 32px; }
+  @media (max-width: 760px) { .field { flex-wrap: wrap; } }
+</style>

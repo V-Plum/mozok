@@ -148,6 +148,8 @@ class AppCore:
         for action, ok, text in self.facade.errands.notes:                           # що печатка сказала про сталі дозволи доручень
             self.facade.journal.add("ядро", action, ok, text)
         self.facade.errands.notes = []
+        from .second_opinion import SecondOpinion
+        self.facade.opinions = SecondOpinion(self.facade, self.log)                  # AH-236
         from .board import Board
         self.facade.board = Board(self.facade, self.log)                             # AH-234
         self.facade.chats.on_rule = self.facade.errands.rule_changed                 # AH-295: дозвіл із розмови доручення — в усі його запуски

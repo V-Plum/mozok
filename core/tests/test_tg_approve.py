@@ -63,7 +63,7 @@ def run():
     while queue: fn, a = queue.pop(0); fn(*a)
 def ask(n, summary="Опис", wait=61, fx=("Згасне світло",)):
     rec, _ = ap.request("mcp:Помічник", "action_run", {"n": n}, "Перезапустити", f"Служба {n}", summary, "confirm")
-    ap.describe(rec["id"], list(fx)); now[0] += wait; return rec["id"]
+    ap.note(rec["id"], effects=[{"note": x} for x in fx]); now[0] += wait; return rec["id"]
 def refused(fn, *a, part=""):
     try: fn(*a); return False
     except TelegramError as e: return part in str(e)
@@ -130,12 +130,12 @@ tg.fail["sendMessage"] = TelegramError("Telegram відповів помилко
 check("the chat is gone: an error, and the request goes the usual way, once", "chat not found" in e.error and not e.healthy and lost.count(c) == 1); tg.fail.clear(); now[0] += 61; e.tick(); ap.decide(c, False, "ui"); e.tick()
 tg.updates.append({"update_id": 5, "message": {}}); check("nothing is open: the read place is let go (after a quiet week Telegram counts anew)", e._offset == 0)
 keep, tg.updates = tg.updates, []; c = ask(21); e.tick(); mid = max(tg.sent); tg.press(mid, "n"); e.tick(); run(); check("…so a low number still counts", ap.get(c)["state"] == "denied"); tg.updates = keep; e.tick()
-c = ask(22, fx=()); ap._items[-1].pop("effects"); e.tick(); mid = max(tg.sent); was = dict(tg.sent[mid]); ap.describe(c, ["Вимкне 12 ламп"]); tg.press(mid, "y"); tg.updates[-1]["update_id"] = 900; e.tick()
+c = ask(22, fx=()); ap._items[-1].pop("effects"); e.tick(); mid = max(tg.sent); was = dict(tg.sent[mid]); ap.note(c, effects=[{"note": "Вимкне 12 ламп"}]); tg.press(mid, "y"); tg.updates[-1]["update_id"] = 900; e.tick()
 check("consequences that come later are added; a press on the older text asks to read again", "12 ламп" in tg.sent[mid]["text"] and tg.sent[mid]["kb"] and not queue and "ще раз" in said())
 save, ap._save = ap._save, lambda: (_ for _ in ()).throw(OSError("busy")); tg.press(mid, "y"); tg.updates[-1]["update_id"] = 901; e.tick(); run(); ap._save = save
 check("the decision did not reach the disk: still waiting, the owner is told, nothing ran", ap.get(c)["state"] == "pending" and "ще раз" in tg.sent[max(tg.sent)]["text"] and not any(x[0] == c for x in ran))
 tg.press(mid, "y"); tg.updates[-1]["update_id"] = 902; e.tick(); run(); check("…and the second press works", ap.get(c)["state"] == "done"); e.tick()
-c = ask(25, fx=()); ap._items[-1].pop("effects"); e.tick(); mid = max(tg.sent); ap.describe(c, ["Вимкне 3 лампи"]); tg.lose = True; e.tick(); n = len(jr); now[0] += 6; tg.press(mid, "y"); tg.updates[-1]["update_id"] = 950; e.tick(); e.tick()
+c = ask(25, fx=()); ap._items[-1].pop("effects"); e.tick(); mid = max(tg.sent); ap.note(c, effects=[{"note": "Вимкне 3 лампи"}]); tg.lose = True; e.tick(); n = len(jr); now[0] += 6; tg.press(mid, "y"); tg.updates[-1]["update_id"] = 950; e.tick(); e.tick()
 check("the answer to the edit got lost: sent anew, nobody is accused", tg.sent[mid]["kb"] is None and "3 лампи" in tg.sent[max(tg.sent)]["text"] and max(tg.sent) > mid and tg.sent[max(tg.sent)]["kb"] and len(jr) == n and not queue); tg.press(max(tg.sent), "y"); tg.updates[-1]["update_id"] = 951; e.tick(); run(); check("…and it can be allowed", ap.get(c)["state"] == "done"); e.tick()
 c = ask(23); e.tick(); mid = max(tg.sent); ap.decide(c, True, "telegram"); e.tick(); ap.finish(c, True, "Зроблено"); e = new(); e.tick()
 check("the core restarted in the middle: the message gets the real outcome", "✅ Дозволено: Зроблено" in tg.sent[mid]["text"] and "виконую" not in tg.sent[mid]["text"])

@@ -73,6 +73,13 @@ EN = {
     "Дозволити": "Allow",
     "Запит уже не діє.": "The request is no longer active.",
     "пристрій": "device",
+    # друга думка (AH-236)
+    "Невідоме значення: друга думка буває сама, кнопкою або вимкнена.": "Unknown value: a second opinion is automatic, by button or off.",
+    "Другу думку вимкнено в налаштуваннях.": "The second opinion is off in the settings.",
+    "Другий агент уже дивиться цей запит.": "The second agent is already looking at this request.",
+    "Друга думка про запити агентів: для кожного запиту": "A second opinion on agents' requests: for every request",
+    "Друга думка про запити агентів: лише кнопкою": "A second opinion on agents' requests: only by button",
+    "Друга думка про запити агентів: вимкнено": "A second opinion on agents' requests: off",
     # дошка доручень (AH-234)
     "збережено": "saved", "власник погодився, вона в черзі": "accepted by the owner, it is in the queue", "повернуто в чергу": "put back in the queue",
     "знято з дошки": "taken off the board", "видалено": "deleted", "власник відповів агентові": "the owner answered the agent",

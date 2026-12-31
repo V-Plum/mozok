@@ -61,6 +61,30 @@ def routes(facade: ServiceFacade, g) -> list:
             return _Json({"error": str(e)}, status_code=409)
         return _Json(await run_in_threadpool(approvals_for, r, rec))
 
+    async def opinion_post(r):
+        """{"ask": id запиту} — спитати другого агента; {"mode": auto|ask|off} — коли питати (AH-236)."""
+        from ..second_opinion import OpinionError
+        try:
+            body = await r.json()
+        except ValueError:
+            body = {}
+        body, op = body if isinstance(body, dict) else {}, facade.opinions
+        try:
+            if isinstance(body.get("ask"), str):
+                await run_in_threadpool(op.ask, body["ask"])
+            elif "mode" in body:
+                value = await run_in_threadpool(op.set_mode, body["mode"])
+                facade.journal.add(r.state.actor, "agents.opinion", True, "Друга думка про запити агентів: " + {"auto": "для кожного запиту", "ask": "лише кнопкою", "off": "вимкнено"}[value])
+            else:
+                return _Json({"error": "ask або mode"}, status_code=400)
+        except KeyError:
+            return _Json({"error": "unknown approval"}, status_code=404)
+        except OpinionError as e:
+            return _Json({"error": str(e)}, status_code=409)
+        except OSError:
+            return _Json({"error": i18n.tr(DISK_FAILED, lang_of(r))}, status_code=503)
+        return _Json(await run_in_threadpool(approvals_for, r))
+
     async def adapt_get(_r):
         return _Json(await run_in_threadpool(facade.adapt.describe))
 
@@ -129,6 +153,7 @@ def routes(facade: ServiceFacade, g) -> list:
     return [
         Route("/api/v1/approvals", v1(approvals_get), methods=["GET"]),
         Route("/api/v1/approvals/rules", v1(approval_rule_post, "agents"), methods=["POST"]),      # сталий дозвіл агентам — це вже про агентів
+        Route("/api/v1/opinion", v1(opinion_post, "agents"), methods=["POST"]),
         Route("/api/v1/adapt", v1(adapt_get, "local"), methods=["GET"]),
         Route("/api/v1/adapt", v1(adapt_set, "local"), methods=["POST"]),
         Route("/api/v1/approvals/telegram", v1(approval_tg_get, "local"), methods=["GET"]),

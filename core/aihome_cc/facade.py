@@ -50,6 +50,7 @@ class ServiceFacade:
         self.voice = None                     # voice.Voice — ставить ядро (AH-196)
         self.incidents = None                 # incidents.Incidents — пов'язані збої однією подією (AH-202)
         self.errands = None                   # errands.Errands — доручення за розкладом (AH-203)
+        self.opinions = None                  # second_opinion.SecondOpinion — друга думка про запити агентів (AH-236)
         self.board = None                     # board.Board — дошка доручень агентам (AH-234)
         self.chats = None                     # chats.ChatRegistry — ставить ядро (AH-174)
         self.vitals = None                    # vitals.Vitals — ставить ядро

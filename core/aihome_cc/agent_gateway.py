@@ -145,12 +145,12 @@ class Approvals:
             self._save()
             return dict(rec), True
 
-    def describe(self, rid: str, effects: list[str]) -> dict | None:
-        """Доповнити запит, що чекає, рядками «що сталося б». Порожньо — теж відповідь: пораховано, казати нічого."""
+    def note(self, rid: str, **more) -> dict | None:
+        """Доповнити запит, що чекає: effects — «що сталося б» (порожньо — теж відповідь), opinion — друга думка (AH-236)."""
         with self._lock:
             for r in self._items:
                 if r["id"] == rid and r["state"] == "pending":
-                    r["effects"] = [{"note": x} for x in effects]
+                    r.update(more)
                     try:
                         self._save()
                     except OSError:              # запит уже збережено; без пояснення він так само дійсний
@@ -675,7 +675,8 @@ class AgentGateway:
             return self._part("read", tool, args, *([actor] if part.named else []))
         if tool == "state":
             # Вхідна скринька — для власника: у ній назви розмов, дані інструментів і слова інших агентів (AH-209).
-            return {k: v for k, v in state_mod.build(f).items() if k != "inbox"}
+            # Друга думка про запит (AH-236) — теж йому: в ній уривок розмови, і під неї агент підганяв би свій запит.
+            return {k: [{x: y for x, y in a.items() if x != "opinion"} for a in v] if k == "approvals" else v for k, v in state_mod.build(f).items() if k != "inbox"}
         if tool == "checks_list":
             res = (f.telemetry().get("watchdog") or {}).get("checks") or {}
             return {"checks": [dict(c.public(), enabled=f.checks.enabled(c.id), last=res.get(c.id)) for c in f.checks.all()]}
@@ -765,7 +766,9 @@ class AgentGateway:
         if new:
             self.facade.journal.add(actor, "mcp.request", True, f"Запит на схвалення: {title} — {target}")
             self._notify(rec)                # запит уже діє, і власник може вирішити одразу: наслідки лише доповнюють його (AH-232)
-            rec = self.approvals.describe(rec["id"], self._effects(tool, clean)) or rec
+            rec = self.approvals.note(rec["id"], effects=[{"note": x} for x in self._effects(tool, clean)]) or rec
+            if getattr(self.facade, "opinions", None) is not None:
+                self.facade.opinions.consider(rec, (ORIGIN.get() or {}).get("chat") or "")
             if getattr(self.facade, "tg_approve", None) is not None:
                 self.facade.tg_approve.wake()
         return dict(self._public(rec), status="approval_required",
@@ -883,5 +886,5 @@ class AgentGateway:
         return r
 
     def describe(self) -> dict:
-        return {"pending": self.approvals.pending(), "recent": self.approvals.recent(), "rules": self.rules.list(),
+        return {"pending": self.approvals.pending(), "recent": self.approvals.recent(), "rules": self.rules.list(), "opinion": self.facade.opinions.describe() if getattr(self.facade, "opinions", None) is not None else None,
                 "rules_changed": bool(getattr(self.rules, "changed", False))}      # файл дозволів змінено не через Mozok: жоден не діє

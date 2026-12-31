@@ -6,6 +6,7 @@
   import Advanced from "$lib/settings/Advanced.svelte";
   import Alerts from "$lib/settings/Alerts.svelte";
   import ErrandPolicy from "$lib/settings/ErrandPolicy.svelte";
+  import OpinionMode from "$lib/settings/OpinionMode.svelte";
   import Guide from "$lib/settings/Guide.svelte";
   import Look from "$lib/settings/Look.svelte";
   import Startup from "$lib/settings/Startup.svelte";
@@ -43,6 +44,7 @@
 {#if !isWeb}<AgentLinks {toast} />{/if}
 <Plugins {toast} />
 <ErrandPolicy {toast} />
+<OpinionMode {toast} />
 {#if !isWeb}<TgApprove {toast} /><AdaptCard {toast} />{/if}
 {#if !isWeb || isClient}
   <Startup />

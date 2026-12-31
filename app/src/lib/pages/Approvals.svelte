@@ -8,6 +8,8 @@
   import { toolName } from "$lib/tool";
   import { questionsOf } from "$lib/types";
   import type { InboxItem } from "$lib/types";
+  import SecondOpinion from "$lib/approvals/SecondOpinion.svelte";
+  import { steady } from "$lib/approvals/steady";
   import Button from "$lib/ui/Button.svelte";
   import Diff from "$lib/ui/Diff.svelte";
 
@@ -91,7 +93,7 @@
 {#if (items.length || asks.length) && !hidden}
   <div class={["stack", { inline }]} aria-live="assertive">
     {#each items as a (a.id)}
-      <section class="card glass-3" transition:fly={{ y: -8, duration: 200 }}>
+      <section class="card glass-3" use:steady transition:fly={{ y: -8, duration: 200 }}>
         <p class="who">{t("{name} просить дозволу", { name: who(a.actor) })}<span class="left">{left(a.expires)}</span></p>
         <h3>{a.title}: <span class="target">{a.target}</span></h3>
         {#if a.summary}
@@ -104,6 +106,7 @@
           <div class="effects selectable"><span class="muted">{t("Якщо дозволити (стан на {t}):", { t: new Date(a.created * 1000).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }) })}</span>
             <ul>{#each a.effects as e, i (i)}<li>{e.note}</li>{/each}</ul></div>
         {/if}
+        {#if full}<SecondOpinion approval={a} {now} {toast} />{/if}
         {#if canAct && (full || a.tool !== "agent_send")}
           <div class="row">
             <Button onclick={() => decide(a.id, false)} disabled={busy !== null}>{t("Відхилити")}</Button>
@@ -117,7 +120,7 @@
       </section>
     {/each}
     {#each asks as a (a.id)}
-      <section class="card glass-3" transition:fly={{ y: -8, duration: 200 }}>
+      <section class="card glass-3" use:steady transition:fly={{ y: -8, duration: 200 }}>
         {#if a.plan}
           <p class="who">{t("Розмова «{name}»: агент подав план", { name: a.name ?? "" })}<span class="left">{waits(a.since)}</span></p>
           {#if a.body}<div class="sum selectable">{a.body}</div>{/if}
