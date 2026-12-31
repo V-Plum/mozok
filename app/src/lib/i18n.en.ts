@@ -1421,6 +1421,8 @@ export const EN: Record<string, string> = {
   "Home Assistant чекає на перезапуск: оновлене запрацює після нього.": "Home Assistant is waiting for a restart: the updates take effect after it.",
   "Копіювати зображення": "Copy image",
   "Не вдалося: буфер обміну недоступний.": "Could not do it: the clipboard is unavailable.",
+  "У буфері немає тексту чи зображення. Файли вставляйте через Ctrl+V.": "The clipboard has no text or image. Paste files with Ctrl+V.",
+  "Не вдалося прочитати зображення.": "Could not read the image.",
   "Вирізати": "Cut",
   "Копіювати": "Copy",
   "Вставити": "Paste",

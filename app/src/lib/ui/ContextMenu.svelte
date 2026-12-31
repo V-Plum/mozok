@@ -2,7 +2,7 @@
   // Власне меню правої кнопки (AH-250). Де Mozok нічого не може зробити з елементом — меню немає зовсім.
   import { tick } from "svelte";
   import { t } from "$lib/i18n.svelte";
-  import { itemsFor, type MenuItem } from "$lib/menu";
+  import { itemsFor, MenuError, type MenuItem } from "$lib/menu";
   import { inShell } from "$lib/shell.svelte";
 
   let items = $state<MenuItem[]>([]);
@@ -38,11 +38,11 @@
     refocus();
     try {
       await item.run();
-    } catch {
+    } catch (e) {
       // Буфер обміну може відмовити (заборона в системі, порожньо, не той вміст) — мовчки це виглядало б як поломка.
-      failed = t("Не вдалося: буфер обміну недоступний.");
+      failed = e instanceof MenuError ? t(e.message) : t("Не вдалося: буфер обміну недоступний.");
       clearTimeout(timer);
-      timer = window.setTimeout(() => (failed = ""), 2600);
+      timer = window.setTimeout(() => (failed = ""), 4000);
     }
   }
 
@@ -52,7 +52,7 @@
     const i = all.indexOf(document.activeElement as HTMLButtonElement);
     if (e.key === "Escape") { close(); refocus(); }
     else if (e.key === "ArrowDown") all[(i + 1) % all.length]?.focus();
-    else if (e.key === "ArrowUp") all[(i - 1 + all.length) % all.length]?.focus();
+    else if (e.key === "ArrowUp") (i < 0 ? all.at(-1) : all[(i - 1 + all.length) % all.length])?.focus();
     else if (e.key === "Home") all[0]?.focus();
     else if (e.key === "End") all.at(-1)?.focus();
     else if ((e.key === "Enter" || e.key === " ") && i >= 0) return;          // обраний пункт натисне сам
@@ -72,10 +72,10 @@
   }
 </script>
 
-<svelte:window oncontextmenu={open} onkeydowncapture={key} onpointerdowncapture={away} onwheelcapture={away} onscrollcapture={away} onblur={close} onresize={close} />
+<svelte:window oncontextmenu={open} onkeydowncapture={key} onpointerdowncapture={away} onwheelcapture={away} onblur={close} onresize={close} />
 
 {#if items.length}
-  <div class="menu glass-3" role="menu" tabindex="-1" bind:this={box} style:left="{pos.x}px" style:top="{pos.y}px">
+  <div class="menu glass-3" role="menu" aria-label={t("Дії")} tabindex="-1" bind:this={box} style:left="{pos.x}px" style:top="{pos.y}px">
     {#each items as item, i (i)}
       <!-- mousedown не забирає фокус і виділення з поля, над яким відкрито меню -->
       <button type="button" role="menuitem" disabled={item.disabled} onmousedown={(e) => e.preventDefault()} onclick={() => pick(item)}>{t(item.label)}</button>

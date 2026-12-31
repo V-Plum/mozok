@@ -6,6 +6,9 @@ import { N } from "./i18n.mark";
 export interface MenuItem { label: string; run: () => void | Promise<void>; disabled?: boolean }
 type Provider = (target: Element) => MenuItem[];
 
+/** Невдача, про яку меню каже своїми словами (текст — ключ перекладу). Інші винятки = «буфер недоступний». */
+export class MenuError extends Error {}
+
 const providers = new WeakMap<Element, Provider>();
 
 /** Для {@attach menu(…)}: елемент сам каже, що з ним можна зробити. Найближчий до місця клацання має слово. */
@@ -78,6 +81,8 @@ async function pasteInto(el: HTMLElement): Promise<void> {
   } catch {
     text = await navigator.clipboard.readText();       // немає read() або в буфері те, чого він не віддає
   }
+  // Файли, скопійовані в Провіднику, сторінці через цей шлях не видно: кажемо про це, а не мовчимо.
+  if (!text && !data.items.length) throw new MenuError(N("У буфері немає тексту чи зображення. Файли вставляйте через Ctrl+V."));
   if (text) data.setData("text/plain", text);
   el.focus({ preventScroll: true });
   const taken = !el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
@@ -90,7 +95,10 @@ function fieldItems(el: HTMLElement): MenuItem[] {
   const sel = selected(el);
   const has = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement ? el.value !== "" : (el.textContent ?? "") !== "";
   const none = sel === null ? !has : !sel;           // поле не каже, що виділено, — не вгадуємо, команда розбереться сама
-  const act = (cmd: string) => () => { el.focus({ preventScroll: true }); document.execCommand(cmd); };
+  const act = (cmd: string) => () => {
+    el.focus({ preventScroll: true });
+    if (!document.execCommand(cmd) && cmd !== "selectAll") throw new Error(cmd + " refused");
+  };
   const items: MenuItem[] = [];
   if (!secret) {                                      // пароль у буфер не йде: цих пунктів там просто немає
     if (!ro) items.push({ label: N("Вирізати"), run: act("cut"), disabled: none });
@@ -110,7 +118,12 @@ function blockText(block: HTMLElement): string {
 }
 
 async function copyImage(img: HTMLImageElement): Promise<void> {
-  const bitmap = await createImageBitmap(await (await fetch(img.currentSrc || img.src)).blob());
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(await (await fetch(img.currentSrc || img.src)).blob());
+  } catch {
+    throw new MenuError(N("Не вдалося прочитати зображення."));
+  }
   const canvas = document.createElement("canvas");
   canvas.width = bitmap.width;
   canvas.height = bitmap.height;
@@ -131,7 +144,9 @@ export function itemsFor(target: Element): MenuItem[] {
   const field = editable(target);
   if (field) return fieldItems(field);
   const items: MenuItem[] = [];
-  const text = String(getSelection() ?? "");
+  // Виділення рахується лише тоді, коли клацнули по ньому: інакше «Копіювати» взяло б текст з іншого місця.
+  const sel = getSelection();
+  const text = sel && !sel.isCollapsed && sel.containsNode(target, true) ? String(sel) : "";
   if (text.trim()) items.push({ label: N("Копіювати"), run: () => copyText(text) });
   const link = target.closest("a[href]") as HTMLAnchorElement | null;
   if (link && /^https?:/i.test(link.href)) items.push({ label: N("Копіювати посилання"), run: () => copyText(link.href) });
