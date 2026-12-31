@@ -188,7 +188,7 @@ def _free(command: str, cwd: str, state: str, look: wild.Look) -> bool:
         return False                                       # cd на інший диск не в кожній оболонці переходить
     if not here or not os.path.isabs(here) or _hit(_resolve(here), state):
         return False
-    return wild.names_only(rest) or wild.stays(rest) and look.clean(here)
+    return wild.names_only(rest) or wild.text_only(rest) or wild.stays(rest) and look.clean(here)
 
 
 def _glob_hit(glob: str, base: str, state: str) -> bool:
