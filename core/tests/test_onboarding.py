@@ -81,7 +81,7 @@ class HA:
     def configured(self): return self.on
     def describe(self): return {"configured": self.on, "admin": self.admin, "kind_title": "Home Assistant OS", "version": "2026.12", "url": "http://ha.test:8123"}
     admin = True
-    def states(self, *a): return self.autos
+    def states(self, age=20): return self.autos if age < 1 else []      # відкладений перелік щойно записаної ще не має
     def request(self, m, p, body=None, timeout=20):
         if self.down: raise OSError("down")
         self.posts.append((m, p, body))

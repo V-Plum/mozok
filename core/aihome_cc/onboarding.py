@@ -351,9 +351,9 @@ class Onboarding:
         return self._cached("automation", 10, lambda: self._find_automation(cid))
 
     @staticmethod
-    def _find_automation(cid: str) -> str | None:
+    def _find_automation(cid: str) -> str | None:       # стани свіжі: у відкладених (до 20 с) щойно записаної ще немає
         try:
-            return next((s["state"] for s in link.states() if s["entity_id"].startswith("automation.") and str(s["attributes"].get("id")) == cid), None)
+            return next((s["state"] for s in link.states(0) if s["entity_id"].startswith("automation.") and str(s["attributes"].get("id")) == cid), None)
         except Exception:                       # noqa: BLE001 — HA мовчить: про це скаже крок «Home Assistant»
             return None
 
