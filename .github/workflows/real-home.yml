@@ -1,6 +1,6 @@
 name: Real home
 # The core against a real, freshly created Home Assistant: connecting, an automation written by an agent with a
-# person's permission, undo, and the heartbeat alarm (core/tools/real_home_run.py). About 20 minutes, mostly waiting
+# person's permission, undo, and the heartbeat alarm (core/tools/real_home_run.py). About 15 minutes, mostly waiting
 # for the alarm, so it runs only when the parts it covers change, and weekly with the newest Home Assistant.
 on:
   workflow_dispatch:
@@ -14,6 +14,14 @@ on:
       - core/aihome_cc/beat.py
       - core/aihome_cc/onboarding.py
       - core/aihome_cc/home.py
+      - core/aihome_cc/core.py
+      - core/aihome_cc/lifecycle.py
+      - core/aihome_cc/agent_gateway.py
+      - core/aihome_cc/gateway_parts.py
+      - core/aihome_cc/adapters/http_shared.py
+      - core/aihome_cc/adapters/http_home.py
+      - core/aihome_cc/adapters/http_setup.py
+      - core/aihome_cc/adapters/http_approvals.py
       - core/aihome_cc/ha_tools.py
       - core/aihome_cc/ha_changes.py
       - core/requirements-linux.lock

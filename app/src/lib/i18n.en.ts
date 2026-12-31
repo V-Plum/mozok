@@ -2095,4 +2095,8 @@ export const EN: Record<string, string> = {
   "лишилось увійти": "sign in to continue",
   "Встановити": "Install",
   "Почати з {name}": "Start with {name}",
+  "Встановити Claude Code": "Install Claude Code",
+  "Увійти в Claude Code": "Sign in to Claude Code",
+  "перевіряю…": "checking…",
+  "Помічник працює лише через Claude Code, під вашою підпискою Claude": "The assistant works only through Claude Code, under your Claude subscription",
 };

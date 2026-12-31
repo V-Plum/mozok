@@ -140,7 +140,7 @@ def made_up_machine(agent: bool) -> None:
             return {"installed": agent, "signed_in": agent, "plan": ""}
 
         def _codex(self):
-            return {"installed": False, "signed_in": False, "problem": ""}
+            return {"installed": False, "signed_in": False, "checking": False, "note": ""}
 
         def _pf_ports(self):
             return {"state": "ok", "detail": "Працюють: ядро"}

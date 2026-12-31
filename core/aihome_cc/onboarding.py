@@ -46,7 +46,6 @@ STEPS = {
     "alerts": ("Сповіщення в Telegram", "Окремий чат або канал для проблем удома. Без нього вони приходять у Home Assistant.", True),
     "assistant": ("Помічник у Telegram", "З ним можна говорити з телефону. Ім'я обираєте ви.", True),
 }
-# Встановлення відкриває видимий термінал з офіційною командою: людина бачить, що запускається.
 # Передстартова перевірка (AH-216): те, без чого кроки майстра впираються в незрозумілу помилку.
 PREFLIGHT = {"agent": "Агент", "ports": "Порти Mozok", "home": "Зв'язок із Home Assistant", "disk": "Місце на диску", "antivirus": "Антивірус"}
 DISK_BAD, DISK_WARN = 1 << 30, 5 << 30          # вільного місця на диску з даними, байт
@@ -108,6 +107,9 @@ class Onboarding:
         self._lock = threading.Lock()
         self._memo: dict[str, tuple[float, object]] = {}
         self.terminal: str | None = None                # разовий термінал майстра (встановлення, вхід)
+        self.terminal_for = ""                          # чий він: claude, codex, bun
+        self._cli_at: dict[str, float] = {}             # коли людина востаннє бралася встановлювати чи входити
+        self._codex_ok = False
         self.focus: str | None = None                   # крок, який агент просить відкрити у вікні
         try:
             self.saved = json.loads(path.read_text(encoding="utf-8"))
@@ -147,7 +149,7 @@ class Onboarding:
             except (OSError, ValueError, subprocess.TimeoutExpired):
                 d = {}
             return {"installed": True, "signed_in": bool(d.get("loggedIn")), "plan": str(d.get("subscriptionType") or "")}
-        return self._cached("login", lambda v: 600 if v["signed_in"] else 6, ask)
+        return self._cached("login", lambda v: 600 if v["signed_in"] else 60 if self._codex_ok and not self._busy_with("claude") else 6, ask)
 
     def _no_agents(self) -> bool:
         """Агентів вимкнено в config.yaml (і це не демо з вигаданим агентом): кроки про них робити нема чого."""
@@ -159,7 +161,19 @@ class Onboarding:
         return setup_agent.step(self._login(), self._codex())
 
     def _codex(self) -> dict:
-        return setup_agent.codex_state(self.facade.chats, not self._login()["signed_in"])
+        v = setup_agent.codex_state(self.facade.chats, self._busy_with("codex") or not self._login()["signed_in"])
+        self._codex_ok = v["signed_in"]
+        return v
+
+    def _busy_with(self, who: str) -> bool:
+        return time.time() - self._cli_at.get(who, 0) < 600
+
+    def _chat(self) -> str | None:
+        """Розмова майстра, якщо її є кому вести."""
+        c = self.facade.chats.chats.get(self.saved.get("chat"))
+        if c is None or setup_agent.lost(c.meta.get("provider") or "claude", self._login(), self._codex()):
+            return None
+        return self.saved["chat"]
 
     def _home(self) -> dict:
         d = link.describe()
@@ -273,7 +287,7 @@ class Onboarding:
         v, known = self._slowly("antivirus", lambda v: 900 if v else 60, self._antivirus)
         if not known:
             return {"state": "info", "detail": "Перевіряю, який антивірус зареєстровано у Windows…"}
-        advice = ("Якщо антивірус блокує Mozok чи Claude Code, додайте теку програми у винятки самі: "
+        advice = ("Якщо антивірус блокує Mozok чи агента, додайте теку програми у винятки самі: "
                   "Mozok цього не робить, бо виняток послаблює захист комп'ютера.")
         if not v or (not v["products"] and v["realtime"] is None):
             return {"state": "info", "detail": "Не вдалося дізнатись, який антивірус зареєстровано у Windows. " + advice}
@@ -403,6 +417,8 @@ class Onboarding:
             return {"state": "na", "detail": "Агентів вимкнено", "missing": []}
         a = self.facade.assistant
         lack = a.missing()
+        if "claude" not in lack and not self._login()["signed_in"]:      # помічник живе лише в Claude Code, навіть коли майстра веде Codex
+            lack = ["login", *lack]
         if not a.ready():
             return {"state": "todo", "detail": "Ще не налаштовано", "missing": lack}
         name, extra = a.conf()["name"], {"missing": lack, "name": a.conf()["name"], "ready": True}
@@ -426,8 +442,8 @@ class Onboarding:
         left = [r["id"] for r in rows if r["state"] in ("todo", "error", "wait") and not (r["optional"] and r["state"] == "wait")]
         from .profile import cancelled, configured, pending
         return {"active": self.active(), "fresh": not configured(self.facade), "moving": pending(), "cancelled": cancelled(), "steps": rows, "next": left[0] if left else None, "left": len(left), "focus": self.focus,
-                "chat": self.saved.get("chat") if self.saved.get("chat") in self.facade.chats.chats else None, "pair": self.pair.public(),
-                "tested": self.saved.get("tested"), "terminal": self.terminal, "preflight": self.preflight()}
+                "chat": self._chat(), "pair": self.pair.public(),
+                "tested": self.saved.get("tested"), "terminal": self.terminal, "terminal_for": self.terminal_for, "preflight": self.preflight()}
 
     # ---- дії ----
     def do(self, action: str, p: dict, actor: str) -> str:
@@ -492,6 +508,8 @@ class Onboarding:
                 pass
             self.terminal = None
         self.terminal = agents.open("custom", title=title, cwd=str(pathlib.Path.home()), command=command, once=True)["id"]
+        self.terminal_for = what.split("_")[0]
+        self._cli_at[self.terminal_for] = time.time()
         return f"Відкрито термінал: {title}"
 
     def do_host_start(self, p, actor):
@@ -530,7 +548,7 @@ class Onboarding:
             raise SetupError("Спершу увійдіть у Claude Code або Codex.")
         chats = self.facade.chats
         self._save(started=True, hidden=False)
-        if self.saved.get("chat") in chats.chats:
+        if self._chat():
             return "Розмову продовжено"
         FOLDER.mkdir(parents=True, exist_ok=True)
         c = chats.create(title="Mozok setup" if p.get("lang") == "en" else "Налаштування Mozok", cwd=str(FOLDER), **({"provider": who} if who != "claude" else {}))

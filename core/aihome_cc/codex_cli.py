@@ -76,6 +76,7 @@ class CodexCli:
         self._state: dict = {"models": [], "limits": [], "limits_at": None, "problem": "", "ready": False}
         self._at = -1e9                  # коли пробували востаннє
         self._busy = False
+        self._asked = False              # чи вже є хоч якась відповідь: до неї «не ввійшли» казати не можна
 
     @staticmethod
     def _popen(argv):
@@ -110,9 +111,11 @@ class CodexCli:
                 with self._lock:
                     self._state["ready"] = False
                     self._state["problem"] = "Codex не відповів на запит про вхід і моделі."
+                    self._asked = True
                 return
             with self._lock:
                 self._state.update(got)
+                self._asked = True
 
     def _ask(self, exe: str, wait: float) -> dict:
         p = self._spawn([exe, "app-server"])
@@ -207,5 +210,5 @@ class CodexCli:
     def describe(self, retry: float = RETRY) -> dict:
         """retry — як скоро питати знову, коли CLI ще не готовий: майстер чекає, поки людина саме входить."""
         s = self._known(retry)
-        return {"available": bool(self.exe()), "ready": s["ready"], "problem": s["problem"], "models": s["models"],
+        return {"available": bool(self.exe()), "asked": self._asked, "ready": s["ready"], "problem": s["problem"], "models": s["models"],
                 "efforts": list(dict.fromkeys(e for m in s["models"] for e in m["efforts"])), "limits": self.limits()}

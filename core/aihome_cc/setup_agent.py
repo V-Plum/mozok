@@ -3,8 +3,11 @@
 Встановлює їх і входить у них людина: Mozok лише відкриває видимий термінал з офіційною командою."""
 from __future__ import annotations
 
+from .codex_cli import NO_LOGIN
+
 SOON = 15.0                 # с між запитами до Codex, поки людина входить
 NAMES = {"claude": "Claude Code", "codex": "Codex"}
+# Встановлення відкриває видимий термінал з офіційною командою: людина бачить, що запускається.
 # назва, команда у Windows, команда в Linux; None — вхід: його виконує сам встановлений CLI
 TERMINALS: dict[str, tuple[str, str | None, str | None]] = {
     "claude_install": ("Встановлення Claude Code", 'powershell.exe -NoProfile -NoExit -Command "irm https://claude.ai/install.ps1 | iex"',
@@ -26,13 +29,14 @@ def login_command(what: str, claude: str | None, codex: str | None, windows: boo
 
 
 def codex_state(chats, waiting: bool) -> dict:
-    """Чи є Codex і чи ввійшли в нього під підпискою. Відповідає одразу: сам CLI питають у фоні. waiting — іншого агента
-    ще немає, тож людина, можливо, саме входить: питаємо частіше."""
+    """Чи є Codex і чи ввійшли в нього під підпискою. Відповідає одразу: сам CLI питають у фоні. waiting — людина, можливо,
+    саме входить: питаємо частіше. checking — CLI ще не відповів жодного разу: чи ввійшли, невідомо."""
     cli = getattr(chats, "codex", None)
     if cli is None:
-        return {"installed": False, "signed_in": False, "problem": ""}
+        return {"installed": False, "signed_in": False, "checking": False, "note": ""}
     d = cli.describe(SOON) if waiting else cli.describe()
-    return {"installed": d["available"], "signed_in": bool(d["available"] and d["ready"]), "problem": d["problem"] or ""}
+    return {"installed": d["available"], "signed_in": bool(d["available"] and d["ready"]),
+            "checking": bool(d["available"] and not d["asked"]), "note": "" if d["problem"] == NO_LOGIN else d["problem"] or ""}   # «увійдіть» поруч каже сама кнопка
 
 
 def step(claude: dict, codex: dict) -> dict:
@@ -40,6 +44,8 @@ def step(claude: dict, codex: dict) -> dict:
     row = {**claude, "codex": codex, "ready": ready}
     if ready:
         return {"state": "done", "detail": " · ".join(f"{NAMES[p]} готовий" for p in ready), **row}
+    if codex.get("checking"):
+        return {"state": "todo", "detail": "Перевіряю…", **row}
     if claude["installed"] or codex["installed"]:
         return {"state": "todo", "detail": f"{NAMES['claude' if claude['installed'] else 'codex']} встановлено, лишилось увійти", **row}
     return {"state": "todo", "detail": "Агента ще не встановлено", **row}
@@ -49,6 +55,13 @@ def choose(claude: dict, codex: dict, wanted: str) -> str | None:
     """Хто вестиме розмову: кого просить людина, якщо він готовий; інакше перший готовий."""
     ready = step(claude, codex)["ready"]
     return wanted if wanted in ready else None if wanted else next(iter(ready), None)
+
+
+def lost(provider: str, claude: dict, codex: dict) -> bool:
+    """Агент цієї розмови вийшов з облікового запису або зник, а інший готовий: далі вона не піде, потрібна нова. Коли CLI лише
+    не відповів чи ще не відповів, розмова лишається."""
+    mine = codex if provider == "codex" else claude
+    return not mine["signed_in"] and not mine.get("checking") and not mine.get("note") and bool(step(claude, codex)["ready"])
 
 
 def preflight(claude: dict, codex: dict) -> dict:

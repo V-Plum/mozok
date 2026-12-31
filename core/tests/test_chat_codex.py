@@ -95,7 +95,7 @@ def spawn(argv, cwd):
 
 # ---- відомості про Codex ----
 cli = C.CodexCli(log, exe=lambda: "codex.exe", spawn=lambda argv: Server(argv), background=False)
-check("до першого запиту нічого не вигадано", cli.describe() == {"available": True, "ready": False, "problem": "", "models": [], "efforts": [], "limits": None})
+check("до першого запиту нічого не вигадано", cli.describe() == {"available": True, "asked": False, "ready": False, "problem": "", "models": [], "efforts": [], "limits": None})
 cli.refresh(); d = cli.describe()
 check("моделі, зусилля, ліміти", d["ready"] and [m["id"] for m in d["models"]] == ["m-big", "m-small"] and d["efforts"] == ["low", "ultra"] and [(i["id"], i["used"], i["expired"]) for i in d["limits"]["items"]] == [("five_hour", 12, False), ("seven_day", 5, False)])
 check("пошти власника у відомостях немає", "example.test" not in json.dumps(d) and "example.test" not in str(cli._state))

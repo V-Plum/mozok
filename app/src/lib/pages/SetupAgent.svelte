@@ -9,8 +9,8 @@
   const done = $derived(s.state === "done");
   const lead = $derived(done ? "" : s.codex?.installed && !s.installed ? "codex" : "claude");   // одна головна кнопка: ближча до готовності
   const rows = $derived([
-    { id: "claude", has: !!s.installed, signed: !!s.signed_in, plan: t("підписка Claude"), problem: "" },
-    { id: "codex", has: !!s.codex?.installed, signed: !!s.codex?.signed_in, plan: t("підписка ChatGPT"), problem: s.codex?.problem ?? "" },
+    { id: "claude", has: !!s.installed, signed: !!s.signed_in, plan: t("підписка Claude"), note: "", checking: false },
+    { id: "codex", has: !!s.codex?.installed, signed: !!s.codex?.signed_in, plan: t("підписка ChatGPT"), note: s.codex?.note ?? "", checking: !!s.codex?.checking },
   ]);
 </script>
 
@@ -23,9 +23,9 @@
   {#each rows as r (r.id)}
     {#if !done || r.has}
       <li>
-        <span class="who"><b>{cli(r.id)}</b> <span class="muted">{r.signed ? t("готовий") : r.has ? t("лишилось увійти") : r.plan}</span>
-          {#if r.has && !r.signed && r.problem}<span class="muted why">{r.problem}</span>{/if}</span>
-        {#if !r.signed}
+        <span class="who"><b>{cli(r.id)}</b> <span class="muted">{r.signed ? t("готовий") : r.checking ? t("перевіряю…") : r.has ? t("лишилось увійти") : r.plan}</span>
+          {#if r.has && !r.signed && r.note}<span class="muted why">{r.note}</span>{/if}</span>
+        {#if !r.signed && !r.checking}
           <Button kind={r.id === lead ? "accent" : "plain"} {busy} onclick={() => onterminal(`${r.id}_${r.has ? "login" : "install"}`)}>{r.has ? t("Увійти") : t("Встановити")}</Button>
         {/if}
       </li>

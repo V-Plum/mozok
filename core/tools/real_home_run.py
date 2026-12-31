@@ -60,7 +60,9 @@ def wait(what: str, fn, seconds: float, every: float = 1):
             got = fn()
             if got:
                 return got
-        except (OSError, ValueError) as e:
+        except Failed:
+            raise
+        except Exception as e:           # noqa: BLE001 — мережа, WebSocket: ще спробуємо
             got = repr(e)
         time.sleep(every)
     raise Failed(f"не дочекались за {seconds:.0f} с: {what} ({got})")
@@ -111,7 +113,13 @@ class Home:
     def told(self) -> str:
         """Текст сповіщення серцебиття; порожньо — його немає."""
         from aihome_cc.beat import AUTOMATION
-        return next((n["message"] for n in self.ws({"type": "persistent_notification/get"}) or [] if n["notification_id"] == AUTOMATION), "")
+        rows = self.ws({"type": "persistent_notification/get"})
+        need(rows is not None, "Home Assistant не віддав сповіщень")          # помилка — це не «тривоги немає»
+        return next((n["message"] for n in rows if n["notification_id"] == AUTOMATION), "")
+
+    def rules(self) -> list[str]:
+        """id автоматизацій «A drives B», які Home Assistant справді завантажив."""
+        return [str(s["attributes"].get("id")) for s in self.api("GET", "/api/states") if s["entity_id"].startswith("automation.") and s["attributes"].get("friendly_name") == "A drives B"]
 
 
 class Core:
@@ -183,11 +191,12 @@ def writing(home: Home, core: Core) -> None:
     need(r.get("status") == "error", "негодящий текст мав не пройти", r)
     r = core.agent("ha_config_save", kind="automation", config=rule("turn_on"))
     need(r.get("status") == "approval_required", "запис мав чекати на дозвіл", r)
-    need(home.ws({"type": "config/entity_registry/list"}) is not None and not any(e["platform"] == "automation" and e.get("original_name") == "A drives B"
-         for e in home.ws({"type": "config/entity_registry/list"})), "автоматизація з'явилась без дозволу")
+    time.sleep(3)
+    need(not home.rules(), "автоматизація з'явилась без дозволу")
     d = core.api("POST", "/approvals/" + r["approval_id"], {"approve": True})["decided"]
     need(d.get("state") == "done", "дозволено, але не записалось", d)
-    cid = next(str(s["attributes"]["id"]) for s in home.api("GET", "/api/states") if s["entity_id"].startswith("automation.") and s["attributes"].get("friendly_name") == "A drives B")
+    need(len(home.rules()) == 1, "автоматизації після дозволу немає", home.rules())
+    cid = home.rules()[0]
     need(works(home, True), "автоматизація записана, але не працює")
 
     step("зміна, повернення, видалення")
@@ -199,7 +208,8 @@ def writing(home: Home, core: Core) -> None:
     core.api("POST", "/ha/changes/restore", {"id": last["id"], "base": undo["base"]})
     need(works(home, True), "після повернення працює не попередній текст")
     core.approved("ha_config_delete", kind="automation", id=cid)
-    need(home.config(cid) is None, "видалену автоматизацію Home Assistant досі має")
+    need(home.config(cid) is None and not home.rules(), "видалену автоматизацію Home Assistant досі має")
+    need(not works(home, True), "видалена автоматизація досі працює")
     last = core.api("GET", "/ha/changes")["items"][0]
     undo = core.api("GET", "/ha/changes?id=" + urllib.parse.quote(last["id"]))["undo"]
     need(undo, "видалене повернути нема як", last)
@@ -254,7 +264,7 @@ def run(url: str) -> None:
         writing(home, core)
         heartbeat(home, core)
         step("усе гаразд")
-    except Failed:
+    except Exception:                     # noqa: BLE001 — що завгодно: журнал ядра пояснить
         for f in sorted((core.data / "logs").glob("*.log")):
             print(f"--- {f.name}\n" + "\n".join(f.read_text(encoding="utf-8", errors="replace").splitlines()[-60:]))
         raise

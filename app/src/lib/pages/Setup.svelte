@@ -37,13 +37,15 @@
   const agentReady = $derived(step("agent")?.state === "done");
 
   let seenFocus: string | null = null;
+  const readyIn = (d: SetupInfo): string[] => { const r = d.steps.find((s) => s.id === "agent")?.ready; return Array.isArray(r) ? r : []; };
   function apply(next: SetupInfo) {
     const was = opened ? step(opened) : undefined, now = next.steps.find((s) => s.id === opened);
     if (!data) opened = next.next;
     else if (next.focus && next.focus !== seenFocus) { opened = next.focus; side = "steps"; }     // агент показує крок
     else if (was && !settled(was) && settled(now)) opened = next.next;                              // крок щойно завершився
     seenFocus = next.focus;
-    if (next.steps[0].state === "done" && data && data.steps[0].state !== "done" && next.terminal) setupDo("terminal_close").catch(() => {});
+    const ready2 = readyIn(next), had = data ? readyIn(data) : ready2;      // агент увійшов — його термінал більше не потрібен; чужого не чіпаємо
+    if (next.terminal && next.terminal_for && ready2.includes(next.terminal_for) && !had.includes(next.terminal_for)) setupDo("terminal_close").catch(() => {});
     data = next;
   }
   let gen = 0; // відповідь, що запізнилась після дії, не повертає старий стан
@@ -96,7 +98,7 @@
     else if (f.action) await go(null, f.action, f.params ?? {});
   }
   let starting = $state("");
-  const who = $derived.by(() => { const r = step("agent")?.ready; return Array.isArray(r) ? r : []; });  // хто готовий: Claude Code, Codex
+  const who = $derived(data ? readyIn(data) : []);  // хто готовий: Claude Code, Codex
   async function startChat(provider: string) {
     starting = provider || "agent";
     const fresh = !data?.chat;
@@ -269,11 +271,14 @@
       {#if showTerm && host && s.state !== "error"}<div class="term"><Term id="jarvis" url={host} onexit={refresh} /></div>{/if}
     {:else if s.state !== "done"}
       <p class="muted">{t("Бере інформацію про дім і просить змін так само, як агент у вікні: змінює щось лише після вашого схвалення. Потрібен окремий бот, не той, що надсилає сповіщення.")}</p>
+      {#if s.missing?.includes("claude") || s.missing?.includes("login")}
+        <div class="field"><span>{t("Помічник працює лише через Claude Code, під вашою підпискою Claude")}</span><Button kind="accent" busy={busy === "terminal"} onclick={() => terminal("assistant", s.missing?.includes("claude") ? "claude_install" : "claude_login")}>{s.missing.includes("claude") ? t("Встановити Claude Code") : t("Увійти в Claude Code")}</Button></div>
+      {/if}
       {#if s.missing?.includes("bun")}
         <div class="field"><span>{t("Для зв'язку з Telegram потрібен Bun")}</span><Button busy={busy === "terminal"} onclick={() => terminal("assistant", "bun_install")}>{t("Встановити Bun")}</Button></div>
-        {@render stepTerm()}
       {/if}
-      {#if s.missing?.includes("plugin")}
+      {@render stepTerm()}
+      {#if s.missing?.includes("plugin") && !s.missing.includes("claude")}
         <div class="field"><span>{t("Потрібен офіційний плагін Telegram для Claude Code")}</span><Button busy={busy === "assistant_plugin"} onclick={() => go("assistant", "assistant_plugin")}>{t("Встановити плагін")}</Button></div>
       {/if}
       {#if !s.missing?.length}

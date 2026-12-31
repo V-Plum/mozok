@@ -160,8 +160,8 @@ check("без входу розмови немає", refused(do, "chat", part="�
 do("terminal", what="claude_login"); check("вхід — видимий термінал з офіційною командою", terms[-1]["command"] == '"C:\\claude.exe" auth login' and terms[-1]["once"])
 check("чужа команда в термінал", refused(do, "terminal", what="format c:"))
 class Codex:                    # AH-190: другий можливий агент
-    have, ready, asked = False, False, []
-    def describe(self, retry=300): self.asked.append(retry); return {"available": self.have, "ready": self.ready, "problem": "" if self.ready or not self.have else "Codex не увійшов у ChatGPT."}
+    have, ready, asked, told, problem = False, False, [], True, ""
+    def describe(self, retry=300): self.asked.append(retry); return {"available": self.have, "ready": self.ready, "asked": self.told, "problem": self.problem}
 cx = f.chats.codex = Codex()
 check("Codex: входу без встановлення немає", refused(do, "terminal", what="codex_login", part="встановіть Codex"))
 do("terminal", what="codex_install"); check("Codex: офіційна команда у видимому терміналі", "chatgpt.com/codex/install.ps1" in terms[-1]["command"] and terms[-1]["once"])
@@ -169,10 +169,19 @@ cx.have, o.codex_exe = True, lambda wrapper=False: r"C:\codex.exe"; do("terminal
 check("Codex: вхід своєю командою", terms[-1]["command"] == '"C:\\codex.exe" login' and st("agent")["codex"]["installed"] and st("agent")["state"] == "todo" and cx.asked[-1] < 60)
 check("Codex: на сервері без браузера — код для сторінки", o.setup_agent.login_command("codex_login", None, "/x/codex", False) == '"/x/codex" login --device-auth')
 cx.ready = True; check("досить самого Codex", st("agent")["state"] == "done" and st("agent")["detail"] == "Codex готовий" and s.describe()["next"] == "home" and s._pf_agent()["state"] == "ok")
+cx.ready = False; from aihome_cc.codex_cli import NO_LOGIN
+cx.told = False; check("Codex ще не відповів — «не ввійшли» не кажемо", st("agent")["detail"] == "Перевіряю…" and st("agent")["codex"]["checking"]); cx.told = True
+cx.problem = NO_LOGIN; check("просто не ввійшли: кнопка каже все сама", st("agent")["codex"]["note"] == "")
+cx.problem = "Codex увійшов не через ChatGPT. Mozok працює з Codex лише під підпискою, без ключів API."; note_en = i18n.localize(st("agent"), "en")["codex"]["note"]
+check("інша причина — мовою людини", note_en.startswith("Codex is not signed in through ChatGPT")); cx.problem = ""; cx.ready = True
+check("помічник у Telegram потребує саме Claude Code — і крок це каже", st("assistant")["missing"][0] == "login")
 check("кого просять, той і мусить бути готовий", refused(do, "chat", provider="claude", part="увійдіть") and refused(do, "chat", provider="x"))
 do("chat"); check("розмову веде Codex", f.chats.chats["c1"].meta["provider"] == "codex"); f.chats.chats.clear()
-ha_runs["login"] = {"loggedIn": True}; s._memo.clear(); check("готові обидва", st("agent")["ready"] == ["claude", "codex"] and cx.asked[-1] == 300)
-do("chat", provider="codex"); check("обрали Codex", f.chats.chats["c1"].meta["provider"] == "codex"); f.chats.chats.clear()
+ha_runs["login"] = {"loggedIn": True}; s._memo.clear(); check("готові обидва", st("agent")["ready"] == ["claude", "codex"] and cx.asked[-1] < 60)
+s._cli_at.clear(); s.describe(); check("ніхто не входить — питаємо рідко", cx.asked[-1] == 300)
+do("chat", provider="codex"); check("обрали Codex", f.chats.chats["c1"].meta["provider"] == "codex")
+cx.told = False; cx.ready = False; check("CLI ще мовчить — розмова на місці", s.describe()["chat"] == "c1"); cx.told = True; cx.problem = "Codex не відповів на запит про вхід і моделі."; check("…і коли він не відповів", s.describe()["chat"] == "c1"); cx.problem = ""
+check("з Codex вийшли, Claude Code готовий: майстер пропонує почати знову", s.describe()["chat"] is None); do("chat"); check("…і починає", f.chats.chats["c1"].meta["provider"] == "claude"); cx.ready = True; f.chats.chats.clear()
 do("chat"); check("не обирали — Claude Code", f.chats.chats["c1"].meta["provider"] == "claude"); f.chats.chats.clear(); f.chats.codex = None
 s._memo.clear()
 check("агент готовий → далі дім", s.describe()["next"] == "home")

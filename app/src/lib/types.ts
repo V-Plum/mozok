@@ -539,7 +539,7 @@ export interface SetupStep {
   id: "agent" | "home" | "vm" | "protect" | "heartbeat" | "autostart" | "alerts" | "assistant";
   title: string; summary: string; detail: string; optional: boolean;
   state: "done" | "todo" | "error" | "skipped" | "wait" | "na";
-  installed?: boolean; signed_in?: boolean; codex?: { installed: boolean; signed_in: boolean; problem: string }; ready?: boolean | string[]; // агент; ready — ще й помічник
+  installed?: boolean; signed_in?: boolean; codex?: { installed: boolean; signed_in: boolean; checking: boolean; note: string }; ready?: boolean | string[]; // агент; ready — ще й помічник
   vms?: SetupVm[]; chosen?: string; found?: boolean; job?: { state: "running" | "done" | "failed"; detail: string; pct: number } | null; // машина
   options?: string[];                                                           // серцебиття: служби notify.*
   missing?: string[]; name?: string;                                            // помічник
@@ -561,7 +561,7 @@ export interface SetupInfo {
   cancelled?: boolean;             // його вже скасовано: перезапуск лише поверне все, як було
   preflight?: { state: "ok" | "warn" | "bad"; items: PreflightItem[]; problems: number };
   active: boolean; steps: SetupStep[]; next: SetupStep["id"] | null; left: number; focus: SetupStep["id"] | null;
-  chat: string | null; terminal: string | null; tested: number | null; result?: string;
+  chat: string | null; terminal: string | null; terminal_for?: string; tested: number | null; result?: string;
   pair: { bot: string; code: string; private: boolean; found: string | null } | null;
 }
 export interface HomeInfo {
