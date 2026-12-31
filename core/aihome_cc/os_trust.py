@@ -79,6 +79,11 @@ def _walk(path: str) -> str | None:
     return at
 
 
+def _count(seen: set[str], path) -> None:
+    if len(seen) > MAX_FILES:
+        raise Doubt(f"Mozok не може перевірити, хто змінює код, який він запускає: у теці забагато файлів ({path}).")
+
+
 def check(path: pathlib.Path | str, seen: set[str] | None = None) -> None:
     """Шлях, а якщо це тека — весь її вміст із тим, куди ведуть посилання. Doubt — вірити не можна."""
     seen = set() if seen is None else seen
@@ -89,8 +94,7 @@ def check(path: pathlib.Path | str, seen: set[str] | None = None) -> None:
             if real is None or real in seen:
                 continue
             seen.add(real)
-            if len(seen) > MAX_FILES:
-                raise Doubt(f"Mozok не може перевірити, хто змінює код, який він запускає: у теці забагато файлів ({path}).")
+            _count(seen, path)
             if not os.path.isdir(real):
                 continue
             with os.scandir(real) as rows:
@@ -102,6 +106,7 @@ def check(path: pathlib.Path | str, seen: set[str] | None = None) -> None:
                     if stat.S_ISREG(st.st_mode):         # найчастіше: шлях над ним уже перевірено
                         _check(e.path, st)
                         seen.add(e.path)
+                        _count(seen, path)
                     else:
                         queue.append(e.path)
     except (OSError, RecursionError) as e:
