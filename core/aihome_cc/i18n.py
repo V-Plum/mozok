@@ -338,6 +338,10 @@ EN = {
     "Перезавантажити інтеграцію": "Reload the integration",
     "хост Home Assistant": "the Home Assistant host", "цей комп'ютер": "this computer",
     "Такого оновлення немає.": "There is no such update.",
+    "Такого оновлення в переліку немає.": "There is no such update in the list.",
+    "Прошивки пристроїв Mozok не встановлює й не розбирає.": "Mozok neither installs nor reviews device firmware.",
+    "Для цього вже немає оновлення: встановлено останню версію.": "There is no update for this any more: the latest version is installed.",
+    "Home Assistant не каже, яка версія нова: розбирати нічого.": "Home Assistant does not say which version is new: there is nothing to review.",
     "Прошивки пристроїв звідси не встановлюються.": "Device firmware is not installed from here.",
     "Для цього оновлення немає: встановлена версія остання.": "Nothing to update: the installed version is the latest.",
     "Це оновлення вже встановлюється.": "This update is already being installed.",
@@ -558,6 +562,9 @@ EN = {
 
 # Шаблони з числами й часом; групи, позначені T, перекладаються рекурсивно.
 _PATTERNS = [
+    (re.compile(r"^Агентові доручено розібрати оновлення: «(.+)»$"), "The agent was asked to review an update: “{0}”", ()),
+    (re.compile(r"^Висновок про оновлення (\S+) (.+): ризик (\w+), потрібне (\w+), порада (\w+)$"),
+     "Verdict on update {0} {1}: risk {2}, needed {3}, advice {4}", ()),
     (re.compile(r"^Доручення «(.+)» не запустилось$"), "Errand “{0}” did not start", ()),
     (re.compile(r"^(\d+) попередні підсумки ще не прочитано — нового запуску немає\.?$"), "{0} earlier results are still unread — no new run", ()),
     (re.compile(r"^[Уу]же працює (\d+) доручення — це чекає своєї черги\.?$"), "{0} errands are already running — this one waits its turn", ()),

@@ -285,6 +285,10 @@ export async function decideApproval(id: string, approve: boolean, always = fals
 export async function updates(refresh = false): Promise<UpdatesInfo> {
   return call<UpdatesInfo>("/api/v1/updates" + (refresh ? "?refresh=1" : ""));
 }
+/** «Розібрати агентом» (AH-249): ядро відкриває розмову з довідкою про оновлення; повторне натискання — та сама розмова. */
+export async function updateReview(id: string): Promise<UpdatesInfo & { opened: string }> {
+  return call("/api/v1/updates/review", { id });
+}
 export async function updateNotes(entity: string): Promise<string> {
   return (await call<{ notes: string }>("/api/v1/updates/notes?entity=" + encodeURIComponent(entity))).notes;
 }

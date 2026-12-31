@@ -49,6 +49,7 @@ class ServiceFacade:
         self.vitals = None                    # vitals.Vitals — ставить ядро
         self.behavior = None                  # data.BehaviorData — ставить ядро
         self.updates = None                   # Updates — ставить ядро
+        self.reviews = None                   # update_review.Reviews — висновки агентів про оновлення (AH-249)
         self.backups = None                   # Backups — ставить ядро
         self.plugins = None                   # plugins.Plugins — ставить ядро (AH-159)
         self.links = None                     # mcp_http.Links — ставить ядро

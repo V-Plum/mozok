@@ -949,7 +949,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
             title, context, ask = ask_about.build(facade, kind, ref, lang)
             about = ask_about.key(kind, ref)
             with about_lock:                                      # два натискання поспіль — одна розмова
-                old = next((c for c in facade.chats.chats.values() if c.meta.get("about") == about), None)
+                old = next((c for c in list(facade.chats.chats.values()) if c.meta.get("about") == about), None)
                 if old is not None:
                     return old, False
                 chat = facade.chats.create(title, "", "", "", "manual", None, True, about=about, spare=1)
@@ -1222,8 +1222,57 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         return _Json(out)
 
     # ---- оновлення Home Assistant: перелік і примітки (лише читання) ----
+    review_lock = threading.Lock()
+
+    def _updates(refresh: bool = False) -> dict:
+        d = facade.updates.describe(refresh)
+        return facade.reviews.attach(d) if getattr(facade, "reviews", None) is not None else d
+
     async def updates_get(r):
-        return _Json(await run_in_threadpool(facade.updates.describe, r.query_params.get("refresh") == "1"))
+        return _Json(await run_in_threadpool(_updates, r.query_params.get("refresh") == "1"))
+
+    async def updates_review(r):
+        """«Розібрати агентом» (AH-249): {"id": update.…} → розмова з довідкою про оновлення й проханням оцінити його.
+        Друге натискання на тій самій версії відкриває ту саму розмову."""
+        from ..agents import AgentError
+        from .. import update_review as review
+        try:
+            body = await r.json()
+        except ValueError:
+            body = {}
+        entity = body.get("id") if isinstance(body, dict) else None
+        lang = lang_of(r)
+
+        def go():
+            item = review.find(facade, entity)
+            about = review.key(item)
+            have = lambda: next((c for c in list(facade.chats.chats.values()) if c.meta.get("about") == about), None)
+            with review_lock:
+                old = have()
+            if old is not None:                                   # розмова вже є: приміток з мережі не чекаємо
+                return old, False
+            _, title, context, ask = review.build(facade, entity, lang, item=item)       # мережа — поза замком
+            with review_lock:                                     # створення й перше повідомлення разом: друге натискання
+                old = have()                                      # не отримає розмову, яку перше ще може закрити
+                if old is not None:
+                    return old, False
+                chat = facade.chats.create(title, "", "", "", "manual", None, True, about=about, spare=1)
+                try:
+                    chat.send(ask, r.state.actor, context=context)
+                except Exception:
+                    try:
+                        facade.chats.close(chat.meta["id"])      # розмова без питання нікому не потрібна
+                    except Exception:                             # noqa: BLE001
+                        pass
+                    raise
+            return chat, True
+        try:
+            chat, new = await run_in_threadpool(go)
+        except (review.ReviewError, AgentError) as e:
+            return _chat_err(e)
+        if new:
+            facade.journal.add(r.state.actor, "updates.review", True, f"Агентові доручено розібрати оновлення: «{chat.meta['title']}»")
+        return _Json(dict(await run_in_threadpool(_updates), opened=chat.meta["id"]))
 
     async def updates_notes(r):
         from ..updates import UpdatesError
@@ -1751,6 +1800,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         Route("/api/v1/plugins/{plugin_id}", v1(plugins_set, "local"), methods=["POST"]),
         Route("/api/v1/updates", v1(updates_get), methods=["GET"]),
         Route("/api/v1/updates/notes", v1(updates_notes), methods=["GET"]),
+        Route("/api/v1/updates/review", v1(updates_review, "act"), methods=["POST"]),
         Route("/api/v1/backups", v1(backups_get), methods=["GET"]),
         Route("/api/v1/backups", v1(backups_set, "act"), methods=["POST"]),
         Route("/api/v1/backups/snapshots", v1(backups_snapshots), methods=["GET"]),

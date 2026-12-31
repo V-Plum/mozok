@@ -586,7 +586,7 @@
         {:else if page === "backups"}
           <Backups {toast} />
         {:else if page === "updates"}
-          <Updates {toast} onsetup={() => (page = "settings")} />
+          <Updates {toast} onsetup={() => (page = "settings")} onchat={openChat} />
         {:else if page === "agents"}
           {#if agentView === "chats"}<Chats {toast} />{:else if agentView === "errands"}<Errands {toast} onchat={openChat} />{:else}<Agents {toast} />{/if}
         {:else if page === "data"}

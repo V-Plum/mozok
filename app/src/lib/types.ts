@@ -37,6 +37,18 @@ export interface SystemState {
   at: number;
 }
 /** Оновлення в Home Assistant (AH-158): сутність update.*. */
+/** Висновок агента про оновлення (AH-249): думка, а не рішення — оновлення вона не запускає. */
+export interface UpdateReview {
+  risk: "low" | "medium" | "high";
+  needed: "yes" | "optional" | "no";
+  advice: "now" | "backup_first" | "wait" | "skip";
+  why: string;
+  benefit: string;
+  where: string;
+  version: string;
+  at: number;
+  by: string;
+}
 export interface UpdateItem {
   id: string;
   name: string;
@@ -55,6 +67,10 @@ export interface UpdateItem {
   /** Стороння інтеграція: після встановлення код підхопиться лише з перезапуском Home Assistant (AH-267). */
   restart_after?: boolean;
   backup: boolean;
+  /** Висновок агента для нинішньої версії, якщо її вже розбирали. */
+  review?: UpdateReview;
+  /** Розмова, де це оновлення розбирається, якщо вона ще відкрита. */
+  review_chat?: string;
 }
 export interface UpdatesInfo {
   items: UpdateItem[];

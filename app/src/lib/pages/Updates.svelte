@@ -3,19 +3,20 @@
   // (знімок стану → вікно тиші → дія → очікування → порівняння) і його звіт.
   import { onMount } from "svelte";
   import { slide } from "svelte/transition";
-  import { core, isWeb, opAsk, ops as loadOps, opStart, opsTargets, updateNotes, updates as loadUpdates, why } from "$lib/core.svelte";
-  import { locale, t } from "$lib/i18n.svelte";
+  import { core, isWeb, opAsk, ops as loadOps, opStart, opsTargets, updateNotes, updateReview, updates as loadUpdates, why } from "$lib/core.svelte";
+  import { locale, N, t } from "$lib/i18n.svelte";
   import { prefs } from "$lib/prefs.svelte";
-  import type { ActionDef, OpPlan, OpReport, OpRequest, OpRun, OpsInfo, OpsTargets, UpdateItem, UpdatesInfo } from "$lib/types";
+  import type { ActionDef, OpPlan, OpReport, OpRequest, OpRun, OpsInfo, OpsTargets, UpdateItem, UpdateReview, UpdatesInfo } from "$lib/types";
   import Button from "$lib/ui/Button.svelte";
   import Dialog from "$lib/ui/Dialog.svelte";
   import Dot from "$lib/ui/Dot.svelte";
   import Ring from "$lib/ui/charts/Ring.svelte";
 
-  let { toast, onsetup }: { toast: (ok: boolean, text: string) => void; onsetup: () => void } = $props();
+  let { toast, onsetup, onchat }: { toast: (ok: boolean, text: string) => void; onsetup: () => void; onchat: (id: string) => void } = $props();
 
   let info = $state<UpdatesInfo | null>(null);
   let notes = $state<Record<string, string>>({}); // відкриті примітки
+  let reviewing = $state(""); // оновлення, для якого зараз відкривається розмова з агентом
   let busy = $state(false);
   let rest = $state<"" | "software" | "firmware">("");
   let ops = $state<OpsInfo | null>(null);
@@ -159,6 +160,30 @@
       busy = false;
     }
   }
+  // Розбір агентом (AH-249): розмова з довідкою про оновлення. Висновок агента — думка поруч з оновленням;
+  // кнопка «Оновити» та її підтвердження від нього не залежать.
+  async function review(x: UpdateItem) {
+    if (reviewing) return;
+    if (x.review_chat) return onchat(x.review_chat); // розмова вже відкрита — ядро питати нема про що
+    reviewing = x.id;
+    try {
+      const r = await updateReview(x.id);
+      info = r;
+      if (r.opened) onchat(r.opened);
+    } catch (e) {
+      toast(false, why(e, t("Не вдалося відкрити розмову: ядро не відповіло.")));
+    } finally {
+      reviewing = "";
+    }
+  }
+  const RISK: Record<UpdateReview["risk"], [string, "ok" | "warn" | "crit"]> = { low: [N("низький"), "ok"], medium: [N("середній"), "warn"], high: [N("високий"), "crit"] };
+  const NEEDED: Record<UpdateReview["needed"], string> = { yes: N("так"), optional: N("за бажанням"), no: N("ні") };
+  const ADVICE: Record<UpdateReview["advice"], string> = { now: N("оновити зараз"), backup_first: N("спершу бекап"), wait: N("зачекати"), skip: N("пропустити") };
+  function reviewed(r: UpdateReview): string {
+    if (!Number.isFinite(r.at)) return "?";
+    const d = new Date(r.at * 1000);
+    return d.toLocaleString(locale(), { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  }
   async function toggleNotes(x: UpdateItem) {
     if (x.id in notes) {
       delete notes[x.id];
@@ -188,9 +213,23 @@
   });
 </script>
 
+{#snippet verdict(r: UpdateReview)}
+  <div class="verdict selectable">
+    <div class="marks">
+      <span class="mark"><Dot state={RISK[r.risk][1]} size="s" />{t("Ризик")}: {t(RISK[r.risk][0])}</span>
+      <span class="mark">{t("Потрібне дому")}: {t(NEEDED[r.needed])}</span>
+      <span class="mark">{t("Порада")}: {t(ADVICE[r.advice])}</span>
+    </div>
+    <span>{r.why}</span>
+    {#if r.benefit}<span><span class="muted">{t("Користь")}:</span> {r.benefit}</span>{/if}
+    {#if r.where}<span><span class="muted">{t("Де застосувати")}:</span> {r.where}</span>{/if}
+    <span class="muted by">{t("Думка агента ({by}) про версію {v}, {when}. Оновлення вона не запускає, і підтвердження від неї не змінюються.", { by: r.by || "?", v: r.version, when: reviewed(r) })}</span>
+  </div>
+{/snippet}
+
 {#snippet row(x: UpdateItem)}
   <li>
-    <div class="row">
+    <div class="row upd">
       <Dot state={x.unavailable ? "unknown" : x.available ? "warn" : "ok"} size="s" />
       <div class="it">
         <span class="selectable">{x.name}</span>
@@ -200,10 +239,14 @@
         <Button kind="ghost" onclick={() => toggleNotes(x)}>{x.id in notes ? t("Сховати примітки") : t("Примітки до випуску")}</Button>
       {/if}
       {#if x.available && canAct && x.kind !== "firmware"}
+        <Button kind="ghost" busy={reviewing === x.id} disabled={!!reviewing} onclick={() => review(x)}>
+          {x.review_chat ? t("Відкрити розбір") : x.review ? t("Розібрати знову") : t("Розібрати агентом")}
+        </Button>
         <Button kind="accent" busy={planning === x.id} disabled={!!current || x.in_progress} onclick={() => request(x.id, { update: x.id })}>{t("Оновити")}</Button>
       {/if}
     </div>
     {#if x.available && x.url}<span class="muted url selectable">{x.url}</span>{/if}
+    {#if x.review && RISK[x.review.risk] && NEEDED[x.review.needed] && ADVICE[x.review.advice]}{@render verdict(x.review)}{/if}
     {#if x.id in notes}
       <pre class="selectable" transition:slide={{ duration: prefs.motion ? 180 : 0 }}>{notes[x.id]}</pre>
     {/if}
@@ -445,6 +488,14 @@
   pre {
     margin: var(--s2) 0 0; padding: var(--s3) var(--s4); max-height: 320px; overflow: auto; border-radius: var(--r-s);
     background: rgb(var(--base) / 0.55); font: 12px/1.5 "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; color: var(--muted);
+  }
+  .verdict { display: grid; gap: 3px; margin: var(--s2) 0 0 20px; padding: var(--s2) var(--s3); border-radius: var(--r-s); background: var(--hover); font-size: var(--f-s); overflow-wrap: anywhere; }
+  .marks { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s4); font-weight: 600; }
+  .mark { display: inline-flex; align-items: center; gap: 6px; }
+  .by { font-size: var(--f-xs); }
+  @media (max-width: 760px) {
+    .upd { flex-wrap: wrap; justify-content: flex-end; }
+    .upd > .it { flex: 1 1 calc(100% - 40px); }
   }
   .run { padding-bottom: var(--s4); }
   .banner { box-shadow: inset 0 0 0 1px var(--accent); }

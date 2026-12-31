@@ -94,6 +94,8 @@ class AppCore:
         backups_mod.register(self.facade.checks, self.facade.backups)
         self.facade.jobs.last_ok_fn = self.facade.backups.last_ok_for_job      # AH-177: надолуження за журналами копій
         self.facade.updates = Updates(self.log)
+        from .update_review import Reviews
+        self.facade.reviews = Reviews(self.facade, self.log)
         self.facade.ops = HaOps(self.facade, self.log)
         ha_ops_mod.jobs_registry = self.facade.jobs      # AH-177: плановий перезапуск ПК — завдання ядра після міграції
         self.facade.model = HouseModel(self.facade, self.log)

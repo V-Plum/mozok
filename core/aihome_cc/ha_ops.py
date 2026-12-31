@@ -561,6 +561,13 @@ MCP_TOOLS: dict[str, dict] = {
                                       "очікування, порівняння. Додатки й інтеграції — зі схваленням власника; ядро, ОС і Supervisor — "
                                       "лише власник у застосунку.",
                        "params": {"entity": "string"}},
+    "update_review": {"description": "Зберегти висновок про оновлення (entity з updates_list) для власника: risk = low | medium | high; "
+                                     "needed = yes | optional | no (чи потрібне цьому дому); advice = now | backup_first | wait | skip; "
+                                     "why — чому ризик такий; benefit — користь; where — де нове застосувати. Кожен текст — один "
+                                     "короткий рядок. version — нова версія, яку ви розбирали (з довідки чи updates_list); якщо вона вже "
+                                     "інша, висновок не збережеться. Нічого не встановлює; висновок видно біля оновлення, доки версія та сама.",
+                      "params": {"entity": "string", "version": "string", "risk": "string", "needed": "string", "advice": "string", "why": "string",
+                                 "benefit": "string?", "where": "string?"}},
     "restart": {"description": "Перезапуск під наглядом: kind = core (Home Assistant), addon (target = slug), entry (інтеграція, target = id) — "
                                "зі схваленням власника. host і pc — лише власник у застосунку.",
                 "params": {"kind": "string", "target": "string?"}},
@@ -607,6 +614,14 @@ def _mcp_plan(facade, tool: str, args: dict) -> dict:
 
 def mcp_plan(facade, tool: str, args: dict) -> tuple[dict, str, str, str, str]:
     """(чисті параметри, risk, назва, ціль, пояснення) — у тому вигляді, як їх чекає шлюз агентів."""
+    if tool == "update_review":          # лише запис думки агента поруч з оновленням: нічого не встановлює й не змінює
+        from . import update_review as review
+        try:
+            item = review.find(facade, _arg(args, "entity"))
+            return ({"entity": item["id"], "version": review.same_version(item, args.get("version")), **review.clean(args)}, "safe", "Висновок про оновлення", str(item.get("name") or item["id"])[:80],
+                    "Агент зберігає свою оцінку оновлення; саме оновлення не запускається.")
+        except review.ReviewError as e:
+            raise OpsError(str(e)) from None
     plan = _mcp_plan(facade, tool, args)
     if tool == "update_install":
         clean = {"entity": plan["entity"]}
@@ -623,6 +638,16 @@ def mcp_plan(facade, tool: str, args: dict) -> tuple[dict, str, str, str, str]:
 def mcp_execute(facade, tool: str, args: dict, actor: str) -> str:
     """Після схвалення: план будується ЗАНОВО з зафіксованих параметрів — якщо за цей час дія стала
     небезпечною чи неможливою (оновлення вже стоїть, інший прогін триває), вона не запуститься."""
+    if tool == "update_review":
+        from . import update_review as review
+        try:
+            rec = facade.reviews.save(args["entity"], args, actor)
+        except review.ReviewError as e:
+            raise OpsError(str(e)) from None
+        # У журнал — лише назва й значення з переліків: вільний текст агента інші агенти з журналу читати не мають.
+        facade.journal.add(actor, "updates.verdict", True, f"Висновок про оновлення {args['entity']} {rec['version']}: "
+                           f"ризик {rec['risk']}, потрібне {rec['needed']}, порада {rec['advice']}")
+        return f"Висновок збережено для версії {rec['version']}: власник бачить його біля оновлення в Mozok."
     plan = _mcp_plan(facade, tool, args)
     if plan["risk"] == "dangerous":
         raise OpsError("Ця дія небезпечна й агентам недоступна: її виконує лише власник у вікні застосунку.")
