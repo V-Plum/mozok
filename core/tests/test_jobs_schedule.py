@@ -60,7 +60,7 @@ reg5.start("d", manual=True)
 on_disk = json.loads(s5.read_text(encoding="utf-8"))["d"]
 check("a started job is marked on disk before it runs", isinstance(on_disk.get("running_since"), float))
 for _ in range(300):
-    if not {r["id"]: r for r in reg5.list()}["d"]["running"]: break
+    if not {r["id"]: r for r in reg5.list()}["d"]["running"] and "running_since" not in json.loads(s5.read_text(encoding="utf-8"))["d"]: break   # запис стану йде слідом за процесом
     time.sleep(0.1)
 after = json.loads(s5.read_text(encoding="utf-8"))["d"]
 row = {r["id"]: r for r in reg5.list()}["d"]
