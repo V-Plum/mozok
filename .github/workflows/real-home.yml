@@ -13,10 +13,14 @@ on:
       - core/tools/real_home_run.py
       - core/aihome_cc/beat.py
       - core/aihome_cc/onboarding.py
+      - core/aihome_cc/setup_preflight.py
+      - core/aihome_cc/setup_mcp.py
       - core/aihome_cc/home.py
       - core/aihome_cc/core.py
       - core/aihome_cc/lifecycle.py
       - core/aihome_cc/agent_gateway.py
+      - core/aihome_cc/gateway_tools.py
+      - core/aihome_cc/approvals.py
       - core/aihome_cc/gateway_parts.py
       - core/aihome_cc/adapters/http_shared.py
       - core/aihome_cc/adapters/http_home.py
