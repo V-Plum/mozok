@@ -42,7 +42,7 @@ import zlib
 
 from . import backup_records as br
 from . import backup_run as run
-from . import paths, sole_writer
+from . import mount_point, paths, sole_writer
 from .os_process import NO_WINDOW
 
 FILE = paths.STATE / "restore_verify.json"
@@ -61,7 +61,11 @@ RUNNING = "Перевірка відновлення вже виконуєтьс
 BUSY = "Копія саме робиться: перевірку відкладено."
 WARN_DAYS = 45
 FULL_DAYS = 365
+RETRY_SEC = 5                  # сховище не відкрилось: мережа чи диск могли саме прокидатись, тож питаємо ще раз
 _GLOB = set("*?[]\\")
+
+
+_BROKEN = (tarfile.TarError, zlib.error, EOFError, OSError, ValueError)
 
 
 class VerifyError(Exception):
@@ -70,6 +74,23 @@ class VerifyError(Exception):
 
 class _Offline(Exception):
     """Сховище зникло посеред перевірки: висновку немає."""
+
+
+def _same(name: str) -> str:
+    """Назва для порівняння: великі й малі літери однакові лише у Windows."""
+    return name.lower() if os.name == "nt" else name
+
+
+class Left:
+    """Чого сама копія не прочитала: файл або ціла тека з переліку виконавця копії. Порівнюємо шляхи цілком, а не шматками."""
+
+    def __init__(self, st: dict):
+        self._paths = {br.norm(run.plain(x)) for x in st.get("skipped") or [] if isinstance(x, str) and x}
+        self._more = bool(st.get("skipped_more"))           # перелік не вліз: чого в ньому бракує — невідомо
+
+    def __contains__(self, full: str) -> bool:
+        p = pathlib.PurePath(br.norm(full))
+        return self._more or any(str(x) in self._paths for x in (p, *p.parents))
 
 
 def sha(path, chunk: int = 1 << 20) -> str:
@@ -263,7 +284,11 @@ class Verify:
         if not self._targets():
             raise VerifyError("Копій, які веде Mozok, ще немає: перевіряти нічого.")
         lock = self._begin()
-        threading.Thread(target=self._guarded, args=(by, tids, lock), daemon=True, name="backup-verify").start()
+        try:
+            threading.Thread(target=self._guarded, args=(by, tids, lock), daemon=True, name="backup-verify").start()
+        except RuntimeError:                                # потоку не дали: замок не має лишитись назавжди
+            self._end(lock)
+            raise VerifyError("Перевірку не вдалося запустити. Спробуйте ще раз.") from None
         return self.state()
 
     def _begin(self):
@@ -275,8 +300,10 @@ class Verify:
             return lock
 
     def _end(self, lock) -> None:
-        sole_writer.release(lock)
-        self._mine = False
+        try:
+            sole_writer.release(lock)
+        finally:
+            self._mine = False
 
     def scheduled(self, by: str = "розклад") -> dict | None:
         """Для завдання за розкладом: перевірити, кому час. None — перевірка вже йде (її запустили з вікна)."""
@@ -318,7 +345,7 @@ class Verify:
         for t in self._targets():
             if tids is not None and t["id"] not in tids:
                 continue
-            started, prev = self._now(), {}
+            started, prev, before = self._now(), {}, run.read_state(t["id"]).get("last_start")
             try:
                 row = self._one(t)
             except VerifyError as e:
@@ -329,13 +356,15 @@ class Verify:
                 row = {"ok": False if self._there(t) else None, "result": str(e) if self._there(t) else OFFLINE}
             except BackupError as e:                         # перелік копій не дістався: чому саме — словами причини
                 self.log.info("перевірка відновлення %s: %s", t["id"], e)
-                row = {"ok": None, "result": f"{e} Перевірку відкладено." if self._there(t) else OFFLINE}
+                row = {"ok": None, "result": f"{str(e).rstrip('. ')}. Перевірку відкладено." if self._there(t) else OFFLINE}
             except subprocess.TimeoutExpired:
                 row = {"ok": False, "result": "Копія не відповіла вчасно: перевірку зупинено."}
             except Exception as e:                           # noqa: BLE001 — підсумок має дійти до людини
                 self.log.exception("перевірка відновлення %s", t["id"])
                 row = {"ok": False, "result": f"Перевірку не вдалося провести: {type(e).__name__}"}
-            row = {"checked": 0, "matched": 0, "changed": 0, "missing": 0, "differ": 0, "copy": None, **row,
+            if row["ok"] is False and run.read_state(t["id"]).get("last_start") != before:
+                row = {"ok": None, "result": BUSY}           # поки звіряли, почалась нова копія: дзеркало вже інше, старий архів могли прибрати
+            row = {"checked": 0, "matched": 0, "changed": 0, "missing": 0, "differ": 0, "skipped": 0, "copy": None, **row,
                    "at": self._now(), "took": round(self._now() - started, 1), "by": by}
             try:
                 with self._file():
@@ -363,11 +392,23 @@ class Verify:
     # ---- одна копія ----
     @staticmethod
     def _there(t: dict) -> bool:
-        """Чи тека сховища зараз на місці (архів через SSH — невідомо, тож так)."""
-        if "restic" in t:
-            return os.path.isfile(run.long(pathlib.Path(t["restic"]["repo"]) / "config"))
+        """Чи тека сховища зараз на місці (архів через SSH — невідомо, тож так). Тека є, а всередині не те — це вже збій копії."""
         a = t.get("archives") or {}
-        return bool(a.get("host")) or "dir" not in a or os.path.isdir(run.long(a["dir"]))
+        at = t["restic"]["repo"] if "restic" in t else t["mirror"] if "mirror" in t else None if a.get("host") else a.get("dir")
+        if at is None:
+            return True
+        return os.path.isdir(run.long(at)) and not mount_point.lost(at, run.read_state(t["id"]).get("mount"))
+
+    def _copies(self, t: dict) -> list[dict]:
+        """Копії, які є просто зараз, а не ті, що пам'ятає сторінка: старий знімок чи архів міг уже зникнути."""
+        from .backups import RepoError
+        try:
+            return self.backups.copies(t["id"], refresh=True)
+        except RepoError:
+            if not self._there(t):
+                raise _Offline() from None
+            time.sleep(RETRY_SEC)
+            return self.backups.copies(t["id"], refresh=True)
 
     def _one(self, t: dict) -> dict:
         rec = t["rec"]
@@ -375,15 +416,21 @@ class Verify:
         if isinstance(st.get("last_start"), (int, float)) and st["last_start"] > (st.get("last_end") or 0) \
                 and self._now() - st["last_start"] < 12 * 3600:
             return {"ok": None, "result": BUSY}              # копія пишеться: дзеркало наполовину нове, restic зайнятий
-        copies = [c for c in self.backups.copies(t["id"]) if isinstance(c.get("time"), (int, float))]
-        if not copies:
+        copies = [c for c in self._copies(t) if isinstance(c.get("time"), (int, float))]
+        if not copies and not st.get("last_ok"):
             return {"ok": None, "result": "Копії ще немає: перевіряти нічого."}
-        if "mirror" in t and not os.path.isdir(run.long(t["mirror"])):
+        if not self._there(t):
             return {"ok": None, "result": OFFLINE}
+        if not copies:
+            raise VerifyError("Копії робились, а у сховищі їх немає.")
         copy = newest(copies, "archives" in t)
         # Файл, що змінився, поки копія робилась, міг потрапити в неї ще старим: межа — початок копіювання.
         began = st.get("last_start") if isinstance(st.get("last_start"), (int, float)) else copy["time"]
-        picks = sample(list(rec["sources"]), br.Excludes(self.backups.shared, rec["exclude"]), min(copy["time"], began), rng=self._rng)
+        sources = list(rec["sources"])
+        if "restic" in t and copy.get("paths"):              # теку могли додати до копії вже після цього знімка
+            inside = {br.norm(x) for x in copy["paths"] if isinstance(x, str)}
+            sources = [s for s in sources if br.norm(s) in inside]
+        picks = sample(sources, br.Excludes(self.backups.shared, rec["exclude"]), min(copy["time"], began), rng=self._rng)
         if not picks:
             return {"ok": None, "copy": copy["id"], "result": "У теках немає файлів, які не мінялись від останньої копії: звіряти нічого."}
         if "archives" in t:
@@ -404,8 +451,8 @@ class Verify:
                     remove_tree(tmp)
                 except OSError as e:
                     self.log.warning("перевірка відновлення: тимчасову теку %s не прибрано: %r", tmp.name, e)
-        n = {"matched": 0, "changed": 0, "missing": 0, "differ": 0}
-        names, skipped = [], "\n".join(x for x in st.get("skipped") or [] if isinstance(x, str)).lower()
+        n = {"matched": 0, "changed": 0, "missing": 0, "differ": 0, "skipped": 0}
+        names, left = [], Left(st)
         for p in picks:
             try:
                 now = os.stat(run.long(p["full"]))
@@ -415,8 +462,8 @@ class Verify:
                 want = None
             if want is None:
                 n["changed"] += 1                           # оригінал змінився чи зник, поки йшла перевірка
-            elif p["arc"] not in got and p["full"].lower() in skipped:
-                n["changed"] += 1                           # копія робилась, коли файл тримала інша програма: вона про це сказала
+            elif p["arc"] not in got and p["full"] in left:
+                n["skipped"] += 1                           # копія робилась, коли файл тримала інша програма: вона про це сказала
             elif p["arc"] not in got:
                 n["missing"] += 1
                 names.append(p["arc"])
@@ -430,10 +477,13 @@ class Verify:
             text = (f"Із {len(picks)} файлів у копії немає {n['missing']}, відрізняються {n['differ']}. Наприклад: " + "; ".join(names[:3]))[:400]
             if not n["differ"]:
                 text += " Якщо ці файли щойно перенесли в теку, наступна копія це виправить."
+        elif not n["matched"] and n["skipped"]:
+            text = "Файли вибірки не потрапили в копію, бо їх тримала інша програма: звірити не вдалося. Запустіть ще раз."
         elif not n["matched"]:
             text = "Усі файли вибірки змінились, поки йшла перевірка: звірити не вдалося. Запустіть ще раз."
         else:
-            text = f"Відновлено й звірено файлів: {n['matched']} із {len(picks)}." + (f" Змінились під час перевірки: {n['changed']}." if n["changed"] else "")
+            text = f"Відновлено й звірено файлів: {n['matched']} із {len(picks)}." + (f" Змінились під час перевірки: {n['changed']}." if n["changed"] else "") \
+                + (f" Не потрапили в копію, бо їх тримала інша програма: {n['skipped']}." if n["skipped"] else "")
         return {"ok": False if bad else True if n["matched"] else None, "checked": len(picks), **n, "copy": copy["id"], "result": text}
 
     def _read_mirror(self, t: dict, picks: list[dict]) -> dict:
@@ -465,60 +515,80 @@ class Verify:
                     args += [include, "/" + p["arc"].split("/", 1)[1]]
             code, out, err = self.backups._run(t["restic"], args, 3600)
             if code != 0:
+                if not self._there(t):
+                    raise _Offline()
                 raise VerifyError("restic не відновив вибірку: " + ((err or out or "").strip().splitlines() or [f"код {code}"])[-1][:300])
 
     def _read_archive(self, t: dict, name: str, picks: list[dict]) -> dict:
         """Прочитати архів наскрізь: розмір і SHA-256 потрібних файлів. Заодно це перевірка, що архів цілий:
         gzip дочитується до кінця разом із контрольною сумою, тож видно й пошкодження у файлах, яких немає у вибірці."""
-        a = t["archives"]
-        want = {p["arc"].lower(): p["arc"] for p in picks}
-        got, proc, killer, raw = {}, None, None, None
-        try:
-            if a.get("host"):
+        a, got = t["archives"], {}
+        want = {_same(p["arc"]): p["arc"] for p in picks}
+        if not a.get("host"):
+            path = pathlib.Path(a["dir"]) / name
+            try:
+                with open(run.long(path), "rb") as raw:
+                    self._unpack(raw, want, got)
+            except _BROKEN as e:
+                if not self._there(t):
+                    raise _Offline() from None
+                raise VerifyError(f"Архів {name} пошкоджений або не читається: {getattr(e, 'strerror', None) or e}"[:300]) from None
+            return got
+        late = threading.Event()
+        with tempfile.TemporaryFile() as said:               # не канал: балакучий ssh не має зупинитись на повному
+            try:
                 proc = subprocess.Popen(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15",
                                          "-o", "ServerAliveCountMax=4", a["host"], "cat " + shlex.quote(f"{a['dir']}/{name}")],
-                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
-                killer = threading.Timer(SSH_SEC, proc.kill)      # зв'язок завис — не чекати вічно
-                killer.daemon = True
-                killer.start()
-                raw = proc.stdout
-            else:
-                if not os.path.isfile(run.long(pathlib.Path(a["dir"]) / name)):
-                    raise _Offline()                        # теки з архівами зараз немає: це не «архів зіпсований»
-                raw = open(run.long(pathlib.Path(a["dir"]) / name), "rb")
-            with raw, gzip.GzipFile(fileobj=raw) as gz, tarfile.open(fileobj=gz, mode="r|") as tar:
-                for m in tar:
-                    arc = want.get(m.name.lower())
-                    if arc is None or not m.isreg():
-                        continue
-                    h, size, f = hashlib.sha256(), 0, tar.extractfile(m)
-                    while True:
-                        block = f.read(1 << 20)
-                        if not block:
-                            break
-                        h.update(block)
-                        size += len(block)
-                    got[arc] = (size, h.hexdigest())
-                while gz.read(1 << 20):                      # хвіст: сума й довжина звіряються лише на самому кінці
-                    pass
-            if proc is not None and proc.wait(60) != 0:
-                err = (proc.stderr.read() or b"").decode("utf-8", "replace").strip().splitlines()
-                raise VerifyError("Архів не прочитався через SSH: " + (err[-1][:200] if err else f"код {proc.returncode}"))
-        except (tarfile.TarError, zlib.error, EOFError, OSError) as e:
-            if proc is not None:                             # ssh не з'єднався (255) — це «недоступне», а не «зіпсований архів»
-                try:
-                    code = proc.wait(15)
-                except subprocess.TimeoutExpired:
-                    code = None
-                if code == 255:
-                    raise _Offline() from None
-            raise VerifyError(f"Архів {name} пошкоджений або не читається: {getattr(e, 'strerror', None) or e}"[:300]) from None
-        finally:
-            if killer is not None:
+                                        stdout=subprocess.PIPE, stderr=said, stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
+            except OSError as e:
+                from .backups import BackupError
+                raise BackupError(f"Не вдалося запустити ssh: {e.strerror or e}") from None
+            killer = threading.Timer(SSH_SEC, lambda: (late.set(), proc.kill()))      # зв'язок завис — не чекати вічно
+            killer.daemon = True
+            killer.start()
+            broken = None
+            try:
+                with proc.stdout as raw:
+                    try:
+                        self._unpack(raw, want, got)
+                    except _BROKEN as e:
+                        broken = e
+                        while raw.read(1 << 20):             # дочитуємо: інакше обірваний нами ssh не скаже, чи був винен зв'язок
+                            pass
+                code = proc.wait(60)
+            finally:
                 killer.cancel()
-            if proc is not None and proc.poll() is None:
-                proc.kill()
+                if proc.poll() is None:
+                    proc.kill()
+            if late.is_set():
+                raise subprocess.TimeoutExpired("ssh", SSH_SEC)
+            if code == 255 and broken is not None:           # ssh не з'єднався чи втратив зв'язок — це «недоступне», а не «зіпсований архів»
+                raise _Offline()
+            if code != 0:
+                said.seek(0)
+                err = said.read(20_000).decode("utf-8", "replace").strip().splitlines()
+                raise VerifyError("Архів не прочитався через SSH: " + (err[-1][:200] if err else f"код {code}"))
+            if broken is not None:
+                raise VerifyError(f"Архів {name} пошкоджений або не читається: {getattr(broken, 'strerror', None) or broken}"[:300])
         return got
+
+    @staticmethod
+    def _unpack(raw, want: dict, got: dict) -> None:
+        with gzip.GzipFile(fileobj=raw) as gz, tarfile.open(fileobj=gz, mode="r|", stream=True) as tar:      # stream: перелік файлів архіву в пам'яті не збирається
+            for m in tar:
+                arc = want.get(_same(m.name))
+                if arc is None or not m.isreg():
+                    continue
+                h, size, f = hashlib.sha256(), 0, tar.extractfile(m)
+                while True:
+                    block = f.read(1 << 20)
+                    if not block:
+                        break
+                    h.update(block)
+                    size += len(block)
+                got[arc] = (size, h.hexdigest())
+            while gz.read(1 << 20):                          # хвіст: сума й довжина звіряються лише на самому кінці
+                pass
 
 
 def sync_job(facade, verify: Verify) -> None:

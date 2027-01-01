@@ -575,15 +575,15 @@ class Backups:
             raise BackupError("Копіюється кілька тек: почніть шлях із назви однієї з них — " + ", ".join(s.name for s in src) + ".")
         return found, rest
 
-    def copies(self, tid: str) -> list[dict]:
+    def copies(self, tid: str, refresh: bool = False) -> list[dict]:
         """Що можна відновити: знімки restic, архіви або єдиний поточний стан дзеркала."""
         t = next((t for t in self.targets if t["id"] == tid), None)
         if t is None:
             raise BackupError("Такої копії вже немає. Оновіть сторінку.")
         if "restic" in t:
-            return self.snapshots(tid=tid)
+            return self.snapshots(refresh, tid)
         if "archives" in t:
-            return [{"id": a["name"], "time": a["time"], "bytes": None, "packed": a["bytes"]} for a in self.archives(tid=tid)]
+            return [{"id": a["name"], "time": a["time"], "bytes": None, "packed": a["bytes"]} for a in self.archives(refresh, tid)]
         last = run.read_state(tid).get("last_ok")
         return [{"id": "current", "time": last, "bytes": None}] if last else []
 

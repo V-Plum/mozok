@@ -88,6 +88,24 @@ def long(p) -> str:
     return p if p.startswith("\\\\?\\") else "\\\\?\\UNC\\" + p[2:] if p.startswith("\\\\") else "\\\\?\\" + p
 
 
+def plain(p: str) -> str:
+    """Той самий шлях без префікса довгих шляхів."""
+    return "\\\\" + p[8:] if p.startswith("\\\\?\\UNC\\") else p[4:] if p.startswith("\\\\?\\") else p
+
+
+def restic_unread(stderr: str | None) -> list[str]:
+    """Файли й теки, яких restic не прочитав: із --json помилки йдуть рядками JSON, шлях — у полі item."""
+    out = []
+    for row in (stderr or "").splitlines():
+        try:
+            m = json.loads(row)
+        except ValueError:
+            continue
+        if isinstance(m, dict) and m.get("message_type") == "error" and isinstance(m.get("item"), str) and m["item"]:
+            out.append(plain(m["item"]))
+    return list(dict.fromkeys(out))
+
+
 def walk(source: str, ex: br.Excludes):
     """(повний шлях, шлях у копії, чи тека) — усе, що йде в архів. Кеші з CACHEDIR.TAG і точки з'єднання — ні."""
     top = os.path.basename(source)
@@ -129,6 +147,9 @@ class _Exact:
         return data
 
 
+MAX_SKIPPED = 20_000      # рядків у стані копії
+
+
 class Runner:
     def __init__(self, rec: dict, shared: list[str], plan: bool = False, run=subprocess.run, log=print):
         self.rec, self.plan, self._sub, self._print = rec, plan, run, log
@@ -137,7 +158,7 @@ class Runner:
         self.root = None if rec["dest"]["kind"] == "ssh" else pathlib.Path(rec["dest"]["path"])
         self.remote_log = False
         self.report: dict = {}
-        self.skipped: list[str] = []         # чого ця копія не прочитала: у ній цих файлів немає, і це відомо
+        self.skipped: list[str] | None = None      # чого зроблена копія не прочитала (повні шляхи); None — копії цього разу не вийшло
 
     # ---- журнал ----
     def log(self, text: str) -> None:
@@ -196,8 +217,15 @@ class Runner:
             self.log(f"ПОМИЛКА: {text}")
         if not self.plan:
             now = time.time()
-            write_state(rid, last_end=now, ok=ok, **({"skipped": self.skipped[:500]} if ok else {}), error=text, alert=not ok and alert, **({"last_ok": now, "mount": mount_point.of(self.root) if self.root is not None else ""} if ok else {}))
+            write_state(rid, last_end=now, ok=ok, **self._left(ok), error=text, alert=not ok and alert, **({"last_ok": now, "mount": mount_point.of(self.root) if self.root is not None else ""} if ok else {}))
         return 0 if ok else 1
+
+    def _left(self, ok: bool) -> dict:
+        """Чого немає в копії, яка лежить у сховищі. Копія вже там, а впало щось після неї — перелік однаково її."""
+        if self.skipped is None and not ok:
+            return {}
+        rows = self.skipped or []
+        return {"skipped": rows[:MAX_SKIPPED], "skipped_more": max(0, len(rows) - MAX_SKIPPED)}
 
     def guard(self, new: float, first: bool) -> None:
         self.log(f"нових даних: {new / GB:.2f} ГБ")
@@ -250,7 +278,6 @@ class Runner:
         staging = tmpdir / f"mozok-{self.rec['id']}-{os.getpid()}.tar.gz"
         try:
             files, unread, changed = self.pack(staging)
-            self.skipped = [*unread, *changed]
             size = staging.stat().st_size
             self.log(f"архів зібрано: {name}, файлів {files}, {size / GB:.2f} ГБ")
             for what, rows in (("не прочитано", unread), ("змінився під час читання", changed)):
@@ -259,6 +286,7 @@ class Runner:
                 if len(rows) > 10:
                     self.log(f"  {what}: ще {len(rows) - 10}")
             (self.put_ssh if self.root is None else self.put_dir)(staging, name, size)
+            self.skipped = [plain(x) for x in (*unread, *changed)]
         finally:
             staging.unlink(missing_ok=True)
 
@@ -441,10 +469,9 @@ class Runner:
             raise Stop(f"restic завершився з кодом {r.returncode}: {self._tail(r)}")
         self.log(f"файлів {s['total_files_processed']}, {s['total_bytes_processed'] / GB:.2f} ГБ; "
                  f"додано {s.get('data_added_packed', 0) / GB:.2f} ГБ; {s['total_duration']:.0f} с")
-        if r.returncode == 3:                         # знімок є, але частину файлів тримала інша програма
-            self.skipped = [line[:1000] for line in r.stderr.strip().splitlines()]
-            for line in r.stderr.strip().splitlines()[:10]:
-                self.log(f"  не прочитано: {line[:300]}")
+        self.skipped = restic_unread(r.stderr)        # код 3: знімок є, але частину файлів тримала інша програма
+        for line in (self.skipped or (r.stderr or "").strip().splitlines() if r.returncode == 3 else [])[:10]:
+            self.log(f"  не прочитано: {line[:300]}")
         self.log(f"restic OK, знімок {s['snapshot_id'][:8]}")
         k = self.rec["keep"]
         weekly = datetime.date.today().weekday() == 6

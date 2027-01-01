@@ -18,7 +18,7 @@ T = _env.DATA / "bv"; T.mkdir(); H = T / "Дім"; H2 = T / "Друга"
 OLD = time.time() - 3 * 86400
 def put(rel, data=b"x", age=OLD, root=H):
     p = root / rel; p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(data); os.utime(p, (age, age)); return p
-v.MAX_FILE = 6000
+v.MAX_FILE, v.RETRY_SEC = 6000, 0.01
 put("docs/нотатки.md", "привіт".encode()); put("docs/a.txt", b"a" * 5000); put("docs/b.bin", os.urandom(4000)); put("app/main.py", b"print(1)")
 put("target/cache.bin"); put("log/run.jsonl"); put("docs/empty.txt", b""); put("docs/big.bin", b"z" * 7000); put("docs/fresh.txt", b"new", age=time.time())
 put("docs/[x].txt", b"glob")
@@ -128,10 +128,30 @@ older = arc_file.with_name(re.sub(r"\d{8}", "20200102", arc_file.name)); older.w
 r = ver.run("тест", ["bv-arc"])["bv-arc"]
 check("the storage has shuffled the file times: the newest archive is the one its name says", r["copy"] == arc_file.name and r["ok"] is True and r["matched"] == 4)
 older.unlink(); os.utime(arc_file); bk._archives.clear()
-gone = H / "docs/b.bin"; run.write_state("bv-mir", skipped=[f"error: open {str(gone).upper()}: зайнято"]); (M / "docs/b.bin").rename(T / "b.off")
+gone = H / "docs/b.bin"; run.write_state("bv-mir", skipped=[run.long(gone).swapcase() if os.name == "nt" else str(gone)]); (M / "docs/b.bin").rename(T / "b.off")
 r = ver.run("тест", ["bv-mir"])["bv-mir"]
-check("a file the copy itself could not read is not «missing»", r["ok"] is True and r["missing"] == 0 and r["changed"] == 1)
-run.write_state("bv-mir", skipped=[]); check("…but any other one is", ver.run("тест", ["bv-mir"])["bv-mir"]["missing"] == 1); (T / "b.off").rename(M / "docs/b.bin"); ver.run("тест", ["bv-mir"])
+check("a file the copy itself could not read is not «missing»", r["ok"] is True and r["missing"] == 0 and r["changed"] == 0 and r["skipped"] == 1 and "тримала інша програма: 1." in r["result"] and not cyr(i18n.tr(r["result"], "en")))
+run.write_state("bv-mir", skipped=[str(H / "docs")]); check("…nor one from a folder it could not open", ver.run("тест", ["bv-mir"])["bv-mir"]["ok"] is True)
+run.write_state("bv-mir", skipped=[str(gone) + ".bak", str(gone)[:-1], f"open {gone}: busy", str(H / "do")]); check("…a name that only looks alike hides nothing", ver.run("тест", ["bv-mir"])["bv-mir"]["missing"] == 1)
+run.write_state("bv-mir", skipped=[], skipped_more=5); check("…when the list did not fit, a missing file proves nothing", ver.run("тест", ["bv-mir"])["bv-mir"]["skipped"] == 1)
+run.write_state("bv-mir", skipped=[], skipped_more=0); check("…but any other one is", ver.run("тест", ["bv-mir"])["bv-mir"]["missing"] == 1); (T / "b.off").rename(M / "docs/b.bin"); ver.run("тест", ["bv-mir"])
+check("restic's own words about unread files become plain paths", run.restic_unread('{"message_type":"error","error":{"message":"x"},"during":"archival","item":"\\\\\\\\?\\\\C:\\\\Дім\\\\a.txt"}\nFatal: y\n[1]\n{"message_type":"status"}') == ["C:\\Дім\\a.txt"]
+      and run.plain("\\\\?\\UNC\\nas\\b") == "\\\\nas\\b")
+def held(p):       # справжній замок Windows: файл відкрито, не ділячись ні з ким
+    import ctypes
+    f = ctypes.WinDLL("kernel32").CreateFileW; f.restype, f.argtypes = ctypes.c_void_p, [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
+    return f(str(p), 0x80000000, 0, None, 3, 0, None)
+def let(h): import ctypes; ctypes.WinDLL("kernel32").CloseHandle(ctypes.c_void_p(h))
+if os.name == "nt":
+    busy = put("docs/held.bin", b"h" * 100); h_ = held(busy)
+    done = [go(ar)] + ([go(rr)] if have else []); let(h_)
+    check("a file held by another program: the copy is made and remembers its name", done == [0] * len(done) and all(run.read_state(i)["skipped"] == [str(busy)] for i in ["bv-arc"] + (["bv-res"] if have else [])))
+    res_ = ver.run("тест", ["bv-arc"] + (["bv-res"] if have else [])); check("…and the check does not call it lost", all(r["ok"] is True and r["missing"] == 0 and r["skipped"] == 1 for r in res_.values()))
+    busy.unlink(); arc_file = next((T / "arc").glob("*.tar.gz")); whole = arc_file.read_bytes()
+if have:
+    sh_, run.Runner.sh = run.Runner.sh, lambda self, cmd, *a: types.SimpleNamespace(returncode=1, stdout="", stderr="зайнято") if "forget" in cmd else sh_(self, cmd, *a)
+    run.write_state("bv-res", skipped=["давнє"]); failed = go(rr); run.Runner.sh = sh_
+    check("the snapshot is made, tidying up fails: what it skipped is still its own", failed == 1 and run.read_state("bv-res")["skipped"] == []); go(rr)
 if have:
     t_res = next(t for t in bk.targets if t["id"] == "bv-res"); snap = bk.copies("bv-res")[0]
     if os.name == "nt":
@@ -141,11 +161,34 @@ if have:
     pw = T / "res" / "restic-password.txt"; word = pw.read_text(encoding="ascii"); pw.write_text("other", encoding="ascii"); bk._snaps.clear()
     r = ver.run("тест", ["bv-res"])["bv-res"]
     check("the storage is there but does not open: a failed check with the reason, not «unreachable»", r["ok"] is False and r["result"].startswith("Сховище не відкрилось: ") and "другої" not in r["result"] and not cyr(i18n.tr(r["result"], "en")))
+    tries, snaps_ = [], bk.snapshots; pw.write_text(word, encoding="ascii")
+    def flaky(*a, **k):
+        tries.append(a)
+        if len(tries) == 1: raise b.RepoError("Сховище не відкрилось: мережа")
+        return snaps_(*a, **k)
+    bk.snapshots = flaky; r = ver.run("тест", ["bv-res"])["bv-res"]; bk.snapshots = snaps_
+    check("the storage did not open once: asked again, no alarm", r["ok"] is True and len(tries) == 2 and tries[0][0] is True)
+    (T / "res/repo/config").rename(T / "cfg"); r = ver.run("тест", ["bv-res"])["bv-res"]; (T / "cfg").rename(T / "res/repo/config")
+    check("the folder is there, the storage in it is spoiled: a failed check", r["ok"] is False and r["result"].startswith("Сховище не відкрилось"))
+    t_res["rec"] = dict(t_res["rec"], sources=[*t_res["rec"]["sources"], str(H2)]); r = ver.run("тест", ["bv-res"])["bv-res"]; t_res["rec"] = dict(t_res["rec"], sources=t_res["rec"]["sources"][:-1])
+    check("a folder added after the snapshot is not expected in it", r["ok"] is True and r["missing"] == 0 and r["checked"] == 4)
+    pull_, ver._pull_restic = ver._pull_restic, lambda *a: ((T / "res").rename(T / "res-off"), pull_(*a)); r = ver.run("тест", ["bv-res"])["bv-res"]; ver._pull_restic = pull_; (T / "res-off").rename(T / "res")
+    check("the storage goes away in the middle: no verdict", r["ok"] is None and r["result"] == v.OFFLINE)
     (T / "res").rename(T / "res-off"); r = ver.run("тест", ["bv-res"])["bv-res"]; (T / "res-off").rename(T / "res")
     check("the folder is away: unreachable, no alarm", r["ok"] is None and r["result"] == v.OFFLINE)
     pw.write_text(word, encoding="ascii"); keep_exe, bk._run = bk._run, lambda *a, **k: (_ for _ in ()).throw(b.BackupError("Програму restic не знайдено на цьому комп'ютері."))
     r = ver.run("тест", ["bv-res"])["bv-res"]; bk._run = keep_exe
     check("no restic: said in so many words", r["ok"] is None and "restic не знайдено" in r["result"] and not cyr(i18n.tr(r["result"], "en"))); ver.run("тест", ["bv-res"])
+read_, ver._read_archive = ver._read_archive, lambda t, n_, p_: ((T / "arc").rename(T / "arc-off"), read_(t, n_, p_))[1]
+r = ver.run("тест", ["bv-arc"])["bv-arc"]; (T / "arc-off").rename(T / "arc"); check("…the same for an archive", r["ok"] is None and r["result"] == v.OFFLINE)
+ver._read_archive = lambda t, n_, p_: (arc_file.rename(T / "a.off"), read_(t, n_, p_))[1]
+r = ver.run("тест", ["bv-arc"])["bv-arc"]; ver._read_archive = read_; check("the archive vanished from a folder that is in place: a failed check", r["ok"] is False and arc_file.name in r["result"])
+r = ver.run("тест", ["bv-arc"])["bv-arc"]; (T / "a.off").rename(arc_file); check("copies were made and the folder is empty: a failed check, not «no copy yet»", r["ok"] is False and "їх немає" in r["result"] and not cyr(i18n.tr(r["result"], "en")))
+def begun(t, n_, p_): run.write_state("bv-arc", last_start=time.time()); raise v.VerifyError("зник")
+st_, ver._read_archive = run.read_state("bv-arc"), begun; r = ver.run("тест", ["bv-arc"])["bv-arc"]; ver._read_archive = read_; run.write_state("bv-arc", last_start=st_["last_start"])
+check("a new copy began during the check: a bad result proves nothing", r["ok"] is None and r["result"] == v.BUSY); ver.run("тест", ["bv-arc"])
+broken_ = bytearray(whole); mid = len(broken_) // 2; broken_[mid:mid + 40] = b"\xff" * 40; arc_file.write_bytes(bytes(broken_)); r = ver.run("тест", ["bv-arc"])["bv-arc"]; arc_file.write_bytes(whole)
+check("damage in the middle of the packed data is caught", r["ok"] is False and "пошкоджений" in r["result"]); ver.run("тест", ["bv-arc"])
 check("a bare exit code at the end is translated too", i18n.tr("restic не відновив вибірку: код 3", "en").endswith("code 3"))
 
 # архів на іншій машині читається потоком через ssh — тут його заступає python
@@ -166,7 +209,25 @@ popen.code = 255
 try: ver._read_archive(far, arc_file.name, picks); told = ""
 except v.VerifyError as e: told = str(e)
 check("remote archive: a failed connection is an error, not a pass", "SSH" in told)
-v.subprocess = subprocess
+def remote(code, body):
+    popen.code = code; src_ = T / "remote.bin"; src_.write_bytes(body); popen.src = src_
+    try: ver._read_archive(far, arc_file.name, picks); return "ok"
+    except v._Offline: return "away"
+    except v.VerifyError as e: return str(e)
+    except subprocess.TimeoutExpired: return "late"
+def popen(cmd, **k):
+    return real_popen([sys.executable, "-c", popen.py or "import sys,shutil; shutil.copyfileobj(open(sys.argv[1],'rb'), sys.stdout.buffer); sys.stdout.flush(); sys.stderr.write('cat: нема такого' * (sys.argv[2] == '1')); sys.exit(int(sys.argv[2]))", str(popen.src), str(popen.code)],
+                      **{**k, "env": dict(os.environ, PYTHONIOENCODING="utf-8")})
+popen.py = ""; v.subprocess.Popen = popen
+check("remote archive: no connection, or a connection lost halfway, is «away»", remote(255, b"") == "away" and remote(255, whole[:900]) == "away")
+check("…a damaged one is damaged although ssh is fine", "пошкоджений" in remote(0, whole[:900] + b"\0" * 300_000))
+check("…the words of the other machine are told", remote(1, b"") == "Архів не прочитався через SSH: cat: нема такого")
+popen.py = "import time; time.sleep(30)"; wait_, v.SSH_SEC = v.SSH_SEC, 0.5; check("…one that hangs is «did not answer in time»", remote(0, b"") == "late"); v.SSH_SEC = wait_
+def absent(*a, **k): raise FileNotFoundError(2, "немає")
+v.subprocess.Popen = absent
+try: ver._read_archive(far, arc_file.name, picks); told = ""
+except b.BackupError as e: told = f"{e}. Перевірку відкладено."
+check("no ssh program: said in so many words, in both languages", told.startswith("Не вдалося запустити ssh") and i18n.tr(told, "en").startswith("Could not start ssh")); v.subprocess = subprocess
 
 # ---- оригінал змінився, поки йшла перевірка ----
 real_pull = ver._read_mirror
@@ -250,6 +311,15 @@ held = holder.stdout.readline().strip() == b"True"
 check("a second run at the same time is refused, also when the first one is another process: the page sees it running", held and ver.running and ver.state()["running"]
       and F.actions.run(v.ACTION, "ui", {})["ok"] is False and ver.scheduled() is None)
 holder.kill(); holder.wait()
+thr, v.threading.Thread = v.threading.Thread, lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no threads"))
+try: ver.start(); told = ""
+except v.VerifyError as e: told = str(e)
+finally: v.threading.Thread = thr
+check("no thread was given: said, and the lock is free again", "не вдалося запустити" in told and not ver.running)
+import threading as th_
+writers = [th_.Thread(target=lambda i=i: [v.Verify(bk, log, path=T / "verify.json", now=lambda: clock[0]).mark_full("t") for _ in range(5)]) for i in range(4)]
+rows_was = ver._read()["rows"]; [w.start() for w in writers]; [w.join() for w in writers]; check("several writers at once lose nothing", ver._read()["rows"] == rows_was)
+d_ = ver._read(); d_.pop("full"); ver._write(d_)
 check("the other process died: nothing is left behind", not ver.running)
 try: F.actions.run(v.ACTION_FULL, "mcp:Agent", {}); asked = False
 except PermissionError: asked = True

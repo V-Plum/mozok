@@ -860,6 +860,10 @@ EN = {
     "Перевірка відновлення вже виконується.": "A restore check is already running.",
     "Копій, які веде Mozok, ще немає: перевіряти нічого.": "There are no copies run by Mozok yet: nothing to check.",
     "Копія не відповіла вчасно: перевірку зупинено.": "The copy did not answer in time: the check was stopped.",
+    "Копії робились, а у сховищі їх немає.": "Copies have been made, but the storage has none.",
+    "Перевірку не вдалося запустити. Спробуйте ще раз.": "The check could not be started. Try again.",
+    "Файли вибірки не потрапили в копію, бо їх тримала інша програма: звірити не вдалося. Запустіть ще раз.":
+        "The sampled files are not in the copy because another program was holding them: nothing could be compared. Run it again.",
     "Копії ще немає: перевіряти нічого.": "There is no copy yet: nothing to check.",
     "У теках немає файлів, які не мінялись від останньої копії: звіряти нічого.": "The folders have no files unchanged since the last copy: nothing to compare.",
     "Усі файли вибірки змінились, поки йшла перевірка: звірити не вдалося. Запустіть ще раз.":
@@ -1648,6 +1652,8 @@ _PATTERNS = [
     (re.compile(r"^Перевірка відновлення копії «(.+?)»: (.+)$", re.S), "Restore check of the copy “{0}”: {1}", (1,)),
     (re.compile(r"^Копія «(.+?)»: перевірка відновлення не вдалась\. (.*)$", re.S), "Copy “{0}”: the restore check failed. {1}", (1,)),
     (re.compile(r"^Копія «(.+?)»: відновлення не перевірялось (\d+) дн\.$"), "Copy “{0}”: restore has not been checked for {1} days.", ()),
+    (re.compile(r"^(Відновлено й звірено файлів: .+[.]) Не потрапили в копію, бо їх тримала інша програма: (\d+)\.$"), "{0} Not in the copy because another program was holding them: {1}.", (0,)),
+    (re.compile(r"^Не вдалося запустити (restic|ssh): (.+)$", re.S), "Could not start {0}: {1}", ()),
     (re.compile(r"^Відновлено й звірено файлів: (\d+) із (\d+)\. Змінились під час перевірки: (\d+)\.$"),
      "Files restored and compared: {0} of {1}. Changed during the check: {2}.", ()),
     (re.compile(r"^Відновлено й звірено файлів: (\d+) із (\d+)\.$"), "Files restored and compared: {0} of {1}.", ()),
