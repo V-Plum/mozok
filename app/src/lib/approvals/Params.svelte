@@ -6,7 +6,7 @@
   let { rows, raw, open, onopen }: { rows: { name: string; value: string; hidden?: boolean }[]; raw: unknown; open: boolean; onopen: () => void } = $props();
   const dark = $derived(rows.some((r) => r.hidden));
   // Невидимі знаки й перемикачі напряму письма — кодом: на вигляд рядок має бути тим, чим він є.
-  const plain = (v: unknown) => (JSON.stringify(v, null, 2) ?? "").replace(/[\p{Cf}\p{Co}\p{Cs}\p{Zl}\p{Zp}\u007f-\u009f\u115f\u1160\u2800\u3164\uffa0]/gu, (c) => "\\u{" + c.codePointAt(0)!.toString(16) + "}");
+  const plain = (v: unknown) => (JSON.stringify(v, null, 2) ?? "").replace(/[\p{Cf}\p{Co}\p{Cs}\p{Zl}\p{Zp}\u034f\u17b4\u17b5\u180b-\u180f\ufe00-\ufe0d\u{e0100}-\u{e01ef}\u00a0\u2000-\u200a\u202f\u205f\u3000\u007f-\u009f\u115f\u1160\u2800\u3164\uffa0]/gu, (c) => "\\u{" + c.codePointAt(0)!.toString(16) + "}");
 </script>
 
 <div class="params selectable"><span class="muted">{t("Параметри ({n}):", { n: rows.length })}</span>

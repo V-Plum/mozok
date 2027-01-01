@@ -45,7 +45,7 @@ class MozokAsks:
         text = str(rec.get("result") or "")
         try:
             known = chat_text.known_secrets(self.facade)
-            return "" if not text or self._why_not(rec) or knows(text, known) or holds_secret({"text": text}, known) else text
+            return "" if not text or self._why_not(rec) == SECRET or knows(text, known) or holds_secret({"text": text}, known) else text
         except Exception:                 # noqa: BLE001 — не перевірили: не показуємо
             return ""
 

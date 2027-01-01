@@ -1978,7 +1978,7 @@ def tr(s, lang: str = "uk", plugins: bool = True):
     return s
 
 
-_RAW = ("records", "input", "shown_params")   # налаштування копій (їх редагують) і дані, які агент дав дії чи інструменту (їх схвалюють): як є
+_RAW = ("records", "input", "shown_params", "args")   # налаштування копій (їх редагують) і дані, які агент дав дії чи інструменту (їх схвалюють): як є
 _FIELDS = ("title", "detail", "label", "summary", "target", "result", "error", "schedule", "note", "keeps", "reason", "hint")
 
 

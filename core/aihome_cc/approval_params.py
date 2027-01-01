@@ -5,12 +5,15 @@
 сталий дозвіл дається на дію рівно з тими параметрами, які власник бачив. Схоже на пароль — поле названо, значення приховано,
 доки людина сама його не відкриє.
 
-Перелік однозначний: різні параметри ніколи не виглядають однаково. Текст «false» — у лапках, а значення false — без; назва з
-крапкою чи пробілом — теж у лапках; невидимі знаки й перемикачі напряму письма — видно.
+Перелік однозначний: різні параметри ніколи не виглядають однаково. Будь-який текст — у лапках, тож без лапок стоїть лише
+справжнє значення (false, 5), хай на що текст схожий; назва з крапкою чи пробілом — теж у лапках; невидимі знаки, перемикачі
+напряму письма й довга порожнеча — кодом.
 """
 from __future__ import annotations
+import copy
 import json
 import re
+import unicodedata
 
 from . import chat_text
 from .gateway_error import GatewayError
@@ -22,43 +25,39 @@ MAX_ROWS = 100
 MAX_KEY = 300              # довші параметри сталого дозволу не дістають: у переліку дозволів їх не прочитати
 HIDDEN = chat_text.HIDDEN
 _NAME = re.compile(r"[\w\-]+")
+_GAP = re.compile(r" {9,}|\n{4,}")
+
+
+def _seen(text: str) -> str:
+    """Знаки, яких людина не побачить, — кодом; довгий пропуск — лічильником, щоб він не відсунув решту за край."""
+    text = _GAP.sub(lambda m: f"\\u{{20}}×{len(m[0])}" if m[0][0] == " " else f"\\n×{len(m[0])}", text)
+    return "".join(f"\\u{{{ord(c):x}}}" if c not in "\n " and (visible(c) != c or unicodedata.category(c) == "Zs") else c for c in text)
 
 
 def _quoted(text: str) -> str:
-    return json.dumps(text, ensure_ascii=False)
+    """Рядок у лапках, як у JSON, але з новими рядками як є. Зворотна риска в тексті подвоєна, тож коду, який ставить Mozok, не підробити."""
+    return '"' + _seen("\n".join(json.dumps(x, ensure_ascii=False)[1:-1] for x in text.split("\n"))) + '"'
 
 
 def _text(v) -> str:
-    """Значення одним записом. Рядок — як є, крім тих, що скидались би на щось інше: «false», «5», порожній, із пробілами скраю."""
-    if not isinstance(v, str):
-        return json.dumps(v, ensure_ascii=False, default=str)
-    if not v or v != v.strip() or v[0] == '"':
-        return _quoted(v)
-    try:
-        json.loads(v)
-    except ValueError:
-        return v
-    except RecursionError:
-        pass
-    return _quoted(v)
+    return _quoted(v) if isinstance(v, str) else json.dumps(v, ensure_ascii=False, default=str)
 
 
-def _leaves(params: dict) -> list[tuple[str, str, str, object]]:
-    """Усі поля: (поле верхнього рівня, своя назва, повна назва для людини, значення)."""
-    out: list[tuple[str, str, str, object]] = []
+def _leaves(params: dict) -> list[tuple[tuple, str, str, object]]:
+    """Усі поля: (шлях, своя назва, повна назва для людини, значення)."""
+    out: list[tuple[tuple, str, str, object]] = []
 
-    def walk(v, top, own, shown):
+    def walk(v, path, own, shown):
         if isinstance(v, dict) and v:
             for k, x in v.items():
-                k = str(k)
-                name = k if _NAME.fullmatch(k) else _quoted(k)
-                walk(x, k if top is None else top, k, f"{shown}.{name}" if shown else name)
+                name = str(k) if _NAME.fullmatch(str(k)) and _seen(str(k)) == str(k) else _quoted(str(k))
+                walk(x, (*path, k), str(k), f"{shown}.{name}" if shown else name)
         elif isinstance(v, (list, tuple)) and v:
-            for i, x in enumerate(v, 1):
-                walk(x, top, own, f"{shown}[{i}]")
+            for i, x in enumerate(v):
+                walk(x, (*path, i), own, f"{shown}[{i + 1}]")
         else:
-            out.append((top, own, shown, v))
-    walk(params, None, "", "")
+            out.append((path, own, shown, v))
+    walk(params, (), "", "")
     return out
 
 
@@ -74,14 +73,24 @@ def check_size(params: dict) -> None:
 
 def _secret(params: dict, found: list, known) -> list[bool]:
     """Які рядки приховати. Видно лише з кількох полів разом ({"name": "password", "value": …}) — ховаємо те поле верхнього рівня, де вони
-    стоять, а не все: інакше приманка сховала б і решту."""
-    out = [knows(f"{own} {v}", known) or holds_secret({own: v}, known, f"{own}: {v}") for _top, own, _n, v in found]
-    for top in dict.fromkeys(t for t, *_ in found):
-        mine = [i for i, row in enumerate(found) if row[0] == top]
-        if not any(out[i] for i in mine) and holds_secret({top: params.get(top)}, known):
-            for i in mine:
-                out[i] = True
-    return out if any(out) or not holds_secret(params, known) else [True] * len(found)
+    стоять, а не все: інакше приманка сховала б і решту. Щоразу дивимось на те, що лишилось би видним."""
+    left = copy.deepcopy(params)
+    out = [False] * len(found)
+
+    def hide(i: int) -> None:
+        out[i], at = True, left
+        for step in found[i][0][:-1]:
+            at = at[step]
+        at[found[i][0][-1]] = None
+    for i, (_path, own, _n, v) in enumerate(found):
+        if knows(f"{own} {v}", known) or holds_secret({own: v}, known, f"{own}: {v}"):
+            hide(i)
+    for top in params:
+        if holds_secret({top: left[top]}, known):
+            for i, row in enumerate(found):
+                if row[0][0] == top:
+                    hide(i)
+    return [True] * len(found) if holds_secret(left, known) else out
 
 
 def rows(facade, tool: str, args: dict) -> list[dict]:
@@ -93,10 +102,10 @@ def rows(facade, tool: str, args: dict) -> list[dict]:
     try:
         known = chat_text.known_secrets(facade)
         secret = _secret(params, found, known)
-        names = [visible(chat_text.mask(n, known)) for _t, _o, n, _v in found]      # назвою теж може бути що завгодно
+        names = [chat_text.mask(n, known) for _t, _o, n, _v in found]      # назвою теж може бути що завгодно
     except Exception:                 # noqa: BLE001 — не перевірили: вважаємо, що секрет є
         names, secret = [HIDDEN] * len(found), [True] * len(found)
-    return [{"name": n, "value": HIDDEN, "hidden": True} if s else {"name": n, "value": visible(_text(row[3]))} for n, row, s in zip(names, found, secret)]
+    return [{"name": n, "value": HIDDEN, "hidden": True} if s else {"name": n, "value": _text(row[3])} for n, row, s in zip(names, found, secret)]
 
 
 def rule(aid: str, params: dict, title: str, target: str) -> dict | None:
@@ -106,8 +115,8 @@ def rule(aid: str, params: dict, title: str, target: str) -> dict | None:
     text = json.dumps(params, ensure_ascii=False, sort_keys=True, default=str)
     if len(text) > MAX_KEY or holds_secret(params, (), text):
         return None
-    told = ", ".join(f"{n} = {_quoted(v) if isinstance(v, str) else _text(v)}" for _t, _o, n, v in _leaves(params))
-    return {"key": f"action_run:{aid}?{text}", "title": title, "target": visible(f"{target} ({told})")}
+    told = ", ".join(f"{n} = {_text(v)}" for _p, _o, n, v in _leaves(params)).replace("\n", "\\n")
+    return {"key": f"action_run:{aid}?{text}", "title": title, "target": f"{target} ({told})"}
 
 
 def unseen(rec: dict) -> bool:

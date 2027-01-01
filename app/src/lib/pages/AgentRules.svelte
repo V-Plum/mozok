@@ -90,7 +90,7 @@
   {#if rules && rules.length}
     {#each rules as r (r.key)}
       <div class="field">
-        <span>{r.title}: {r.target} <span class="muted num">· {r.until ? t("тимчасово, до {t}", { t: clock(r.until) }) : t("з {d}", { d: day(r.created) })}</span></span>
+        <span>{r.title}{r.target ? `: ${r.target}` : ""} <span class="muted num">· {r.until ? t("тимчасово, до {t}", { t: clock(r.until) }) : t("з {d}", { d: day(r.created) })}</span></span>
         {#if canAct}
           <span class="acts">
             <label class="tick" title={t("Доручення агент виконує без вас. Позначте, якщо цю дію він може робити й тоді; інакше в дорученні він попросить дозволу й чекатиме.")}>

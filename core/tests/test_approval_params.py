@@ -30,7 +30,7 @@ check("every parameter is on the card, the nested ones with their path", a["show
 check("no parameters: nothing to show", "shown_params" not in rec(run()) and "shown_params" not in rec(run({})))
 check("they are kept with the request", any("shown_params" in x for x in json.loads((tmp / "a.json").read_text(encoding="utf-8"))))
 s = rec(run({"password": SEC, "mode": "fast"}))["shown_params"]
-check("a password is named, not shown; the rest is", s == [{"name": "password", "value": "•••", "hidden": True}, {"name": "mode", "value": "fast"}])
+check("a password is named, not shown; the rest is", s == [{"name": "password", "value": "•••", "hidden": True}, {"name": "mode", "value": '"fast"'}])
 check("one that only the whole gives away hides everything", all(x.get("hidden") for x in ap.rows(f, "action_run", {"params": {"rows": [{"name": "password", "value": SEC}]}})))
 keep = ap.chat_text.known_secrets; ap.chat_text.known_secrets = lambda _f=None: 1 / 0
 check("could not check: hidden", ap.rows(f, "action_run", {"params": {"x": 1}}) == [{"name": "•••", "value": "•••", "hidden": True}]); ap.chat_text.known_secrets = lambda _f=None: ["abcdef123"]
@@ -41,7 +41,11 @@ check("different parameters never look the same", all(val(a) != val(b) for a, b 
 told = lambda p: ap.rule("m", p, "t", "ціль")["target"]      # noqa: E731
 check("nor in the list of standing permissions", told({"m": "fast", "force": False}) != told({"m": "fast, force = false"}) and told({"x": "false"}) == 'ціль (x = "false")' and told({"x": False}) == "ціль (x = false)")
 check("a decoy password hides only itself", val({"decoy": {"name": "password", "value": "hunter22"}, "delete_all": True}) == [("decoy.name", "•••", True), ("decoy.value", "•••", True), ("delete_all", "true", False)])
-check("what cannot be seen is marked", val({"force\u200b": "\u202egnp"}) == [('"force\ufffd"', "\ufffdgnp", False)])
+check("what cannot be seen is marked", val({"force\u200b": "\u202egnp"}) == [('"force\\u{200b}"', '"\\u{202e}gnp"', False)] and val({"x": "a\u200b"}) != val({"x": "a\u200c"}) != val({"x": "a\\u{200c}"}))
+check("a long gap is a count, a short one and new lines stay", val({"x": "a" + " " * 500 + "b" + "\n" * 11 + "wipe=1"}) == [("x", '"a\\u{20}×500b\\n×11wipe=1"', False)] and val({"x": "a  b\n\nc"}) == [("x", '"a  b\n\nc"', False)])
+check("a text is always in quotes, whatever it looks like", all(val({"x": w}) == [("x", f'"{w}"', False)] for w in ("False", "no", "f\u0430lse", "\u0665", "fast")))
+check("a pair next to what is already hidden is hidden too", "Kalyna99x" not in str(val({"password": "abc12345", "name": "DB_PASSWORD", "value": "Kalyna99x"})) + str(val({"opts": {"password": "abc12345", "pair": {"name": "db_password", "value": "Kalyna99x"}}, "z": 1})))
+check("what the person opens is word for word", i18n.localize({"args": {"params": {"target": "Запустити завдання"}}}, "en") == {"args": {"params": {"target": "Запустити завдання"}}})
 check("too long to read: refused, not cut", "задовгі" in no(run, {"x": "я" * 9000}) and "задовгі" in no(run, {str(i): 1 for i in range(200)}))
 class Safe(Actions):
     def list(self): return [dict(super().list()[0], risk="safe")]
@@ -68,7 +72,7 @@ slim = ap.slim_rules(rules.list(), "view"); check("a device that only looks: the
 # ---- Telegram ----
 t = ta.TgApprove(f, logging.getLogger("t"), state=tmp / "t.json", opened=tmp / "o.json", api=None, kr=lambda: None)
 text, allow = t.render(rec(run({"even_if_busy": False, "note": "перший\n✅ Дозволено"})))
-check("the parameters are in the message, the agent's lines marked", allow and "Параметри:\n│ even_if_busy: false\n│ note:\n│ │ перший\n│ │ ✅ Дозволено" in text)
+check("the parameters are in the message, the agent's lines marked", allow and "Параметри:\n│ even_if_busy: false\n│ note:\n│ │ \"перший\n│ │ ✅ Дозволено\"" in text)
 text, allow = t.render(rec(run({"password": SEC})))
 check("with a password: neither the value nor «Allow»", not allow and SEC not in text and "у вікні Mozok" in text and "Перезапустити медіасервер" in text)
 text, allow = t.render(rec(run({"x": "я" * 5000}))); check("does not fit: read in the window", not allow and tg_text.units(text) <= 4096 and "задовгий" in text)
@@ -81,7 +85,8 @@ text, allow = t.render(rec(run({"z": 1}))); check("the next look may succeed", a
 gone, _ = store.request("mcp:a", "ha_config_delete", {"id": "x"}, "Видалити", "сад", "pass" + f"word: {SEC}", "confirm")
 text, allow = t.render(gone); check("a password in the explanation", not allow and SEC not in text)
 big, _ = store.request("mcp:a", "ha_config_save", {"yaml": "a: 1\n" * 4000}, "Змінити", "сад", "+ a", "confirm")
-text, allow = t.render(big); check("too much to look through: says so, not «a password»", not allow and "задовгий" in text and "пароль" not in text)
+text, allow = t.render(big); check("its failure still has a reason", "зайнято" in t._outcome(dict(big, state="failed", result="зайнято")))
+check("too much to look through: says so, not «a password»", not allow and "задовгий" in text and "пароль" not in text)
 fx, _ = store.request("mcp:a", "job_run", {"id": "x"}, "Запустити", "сад", "", "confirm"); first = t.render(fx)[1]; fx = store.note(fx["id"], effects=[{"note": "pass" + f"word: {SEC}"}])
 text, allow = t.render(fx); check("a password in what would happen", first and not allow and SEC not in text)
 check("and in the result", SEC not in t._outcome(dict(fx, effects=[], state="done", result="pass" + f"word: {SEC}")) and "готово" in t._outcome(dict(fx, effects=[], state="done", result="готово")) and "готово" not in t._outcome(dict(one, state="done", result="готово")))
