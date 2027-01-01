@@ -99,6 +99,8 @@ async def main():
     check("what a client sent — its key among it — is not in the log, other words are not another error", len(log.rows) == 1 and "SECRET" not in log.rows[0] and "UnicodeEncodeError" in log.rows[0])
     for k in range(9): lp.call_exception_handler({"exception": OSError(k + 1, "x")})
     lp.close(); check("a stranger cannot flood the log", len(log.rows) == 3)
+    log.rows.clear(); http_stop.loop_errors(lp := asyncio.new_event_loop(), log); lp.call_exception_handler({"message": "Task was destroyed but it is pending!"}); lp.close()
+    check("without an exception asyncio's own words are kept", "destroyed" in log.rows[0])
     sv = None
     def dead(server): nonlocal sv; sv = server; server.shutdown = lambda sockets=None: asyncio.sleep(0)
     _, _, _, free = await case(before=dead); check("a server that died without closing leaves the port all the same", not any(s.is_serving() for s in sv.servers) and (free or sys.platform != "win32"))

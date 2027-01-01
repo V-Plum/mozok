@@ -237,6 +237,8 @@ class HttpApi:
                         self.log.error("доступ із мережі: %s, пробую ще", told)
                     await close()
                     pause = 5.0
+                else:
+                    told = ""
                 try:
                     await asyncio.wait_for(stop.wait(), timeout=pause)
                 except asyncio.TimeoutError:

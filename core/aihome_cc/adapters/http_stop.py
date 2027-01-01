@@ -115,7 +115,8 @@ def loop_errors(loop, log, every: float = 600.0, most: int = 20) -> None:
         if time.monotonic() - since >= every:
             told.clear()
             since = time.monotonic()
-        text = brief(ctx.get("exception"))
+        e = ctx.get("exception")
+        text = brief(e) if e is not None else str(ctx.get("message") or "")[:80]      # без винятку це слова самого asyncio
         if text not in told and len(told) < most:
             told.add(text)
             log.warning("цикл asyncio: %s", text)
