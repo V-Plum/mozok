@@ -2,7 +2,7 @@
 import json, logging, re, shutil, types
 import _env
 import yaml
-from aihome_cc import i18n, paths, plugin_settings as ps, plugin_shelf as shelf, plugins as pl
+from aihome_cc import i18n, paths, plugin_settings as ps, plugin_shelf as shelf, plugin_yaml as py, plugins as pl
 from aihome_cc.actions import ActionRegistry, Journal
 from aihome_cc.checks import CheckRegistry
 from aihome_cc.config import Config
@@ -28,7 +28,7 @@ def put(pid, text, code=None):
     if code: (d / "plugin.py").write_text(code, encoding="utf-8")
 row = lambda p, pid: next(r for r in p.describe()["plugins"] if r["id"] == pid)
 S = lambda e, v, dc=None: {"entity_id": e, "state": v, "last_changed": "2026-01-01T00:00:00+00:00", "attributes": {"device_class": dc, "friendly_name": e}}
-def states(*xs): pl.link = types.SimpleNamespace(states=lambda *_: list(xs))
+def states(*xs): py.link = types.SimpleNamespace(states=lambda *_: list(xs))
 
 # ---- опис полів ----
 F = lambda *fs: ps.fields({"settings": list(fs)})

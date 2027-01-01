@@ -1,7 +1,7 @@
 """Плагіни (AH-159): довіра й відбиток, описові перевірки й дії, межі безпеки, код plugin.py."""
 import json, logging, shutil, time, types
 import _env
-from aihome_cc import i18n, paths, plugins as pl, state
+from aihome_cc import i18n, paths, plugin_api as pa, plugin_yaml as py, plugins as pl, state
 from aihome_cc.actions import ActionRegistry, ActionError, Journal
 from aihome_cc.checks import CheckRegistry, GROUPS
 from aihome_cc.config import Config
@@ -53,21 +53,21 @@ check("script action never runs without confirmation", acts["batteries.lamp"]["r
 
 # ---- умови ----
 S = lambda e, v, dc=None, **a: {"entity_id": e, "state": v, "last_changed": "2026-12-26T00:00:00+00:00", "attributes": {"device_class": dc, "friendly_name": e.upper(), "unit_of_measurement": "%", **a}}
-pl.link = types.SimpleNamespace(states=lambda: [S("sensor.a", "9", "battery"), S("sensor.b", "90", "battery"), S("sensor.c", "unknown", "battery"), S("sensor.phone_battery", "3", "battery"), S("sensor.t", "2", "temperature")])
+py.link = pa.link = types.SimpleNamespace(states=lambda: [S("sensor.a", "9", "battery"), S("sensor.b", "90", "battery"), S("sensor.c", "unknown", "battery"), S("sensor.phone_battery", "3", "battery"), S("sensor.t", "2", "temperature")])
 res = f.checks.get("batteries.low").run(None, {}, True)
 check("below + device_class + except", res == [("batteries.low:sensor.a", "SENSOR.A: 9 %")])
 now = time.mktime(time.strptime("2026-12-27", "%Y-%m-%d"))
-E = pl.entity_problems
+E = py.entity_problems
 check("state on/off without quotes in YAML", [k for k, _ in E("x", {"title": "t", "entity": "binary_sensor.*", "state": True}, [S("binary_sensor.leak", "on"), S("binary_sensor.ok", "off")], now)] == ["x:binary_sensor.leak"])
 check("minutes: too fresh is not a problem", E("x", {"title": "t", "entity": "a.b", "state": "on", "minutes": 99999}, [S("a.b", "on")], now) == [] and len(E("x", {"title": "t", "entity": "a.b", "state": "on", "minutes": 5}, [S("a.b", "on")], now)) == 1)
 check("not_state list, above", len(E("x", {"title": "t", "entity": ["a.*"], "not_state": ["on", "idle"]}, [S("a.1", "on"), S("a.2", "dead")], now)) == 1 and len(E("x", {"title": "t", "entity": "a.*", "above": 5}, [S("a.1", "5"), S("a.2", "5.1")], now)) == 1)
 check("must_exist", E("x", {"title": "t", "entity": "zz.*", "state": "on", "must_exist": True}, [], now)[0][0] == "x:missing")
 check("message braces from HA are not formatted", E("x", {"title": "t", "entity": "a.b", "state": "{0}"}, [S("a.b", "{0}")], now)[0][1] == "A.B: {0} %")
-check("tcp closed port", pl.tcp_problem("x", {"title": "Порт", "tcp": "127.0.0.1:1", "timeout": 0.3})[0][0] == "x:tcp")
+check("tcp closed port", py.tcp_problem("x", {"title": "Порт", "tcp": "127.0.0.1:1", "timeout": 0.3})[0][0] == "x:tcp")
 
 # ---- межі ----
 def guard(**a):
-    try: pl.service_guard({"id": "z", **a}); return False
+    try: py.service_guard({"id": "z", **a}); return False
     except pl.PluginError: return True
 check("dangerous domains refused", all(guard(service=s) for s in ("lock.unlock", "cover.open_cover", "valve.open_valve", "alarm_control_panel.alarm_disarm", "siren.turn_on", "nodot")))
 check("dangerous targets refused through generic services", guard(service="homeassistant.toggle", data={"entity_id": "cover.gate"}) and guard(service="homeassistant.turn_on", target={"entity_id": ["light.a", "lock.b"]}) and guard(service="light.turn_on", data={"entity_id": "all"}))
@@ -118,12 +118,12 @@ check("a trusted plugin runs; prefix clash refused", "зайнятий" in ((p.l
 # ---- приклади з документації ----
 for ex in (_env.CORE.parent / "docs" / "examples").iterdir():
     shutil.copytree(ex, paths.PLUGINS / ex.name); p.set_enabled(ex.name, True, "ui")
-f, p = load(); pl.link.states = lambda max_age=20: [S("light.a", "on")]
+f, p = load(); py.link.states = lambda max_age=20: [S("light.a", "on")]
 check("documentation examples load", p.loaded["low_batteries"]["error"] is None and p.loaded["hello_code"]["error"] is None and f.checks.get("hello_many").run(None, {}, True) == [])
 # ---- AH-268: список «не чіпати» діє й на дії плагінів, у момент виклику ----
 from aihome_cc import ha_tools
 sent = []
-pl.link.request = lambda m, path, body=None, timeout=20: sent.append(path)
+py.link.request = lambda m, path, body=None, timeout=20: sent.append(path)
 ha_tools._states = lambda: [S("light.a", "on")]; ha_tools._registry = lambda: {}
 f.protect = types.SimpleNamespace(patterns=lambda: [])
 pv = f.actions.preview("batteries.lamp")

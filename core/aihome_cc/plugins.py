@@ -29,12 +29,11 @@ import yaml
 
 from . import paths, plugin_early, plugin_settings, plugin_shelf
 from . import seal as sl
-from .extensions import Helper, ext
+from .extensions import ext
 from .file_seal import FileSeal
-from .home import HomeError, link
-from .plugin_checks import entity_problems, http_problem, tcp_problem
+from .plugin_api import API, Api, PluginError
+from .plugin_yaml import Described
 
-API = 1
 SEAL = "plugins"
 UNSIGNED = "Перелік увімкнених плагінів змінено не через Mozok: жоден плагін не завантажено. Увімкніть потрібні заново в налаштуваннях"
 STRAY = ("Це з'ясувалось уже після старту, бо сховище паролів мовчало: плагіни з цього переліку ще працюють. "
@@ -46,13 +45,6 @@ RETRY = (0, 2, 5)                              # паузи перед спро�
 EARLY_SEC = 45                                 # довше за це на повторні спроби старт ядра не чекає
 CORE_ENGINES = ("watchdog", "collector")       # двигуни ядра, які вмикає config.yaml; решту дають плагіни
 _ID = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
-# Фізично небезпечне: описом без коду не вмикається взагалі, хоч би який ризик записано.
-FORBIDDEN = ("lock", "alarm_control_panel", "valve", "cover", "siren", "lawn_mower")
-OPAQUE = ("script", "scene", "automation", "group", "python_script", "shell_command", "rest_command", "pyscript")
-
-
-class PluginError(Exception):
-    """Причина, чому плагін не працює; показується людині."""
 
 
 class PluginBusy(PluginError):
@@ -67,120 +59,12 @@ def fingerprint(folder: pathlib.Path) -> str:
     return h.hexdigest()
 
 
-def service_guard(a: dict) -> None:
-    """Описова дія не може торкатись фізично небезпечного — навіть за підтвердженням."""
-    dom = str(a.get("service") or "").partition(".")[0]
-    data = {**(a.get("data") or {}), **(a.get("target") or {})}
-    if "." not in str(a.get("service") or ""):
-        raise PluginError(f"дія «{a.get('id')}»: service має вигляд домен.послуга")
-    ids = data.get("entity_id") or []
-    ids = [x.strip() for x in ids.split(",")] if isinstance(ids, str) else list(ids)
-    if dom in FORBIDDEN or any(str(i).partition(".")[0].strip().lower() in FORBIDDEN or str(i).strip().lower() == "all" for i in ids):
-        raise PluginError(f"дія «{a.get('id')}»: замки, ворота, клапани, сигналізація й сирени описом не вмикаються")
-    if dom == "homeassistant" and str(a["service"]).partition(".")[2] not in ("turn_on", "turn_off", "toggle", "update_entity", "reload_config_entry"):
-        raise PluginError(f"дія «{a.get('id')}»: службові дії Home Assistant виконує сам Mozok")
-    if any(k in data for k in ("area_id", "device_id", "label_id", "floor_id")):
-        raise PluginError(f"дія «{a.get('id')}»: вкажіть сутності поіменно, без кімнат і міток")
-
-
-class Api:
-    """Те, що отримує setup(api) у plugin.py."""
-
-    version = API
-
-    def __init__(self, host: "Plugins", rec: dict, folder: pathlib.Path):
-        self._host, self._rec, self.dir, self.id = host, rec, folder, rec["id"]
-        self.facade, self.log, self.ha = host.facade, host.log, link
-        self.data_dir = paths.STATE / "plugins" / rec["id"]
-        self.house = paths.HOUSE
-
-    @property
-    def settings(self) -> dict:
-        """Налаштування плагіна: config.yaml → plugins.settings.<id>."""
-        return plugin_settings.current(self.facade.config, self.id, self._rec.get("fields") or [])
-
-    def group(self, id: str, title: str) -> None:
-        from .checks import GROUPS
-        GROUPS.setdefault(id, title)
-
-    def check(self, id, title, group, prefixes, ok_text, run, summary="") -> None:
-        """run(wd, memory, authoritative) → [(ключ, текст)] | None. Ключі мають починатись з одного з prefixes."""
-        from .checks import Check
-        reg = self.facade.checks
-        if any(c.id == id for c in reg.all()):
-            raise PluginError(f"перевірка «{id}» уже є")
-        for p in prefixes:
-            if any(p.startswith(q) or q.startswith(p) for c in reg.all() for q in c.prefixes):
-                raise PluginError(f"префікс «{p}» перевірки «{id}» уже зайнятий")
-        reg.register(Check(id, title, group, tuple(prefixes), ok_text, run, summary))
-        self._rec["checks"] += 1
-
-    def action(self, id, title, risk, summary, run, target="", preview=None, params=None) -> None:
-        """preview(params) → рядки «що сталося б» для запиту власникові (AH-232): лише читає, нічого не виконує.
-        params — які параметри приймає дія: {"назва": "boolean?"}, {} — жодних; решту ядро відхилить (AH-340)."""
-        from .actions import Action
-        self.facade.actions.register(Action(id, title, risk, summary, run, target=target, preview=preview, params=params))
-        self._rec["actions"] += 1
-
-    def job(self, definition: dict) -> None:
-        self.facade.jobs.add_defs(self.id, [definition])
-        self._rec["jobs"] += 1
-
-    def engine(self, cls, title: str, interval_sec: int = 300, **kw) -> None:
-        """Двигун: клас від api.Engine із методом tick(), що повертає телеметрію."""
-        from . import state
-        key = f"engines.{cls.name}.interval_sec"
-        e = cls(self.facade, self.log, interval_sec=self.facade.config.get(key, interval_sec), interval_key=key, **kw)
-        e.from_plugin = True
-        state.ENGINE_TITLES[cls.name] = title
-        self._host.engines.append(e)
-        self._rec["engines"] += 1
-
-    @property
-    def Engine(self):
-        from .engines.base import Engine
-        return Engine
-
-    def router(self, cls) -> None:
-        """Вид роутера: клас від api.Router (docs/ROUTERS.md)."""
-        from . import routers
-        try:
-            routers.register(cls)
-        except routers.RouterError as e:
-            raise PluginError(f"роутер: {e}") from None
-        self._rec["routers"] = self._rec.get("routers", 0) + 1
-
-    @property
-    def Router(self):
-        from .routers import Router
-        return Router
-
-    def expected(self, fn) -> None:
-        """fn(вартовий) → причина, з якої нові збої зараз очікувані (наприклад, «немає світла»), або "" (AH-248)."""
-        ext.expected.append(fn)
-
-    def helper(self, name: str, engine: str, stop, pause_file) -> None:
-        """Власний наглядач помічника замість вбудованого; engine — ім'я двигуна, який цей плагін реєструє (AH-248)."""
-        if ext.helper is not None:
-            raise PluginError("наглядача помічника вже дав інший плагін")
-        ext.helper = Helper(name, engine, stop, pathlib.Path(pause_file))
-
-    def status(self, group: str, fn) -> None:
-        """fn(телеметрія) → [{id, title, state: ok|warn|crit|unknown, detail, actions}] — рядки в групі огляду."""
-        self._host.status.append((self.id, group, fn))
-
-    def english(self, texts: dict) -> None:
-        from . import i18n
-        for k, v in (texts or {}).items():
-            i18n.EN.setdefault(str(k), str(v))
-
-
 def _english(m: dict) -> dict:
     en = m.get("en")
     return {str(k): str(v) for k, v in en.items()} if isinstance(en, dict) else {}
 
 
-class Plugins:
+class Plugins(Described):
     def __init__(self, facade, log, root: pathlib.Path | None = None, state_file: pathlib.Path | None = None, seal=None):
         self.facade, self.log = facade, log
         self.root = root or paths.PLUGINS
@@ -476,65 +360,6 @@ class Plugins:
             if not callable(getattr(mod, "setup", None)):
                 raise PluginError("у plugin.py немає функції setup(api)")
             mod.setup(api)
-
-    @staticmethod
-    def _yaml_check(api: Api, c: dict) -> None:
-        for k in ("id", "title"):
-            if not c.get(k):
-                raise PluginError(f"у перевірці немає поля {k}")
-        cid = f"{api.id}.{c['id']}"
-        kinds = [k for k in ("http", "tcp") if c.get(k)]
-        ent = any(c.get(k) is not None for k in ("entity", "entities", "device_class"))
-        if len(kinds) + ent != 1:
-            raise PluginError(f"перевірка «{c['id']}»: потрібне рівно одне з entity / device_class, http, tcp")
-        if ent:
-            if all(c.get(k) is None for k in ("above", "below", "state", "not_state")):
-                raise PluginError(f"перевірка «{c['id']}»: немає умови above, below, state або not_state")
-            run = lambda _w, m, _a: entity_problems(cid, c, link.states(), time.time(), m)
-        else:
-            fn = http_problem if kinds[0] == "http" else tcp_problem
-            run = lambda _w, _m, _a: fn(cid, c)
-        try:
-            api.check(cid, str(c["title"]), str(c.get("group") or "ha"), (cid + ":",), str(c.get("ok") or c["title"]), run, str(c.get("summary") or ""))
-        except ValueError as e:
-            raise PluginError(str(e)) from None
-
-    @staticmethod
-    def _yaml_action(api: Api, a: dict) -> None:
-        from .actions import ActionError
-        if not a.get("id") or not a.get("title"):
-            raise PluginError("у дії немає поля id або title")
-        service_guard(a)
-        dom, _, srv = str(a["service"]).partition(".")
-        risk = str(a.get("risk") or "confirm")
-        if risk not in ("safe", "confirm"):
-            raise PluginError(f"дія «{a['id']}»: ризик — safe або confirm")
-        ids = str((a.get("data") or {}).get("entity_id") or (a.get("target") or {}).get("entity_id") or "")
-        if dom in OPAQUE or any(x + "." in ids for x in OPAQUE):
-            risk = "confirm"                  # що саме робить скрипт, звідси не видно: лише за підтвердженням
-
-        def entities():
-            both = {**(a.get("data") or {}), **(a.get("target") or {})}
-            eids = both.get("entity_id") or []
-            return [x.strip() for x in eids.split(",") if x.strip()] if isinstance(eids, str) else [str(x) for x in eids]
-
-        def preview(_params):
-            from . import foresee
-            return foresee.service(str(a["service"]), entities(), {k: v for k, v in (a.get("data") or {}).items() if k != "entity_id"})
-
-        def run(_params):
-            from . import ha_tools
-            eids = entities()
-            why = ha_tools.call_problem(api.facade, str(a["service"]), eids, a.get("data") or {})
-            if why:                           # список власника діє і на дії плагінів, навіть рівня safe
-                raise ActionError(why)
-            try:
-                link.request("POST", f"/api/services/{dom}/{srv}", {**(a.get("data") or {}), **(a.get("target") or {})}, timeout=60)
-            except (HomeError, OSError) as e:
-                raise ActionError(f"Home Assistant не виконав дію: {e}") from None
-            return str(a.get("done") or "Виконано.")
-        api.action(f"{api.id}.{a['id']}", str(a["title"]), risk, str(a.get("summary") or f"Викличе {a['service']} у Home Assistant."),
-                   run, target=str(a.get("target_name") or ids or a["service"]), preview=preview, params={})
 
     # ---- рядки огляду ----
     def items(self, telemetry: dict) -> dict[str, list]:
