@@ -320,6 +320,15 @@ import threading as th_
 writers = [th_.Thread(target=lambda i=i: [v.Verify(bk, log, path=T / "verify.json", now=lambda: clock[0]).mark_full("t") for _ in range(5)]) for i in range(4)]
 rows_was = ver._read()["rows"]; [w.start() for w in writers]; [w.join() for w in writers]; check("several writers at once lose nothing", ver._read()["rows"] == rows_was)
 d_ = ver._read(); d_.pop("full"); ver._write(d_)
+rt_ = pathlib.Path.read_text
+def locked(p, *a, **k):
+    if p.name == "verify.json": raise PermissionError("busy")
+    return rt_(p, *a, **k)
+pathlib.Path.read_text = locked
+try: ver.mark_full("t"); told = "written"
+except OSError: told = "refused"
+finally: pathlib.Path.read_text = rt_
+check("a busy file is not an empty one: nothing is written over it", told == "refused" and ver._read()["rows"] == rows_was)
 check("the other process died: nothing is left behind", not ver.running)
 try: F.actions.run(v.ACTION_FULL, "mcp:Agent", {}); asked = False
 except PermissionError: asked = True

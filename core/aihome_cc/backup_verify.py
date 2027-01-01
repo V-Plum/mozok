@@ -171,11 +171,12 @@ class Verify:
         self._lock = threading.Lock()
         self._mine = False                                 # перевірка йде в цьому процесі
         self._name = "Mozok-verify-" + hashlib.sha256(str(path).lower().encode("utf-8")).hexdigest()[:16]
-        data = self._read()
-        if "since" not in data:                            # відлік для «ще ні разу не перевіряли» і для щорічного нагадування
-            data["since"] = self._now()
+        if "since" not in self._read():                    # відлік для «ще ні разу не перевіряли» і для щорічного нагадування
             try:
-                self._write(data)
+                with self._file():
+                    data = self._read(True)
+                    if "since" not in data:
+                        self._write(dict(data, since=self._now()))
             except OSError as e:
                 log.warning("перевірка відновлення: стан не записано: %r", e)
 
@@ -209,12 +210,19 @@ class Verify:
                 sole_writer.release(lock)
 
     # ---- стан ----
-    def _read(self) -> dict:
-        try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else {}
-        except (OSError, ValueError):
-            return {}
+    def _read(self, to_write: bool = False) -> dict:
+        """to_write — прочитане зараз допишуть: зайнятий файл тоді не «порожній», а помилка, інакше ми стерли б чужі підсумки."""
+        for attempt in range(8):
+            try:
+                data = json.loads(self.path.read_text(encoding="utf-8"))
+                return data if isinstance(data, dict) else {}
+            except (FileNotFoundError, ValueError):
+                return {}
+            except OSError:
+                if attempt == 7 and to_write:
+                    raise
+                time.sleep(0.05)
+        return {}
 
     def _write(self, data: dict) -> None:
         """Цілком або ніяк, із повторами: той самий файл читає ядро, а пише ще й завдання за розкладом."""
@@ -274,7 +282,7 @@ class Verify:
 
     def mark_full(self, by: str) -> dict:
         with self._file():
-            data = self._read()
+            data = self._read(True)
             data["full"] = self._now()
             self._write(data)
         return self.state()
@@ -368,7 +376,7 @@ class Verify:
                    "at": self._now(), "took": round(self._now() - started, 1), "by": by}
             try:
                 with self._file():
-                    data = self._read()
+                    data = self._read(True)
                     rows = data.get("rows") if isinstance(data.get("rows"), dict) else {}
                     prev = rows.get(t["id"]) if isinstance(rows.get(t["id"]), dict) else {}
                     # Час останнього справжнього висновку: «без висновку» його не оновлює, тож не ховає копію назавжди.
