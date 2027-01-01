@@ -73,7 +73,14 @@ def yes(ask, question):
             return False
 
 
-def owner(talk, ask, secret, say, pin=False, reset=False):
+def drop_typed():
+    """Forget what was typed before the question."""
+    if sys.stdin.isatty():
+        import termios
+        termios.tcflush(sys.stdin, termios.TCIFLUSH)
+
+
+def owner(talk, ask, secret, say, pin=False, reset=False, fresh=lambda: None):
     """The whole conversation; returns the exit code."""
     now = good(talk(do="status"))
     for o in now["owners"]:
@@ -107,6 +114,7 @@ def owner(talk, ask, secret, say, pin=False, reset=False):
             if r["here"]:
                 say(t("Увага: цей браузер працює на самому сервері. Там працюють і агенти: продовжуйте, лише якщо відкрили посилання там самі.",
                       "Careful: this browser runs on the server itself. Agents run there too: go on only if you opened the link there yourself."))
+            fresh()                              # Enter pressed while waiting is not a refusal
             said = "again"
             while said == "again":
                 digits = ask(t("Введіть чотири цифри з екрана вашого браузера (порожньо — відмовити): ", "Type the four digits your browser shows (empty to refuse): "))
@@ -139,7 +147,7 @@ def main(argv):
         print(t("Mozok не відповідає", "Mozok does not answer") + f" ({PATH}: {e.strerror or e}). systemctl status mozok", file=sys.stderr)
         return 1
     try:
-        return owner(talk, input, getpass.getpass, lambda s: print(clean(s), flush=True), pin="--pin" in argv, reset="--reset" in argv)
+        return owner(talk, input, getpass.getpass, lambda s: print(clean(s), flush=True), pin="--pin" in argv, reset="--reset" in argv, fresh=drop_typed)
     except (Refused, OSError) as e:
         print(clean(e), file=sys.stderr)
     except (KeyboardInterrupt, EOFError):
