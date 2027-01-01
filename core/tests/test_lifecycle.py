@@ -495,7 +495,9 @@ async def scenario():
     async def nap(sec): naps.append(sec); await asyncio.sleep(0.02)
     flaky, steady = Flaky(), Steady()
     tasks = [asyncio.create_task(st.guarded(e, stop, log, lambda n_, d: marks.append((n_, d["health"])), nap)) for e in (flaky, steady, Done())]
-    await asyncio.sleep(0.3)
+    for _ in range(100):                              # на завантаженій машині 0,3 с замало
+        await asyncio.sleep(0.05)
+        if steady.ticks > 10 and len(marks) == 2 and flaky.runs == 3 and tasks[2].done(): break
     alive = [t.done() for t in tasks]
     stop.set()
     await asyncio.wait_for(asyncio.gather(*tasks), 5)
