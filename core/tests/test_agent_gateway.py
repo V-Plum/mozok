@@ -1,7 +1,7 @@
 """Тести шлюзу агентів і запитів на схвалення (AH-164). Фасад — заступник: нічого справжнього не запускається."""
 import sys, json, logging, pathlib, tempfile, types
 import _env  # noqa: F401 — ізольована тека даних
-from aihome_cc import agent_gateway as g, i18n
+from aihome_cc import agent_gateway as g, approvals as aq, i18n
 from aihome_cc.actions import ActionError
 
 ok = fail = 0
@@ -188,9 +188,9 @@ check("expired", ap.get(r["approval_id"])["state"] == "expired" and refused(gw.d
 check("pending empty after expiry", ap.pending() == [])
 
 # ---- межа кількості ----
-for i in range(g.MAX_PENDING):
+for i in range(aq.MAX_PENDING):
     gw.call("notifications_mute", {"minutes": i + 1}, "mcp:flood")
-check("flood limited", refused(gw.call, "notifications_mute", {"minutes": 500}, "mcp:flood", part="Забагато") and len(ap.pending()) == g.MAX_PENDING)
+check("flood limited", refused(gw.call, "notifications_mute", {"minutes": 500}, "mcp:flood", part="Забагато") and len(ap.pending()) == aq.MAX_PENDING)
 
 # ---- Telegram лише за налаштуванням ----
 clock[0] += 901
@@ -237,8 +237,8 @@ ap4._save = save4
 out4 = gw4.decide(rq4["approval_id"], True, "ui")
 ap4._save = real_save
 check("a «started» mark that cannot be written: the action does not start, the request fails with a plain reason, no mark stays in memory",
-      out4["state"] == "failed" and g.BEGIN_FAILED in out4["result"] and len(ran) == n_ran and "started" not in ap4.get(rq4["approval_id"])
-      and "Try again" in i18n.tr(g.BEGIN_FAILED, "en"))
+      out4["state"] == "failed" and aq.BEGIN_FAILED in out4["result"] and len(ran) == n_ran and "started" not in ap4.get(rq4["approval_id"])
+      and "Try again" in i18n.tr(aq.BEGIN_FAILED, "en"))
 seen_on_disk = []
 ap3.begin_ = ap3.begin
 def begin(rid): ap3.begin_(rid); seen_on_disk.append(next(x for x in json.loads(store.read_text(encoding="utf-8")) if x["id"] == rid).get("started"))
@@ -250,9 +250,9 @@ check("broken store → empty", g.Approvals(store).pending() == [])
 
 # ---- історія обрізається ----
 ap3 = g.Approvals(tmp / "h.json", ttl=900, now=lambda: clock[0])
-for i in range(g.KEEP_DECIDED + 8):
+for i in range(aq.KEEP_DECIDED + 8):
     rec, new = ap3.request("a", "t", {"i": i}, "T", "x", "", "confirm"); ap3.decide(rec["id"], False, "ui")
-check("history trimmed", len(ap3.recent(999)) == g.KEEP_DECIDED and ap3.recent(1)[0]["args"] == {"i": g.KEEP_DECIDED + 7})
+check("history trimmed", len(ap3.recent(999)) == aq.KEEP_DECIDED and ap3.recent(1)[0]["args"] == {"i": aq.KEEP_DECIDED + 7})
 
 # ---- сталі дозволи (AH-168) ----
 f.telegram.send = lambda t: None
@@ -556,7 +556,7 @@ except Exception as e: seen298 = str(e)
 f298.journal.add = add298
 check("a busy journal does not hide why the action failed", seen298 == "не вийшло")
 class NoBegin(g.Approvals):
-    def begin(self, rid): raise g.GatewayError(g.BEGIN_FAILED)
+    def begin(self, rid): raise g.GatewayError(aq.BEGIN_FAILED)
 gw299 = g.AgentGateway(f298, logging.getLogger("t"), approvals=NoBegin(pathlib.Path(tempfile.mkdtemp()) / "a.json"), rules=g.Rules(pathlib.Path(tempfile.mkdtemp()) / "r.json"))
 f298.jobs = Jobs(); gw299.call("job_run", {"id": "j.conf"}, "mcp:X"); rid = gw299.approvals.pending()[0]["id"]; n298 = len(f298.journal.tail(99))
 out = gw299.decide(rid, True, "ui"); new = f298.journal.tail(99)[:len(f298.journal.tail(99)) - n298]

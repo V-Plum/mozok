@@ -1,7 +1,7 @@
 """AH-335: людина бачить параметри дії до «Дозволити» — у вікні й у Telegram; сталий дозвіл діє лише на побачені."""
 import json, logging, pathlib, tempfile, types
 import _env  # noqa: F401 — ізольована тека даних
-from aihome_cc import agent_gateway as g, approval_params as ap, i18n, state as st, tg_approve as ta, tg_text
+from aihome_cc import agent_gateway as g, approvals as aq, approval_params as ap, i18n, state as st, tg_approve as ta, tg_text
 from aihome_cc.standing_rules import Rules
 
 ok = fail = 0
@@ -13,7 +13,7 @@ def no(fn, *a):
     try: fn(*a)
     except g.GatewayError as e: return str(e)
 
-tmp, ran = pathlib.Path(tempfile.mkdtemp()), []; g.MAX_PENDING = 100
+tmp, ran = pathlib.Path(tempfile.mkdtemp()), []; aq.MAX_PENDING = 100
 class Actions:
     def list(self): return [{"id": "media.restart", "title": "Перезапустити медіасервер", "risk": "confirm", "summary": "Програвання зупиниться", "target": "Медіасервер"}]
     def run(self, aid, actor, params=None, confirmed=False): ran.append(params); return {"ok": True, "result": "готово"}

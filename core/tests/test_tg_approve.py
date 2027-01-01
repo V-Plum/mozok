@@ -1,7 +1,7 @@
 """Схвалення з Telegram (AH-170): хто натиснув, що було в повідомленні, коли кнопки мертві. Telegram і сховище — заступники."""
 import json, logging, pathlib, re, tempfile, types
 import _env  # noqa: F401
-from aihome_cc import agent_gateway as g, agent_guard, i18n, tg_approve as ta
+from aihome_cc import agent_gateway as g, approvals as aq, agent_guard, i18n, tg_approve as ta
 from aihome_cc.actions import ORIGIN
 from aihome_cc.seal import Seal
 from aihome_cc.telegram import TelegramError
@@ -188,7 +188,7 @@ del e.pair.public; r1 = ask(78, wait=0); e.tick(); check("…they do after it; w
 lazy.say = "off"; e = late(); real = e._file; e._file = home; now[0] += ta.AGAIN; e.tick(); a = e.changed; e._file = real; lazy.say = "ok"; now[0] += ta.AGAIN; e.tick(); check("a file busy for a moment does not end the wait", a == ta.NO_VAULT and e.on)
 lazy.say = "off"; e = late(); lazy.say = "bad"; now[0] += ta.AGAIN; e.tick(); check("the vault answers that the file was changed", not e.on and e.describe()["error"] == ta.CHANGED)
 
-src = pathlib.Path(ta.__file__).read_text(encoding="utf-8"); own = [*ta.OUTCOME.values(), ta.CHANGED, ta.BUSY, ta.TAKEN, ta.NO_VAULT, ta.REFUSED, ta.SAME, ta.LEFT, ta.DEAD, g.DECIDE_FAILED, *re.findall(r'(?:_tr|\btr|TelegramError|_strip)\("([^"]+)"', src), *re.findall(r'return "([^"]+)"', src), *(x[3] for x in jr)]
+src = pathlib.Path(ta.__file__).read_text(encoding="utf-8"); own = [*ta.OUTCOME.values(), ta.CHANGED, ta.BUSY, ta.TAKEN, ta.NO_VAULT, ta.REFUSED, ta.SAME, ta.LEFT, ta.DEAD, aq.DECIDE_FAILED, *re.findall(r'(?:_tr|\btr|TelegramError|_strip)\("([^"]+)"', src), *re.findall(r'return "([^"]+)"', src), *(x[3] for x in jr)]
 left = [x for x in own if re.search("[а-яіїєґ]", re.sub("«.*?»|“.*?”", "", i18n.tr(x, "en")), re.I)]; check("everything has an English form", not left and not re.search("[а-яіїєґ]", text.replace("Помічник", ""), re.I) or print(left, text))
 print(f"{ok} ok, {fail} fail")
 raise SystemExit(1 if fail else 0)
