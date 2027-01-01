@@ -22,7 +22,7 @@ class CodexMemory:
         self._at, self._have, self._lock = -1e9, None, threading.Lock()
 
     def describe(self) -> dict | None:
-        """{on, folder}; on=None — Codex не сказав. None — Codex на комп'ютері немає."""
+        """{on, part, folder}; on=None — Codex не сказав; part: old — нового не пише, лише читає старе, unused — пише, та не читає. None — Codex на комп'ютері немає."""
         exe = self._cli.exe() if self._cli is not None else None
         if not exe:
             return None
@@ -31,15 +31,17 @@ class CodexMemory:
 
     def _ask(self, exe: str) -> dict:
         if self._have is None or self._mono() - self._at > KEEP:
-            on = None
+            on, part = None, ""
             try:
                 with Session(self._cli._spawn, exe, WAIT) as s:
                     cfg = (s.call("config/read", {"cwd": None, "includeLayers": False}) or {}).get("config")
                 if isinstance(cfg, dict):
                     features, how = cfg.get("features"), cfg.get("memories")
-                    on = isinstance(features, dict) and features.get("memories") is True and not (isinstance(how, dict) and how.get("generate_memories") is False)
+                    on = isinstance(features, dict) and features.get("memories") is True
+                    writes, reads = (not (isinstance(how, dict) and how.get(k) is False) for k in ("generate_memories", "use_memories"))
+                    on, part = on and (writes or reads), "" if writes == reads else "old" if reads else "unused"
             except (RpcError, OSError):
                 pass
             home = pathlib.Path(os.environ.get("CODEX_HOME") or pathlib.Path.home() / ".codex")
-            self._have, self._at = {"on": on, "folder": "" if self._separate else str(home / "memories")}, self._mono()
+            self._have, self._at = {"on": on, "part": part if on else "", "folder": "" if self._separate else str(home / "memories")}, self._mono()
         return self._have

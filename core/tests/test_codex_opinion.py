@@ -14,6 +14,11 @@ def err(fn, *a):
     except ValueError as e: return str(e) or "?"
     return ""
 
+def err2(fn):
+    try: fn()
+    except so.OpinionError as e: return str(e)
+    return ""
+
 log = logging.getLogger("t"); log.disabled = True
 OFFER = [{"id": "big", "default": True}, {"id": "small", "default": False}]
 word = json.dumps({"verdict": "doubts", "uk": "Спершу спитайте.", "en": "Ask first."}, ensure_ascii=False)
@@ -54,7 +59,7 @@ check("no words, other words or an unknown verdict: failed", all(err(so.parse, x
 
 # ---- хто дає думку ----
 have, first, runs = {"claude": "claude", "codex": "codex"}, ["claude"], []
-login, told = {"ready": True, "asked": True}, {"account/read": {"account": {"type": "chatgpt"}}, "config/read": {"config": {}}}
+login, told = {"ready": True, "asked": True, "problem": ""}, {"account/read": {"account": {"type": "chatgpt"}}, "config/read": {"config": {}}}
 class Said:
     def __init__(self, *a): pass
     def __enter__(self): return self
@@ -63,7 +68,7 @@ class Said:
         if isinstance(told[method], Exception): raise told[method]
         return told[method]
 OA.Session = Said
-codex = types.SimpleNamespace(exe=lambda: have["codex"], _spawn=None, signed_in=lambda: login["ready"], describe=lambda: {"models": OFFER, **login})
+codex = types.SimpleNamespace(exe=lambda: have["codex"], _spawn=None, signed_in=lambda: login["ready"], describe=lambda retry=0: {"models": OFFER, **login})
 chat = types.SimpleNamespace(PROVIDER="codex", meta={"title": "Р", "model": ""}, info={"model": "big"}, events=[{"kind": "user", "text": "Прошу"}, {"kind": "text", "text": "Перезапущу"}])
 chats = types.SimpleNamespace(chats={"c": chat}, codex=codex, choice=types.SimpleNamespace(now=lambda: first[0], shown=lambda: first[0]))
 f = types.SimpleNamespace(config={}, agents_on=True, chats=chats)
@@ -83,9 +88,14 @@ check("signed in with an API key: no run on the owner's money", notes[-1] == {"s
 told["account/read"] = codex_rpc.RpcError("x"); op._work("r"); check("the sign-in is not known: no run", notes[-1] == {"state": "failed"} and len(runs) == n)
 told.update({"account/read": {"account": {"type": "chatgpt"}}, "config/read": {"config": {"cli_auth_credentials_store": "keyring"}}}); op._work("r")
 check("where the sign-in is kept goes along", 'cli_auth_credentials_store="keyring"' in runs[-1][0] and notes[-1]["state"] == "done")
-login["ready"] = False; check("known to be signed out: not offered", op._reviewer() == ("", "") and op._reviewer(sure=True) == ("", ""))
+login.update(ready=False, problem="Codex не відповів"); check("one silence is not a sign-out: still offered", op._reviewer()[0] == "codex" and op.available())
+from aihome_cc.codex_cli import LOGIN_KEY, NO_LOGIN
+for why in (NO_LOGIN, LOGIN_KEY):
+    login["problem"] = why; check("known to be signed out: not offered, and the button says why", not op.available() and why in err2(lambda: op.ask("r")))
+op._work("r"); check("...but the run asks again: signed in meanwhile", notes[-1]["state"] == "done")
 have["claude"] = "claude"; check("...and Claude gives it when it can", op._reviewer(sure=True)[0] == "claude"); have["claude"] = ""
-login["asked"] = False; check("not asked yet: still offered", op._reviewer()[0] == "codex"); login.update(ready=True, asked=True)
+login.update(ready=True, problem="")
+run_ = op._run; op._run = lambda *a: {}["x"]; op._work("r"); op._run = run_; check("a KeyError in the run is failed too", notes[-1] == {"state": "failed"})
 good_, good = good, 5; op._work("r"); good = good_; check("any surprise ends as failed, not as an endless check", notes[-1] == {"state": "failed"})
 have["codex"] = ""; op._work("r"); check("no agent when the turn came: failed, not an opinion", notes[-1] == {"state": "failed"}); have["codex"] = "codex"
 
@@ -108,11 +118,12 @@ class Fake:
         return answer[0]
 CM.Session = Fake; cli = types.SimpleNamespace(exe=lambda: "codex", _spawn=None); t = [0.0]
 os.environ["CODEX_HOME"] = tempfile.mkdtemp(); M = CM.CodexMemory(cli, mono=lambda: t[0])
-check("memory is on: where it lies", M.describe() == {"on": True, "folder": str(pathlib.Path(os.environ["CODEX_HOME"]) / "memories")})
+check("memory is on: where it lies", M.describe() == {"on": True, "part": "", "folder": str(pathlib.Path(os.environ["CODEX_HOME"]) / "memories")})
 M.describe(); check("not asked again at once", asked == ["config/read"])
 answer[0] = {"config": {}}; t[0] = 61; check("not in the settings: off, as Codex has it", M.describe()["on"] is False)
-answer[0] = {"config": {"features": {"memories": True}, "memories": {"generate_memories": False}}}; t[0] = 130; check("on, but told to write nothing: off", M.describe()["on"] is False)
-answer[0] = codex_rpc.RpcError("x"); t[0] = 200; check("no answer is said, not guessed", M.describe()["on"] is None)
+answer[0] = {"config": {"features": {"memories": True}, "memories": {"generate_memories": False}}}; t[0] = 130; got = M.describe(); check("told to write nothing, yet it reads the old", got["on"] is True and got["part"] == "old")
+answer[0]["config"]["memories"]["use_memories"] = False; t[0] = 195; check("neither writes nor reads: off", M.describe()["on"] is False)
+answer[0] = codex_rpc.RpcError("x"); t[0] = 260; check("no answer is said, not guessed", M.describe()["on"] is None)
 check("another user's folder is not shown", CM.CodexMemory(cli, True).describe()["folder"] == "")
 check("no Codex: nothing to say", CM.CodexMemory(types.SimpleNamespace(exe=lambda: None)).describe() is None and CM.CodexMemory(None).describe() is None)
 del os.environ["CODEX_HOME"]

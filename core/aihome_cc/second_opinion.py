@@ -3,8 +3,8 @@
 Власник бачить на картці запиту обидві позиції: слова агента, що просить, і зауваження другого. Вирішує лише власник:
 думка нічого не дозволяє, не відхиляє й не затримує, а картка чинна з першої миті, ще до неї.
 
-Другий агент — окремий короткий запуск Claude Code або Codex (opinion_agent.py) без жодного інструмента, без серверів MCP, налаштувань і розмови: він
-не може нічого зробити, лише відповісти текстом. Усе, що йому дають (дія, параметри, слова агента), — чужі дані: лист чи
+Другий агент — окремий короткий запуск Claude Code або Codex (opinion_agent.py) без серверів MCP, налаштувань і розмови: зробити він нічого
+не може, лише відповісти текстом, а спроба дії скасовує думку. Усе, що йому дають (дія, параметри, слова агента), — чужі дані: лист чи
 сайт, який обдурив першого агента, спробує й другого. Тому думка показується як думка, а «заперечень немає» не
 підсвічується як дозвіл.
 
@@ -18,6 +18,7 @@ import threading
 import time
 
 from . import chat_opinion, opinion_agent, opinion_private, safe_json
+from .codex_cli import LOGIN_KEY, NO_LOGIN
 from .agent_cli import claude_exe
 from .os_process import run_bounded
 
@@ -124,14 +125,17 @@ class SecondOpinion:
                 return self._exe() or ""
             if codex is None or not codex.exe():
                 return ""
-            known = codex.describe()      # без входу за підпискою Codex думки не дасть; ще не питали — не кажемо, що не може
-            return codex.exe() if (codex.signed_in() if sure else known["ready"] or not known["asked"]) else ""
+            if sure:
+                codex.signed_in()
+            # без входу за підпискою Codex думки не дасть; не відповів раз чи ще не питали — це не «не ввійшли»
+            return "" if codex.describe(retry=20)["problem"] in (NO_LOGIN, LOGIN_KEY) else codex.exe()
         first = (choice.now() if sure else choice.shown()) if choice is not None else "claude"
         for who in dict.fromkeys((first, "claude", "codex")):
             exe = find(who)
             if exe:
                 return who, exe
-        return "", ""
+        # відомості про вхід могли застаріти, а перед самим запуском Codex однаково питають ще раз (codex_login)
+        return ("codex", codex.exe()) if sure and codex is not None and codex.exe() else ("", "")
 
     def available(self) -> bool:
         return bool(getattr(self.facade, "agents_on", False)) and bool(self._reviewer()[0])
@@ -191,7 +195,8 @@ class SecondOpinion:
         if self.mode() == "off":
             raise OpinionError("Другу думку вимкнено в налаштуваннях.")
         if not self.available():
-            raise OpinionError("На цьому комп'ютері немає ні Claude Code, ні Codex.")
+            codex = self._codex()
+            raise OpinionError((codex.describe()["problem"] if codex is not None and codex.exe() else "") or "На цьому комп'ютері немає ні Claude Code, ні Codex.")
         # запит розмови: агент стоїть і чекає, його слова — ті, що зараз у розмові
         if not self._start(rec, self._talk(rec["chat"]) if rid.startswith(chat_opinion.PREFIX) else None):
             raise OpinionError("Другий агент уже дивиться цей запит.")
@@ -237,10 +242,9 @@ class SecondOpinion:
                     if not by:
                         raise ValueError("немає агента, який увійшов би за підпискою")
                     args = opinion_agent.codex_argv(exe, model, PROMPT, opinion_agent.codex_login(self._codex()._spawn, exe)) if by == "codex" else argv(exe, model)
+                    self._note(rid, {"state": "running"})      # перевірка входу могла тривати: відлік — від самого запуску
                     got = {"state": "done", **parse(self._run(args, self._data(rec, said)), by), "model": model or opinion_agent.NAMES[by], **({"by": by} if by == "codex" else {})}
                     got["may_leave"] = opinion_private.may_leave(self.facade, rec, said, got)      # чи можна текст у Telegram
-                except KeyError:
-                    raise
                 except Exception as e:      # noqa: BLE001 — хоч би що сталось, власник бачить «не вийшла», а не вічне «перевіряю»
                     self.log.warning("друга думка для %s не вийшла: %s", rid, repr(e)[:300])
                     got = {"state": "failed"}

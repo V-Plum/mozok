@@ -224,7 +224,9 @@
   {#if info?.codex}
     <article class="card glass-2 rise">
       <h3>{t("Пам'ять Codex")}</h3>
-      <p class="muted">{info.codex.on ? t("Увімкнена. Codex сам складає зведення з минулих розмов і сам його переписує, тож виправити запис звідси не можна: правка не втрималась би.")
+      <p class="muted">{info.codex.on && info.codex.part === "old" ? t("Нового Codex не записує, але вже складені зведення минулих розмов читає.")
+        : info.codex.on && info.codex.part === "unused" ? t("Codex складає зведення з минулих розмов, але не користується ними.")
+        : info.codex.on ? t("Увімкнена. Codex сам складає зведення з минулих розмов і сам його переписує, тож виправити запис звідси не можна: правка не втрималась би.")
         : info.codex.on === false ? t("Вимкнена: між розмовами Codex нічого не запам'ятовує. Вмикають її в самому Codex.") : t("Codex не сказав, чи веде він пам'ять.")}
         {t("Сталі побажання для Codex записують у файл AGENTS.md робочої теки: його він читає на початку кожної розмови.")}</p>
       {#if info.codex.on && info.codex.folder}<p class="muted path selectable">{info.codex.folder}</p>{/if}

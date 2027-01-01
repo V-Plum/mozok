@@ -1711,6 +1711,8 @@ export const EN: Record<string, string> = {
   "Пам'ять Codex": "Codex memory",
   "Увімкнена. Codex сам складає зведення з минулих розмов і сам його переписує, тож виправити запис звідси не можна: правка не втрималась би.": "On. Codex writes a summary of past chats by itself and rewrites it by itself, so a record cannot be corrected from here: the edit would not last.",
   "Вимкнена: між розмовами Codex нічого не запам'ятовує. Вмикають її в самому Codex.": "Off: Codex remembers nothing between chats. It is turned on in Codex itself.",
+  "Нового Codex не записує, але вже складені зведення минулих розмов читає.": "Codex writes nothing new but still reads the summaries of past chats it has.",
+  "Codex складає зведення з минулих розмов, але не користується ними.": "Codex writes summaries of past chats but does not use them.",
   "Codex не сказав, чи веде він пам'ять.": "Codex did not say whether it keeps a memory.",
   "Сталі побажання для Codex записують у файл AGENTS.md робочої теки: його він читає на початку кожної розмови.": "Lasting wishes for Codex go into the AGENTS.md file of the working folder: it reads that at the start of every chat.",
   "Пам'ять агента": "Agent memory",
