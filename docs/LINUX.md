@@ -1,14 +1,35 @@
-# Mozok on a Linux server
+# Mozok on Linux
 
 [Українською](LINUX.uk.md)
 
-Mozok runs as a service, and you use it from a browser on another computer or a phone. It needs:
+Mozok runs as a service. On a server you use it from a browser on another computer or a phone; on a computer with a desktop
+there is also [a window](#a-computer-with-a-desktop). It needs:
 
 - Ubuntu 22.04 or 24.04, or Debian 12 or 13, on an ordinary 64-bit processor (x86_64). There is no build for ARM yet.
 - 2 GB of free space for the program, and ports 8787 and 8788 (TCP and UDP) not taken by anything else.
 - Root once, for the installation. Mozok itself does not run as root.
 
-## Install
+## A computer with a desktop
+
+For Ubuntu 22.04 or 24.04 download `mozok-desktop_amd64.deb` from the [latest release](https://github.com/V-Plum/mozok/releases/latest) and
+install it:
+
+```sh
+sudo apt install ./mozok-desktop_amd64.deb
+```
+
+Open Mozok from the list of applications and choose “On this computer”. The system asks for an administrator's password, and the window
+installs the service, shows the recovery key and asks you to think of a PIN. Nothing has to be typed in a terminal. Save the
+recovery key outside this computer.
+
+- The service works on when the window is closed, and starts with the computer.
+- Access from the network stays off until you switch it on in the settings; the window on this computer does not need it.
+- The same window can also open Mozok on another computer in your network.
+- A hotkey for the voice works in an Xorg session. In a Wayland session programs do not hear keys pressed in other windows; the wake word
+  works in both.
+- Without a tray, as in plain GNOME, closing the window minimizes it.
+
+## A server
 
 Download `mozok-linux-x86_64.tar.gz` from the [latest release](https://github.com/V-Plum/mozok/releases/latest) on the server:
 
@@ -57,13 +78,17 @@ sudo mozok update
 It takes the newest release, checks its signature and puts it next to the present one. If the new version does not start, the
 present one comes back by itself; the same happens if the power goes out halfway. The agents' work is interrupted.
 
-`apt upgrade` does not update Mozok: it is not a system package. Nothing is updated without your command.
+The same command then updates the window, if it is installed here. An open window moves to its new version once you close it to the tray or
+minimize it. If only the window is installed, and Mozok is on another computer, install the new `.deb` over the old one.
+
+`apt upgrade` does not update Mozok: it comes from no repository. Nothing is updated without your command.
 
 ## Remove
 
 ```sh
 sudo mozok uninstall            # the data and the key to the passwords stay
 sudo mozok uninstall --purge    # everything goes, the agents' files included
+sudo apt remove mozok-desktop   # the window; it does not touch the service
 ```
 
 ## Where things are
