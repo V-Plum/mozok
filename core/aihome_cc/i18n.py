@@ -611,7 +611,6 @@ EN = {
     "Налаштування помічника змінено не через Mozok, тож він не слухає бота. Під'єднайте бота заново.":
         "The assistant's settings were changed outside Mozok, so it does not listen to the bot. Connect the bot again.",
     "Спершу ввімкніть кнопки дозволів у чаті.": "First switch on the approval buttons in the chat.",
-    "Кнопки дозволів у чаті з помічником увімкнено": "Approval buttons in the assistant's chat are on",
     "Світло на прохання в Telegram помічник вмикає без запиту": "The assistant switches lights asked for in Telegram without a request",
     "Світло на прохання в Telegram помічник вмикає лише після дозволу": "The assistant switches lights asked for in Telegram only after approval",
     "Запит помічника не вдалося показати тут. Його можна вирішити лише у вікні Mozok.": "The assistant's request could not be shown here. You can decide on it only in the Mozok window.",

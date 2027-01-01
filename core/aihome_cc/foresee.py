@@ -63,15 +63,15 @@ def quiet(facade, args: dict, wait: float = WAIT) -> bool:
     slot = _SLOTS[False]
     if not slot.acquire(blocking=False):
         return False
-    box: list[list[str]] = []
+    box, blind = [], []
 
     def run() -> str:
         try:
-            box.append(service(args["service"], args["entities"], args.get("data")))
+            box.append(service(args["service"], args["entities"], args.get("data"), blind))
             return "ok"
         finally:
             slot.release()
-    return within(run, wait) == "ok" and bool(box[0]) and not any(x.startswith((WAKES, PARTIAL)) for x in box[0])
+    return within(run, wait) == "ok" and bool(box[0]) and not blind and not any(x.startswith((WAKES, PARTIAL)) for x in box[0])
 
 
 def _nm(s: dict | str) -> str:
@@ -134,8 +134,9 @@ def _leaves(rows: dict, eid: str) -> list[str]:
     return out
 
 
-def service(srv: str, ids: list[str], data: dict | None = None) -> list[str]:
-    """Наслідки служби Home Assistant для названих сутностей."""
+def service(srv: str, ids: list[str], data: dict | None = None, blind: list | None = None) -> list[str]:
+    """Наслідки служби Home Assistant для названих сутностей. blind — сюди йде те, про що Home Assistant не відповів: рядка про це немає."""
+    blind = [] if blind is None else blind
     from . import ha_tools as ht
     data = data or {}
     rows = {s["entity_id"]: s for s in ht._states()}
@@ -148,6 +149,7 @@ def service(srv: str, ids: list[str], data: dict | None = None) -> list[str]:
     for eid in todo:                             # росте: скрипти й автоматизації з груп — окремими рядками, як названі прямо
         s = rows.get(eid)
         if s is None:
+            blind.append(eid)
             continue
         kind, now, name = eid.split(".")[0], str(s.get("state")), _nm(s)
         if now == "unavailable":
@@ -200,7 +202,7 @@ def service(srv: str, ids: list[str], data: dict | None = None) -> list[str]:
         calls = [x for r in got if isinstance(r, dict) for x in _calls((r.get("config") or {}).get("sequence"))]
         if calls:
             out.append(f"Скрипт викличе: {_more(calls, 8)}.")
-    woken, partial = _woken(ht, rows, moved)
+    woken, partial = _woken(ht, rows, moved, blind)
     if woken:
         out.append(f"{WAKES}{_names(woken)}.")
     if partial:
@@ -228,7 +230,7 @@ def _calls(node) -> list[str]:
     return out
 
 
-def _woken(ht, rows: dict, moved: dict) -> tuple[list[str], bool]:
+def _woken(ht, rows: dict, moved: dict, blind: list) -> tuple[list[str], bool]:
     """(увімкнені автоматизації, у яких зміна цих сутностей — тригер; чи перевірено не все). Умов не враховано, тому «може»."""
     asked = list(moved)[:MAX_RELATED]
     if not asked:
@@ -237,12 +239,15 @@ def _woken(ht, rows: dict, moved: dict) -> tuple[list[str], bool]:
     devs = list(dict.fromkeys(d for d in ((reg.get(e) or {}).get("device_id") for e in asked) if d))      # тригери «пристрій» шукаються окремо
     rel = ht._ws(*[{"type": "search/related", "item_type": "entity", "item_id": e} for e in asked],
                  *[{"type": "search/related", "item_type": "device", "item_id": d} for d in devs])
+    blind += [1 for r in rel if not isinstance(r, dict)]
     autos = list(dict.fromkeys(a for r in rel if isinstance(r, dict) for a in r.get("automation") or [] if (rows.get(a) or {}).get("state") == "on"))
     partial = len(moved) > len(asked) or len(autos) > MAX_CONFIGS
     autos = autos[:MAX_CONFIGS]
     out = []
     for a, r in zip(autos, ht._ws(*[{"type": "automation/config", "entity_id": a} for a in autos]) if autos else []):
         cfg = (r.get("config") if isinstance(r, dict) else None) or {}
+        if not cfg:
+            blind.append(a)
         flat = [t for t in _flat(cfg.get("triggers", cfg.get("trigger"))) if t.get("enabled") is not False]
         if any(_fits(ht, t, e, reg.get(e) or {}, str(rows[e].get("state")), moved[e]) for t in flat for e in asked):
             out.append(_nm(rows[a]))

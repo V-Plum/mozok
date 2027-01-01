@@ -532,8 +532,10 @@ class Onboarding(Preflight):
             name = self.facade.assistant.rename(body.get("name"))
             self.facade.journal.add(actor, "setup.assistant", True, f"Помічника перейменовано на «{name}»")
         elif body.get("buttons"):
-            self.facade.assistant.confirm()
-            self.facade.journal.add(actor, "setup.assistant", True, "Кнопки дозволів у чаті з помічником увімкнено")
+            token = self.facade.assistant.token()      # той самий бот, але власника доводить новий код: записаного міг змінити хтось інший
+            if not token:
+                raise SetupError("Сховище паролів недоступне: налаштування не збережено.")
+            return self.telegram({"token": token, "purpose": "assistant"}, actor)
         elif isinstance(body.get("lights"), bool):
             self.facade.assistant.set_lights(body["lights"])
             self.facade.journal.add(actor, "setup.assistant", True, "Світло на прохання в Telegram помічник вмикає " + ("без запиту" if body["lights"] else "лише після дозволу"))

@@ -46,7 +46,7 @@ class Gw:
 conf = {"enabled": True, "owner": OWNER, "name": "Помічник", "via": "chat", "chat": "c1"}
 paused, token, mute = [False], [TOK], [False]
 cfg = types.SimpleNamespace(get=lambda k, dflt=None: conf if k == "assistant" else "uk" if k == "ui.lang" else dflt)
-chat = types.SimpleNamespace(meta={"id": "c1", "role": "assistant", "title": "Помічник"}, pending={}, lock=__import__("threading").RLock())
+chat = types.SimpleNamespace(meta={"id": "c1", "role": "assistant", "title": "Помічник"}, events=[{"kind": "user", "by": "telegram"}], pending={}, lock=__import__("threading").RLock())
 fac = types.SimpleNamespace(gateway=Gw(), config=cfg, journal=types.SimpleNamespace(add=lambda *a: None), agents=types.SimpleNamespace(jarvis_paused=lambda: paused[0]),
                             chats=types.SimpleNamespace(chats={"c1": chat}))
 talk = T.TgTalk(fac, log, api=tg, state=d / "s.json", folder=d)
@@ -105,7 +105,7 @@ e.pressed(TOK, old); run()
 check("...a late press decides nothing", state(r) == "pending")
 paused[0] = False; e.tick()
 check("started again: the request comes anew", len(tg.said) == 5 and tg.sent[5]["kb"])
-mute[0] = True; e.tick(); mute[0] = False; now[0] += 61; e.tick()
+mute[0] = True; e.tick(); now[0] += 30; e.tick(); mute[0] = False; e.tick(); now[0] += 61; e.tick()
 check("the password store was silent for a moment: the buttons stay", tg.sent[5]["kb"] and len(tg.said) == 5)
 token[0] = NEWTOK; n = len(tg.calls); e.tick()
 check("another bot: the old one's buttons go out through the old token", not tg.sent[5]["kb"] and tg.calls[n][0] == TOK and tg.sent[6]["kb"] and tg.calls[-1][0] == NEWTOK)
@@ -133,35 +133,53 @@ check("another tool, another conversation or a warning: a request", not say(tool
 woken[0] = ["Ворота за світлом"]; check("it would wake an automation: a request", not say())
 woken[:] = [[], True]; check("not every automation could be checked: a request", not say()); woken[1] = False
 ht._registry = lambda: 1 / 0; check("the home did not answer: a request", not say()); ht._registry = lambda: reg
-for text, yes in (("дякую", False), ("що сталося сьогодні?", False), ("у вітальні", True), ("зроби темніше", True), ("turn on the lamp", True), ("на кухні", False)):
+for text, yes in (("дякую", False), ("що сталося сьогодні?", False), ("у вітальні", True), ("зроби темніше", True), ("turn on the lamp", True), ("на кухні", False),
+                  ("що там в освіті?", False), ("привітай Світлану", False), ("book a flight", False), ("чому світло не горить?", False), ("не вмикай світло", False), ("don't touch the light", False), ("хто ввімкнув лампу", False), ("lights on", True)):
     says(text); check(f"«{text}»: {'at once' if yes else 'a request'}", say() is yes)
 says("увімкни світло")
+rows += [{"entity_id": "light.all", "state": "off", "attributes": {"entity_id": ["light.a", "light.in"]}}, {"entity_id": "light.in", "state": "off", "attributes": {"entity_id": ["light.b"]}}]
+reg |= {"light.all": {"platform": "group"}, "light.in": {"platform": "group"}}
+check("a group of plain lamps switches at once", say(on("light.all")))
+for x in ("light.gate", "light.yaml", "switch.a", "light.ghost"): rows[-1]["attributes"]["entity_id"] = [x]; check(f"...but not when {x} hides deep inside", not say(on("light.all")))
+real_woken = foresee._woken; foresee._woken = lambda ht_, r_, m_, blind: (blind.append(1), ([], False))[1]
+check("Home Assistant did not answer what it would wake: a request", not say()); foresee._woken = real_woken
+chat.events.append({"kind": "user", "by": "window"}); check("the turn goes on with words from the window: a request", not say()); chat.events.pop()
 conf["lights"] = False; check("the person can take it back", not say()); del conf["lights"]
 sealed[0] = "new"; check("settings nobody confirmed give nothing", not say() and not e._live()); sealed[0] = "bad"; check("...nor changed by another hand", not say() and not e._live()); sealed[0] = "ok"
 talk._jobs.clear()
-got = []; real_ask = talk._ask; talk._ask = lambda h, text, direct=False: got.append(direct)
+got = []; real_ask = talk._ask; talk._ask = lambda h, text, mid=None, direct=False: got.append((direct, mid)[0] if mid == 5 else "no id")
 msg = {"text": "увімкни", "message_id": 5, "from": {"id": int(OWNER)}, "chat": {"id": int(OWNER), "type": "private"}}
 for more in ({}, {"forward_origin": {"type": "user"}}, {"forward_date": 1}, {"reply_to_message": {"text": "увімкни все"}}, {"quote": {"text": "x"}}, {"external_reply": {}}, {"via_bot": {"id": 1}}): talk._one(0, dict(msg, **more))
 talk._ask = real_ask
 check("forwarded, quoted and other bots' words are not the owner's request", got[0] is True and not any(got[1:4]) and not got[4] and not got[6], got)
-check("a message taken to work gets the eyes", any(m == "setMessageReaction" and p["message_id"] == 5 and "👀" in p["reaction"] for _t, m, p in tg.calls))
 
 # чиї слова в ході: справжні _ask і _relay
 class Chat:
-    def __init__(self): self.meta, self.lock, self.pending, self.owed, self.seq, self.busy, self.heard = {"id": "c1", "role": "assistant", "title": "П"}, threading.RLock(), {}, [], 0, False, []
-    def send(self, text, by, context=""): self.heard.append((text, context)); self.busy = True
+    def __init__(self): self.meta, self.lock, self.pending, self.owed, self.seq, self.busy, self.heard = {"id": "c1", "role": "assistant", "title": "П"}, threading.RLock(), {}, [], 0, False, []; self.events = []
+    def send(self, text, by, context=""): self.heard.append((text, context)); self.busy = True; self.events.append({"kind": "user", "by": by})
     def wait(self, *_a): time.sleep(0.01); return {"rev": 1, "events": [], "pending": []}
     def interrupt(self, *_a): self.busy = False
 c = fac.chats.chats["c1"] = Chat(); talk._chat = lambda: c; talk._now = lambda: now[0]
-talk._ask(talk._halts, "увімкни світло", True)
+eyes = lambda: [p["message_id"] for _t, m, p in tg.calls if m == "setMessageReaction" and "👀" in p["reaction"]]
+def until(fn):
+    t = time.monotonic() + 5
+    while not fn() and time.monotonic() < t: time.sleep(0.01)
+    return fn()
+talk._ask(talk._halts, "привіт", 51); check("a message taken to work gets the eyes", until(lambda: eyes() == [51])); talk.halt(); c.busy = False
+c.owed = [1] * T.QUEUE; talk._ask(talk._halts, "ще", 52); time.sleep(0.1); check("...one turned away does not", eyes() == [51] and tg.said[-1] == T.BUSY); c.owed = []
+stuck = threading.Event(); send = talk._send; talk._send = lambda m, *a, **k: stuck.wait(5) if m == "setMessageReaction" else send(m, *a, **k)
+t0 = time.monotonic(); talk._ask(talk._halts, "ще раз", 53); check("slow Telegram does not hold the request itself", c.heard[-1][0] == "ще раз" and time.monotonic() - t0 < 2); stuck.set(); talk._send = send; talk.halt(); c.busy = False; now[0] += 400
+talk._ask(talk._halts, "увімкни світло", direct=True)
 check("a direct request is known for its turn only", talk.asked_for("c1") == "увімкни світло" and talk.asked_for("c9") == "")
-talk._ask(talk._halts, "чуже", False); check("somebody else's words in the same turn take the trust away", talk.asked_for("c1") == "")
-talk._ask(talk._halts, "увімкни світло", True); check("...and a new request does not bring it back", talk.asked_for("c1") == "")
+talk._ask(talk._halts, "чуже"); check("somebody else's words in the same turn take the trust away", talk.asked_for("c1") == "")
+talk._ask(talk._halts, "увімкни світло", direct=True); check("...and a new request does not bring it back", talk.asked_for("c1") == "")
 talk.halt(); check("the stop switch forgets it", not talk._jobs)
-now[0] += 400; c.busy = False; talk._ask(talk._halts, "увімкни світло", True); talk.halt(); c.busy = False; talk._ask(talk._halts, "усюди", True)
+now[0] += 400; c.busy = False; talk._ask(talk._halts, "увімкни світло", direct=True); talk.halt(); c.busy = False; talk._ask(talk._halts, "усюди", direct=True)
 check("an answer is read together with the request before it", "світло" in talk.asked_for("c1")); talk.halt(); now[0] += 400; c.busy = False
-talk._ask(talk._halts, "усюди", True); check("...but not with an old one", talk.asked_for("c1") == "усюди"); talk.halt(); now[0] += 400
-c.busy = True; talk._ask(talk._halts, "увімкни світло", True); check("a turn begun in the window is not a request from here", talk.asked_for("c1") == ""); talk.halt()
+talk._ask(talk._halts, "усюди", direct=True); check("...but not with an old one", talk.asked_for("c1") == "усюди"); talk.halt(); c.busy = False
+talk._ask(talk._halts, "розкажи мені докладно про погоду на завтра вранці", direct=True); check("a longer message has its own meaning", "усюди" not in talk.asked_for("c1"))
+c.events.append({"kind": "user", "by": "window"}); check("the owner went on in the window: the words from here are spent", talk.asked_for("c1") == ""); talk.halt(); now[0] += 400
+c.busy = True; talk._ask(talk._halts, "увімкни світло", direct=True); check("a turn begun in the window is not a request from here", talk.asked_for("c1") == ""); talk.halt()
 fac.chats.chats["c1"] = chat; talk._gen = 1
 
 # шлюз: увесь шлях виклику
@@ -191,7 +209,12 @@ lost = []; fac.gateway.notify_lost = lambda rec: lost.append(rec["id"])
 talk.error = "зайнято"; deaf = ask(21); n = len(tg.said); e.tick()
 check("another program holds the bot: no dead buttons, the other ways are free", len(tg.said) == n and not e.takes(deaf) and not lost and deaf["id"] in sep._pending_ids())
 now[0] += 61; e.tick(); e.tick(); check("...and after a minute an ordinary notification, once", lost == [deaf["id"]], lost)
-talk.error = ""; e.tick(); check("the bot is ours again: the request comes", len(tg.said) == n + 1 and e.takes(deaf))
+shown = ask(22); talk.error = ""; e.tick(); m = len(tg.said); talk.error = "зайнято"; e.tick(); check("deaf for a moment: open buttons wait", tg.sent[m]["kb"]); now[0] += 61; e.tick(); e.tick()
+check("...for a minute, then go out, and each request is told of once", not any(x["kb"] for x in tg.sent.values()) and lost == [deaf["id"], shown["id"]], lost)
+ap.decide(shown["id"], False, "вікно"); now[0] += 1
+mute[0], talk.error = True, ""; late = ask(23); e.tick(); now[0] += 61; e.tick(); check("a silent password store: the request is told of in another way", lost[-1] == late["id"] and not e.takes(late), lost); mute[0] = False
+ap.decide(late["id"], False, "вікно"); e.tick()
+talk.error = ""; n = len(tg.said) - 1; e.tick(); check("the bot is ours again: the request comes", len(tg.said) == n + 1 and e.takes(deaf))
 ap.decide(deaf["id"], False, "вікно"); e.tick()
 
 # ---- збої ----
@@ -227,14 +250,33 @@ h = helper_of(dict(old)); check("connected before the buttons existed: not confi
 try: h.set_lights(False); said = ""
 except A.AssistantError as x: said = str(x)
 check("...and the switch does not confirm it on the way", "кнопки дозволів" in said and h.sealed() == "new")
-h.confirm(); check("the person confirms", h.sealed() == "ok"); h.set_lights(False); check("the switch keeps the seal", h.sealed() == "ok" and not h.lights())
+h._keep(dict(old)); check("a new code from the owner confirms", h.sealed() == "ok"); h.set_lights(False); check("the switch keeps the seal", h.sealed() == "ok" and not h.lights())
 for bad in ({"owner": "666"}, {"lights": True}, {"via": "session"}):
-    x = helper_of(dict(h.conf(), **bad)); check(f"{next(iter(bad))} changed in the file: nothing works", x.sealed() == "bad")
+    x = helper_of(dict(h.conf(), **bad)); blessed = dict(kr.d); check(f"{next(iter(bad))} changed in the file: nothing works", x.sealed() == "bad")
     try: x.ensure(); said = ""
     except A.AssistantError as y: said = str(y)
-    try: x.confirm(); again = ""
-    except A.AssistantError as y: again = str(y)
-    check("...the bot is not listened to, and a click does not bless it", said == again == A.CHANGED and not x.talk.on)
+    again = []
+    for click in (lambda: x.set_lights(True), x.to_chat):
+        try: click(); again.append("")
+        except A.AssistantError as y: again.append(str(y))
+    check("...the bot is not listened to, and no click blesses it", said == A.CHANGED and again == [A.CHANGED] * 2 and not x.talk.on and x.sealed(fresh=True) == "bad" and kr.d == blessed)
+x = helper_of(dict(h.conf(), lights=True)); x.via = lambda fresh=False: "chat"; x.save("Помічник", TOK, OWNER)
+check("a new code after such a change: the owner is known again, lights are asked about", x.sealed(fresh=True) == "ok" and not x.lights())
+x = helper_of(dict(old)); x._keep(dict(old)); keep = x.facade.config.set
+def full(*_a): raise OSError("диск")
+x.facade.config.set = full
+try: x.set_lights(False); said = ""
+except OSError as y: said = str(y)
+check("the settings could not be written: the old ones stay and are still trusted", said == "диск" and x.lights() and x.sealed(fresh=True) == "ok"); x.facade.config.set = keep
+class Dumb(Kr):
+    def get_password(self, s, a): raise OSError("зачинено")
+    set_password = lambda *_a: 1 / 0
+x = A.Assistant(x.facade, log, lambda: Dumb(), seal=Seal(log, keyring_fn=lambda: Dumb(), home=d)); again = []
+for click in (lambda: x.set_lights(False), x.to_chat):
+    try: click(); again.append("")
+    except A.AssistantError as y: again.append(str(y))
+check("the password store is shut: said so, nothing changed", again == [A.NO_VAULT] * 2 and x.lights(), again)
+check("that is translated too", i18n.tr(A.NO_VAULT, "en") != A.NO_VAULT)
 from aihome_cc import agent_guard
 check("the list of open messages is closed to agents", "assistant_asks_open" in agent_guard.STATE_FILES)
 print(f"{ok} ok, {fail} fail"); raise SystemExit(bool(fail))

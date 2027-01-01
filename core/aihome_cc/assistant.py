@@ -67,6 +67,7 @@ def plugin_installed(config_dir: str | None = None) -> bool:
 
 
 SEAL = "assistant"
+NO_VAULT = "Сховище паролів недоступне: налаштування не збережено."
 CHANGED = "Налаштування помічника змінено не через Mozok, тож він не слухає бота. Під'єднайте бота заново."
 LEFT = 600                                    # с: стільки без claude — і його справді прибрали, а не оновлюють
 
@@ -87,35 +88,37 @@ class Assistant:
     def _payload(c: dict) -> bytes:
         return json.dumps([str(c.get("owner") or ""), c.get("via") or "", c.get("lights") is not False]).encode("utf-8")
 
-    def sealed(self) -> str:
-        """ok; new — під'єднано до появи кнопок, людина ще не підтвердила; bad — змінено не через Mozok; off — сховище мовчить."""
+    def sealed(self, fresh: bool = False) -> str:
+        """ok; new — під'єднано до появи кнопок: хто власник, доведе лише новий код від нього; bad — змінено не через Mozok; off — сховище мовчить."""
         if self.seal is None:
             return "ok"
         p = self._payload(self.conf())
         was, said, at = self._sealed
-        if p != was or said == "off" and time.monotonic() - at > 30:
+        if fresh or p != was or said == "off" and time.monotonic() - at > 30:
             said = self.seal.check(SEAL, p)
             self._sealed = (p, said, time.monotonic())
         return said
 
     def _keep(self, conf: dict) -> None:
         if self.seal is not None:
+            was, good = self._payload(self.conf()), self.sealed(fresh=True) == "ok"
             try:
                 done = self.seal.stamp(SEAL, self._payload(conf))
             except OSError:
                 done = None
             if done is None:
-                raise AssistantError("Не вдалося зберегти токен у сховищі паролів.")
+                raise AssistantError(NO_VAULT)
             self._sealed = (b"", "", 0.0)
-        self.facade.config.set("assistant", conf)
-
-    def confirm(self) -> None:
-        """Людина у вікні вмикає кнопки дозволів для бота, під'єднаного до їх появи."""
-        if not self.ready():
-            raise AssistantError("Помічника ще не налаштовано.")
-        if self.sealed() == "bad":                 # змінене чужою рукою схвалює лише новий код від самого власника
-            raise AssistantError(CHANGED)
-        self._keep(dict(self.conf()))
+        try:
+            self.facade.config.set("assistant", conf)
+        except Exception:
+            if self.seal is not None and good:     # налаштування лишились давні — і печатка має бути їхня
+                try:
+                    self.seal.stamp(SEAL, was)
+                except OSError:
+                    pass
+                self._sealed = (b"", "", 0.0)
+            raise
 
     def token(self) -> str | None:
         try:
@@ -193,7 +196,8 @@ class Assistant:
         if offset:
             self.talk.remember(token, offset)      # код під'єднання вже прочитано: агентові він не повідомлення
         self.talk.stop()                           # бот чи власник могли змінитись
-        self._keep({"enabled": True, "name": name, "owner": str(owner), "via": via, **({} if self.lights() else {"lights": False})})
+        lights = self.lights() and self.sealed(fresh=True) != "bad"      # змінено чужою рукою: що вибрав власник, не знаємо, тож питаємо
+        self._keep({"enabled": True, "name": name, "owner": str(owner), "via": via, **({} if lights else {"lights": False})})
 
     def install_plugin(self, run=subprocess.run) -> None:
         """Офіційний плагін: встановити й вимкнути для решти сесій. Уже встановлений не чіпаємо."""
@@ -275,9 +279,9 @@ class Assistant:
 
     def set_lights(self, on: bool) -> None:
         if not self.ready():
-            raise AssistantError("Помічника ще не налаштовано.")
-        if self.sealed() != "ok":
-            raise AssistantError(CHANGED if self.sealed() == "bad" else "Спершу ввімкніть кнопки дозволів у чаті.")
+            raise AssistantError(NO_VAULT if self._mute else "Помічника ще не налаштовано.")
+        if (now := self.sealed(fresh=True)) != "ok":
+            raise AssistantError({"bad": CHANGED, "off": NO_VAULT}.get(now, "Спершу ввімкніть кнопки дозволів у чаті."))
         self._keep(dict(self.conf(), lights=on))
 
     def _pairing(self) -> bool:
@@ -294,8 +298,10 @@ class Assistant:
     def to_chat(self) -> None:
         """Сесію з плагіном — на розмову Mozok: бот і власник ті самі."""
         if not self.ready():
-            raise AssistantError("Помічника ще не налаштовано.")
-        if self.sealed() == "ok":                  # під'єднано вже з печаткою: власник підтверджений
+            raise AssistantError(NO_VAULT if self._mute else "Помічника ще не налаштовано.")
+        if (now := self.sealed(fresh=True)) in ("bad", "off"):
+            raise AssistantError(CHANGED if now == "bad" else NO_VAULT)
+        if now == "ok":                            # під'єднано вже з печаткою: власник підтверджений
             self._keep(dict(self.conf(), via="chat"))
         else:
             self.facade.config.set("assistant.via", "chat")

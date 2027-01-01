@@ -222,6 +222,8 @@ do("test"); check("проба в Telegram", len(f.telegram.sent) == 1)
 r = s.telegram({"token": TOK, "purpose": "assistant"}, "ui"); box[:] = [msg(r["pair"]["code"], date=int(clock[0]))]; s.telegram({}, "ui")
 check("хибне ім'я не з'їдає код", refused(s.telegram, {"save": True, "name": "x"}, "ui", part="ім'я") and s.pair.public()["found"])
 s.telegram({"save": True, "name": "Дживс"}, "ui")
+r = s.telegram({"buttons": True}, "ui"); check("кнопки в чаті — лише через новий код для того самого бота", bool(r["pair"]["code"]) and s.pair.public()["private"] and TOK not in json.dumps(r)); s.telegram({"cancel": True}, "ui")
+mute, f.assistant.token = f.assistant.token, lambda: None; check("сховище мовчить — так і кажемо", refused(s.telegram, {"buttons": True}, "ui", part="Сховище")); f.assistant.token = mute
 acc = json.loads((asst.CHANNEL / "access.json").read_text(encoding="utf-8"))
 check("писати помічникові може лише власник", acc["dmPolicy"] == "allowlist" and acc["allowFrom"] == ["55555"])
 check("токен лише в сховищі", TOK not in json.dumps(conf, ensure_ascii=False) and TOK not in "".join(p.read_text(encoding="utf-8", errors="replace") for p in paths.STATE.rglob("*") if p.is_file()))

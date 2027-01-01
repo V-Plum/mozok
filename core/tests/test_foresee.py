@@ -77,9 +77,17 @@ check("a partly lit group: those that are off do change", call("homeassistant.tu
 ha.rows += [S("light.top", "on", "Поверх", entity_id=["light.sub", "light.top"]), S("light.sub", "on", "Кімната", entity_id=["light.g1", "light.g2"]), S("media_player.tv", "playing"), S("group.mix", "on", "Вечір", entity_id=["light.g2", "media_player.tv", "climate.x"]), S("binary_sensor.d1", "on"), S("group.doors", "on", "Двері", entity_id=["binary_sensor.d1"])]
 r = call("light.turn_on", "light.top"); check("a group inside a group: the lamps themselves are counted", r == ["«Поверх»: у групі увімкнеться: 1 з 2.", "Може запустити автоматизації: «Камери»."] or print(r))
 q = lambda srv, e, **k: fs.quiet(None, {"service": srv, "entities": [e], "data": {}}, **k)
-check("quiet: nobody is woken; an automation behind it, or no time to look — not quiet", not q("light.turn_on", "light.w") and not q("light.turn_on", "light.top") and not q("light.turn_on", "light.w", wait=0) and not q("x", "light.w"))
+check("quiet: nobody is woken; an automation behind it, or no time to look — not quiet", not q("light.turn_on", "light.w") and not q("light.turn_on", "light.top") and not q("x", "light.w"))
 check("nothing known about the lamp is not quiet", not q("light.turn_on", "light.nowhere"))
-states = h._states; h._states = lambda: [{"entity_id": "light.calm", "state": "off", "attributes": {}}]; check("...and a lamp nothing listens to is quiet", q("light.turn_on", "light.calm")); h._states = states
+states, ws, rel, cfg = h._states, h._ws, [{}], [None]
+h._states = lambda: [{"entity_id": "light.calm", "state": "off", "attributes": {}}, {"entity_id": "automation.z", "state": "on", "attributes": {}}]
+h._ws = lambda *cmds: [(rel if c["type"] == "search/related" else cfg)[0] for c in cmds]
+check("...and a lamp nothing listens to is quiet", q("light.turn_on", "light.calm"))
+rel[0] = None; check("Home Assistant did not say what listens to it: not quiet", not q("light.turn_on", "light.calm"))
+rel[0] = {"automation": ["automation.z"]}; check("...nor what that automation waits for: not quiet", not q("light.turn_on", "light.calm"))
+cfg[0] = {"config": {"triggers": [{"trigger": "time", "at": "07:00:00"}]}}; check("it is known to wait for something else: quiet", q("light.turn_on", "light.calm"))
+rel[0] = {}; fast = h._states; h._states = lambda: time.sleep(0.6) or fast(); check("no time to look: not quiet", not q("light.turn_on", "light.calm", wait=0.05)); time.sleep(0.8)
+h._states, h._ws = states, ws
 check("members with modes promise nothing; those with nothing to switch are not counted", call("homeassistant.turn_on", "group.mix")[0] == "«Вечір»: зараз увімкнено." and call("homeassistant.turn_off", "group.mix")[0] == "«Вечір»: у групі вимкнеться: 3 з 3." and call("homeassistant.turn_off", "group.doors") == ["«Двері»: зараз увімкнено."])
 check("toggling a light group follows the group's own state", call("light.toggle", "light.top") == ["«Поверх»: у групі вимкнеться: 1 з 2."] or print(call("light.toggle", "light.top")))
 ha.rows += [S("script.run_me", "off", "Прогін сам"), S("group.act", "on", "Дія", entity_id=["light.g1", "script.run_me", "automation.off_one"]), S("automation.off_one", "off", "Вимкнена")]

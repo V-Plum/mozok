@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from . import assistant_lights, paths
 from .telegram import TelegramError
-from .tg_approve import REFUSED, TgApprove
+from .tg_approve import NO_VAULT, REFUSED, TgApprove
 
 OPENED = paths.STATE / "assistant_asks_open.json"
 OFF = "Помічник більше не слухає цей чат. Вирішіть запит у вікні Mozok."
@@ -77,8 +77,11 @@ class AssistantAsks(TgApprove):
             return {}
         try:
             live, token = self._live(), self.token() or ""
-            if live and not token:                # сховище паролів мовчить: відкрите лишається, як є
-                return {}
+            if live and not token:                # сховище паролів мовчить: відкрите лишається, як є, а нове піде іншим шляхом
+                self.error = NO_VAULT
+                return self._silent()
+            if self.error == NO_VAULT:
+                self.error = ""
             at = (token, live.get("chat", ""))
             moved = bool(live) and at != self._at
             if self._open and (moved or not live.get("enabled")):
@@ -89,15 +92,21 @@ class AssistantAsks(TgApprove):
             self._conf = live
             if live:
                 self._at, self.changed = at, ""
+            if live.get("enabled") and not self._heard():
+                return self._silent()
+            self._deaf = None
         finally:
             self._turn.release()
-        if live.get("enabled") and not self._heard():
-            self._deaf = self._deaf or self._now()
-            if self._now() - self._deaf >= QUIET:
-                self._fallback()
-            return {"open": len(self._open)}
-        self._deaf = None
         return super().tick()
+
+    def _silent(self) -> dict:
+        """Натискання сюди не дійде. Хвилину чекаємо (перезапуск, обрив), далі кнопки гаснуть, а про запит каже звичайне сповіщення."""
+        self._deaf = self._deaf or self._now()
+        if self._now() - self._deaf >= QUIET:
+            if self._open and self._at[0]:
+                self._strip(self._at[0], self._tr(OFF))
+            self._fallback()
+        return {"open": len(self._open)}
 
     def _listen(self, token: str) -> None:
         """Натискання приносить TgTalk."""

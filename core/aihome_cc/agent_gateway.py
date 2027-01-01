@@ -325,7 +325,7 @@ class AgentGateway:
                 rec, chat = self.approvals.get(_str(args, "id")), (ORIGIN.get() or {}).get("chat") or ""
                 # Однаковий запит двох розмов — один, тож стан бачать обидві; підсумок — лише та, що просила.
                 # Знімок стереже eyes.py: за його номером у підсумку він і каже чужій розмові, чому зображення немає.
-                return self._public(rec) if not rec.get("chat") or rec["chat"] == chat or rec["tool"] in eyes_mod.MCP_TOOLS else {k: v for k, v in self._public(rec).items() if k != "result"}
+                return self._public(rec) if not rec.get("chat") or chat in (rec["chat"], *(rec.get("also") or ())) or rec["tool"] in eyes_mod.MCP_TOOLS else {k: v for k, v in self._public(rec).items() if k != "result"}
             except KeyError:
                 raise GatewayError("Такого запиту немає (старі записи прибираються).") from None
         if tool == "guide":
@@ -456,6 +456,8 @@ class AgentGateway:
                 if buttons.healthy and not lost:
                     return
                 buttons.told.add(rec["id"])  # чат із кнопками не відповідає: кажемо звичайним шляхом, але по разу
+            if asks is not None:
+                asks.told.add(rec["id"])     # вдруге звичайним шляхом про це не скаже
             if self.facade.config.get("approvals.telegram", False):
                 self.facade.telegram.send(f"Mozok: {rec['actor']} просить дозволу — {approval_params.for_chat(self.facade, rec)}. "
                                           "Відкрийте Mozok, щоб дозволити або відхилити.")
