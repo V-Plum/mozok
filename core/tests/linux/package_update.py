@@ -7,6 +7,7 @@
 import functools
 import http.server
 import json
+import os
 import pathlib
 import shutil
 import signal
@@ -157,19 +158,19 @@ def cut_short(shop, first, reboot):
     sh("systemctl", "start", "--no-block", "mozok-update.service")
     new = until(lambda: UNFINISHED.exists() and (OPT / "current").resolve().name == "99.0.3" and active("mozok.service") == "active" and active("mozok-extra.socket") == "active", 240)
     time.sleep(3)
-    pid = sh("systemctl", "show", "mozok-update", "-p", "MainPID", "--value").stdout.strip()
+    pid = int(sh("systemctl", "show", "mozok-update", "-p", "MainPID", "--value").stdout)
     if reboot:                       # вимкнення живлення: усе стоїть, запис — з іншого завантаження; далі systemd відкриває сокети
         rec = json.loads(UNFINISHED.read_text())
         UNFINISHED.write_text(json.dumps({**rec, "boot": "another"}))
         sh("systemctl", "mask", "--runtime", "mozok-recover.service")
-        sh("kill", "-9", pid)
+        os.kill(pid, signal.SIGKILL)
         sh("systemctl", "stop", *[u.name for u in UNITS.glob("mozok*") if u.name != "mozok-recover.service"])
         sh("systemctl", "unmask", "--runtime", "mozok-recover.service")
         wants = sh("systemctl", "list-dependencies", "--plain", "sockets.target").stdout
         check("a start of the system begins with the recovery", "mozok-recover.service" in wants and "mozok.socket" in sh("systemctl", "show", "mozok-recover", "-p", "Before").stdout, wants)
         sh("systemctl", "start", "mozok-recover.service", "sockets.target", "mozok.socket", "mozok-owner.socket", "mozok-agent.socket", "mozok.service")
     else:
-        sh("kill", "-9", pid)
+        os.kill(pid, signal.SIGKILL)
     until(lambda: not UNFINISHED.exists(), 120)
     check("the update was really cut in the middle", new)
     same("power lost during an update: the old version starts" if reboot else "the updater killed: the old version comes back", first, "interrupted")

@@ -78,12 +78,14 @@ def _state() -> dict:
     return dict(x.split("=", 1) for x in run("systemctl", "show", "mozok.service", "-p", "ActiveState,NRestarts").stdout.split() if "=" in x)
 
 
-def wait(version: str, before: int = 0) -> None:
+def wait(version: str) -> None:
     """Until the core answers with this version. One that fell is not waited for."""
-    end, got = time.monotonic() + SILENT, None
+    end, got, falls = time.monotonic() + SILENT, None, None      # falls: some versions of systemd keep the count of the release before
     while time.monotonic() < end:
         s = _state()
-        if s.get("ActiveState") == "failed" or int(s.get("NRestarts") or 0) > before:
+        count = int(s.get("NRestarts") or 0)
+        falls = count if falls is None else min(falls, count)
+        if s.get("ActiveState") == "failed" or count > falls:
             break
         try:
             with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(HEALTH, timeout=5) as r:
