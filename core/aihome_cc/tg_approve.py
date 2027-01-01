@@ -549,4 +549,6 @@ class TgApprove(Engine):
                     pass
         finally:
             ORIGIN.reset(mark)
+            if rid.startswith(ASK) and rid not in self._open:      # тим часом вимкнули: підсумок дописувати вже нікуди
+                self.chats.forget(rid)
         self.wake()

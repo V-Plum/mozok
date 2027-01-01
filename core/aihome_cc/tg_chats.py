@@ -12,7 +12,7 @@ import re
 from . import chat_text
 from .chat_base import FILE_TOOLS, SHELL_TOOLS, questions_of
 from .tg_text import cut, line, units, visible
-from .tg_secrets import TooBig, holds_secret, leaves, secret_file
+from .tg_secrets import TooBig, holds_secret, knows, leaves, secret_file
 
 MAX_TEXT = 3500                  # межа Telegram — 4096 знаків UTF-16; решта — запас на підсумок
 MAX_BUTTONS = 24
@@ -36,6 +36,10 @@ class ChatAsks:
     def clear(self, keep=()) -> None:
         """Запити сюди більше не йдуть: команд і вмісту файлів у пам'яті не тримаємо. keep — на ці вже натиснули, рішення ще в дорозі."""
         self._seen, self._text, self._picks = ({k: v for k, v in memo.items() if k in keep} for memo in (self._seen, self._text, self._picks))
+
+    def forget(self, rid: str) -> None:
+        for memo in (self._seen, self._text, self._picks):
+            memo.pop(rid, None)
 
     def _lines(self, text: str) -> list[str]:
         """Рядки значення. Довга порожнеча — позначкою: небезпечний хвіст після неї на телефоні легко не помітити."""
@@ -139,7 +143,7 @@ class ChatAsks:
             leaves(what)                          # розмір — до того, як щось будувати
             diff = getattr(data, "diff", None) or {}
             body = self._question(p) if p.get("question") else self._call(rec)
-            if holds_secret(what, known, "\n".join(diff.get("lines") or [])):
+            if knows(body, known) or holds_secret(what, known, "\n".join(diff.get("lines") or [])):
                 return bare + self._tr(SECRET), False
         except TooBig:
             return bare + self._tr(LONG), False
@@ -147,7 +151,7 @@ class ChatAsks:
             return bare + self._tr(SECRET), False
         if getattr(data, "blind", False):
             return bare + self._tr(BLIND), False
-        blank = sum(map(str.isspace, body))
+        blank = sum(sum(map(str.isspace, x.lstrip("│ \t⇥"))) for x in body.split("\n"))      # відступ на початку рядка — звичайна річ
         if blank > 200 and blank > len(body) * 0.6:      # суцільна порожнеча: те, що між нею, на телефоні легко проґавити
             return bare + self._tr(BLANK), False
         text = visible(head + "\n\n" + body).strip()
