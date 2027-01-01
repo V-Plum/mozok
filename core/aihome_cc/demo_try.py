@@ -7,20 +7,35 @@ stdin, тож разом із цим ядром зникає і демо. Адр
 """
 from __future__ import annotations
 import os
+import pathlib
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
+import time
 
 from . import paths, safe_json
 from .os_process import NO_WINDOW, kill_tree
 
 SCRIPT = paths.CODE / "tools" / "demo_button.py"
+PREFIX, MARK = "mozok-demo-try-", "demo.marker"      # тека демо у %TEMP% і позначка в ній (та сама, що в demo.py)
 WHY = {
     "ports": "Демо не запустилось: потрібні йому порти зайняті іншими програмами.",
     "page": "Демо не запустилось: у цій установці немає сторінок інтерфейсу.",
     "start": "Демо не запустилось. Спробуйте ще раз; якщо не допоможе, перезапустіть Mozok.",
 }
 NO_BROWSER = "Демо працює, але браузер не відкрився. Натисніть «Відкрити»."
+
+
+def sweep(root: pathlib.Path | None = None, now: float | None = None, age: float = 86400) -> None:
+    """Прибрати теки демо, які закрили разом із комп'ютером чи вбили: лише з позначкою, якої ніхто не поновлював добу."""
+    for p in (root or pathlib.Path(tempfile.gettempdir())).glob(PREFIX + "*"):
+        try:
+            if (now or time.time()) - (p / MARK).stat().st_mtime > age:
+                shutil.rmtree(p, ignore_errors=True)
+        except OSError:
+            pass
 
 
 class DemoTry:
@@ -100,7 +115,7 @@ class DemoTry:
             self._error = note
         return not note
 
-    def stop(self, wait: float = 25) -> None:
+    def stop(self, wait: float = 45) -> None:
         """Закрити stdin — і процес сам зупинить своє ядро й прибере теку. Не встиг — вбиваємо разом із нащадками."""
         with self._lock:
             p, self._proc, self._url, self._error = self._proc, None, "", ""

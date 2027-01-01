@@ -22,9 +22,9 @@
 </script>
 
 {#if shown}
-  <div class="demo" role="status">
+  <div class="demo">
     {#if ended || !core.online}
-      <span>{ended ? t("Демо завершено. Цю вкладку можна закрити.") : t("Демо не відповідає або вже завершилось. Запустити його знову можна в Mozok.")}</span>
+      <span role="status">{ended ? t("Демо завершено. Цю вкладку можна закрити.") : t("Демо не відповідає або вже завершилось. Запустити його знову можна в Mozok.")}</span>
     {:else}
       <span><b>{t("Демо")}</b> · {t("дім, пристрої й розмови тут вигадані")}</span>
       <Button kind="ghost" busy={ending} onclick={leave}>{t("Вийти з демо")}</Button>

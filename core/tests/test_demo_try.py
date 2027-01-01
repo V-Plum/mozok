@@ -67,11 +67,42 @@ def folder(name, mark, age):
     if mark: (p / demo.MARK).write_text("x"); os.utime(p / demo.MARK, (time.time() - age,) * 2)
     return p
 old, new, alien = folder(demo_button.PREFIX + "old", True, 90000), folder(demo_button.PREFIX + "new", True, 60), folder(demo_button.PREFIX + "alien", False, 0)
-demo_button.sweep(root, time.time())
+demo_try.sweep(root, time.time())
+check("the mark is the same one the demo leaves", demo_try.MARK == demo.MARK)
 check("folders of killed demos are swept a day later, and only marked ones", not old.exists() and new.exists() and alien.exists())
 busy, demo.busy = demo.busy, lambda p: p in (8798, 8807)
-check("a taken port moves the demo to the next free three", demo_button.free_port() == 8817)
-demo.busy = lambda p: True; check("no free ports: none", demo_button.free_port() is None); demo.busy = busy
+check("a taken port moves the demo to the next free three", next(demo_button.free_ports()) == 8817)
+demo.busy = lambda p: True; check("no free ports: none", list(demo_button.free_ports()) == []); demo.busy = busy
+import socket
+with socket.socket() as s:
+    s.bind(("127.0.0.1", 0)); check("a port held silently counts as taken", demo.busy(s.getsockname()[1]))
+import contextlib, io, threading
+def launched(results):
+    said, real = io.StringIO(), (demo.start, demo_button.free_ports); it = iter(results)
+    def start(port, *_a, **_k):
+        r = next(it)
+        if r: return None, None, None, "tok"
+        raise SystemExit("port trouble")
+    demo.start, demo_button.free_ports = start, lambda: iter([1, 2, 3, 4])
+    try:
+        with contextlib.redirect_stdout(said): got = demo_button.launch(TMP / "data", "uk", threading.Event())
+    finally: demo.start, demo_button.free_ports = real
+    return got, said.getvalue()
+check("a start that failed on one set of ports goes on to the next", launched([False, True])[0][0] == 2)
+(TMP / "data" / "logs").mkdir(); (TMP / "data" / "logs" / "x.log").write_text("the last line of its log", encoding="utf-8")
+got, said = launched([False] * 3); check("three failures: the reason comes with the end of the demo's log", got is None and json.loads(said)["error"] == "start" and "port trouble" in said and "the last line of its log" in said)
+
+# ---- браузер ----
+from aihome_cc import browser, ha_login, onboarding
+import inspect
+check("both the demo and signing in to Home Assistant open pages the same way", inspect.signature(ha_login.Login.__init__).parameters["browser"].default is browser.open_page and onboarding.open_page is browser.open_page)
+went = []; keep_ = browser._by_explorer; browser._by_explorer = went.append
+try:
+    if sys.platform == "win32": check("a page is opened through Explorer, so that leaving Mozok does not close the browser", browser.open_page("http://127.0.0.1/") and went == ["http://127.0.0.1/"])
+    try: browser.open_page("C:/Windows/notepad.exe"); bad = False
+    except ValueError: bad = True
+    check("anything but a page's address is refused", bad and len(went) < 2)
+finally: browser._by_explorer = keep_
 check("the real Mozok's ports are never tried", not {p + i for p in demo_button.PORTS for i in range(3)} & set(range(8787, 8792)))
 
 quiet_exe = pathlib.Path(sys.executable).with_name("pythonw.exe")
@@ -91,7 +122,7 @@ runner.write_text(f"import sys, pathlib; sys.path[:0] = [r'{ROOT / 'tools'}', r'
                   f"demo_page.web_dir = lambda: pathlib.Path(r'{site}')\nreal = subprocess.Popen\n"
                   f"demo.subprocess.Popen = lambda a, **k: real([*a[:3], r'{core}'] if a[-1] == '--core' else a, **k)\ndemo_button.main()\n", encoding="utf-8")
 def get(url, token=None, post=None):
-    r = urllib.request.Request(url, data=post, headers={"Content-Type": "application/json", **({"Authorization": "Bearer " + token} if token else {})})
+    r = urllib.request.Request(url, data=post, headers={"Content-Type": "application/json", "Accept-Language": "en", **({"Authorization": "Bearer " + token} if token else {})})
     with urllib.request.urlopen(r, timeout=10) as f: return f.status, dict(f.headers), f.read().decode()
 opened.clear(); temp = TMP / "run"; temp.mkdir(); keep = {k: os.environ.get(k) for k in ("TEMP", "TMP", "TMPDIR")}
 os.environ.update(TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp))
@@ -112,12 +143,31 @@ try:
             with connect(base.replace("http", "ws") + "/api/v1/events?token=" + token, origin=origin, open_timeout=10) as w: return json.loads(w.recv(timeout=20)).get("type")
         except Exception as x: return type(x).__name__      # noqa: BLE001
     check("the live channel opens for the demo's own page and not for a strange one", live_channel(base) == "state" and live_channel("http://example.org") not in ("state", None))
+    def copies():
+        b = json.loads(get(base + "/api/v1/backups", token)[2])["targets"]
+        return len(b) == 2 and len(list((next(temp.glob(demo_button.PREFIX + "*")) / "demo-copies").glob("*"))) == 2
+    check("soon the page has copies made for real and a conversation, and nothing waits for the newcomer", until(copies, 60) and until(lambda: len(json.loads(get(base + "/api/v1/chats", token)[2])["chats"]) == 1)
+          and json.loads(get(base + "/api/v1/approvals", token)[2])["pending"] == [])
+    check("the page speaks the language of the made-up home", "&lang=en&" in url)
+    def post(path, body):
+        try: return 200, json.loads(get(base + path, token, json.dumps(body).encode())[2])
+        except urllib.error.HTTPError as x: return x.code, json.loads(x.read())
+    inside = next(temp.glob(demo_button.PREFIX + "*")); outside = TMP / "outside"; (outside / "src").mkdir(parents=True); (outside / "src" / "a.txt").write_text("real")
+    row = lambda src, dst: {"save": {"title": "x", "type": "mirror", "sources": [str(src)], "dest": {"kind": "path", "path": str(dst)}, "schedule": {"daily": "03:00"}}, "confirmed": True}      # noqa: E731
+    home_files = inside / "demo-home-files" / "notes"
+    answers = [post("/api/v1/backups", row(outside / "src", inside / "z"))[0], post("/api/v1/backups", row(home_files, outside / "z"))[0], post("/api/v1/backups", row(home_files, inside / ".." / "z"))[0],
+               post("/api/v1/backups", {"probe": {"kind": "path", "path": str(outside)}})[0], post("/api/v1/backups", {"probe": {"kind": "ssh", "host": "box", "path": "/a"}})[0]]
+    check("backups in the demo never leave its folder", answers == [400] * 5 and post("/api/v1/backups", row(home_files, inside / "z"))[0] == 200)
+    shut = [post("/api/v1/web", {"enabled": True}), post("/api/v1/notifications/telegram", {"token": "1:x"}), post("/api/v1/setup", {"telegram": {"token": "1:x"}})]
+    check("no access from the network and no Telegram bot, and the page says so", all(c == 400 and "switched off in the demo" in b["error"] or print(c, b) for c, b in shut))
     s = json.loads(get(base + "/api/v1/setup", token)[2]); check("a demo does not offer a demo inside itself", s["demo"] is None)
     check("its data is a throwaway folder", len(list(temp.glob(demo_button.PREFIX + "*"))) == 1)
     get(base + "/api/v1/shutdown", token, b'{"deliberate": true}')
     check("leaving the demo on its own page ends it for the real Mozok too, and its folder is gone", until(lambda: live.public() == {"state": "off", "error": ""}, 40) and not list(temp.glob(demo_button.PREFIX + "*")))
     opened.clear(); live.start("uk"); until(lambda: opened, 90); p = live._proc; port = int(opened[0].split(":")[2].split("/")[0]); live.stop()
     check("ending it from Mozok frees the ports and the folder", until(lambda: p.poll() is not None, 40) and not demo.busy(port) and not demo.busy(port + 1) and not list(temp.glob(demo_button.PREFIX + "*")))
+    opened.clear(); live.start("uk"); p = live._proc; until(lambda: list(temp.glob(demo_button.PREFIX + "*"))); live.stop()
+    check("a change of mind while it starts leaves nothing behind and opens nothing", until(lambda: p.poll() is not None, 40) and not list(temp.glob(demo_button.PREFIX + "*")) and not opened)
 finally:
     live.stop(1)
     for k, v in keep.items():

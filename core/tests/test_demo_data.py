@@ -35,7 +35,8 @@ check("…and rewriting the model settles it", model.regenerate("ui")["check"]["
 b = d.BehaviorData(fac, log); st = b.store(); v = b.verify("ui")
 check("the store: past days packed, no gaps, every file whole", st["days_count"] in (demo_data.DAYS + 1, demo_data.DAYS + 2) and v["ok"] and not v["missing_days"] and v["records"] > 2000)
 heat = [x for row in b.heat(7)["values"][:-1] for x in row]; check("the heat map has a day that is busier than its night", all(x is not None for x in heat) and max(heat) > 2 * min(heat))
-now = time.time(); check("nothing is written ahead of time", all(json.loads(x)["ts"] <= datetime.datetime.fromtimestamp(now + 1, datetime.timezone.utc).isoformat() for x in demo_data.day_file(b.store_dir, now).read_text(encoding="utf-8").splitlines()))
+now = time.time(); check("nothing is written ahead of time", all(json.loads(x)["ts"] <= datetime.datetime.fromtimestamp(now + 1, datetime.timezone.utc).isoformat()
+      for p in [demo_data.day_file(b.store_dir, now)] if p.is_file() for x in p.read_text(encoding="utf-8").splitlines()))      # одразу після півночі UTC подій нової доби ще немає
 zones = {x["key"] for x in b.slice("zone", 168, top=50)["top"]}; check("slices know the zones", {"hall", "kitchen", "living", demo_data.WHOLE} <= zones and None not in zones)
 c = b.patterns(168)["candidates"]; pair = {(x["a"]["eid"], x["b"]["eid"]) for x in c}
 check("the made-up habits are found: motion in the hall, then the light", ("binary_sensor.hall_motion", "light.hall_light") in pair)

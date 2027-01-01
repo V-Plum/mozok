@@ -13,9 +13,9 @@ import secrets
 import threading
 import time
 import urllib.parse
-import webbrowser
 
 from . import i18n
+from .browser import open_page
 from .home import HomeError, Link, clean_url, look
 
 LIMIT = 600                         # скільки чекати людину, с
@@ -25,7 +25,7 @@ _PAGE = """<!doctype html><html lang="{lang}"><meta charset="utf-8"><title>Mozok
 
 
 class Login:
-    def __init__(self, link: Link, browser=webbrowser.open, now=time.time, done=None):
+    def __init__(self, link: Link, browser=open_page, now=time.time, done=None):
         self.link, self._browser, self._now, self._done = link, browser, now, done
         self._lock = threading.Lock()
         self._run: dict | None = None         # {state, error, open, until, server, key, url, client, lang}

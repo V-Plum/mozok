@@ -16,7 +16,7 @@ Home Assistant, робити знімки екрана без чужих наз�
   • Home Assistant — тут він лише заступник на 127.0.0.1.
 
 Що лишається справжнім: це той самий комп'ютер. Вартовий перевіряє інтернет і місце на диску, сторінка копій
-працює по-справжньому (копіює туди, куди їй скажуть). Майстер першого запуску бачить вигаданий комп'ютер.
+працює по-справжньому, але лише всередині теки демо (demo_limits.py); доступу з мережі й бота Telegram немає. Майстер першого запуску бачить вигаданий комп'ютер.
 
 Зібраний інтерфейс демо-ядро віддає саме (demo_page.py): адресу для браузера друкує цей скрипт. Вікно для розробки
 під'єднується до нього параметрами ?core=…&token=…. Та сама річ кнопкою в застосунку — demo_button.py.
@@ -199,7 +199,9 @@ def run_core() -> None:
     if os.environ.get("MOZOK_DEMO_AGENT"):
         stand_in_agent(pathlib.Path(os.environ["MOZOK_DATA"]))
     made_up_machine(bool(os.environ.get("MOZOK_DEMO_AGENT")))
+    import demo_limits
     import demo_router
+    demo_limits.install(pathlib.Path(os.environ["MOZOK_DATA"]))
     demo_router.install()
     import demo_page
     demo_page.install()                   # останнім: тягне за собою весь HTTP-адаптер
@@ -269,12 +271,21 @@ def wait_health(port: int, seconds: float = 60, proc=None) -> bool:
 
 
 def busy(port: int) -> bool:
+    """Хтось уже відповідає на порту, або зайняти його не можна: чужа програма тримає мовчки чи Windows зарезервувала."""
     import socket
     try:
         socket.create_connection(("127.0.0.1", port), timeout=0.5).close()
         return True
     except OSError:
-        return False
+        pass
+    with socket.socket() as s:
+        if os.name != "nt":
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)      # щойно закрите демо не лічиться
+        try:
+            s.bind(("127.0.0.1", port))
+            return False
+        except OSError:
+            return True
 
 
 def start(port: int = 8797, lang: str = "uk", data: pathlib.Path | None = None, seed=None, agent: bool = False, quiet: bool = False):
@@ -298,7 +309,12 @@ def start(port: int = 8797, lang: str = "uk", data: pathlib.Path | None = None, 
     if seed:
         seed(data, lang)
     server = demo_home.serve(home_port, lang)
-    threading.Thread(target=lambda: asyncio.run(server.serve()), daemon=True).start()
+    home = threading.Thread(target=lambda: asyncio.run(server.serve()), daemon=True)
+    home.start()
+    while home.is_alive() and not server.started:
+        time.sleep(0.05)
+    if not server.started:                # без нього демо відкрилось би порожнім
+        raise SystemExit(f"Вигаданий дім не запустився на порту {home_port}.")
     proc = subprocess.Popen([sys.executable, "-X", "utf8", str(pathlib.Path(__file__).resolve()), "--core"], cwd=str(data), stdin=subprocess.PIPE, env=child_env(data, home_port, lang, agent),
                             **({"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL} if quiet else {}))
 
@@ -342,7 +358,7 @@ def main() -> None:
     proc, stop, data, token = start(args.port, args.lang, args.data, demo_seed.seed, agent=not args.no_agent)
     print(f"Mozok demo core: http://127.0.0.1:{args.port}   data: {data}")
     if demo_page.web_dir() is not None:
-        print(f"Open in a browser: {demo_page.address(args.port, token)}")
+        print(f"Open in a browser: {demo_page.address(args.port, token, args.lang)}")
     print(f"Development window:  ?core=http://127.0.0.1:{args.port}&token={token}")
     print("Ctrl+C to stop.")
     try:

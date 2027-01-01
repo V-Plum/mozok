@@ -12,8 +12,8 @@ def web_dir() -> pathlib.Path | None:
     return next((p for p in (paths.CODE / "web", paths.CODE.parent / "app" / "build") if (p / "index.html").is_file()), None)
 
 
-def address(port: int, token: str) -> str:
-    return f"http://127.0.0.1:{port}/?core=http://127.0.0.1:{port}&token={token}"
+def address(port: int, token: str, lang: str = "uk") -> str:
+    return f"http://127.0.0.1:{port}/?core=http://127.0.0.1:{port}&lang={lang}&token={token}"
 
 
 def install() -> None:

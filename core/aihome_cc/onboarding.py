@@ -24,7 +24,8 @@ from . import ha_tools, paths, safe_json, setup_agent
 from .agent_cli import codex_exe
 from .agents import AgentError, _claude_exe
 from .assistant import AssistantError, FOLDER
-from .demo_try import DemoTry
+from .browser import open_page
+from .demo_try import DemoTry, sweep
 from .extensions import ext
 from .home import HomeError, link
 from .os_process import NO_WINDOW
@@ -101,13 +102,15 @@ class Onboarding:
     def __init__(self, facade, log, vm: Vmware | None = None, run=subprocess.run, path: pathlib.Path = STATE):
         self.facade, self.log, self._run, self._path = facade, log, run, path
         self._port_open, self._open, self._disk = _port_open, getattr(os, "startfile", None), shutil.disk_usage
-        self.demo = DemoTry(log, lambda: self._open)
+        self.demo = DemoTry(log, lambda: self._open and open_page)
         self._slow: dict[str, dict] = {}
         self._slow_lock, self._born = threading.Lock(), time.time()
         self._bg = lambda fn: threading.Thread(target=fn, daemon=True, name="setup-check").start()
         self.vm, self.pair = vm or Vmware(), Pairing()
         self._lock = threading.Lock()
         self._memo: dict[str, tuple[float, object]] = {}
+        if self._open and vm is None:                   # у тестах і в самому демо — ні
+            self._bg(sweep)
         self.terminal: str | None = None                # разовий термінал майстра (встановлення, вхід)
         self.terminal_for = ""                          # чий він: claude, codex, bun
         self._cli_at: dict[str, float] = {}             # коли людина востаннє бралася встановлювати чи входити

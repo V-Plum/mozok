@@ -80,9 +80,16 @@ async function carry(): Promise<void> {
   } catch {}
 }
 
+const DEMO_LANG: Lang | null = (() => {
+  const q = typeof location === "undefined" ? null : new URLSearchParams(location.search);
+  const asked = q?.get("core") ? q.get("lang") : null;
+  return asked === "uk" || asked === "en" ? asked : null;
+})();
+
 /** «Як у системі»: українська система — українська, будь-яка інша — англійська. */
 export function resolveLang(pref: LangPref): Lang {
   if (pref === "uk" || pref === "en") return pref;
+  if (DEMO_LANG) return DEMO_LANG; // сторінка демо говорить тією самою мовою, що й назви у вигаданому домі
   const sys = typeof navigator === "undefined" ? "uk" : navigator.language || "";
   return sys.toLowerCase().startsWith("uk") ? "uk" : "en";
 }

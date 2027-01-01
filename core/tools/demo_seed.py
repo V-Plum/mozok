@@ -97,8 +97,8 @@ def warm(port: int, token: str, data: pathlib.Path, lang: str = "uk") -> list[st
     return bad
 
 
-def chats(port: int, token: str, data: pathlib.Path, lang: str = "uk") -> list[str]:
-    """Розмови з вигаданим агентом (AH-284): одна завершена, одна чекає дозволу, одна — відповіді. Повертає, що не вдалося."""
+def chats(port: int, token: str, data: pathlib.Path, lang: str = "uk", waiting: bool = True) -> list[str]:
+    """Розмови з вигаданим агентом (AH-284): одна завершена, одна чекає дозволу, одна — відповіді (waiting=False — лише завершена). Повертає, що не вдалося."""
     t = (lambda uk, en: en) if lang == "en" else (lambda uk, en: uk)
     bad = []
     now = time.time()
@@ -108,7 +108,7 @@ def chats(port: int, token: str, data: pathlib.Path, lang: str = "uk") -> list[s
     (status / "_limits.json").write_text(json.dumps({"limits": limits, "updated": now}), encoding="utf-8")
     for title, says in [(t("Вечірнє світло", "Evening lights"), t("Зроби, щоб автоматизація вечірнього світла вмикалась трохи раніше", "Make the evening lights automation start a little earlier")),
                         (t("Опалення вночі", "Night heating"), t("Налаштуй опалення на ніч", "Set up the heating for the night")),
-                        (t("Тиск у котлі", "Boiler pressure"), t("Чому котел показує низький тиск?", "Why does the boiler show low pressure?"))]:
+                        (t("Тиск у котлі", "Boiler pressure"), t("Чому котел показує низький тиск?", "Why does the boiler show low pressure?"))][0 if waiting else 2:]:
         got = _call(port, token, "POST", "/api/v1/chats", {"title": title})
         cid = got.get("opened") if isinstance(got, dict) else None
         res = _call(port, token, "POST", f"/api/v1/chats/{cid}", {"send": says}) if cid else got

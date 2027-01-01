@@ -195,7 +195,7 @@ the data and ports of a Mozok installed on the machine and from the Windows pass
 Home Assistant, and never starts Claude Code: conversations and errands work with a made-up agent that has a few
 prepared answers, with no model and no subscription (`--no-agent` turns it off). The first-run wizard sees a made-up
 computer. It is still a real core on your computer: it checks the internet connection and disk space, and its
-backups page copies wherever you tell it to. The Data page has a model of the made-up home and nine days of its events.
+backups page makes real copies, but only inside the demo folder. The Data page has a model of the made-up home and nine days of its events.
 Add `--lang en` for English names. With the interface built (`bun run build` in `app`) the script prints an address for the
 browser; or open the development window on it with the parameters it prints (`bun run dev` in `app`, then `http://localhost:1420/?core=…&token=…`).
 
