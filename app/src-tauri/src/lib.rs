@@ -1,6 +1,7 @@
 //! Оболонка: вікно, трей, один екземпляр і відомості про ядро для інтерфейсу.
 //! Логіки будинку тут немає — вона в ядрі (окремий процес, HTTP і WebSocket на 127.0.0.1).
 
+mod desktop;
 mod here;
 mod memory;
 mod mode;
@@ -128,6 +129,9 @@ struct Shell {
     /// true — закриття ховає вікно в трей; false — згортає на панель задач.
     close_to_tray: AtomicBool,
     tray_mark: std::sync::Mutex<String>, // який знак зараз у треї: "" — звичайний
+    /// Linux підказок біля значка не має: стан — перший рядок меню.
+    #[cfg(target_os = "linux")]
+    state: MenuItem<Wry>,
     /// Пункти меню трея: підписи міняються разом із мовою інтерфейсу.
     open: MenuItem<Wry>,
     mute: MenuItem<Wry>,
@@ -209,7 +213,10 @@ fn set_tray(app: AppHandle, shell: State<Shell>, tooltip: String, muted: bool, m
                 *shown = mark;
             }
         }
-        let _ = tray.set_tooltip(Some(tooltip.chars().take(120).collect::<String>()));
+        let tooltip = tooltip.chars().take(120).collect::<String>();
+        #[cfg(target_os = "linux")]
+        let _ = shell.state.set_text(tooltip.replace('\n', " · "));
+        let _ = tray.set_tooltip(Some(tooltip));
     }
     let _ = shell.unmute.set_enabled(muted);
 }
@@ -350,6 +357,10 @@ pub fn run() {
             voice::voice_cue
         ])
         .setup(|app| {
+            desktop::private(&mode::home_dir());
+            if let Ok(profile) = app.path().app_local_data_dir() {
+                desktop::private(&profile); // профіль рушія: cookie й сховище сторінки
+            }
             let open = MenuItem::with_id(app, "open", "Відкрити", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Вийти", true, None::<&str>)?;
             let mute = MenuItem::with_id(app, "mute60", "Без сповіщень на годину", true, None::<&str>)?;
@@ -360,6 +371,10 @@ pub fn run() {
             let unhold = MenuItem::with_id(app, "unhold", "Зняти паузу", false, None::<&str>)?;
             let sep3 = PredefinedMenuItem::separator(app)?;
             let menu = Menu::with_items(app, &[&open, &sep1, &mute, &unmute, &sep2, &hold, &unhold, &sep3, &quit])?;
+            #[cfg(target_os = "linux")]
+            let state = MenuItem::with_id(app, "state", "Mozok", false, None::<&str>)?;
+            #[cfg(target_os = "linux")]
+            menu.prepend(&state)?;
             let mode = mode::Mode::load();
             let place = supervisor::CorePlace::find(mode.core_dir(), app.path().resource_dir().ok());
             app.manage(supervisor::Supervisor::new(place));
@@ -373,6 +388,8 @@ pub fn run() {
             app.manage(Shell {
                 close_to_tray: AtomicBool::new(true),
                 tray_mark: Default::default(),
+                #[cfg(target_os = "linux")]
+                state: state.clone(),
                 open: open.clone(),
                 mute: mute.clone(),
                 unmute: unmute.clone(),
@@ -420,13 +437,20 @@ pub fn run() {
                     }
                 })
                 .build(app)?;
+            // Запуск без вікна там, де немає трея: хай буде хоча б на панелі задач.
+            if app.state::<Launch>().0.lock().unwrap().hidden && !desktop::tray() {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.minimize();
+                    let _ = w.show();
+                }
+            }
             Ok(())
         })
         // Закриття ховає вікно в трей або згортає на панель задач (налаштування); вихід — з меню трея.
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                let to_tray = window.state::<Shell>().close_to_tray.load(Ordering::Relaxed);
+                let to_tray = window.state::<Shell>().close_to_tray.load(Ordering::Relaxed) && desktop::tray();
                 let _ = if to_tray { window.hide() } else { window.minimize() };
             }
         })
