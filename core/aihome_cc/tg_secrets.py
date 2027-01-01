@@ -45,6 +45,7 @@ _FILE = re.compile(r"(?i)(?:^|[\\/])(?:(?:[^\\/]*[._\-])?(?:secrets?|credentials
                    r"id_(?:rsa|dsa|ecdsa|ed25519)[^\\/.]*|\.(?:netrc|pgpass|npmrc|pypirc|htpasswd|git-credentials))(?:\.(?:bak|old|orig|backup|save|\d+)|~)?$")
 # Де стоїть назва — і де шукати значення: у «name» буває й просто заголовок, тож «text» поруч із ним ще не пароль.
 _WHAT = ("name", "key", "variable", "param", "header", "field", "label", "element", "selector", "setting", "option", "property", "item", "path")
+LABELS = frozenset(_WHAT)
 _VALUE, _TYPED = ("value", "val", "default", "values", "new"), ("text", "content", "data")
 _WHERE, _BODY = ("file_path", "notebook_path", "path", "uri", "file", "filename", "move_to", "dest", "destination", "target"), ("content", "contents", "text", "data", "body", "new_string", "new_source", "edits", "patch")
 

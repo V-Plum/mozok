@@ -17,7 +17,7 @@ import unicodedata
 
 from . import chat_text
 from .gateway_error import GatewayError
-from .tg_secrets import holds_secret, knows
+from .tg_secrets import LABELS, holds_secret, knows
 from .tg_text import visible
 
 MAX = 8000                 # знаків на всі параметри: картка показує їх повністю, тож довших не приймаємо
@@ -25,12 +25,16 @@ MAX_ROWS = 100
 MAX_KEY = 300              # довші параметри сталого дозволу не дістають: у переліку дозволів їх не прочитати
 HIDDEN = chat_text.HIDDEN
 _NAME = re.compile(r"[\w\-]+")
-_GAP = re.compile(r" {9,}|\n{4,}")
+_GAP = re.compile(r"(\n{4,})|((?: *\n){4,})|( {9,})")
+
+
+def _gap(m) -> str:
+    return f"\\n{{×{len(m[1])}}}" if m[1] else m[2].replace("\n", "\\n") if m[2] else f"\\u{{20×{len(m[3])}}}"
 
 
 def _seen(text: str) -> str:
     """Знаки, яких людина не побачить, — кодом; довгий пропуск — лічильником, щоб він не відсунув решту за край."""
-    text = _GAP.sub(lambda m: f"\\u{{20}}×{len(m[0])}" if m[0][0] == " " else f"\\n×{len(m[0])}", text)
+    text = _GAP.sub(_gap, text)
     return "".join(f"\\u{{{ord(c):x}}}" if c not in "\n " and (visible(c) != c or unicodedata.category(c) == "Zs") else c for c in text)
 
 
@@ -84,6 +88,10 @@ def _secret(params: dict, found: list, known) -> list[bool]:
         at[found[i][0][-1]] = None
     for i, (_path, own, _n, v) in enumerate(found):
         if knows(f"{own} {v}", known) or holds_secret({own: v}, known, f"{own}: {v}"):
+            hide(i)
+    near = {row[0][:-1] for i, row in enumerate(found) if out[i] and (row[1] in LABELS or isinstance(row[0][-1], int))}
+    for i, row in enumerate(found):       # сховано назву чи елемент переліку: без них сусіднє значення секретом уже не виглядає
+        if row[0][:-1] in near:
             hide(i)
     for top in params:
         if holds_secret({top: left[top]}, known):
