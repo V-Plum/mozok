@@ -2,16 +2,22 @@
 import base64
 import getpass
 import os
+import pathlib
 import secrets
 
-from layout import CORE, ETC
+from layout import CORE, ETC, run
 from words import Fail, ask, say, t
 
 KEY = ETC / "vault.key"
 MIN = 32                             # as in vault_file.py
+OPEN = """
+from aihome_cc import paths, vault_file as v
+v.FileVault(paths.STATE / "vault.bin", v.read_key(v.key_file())).get_password("-", "-")
+"""
 
 
-def _write(key: str) -> None:
+def _new(key: str) -> pathlib.Path:
+    """Next to its place, not in it yet."""
     ETC.mkdir(mode=0o755, exist_ok=True)
     tmp = KEY.with_name(".vault.key")
     tmp.unlink(missing_ok=True)
@@ -20,23 +26,29 @@ def _write(key: str) -> None:
         f.write(key + "\n")
         f.flush()
         os.fsync(f.fileno())
-    os.replace(tmp, KEY)
+    return tmp
 
 
-def ensure(tty: bool) -> None:
-    if os.path.lexists(KEY):
+def _opens(key: pathlib.Path, place: pathlib.Path) -> bool:
+    """Does this key open the passwords that are here? Tried as the core would: under its user, by its own code."""
+    return run("systemd-run", "--wait", "--pipe", "--quiet", "--collect", "-p", "User=mozok", "-p", "StateDirectory=mozok", "-p", "StateDirectoryMode=0700",
+               "-p", f"LoadCredential=vault-key:{key}", "-p", f"WorkingDirectory={place / 'core'}", "-E", f"MOZOK_DATA={CORE}",
+               str(place / "python/bin/python3"), "-B", "-X", "utf8", "-c", OPEN, ok=True).returncode == 0
+
+
+def ensure(place: pathlib.Path, tty: bool) -> None:
+    """place: the release, already where it will stay."""
+    made, kept = os.path.lexists(CORE / "vault.made"), os.path.lexists(CORE / "state/vault.bin")
+    if made and not kept:
+        raise Fail(t(f"Файл паролів Mozok зник: {CORE}/state/vault.bin. Поверніть його з копії. Щоб почати з порожнього, видаліть {CORE}/vault.made.",
+                     f"Mozok's password file is gone: {CORE}/state/vault.bin. Bring it back from a backup. To start with an empty one, delete {CORE}/vault.made."))
+    if os.path.lexists(KEY) and (not kept or _opens(KEY, place)):
         return
-    if any(os.path.lexists(p) for p in (CORE / "vault.made", CORE / "state/vault.bin")):      # a new key would not open what is there
-        say(t("Тут уже є файл паролів Mozok, а ключа до нього немає.", "There is a Mozok password file here already, but not the key to it."))
-        if not tty:
-            raise Fail(t("Запустіть установник у терміналі й введіть ключ відновлення.", "Run the installer in a terminal and enter the recovery key."))
-        key = getpass.getpass(t("Ключ відновлення: ", "Recovery key: ")).strip()
-        if len("".join(key.split())) < MIN or not key.isascii():
-            raise Fail(t("Це не ключ відновлення Mozok.", "This is not a Mozok recovery key."))
-        return _write(key)
+    if kept:                         # a new key would not open what is there
+        return _old(place, tty)
     raw = base64.b32encode(secrets.token_bytes(32)).decode().rstrip("=")
     key = " ".join(raw[i:i + 4] for i in range(0, len(raw), 4))
-    _write(key)
+    os.replace(_new(key), KEY)
     if tty:                          # without a terminal it would stay in somebody's log
         say()
         say(t("Ключ відновлення паролів Mozok. Збережіть його не на цьому сервері: без нього паролі з копії не відкрити.",
@@ -44,6 +56,24 @@ def ensure(tty: bool) -> None:
         say()
         say("  " + key)
         say()
+        say(t(f"Тут він лежить у {KEY}, читає його лише root.", f"On this server it is in {KEY}, for root alone."))
         ask(t("Збережено? Натисніть Enter. ", "Saved? Press Enter. "))
     else:
         say(t(f"Ключ відновлення паролів — у {KEY}. Збережіть його копію не на цьому сервері.", f"The recovery key for the passwords is in {KEY}. Keep a copy somewhere else."))
+
+
+def _old(place: pathlib.Path, tty: bool) -> None:
+    say(t("Тут уже є файл паролів Mozok, а ключа до нього немає.", "There is a Mozok password file here already, but not the key to it."))
+    if not tty:
+        raise Fail(t("Запустіть установник у терміналі й введіть ключ відновлення.", "Run the installer in a terminal and enter the recovery key."))
+    while True:                      # Ctrl+C ends it; nothing has been put in place
+        key = getpass.getpass(t("Ключ відновлення: ", "Recovery key: ")).strip()
+        if len("".join(key.split())) >= MIN and key.isascii():
+            tmp = _new(key)
+            if _opens(tmp, place):
+                if os.path.lexists(KEY):
+                    os.replace(KEY, KEY.with_name("vault.key.old"))
+                os.replace(tmp, KEY)
+                return
+            tmp.unlink()
+        say(t("Цей ключ не відкриває паролів. Спробуйте ще раз (Ctrl+C — скасувати).", "This key does not open the passwords. Try again (Ctrl+C to cancel)."))

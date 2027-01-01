@@ -39,6 +39,8 @@ Then it gives a link for the browser:
 That browser is now the owner's device, and the wizard takes it from there. For another browser, or if the link has run out:
 `sudo mozok owner`. To revoke every owner's device and choose a new PIN: `sudo mozok owner --reset`.
 
+If the installation was cut short, run `sudo ./install` again: it clears away what was left and starts over.
+
 ## Agents
 
 Claude Code and Codex work under a user of their own, `mozok-agent`, which cannot read Mozok's data, passwords or code. The

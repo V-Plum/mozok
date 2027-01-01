@@ -7,13 +7,17 @@
 import json
 import os
 import pathlib
+import pty
 import pwd
+import select
+import shutil
 import socket
 import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 
 import first_setup
 import owner_entry
@@ -78,6 +82,40 @@ def open_folder(top):
     os.chmod("/opt", 0o755)
 
 
+def typed_key(top, wrong, right):
+    """Людина за терміналом помилилась у ключі відновлення: установник питає ще раз, а не записує хибний."""
+    pid, fd = pty.fork()
+    if not pid:
+        os.execv(str(top / "install"), ["install"])
+    seen, keys = b"", [wrong, right]
+    end = time.time() + 180
+    while time.time() < end and b"#owner=" not in seen:
+        try:
+            if select.select([fd], [], [], 1)[0]:
+                seen += os.read(fd, 4096)
+        except OSError:
+            break
+        if keys and seen.count(b"Recovery key: ") == 3 - len(keys):
+            time.sleep(0.3)                  # getpass викидає набране до запитання
+            os.write(fd, keys.pop(0).encode() + b"\n")
+    os.write(fd, b"\x03")
+    time.sleep(1)
+    os.close(fd)
+    os.waitpid(pid, 0)
+    return seen.decode(errors="replace")
+
+
+def half_installed(top):
+    """Установник обірвано посередині: юніти вже є, сокети відкриті, а Mozok ще не встановлено."""
+    units = pathlib.Path("/usr/local/lib/systemd/system")
+    units.mkdir(parents=True, exist_ok=True)
+    for u in ("mozok.service", "mozok.socket"):
+        shutil.copy(str(top / "units" / u), str(units / u))
+    sh("systemctl", "daemon-reload")
+    sh("systemctl", "start", "mozok.socket")
+    check("(the ports are taken by its own sockets)", active("mozok.socket") == "active")
+
+
 def places():
     bad = [p for p in [OPT, *OPT.rglob("*")] if os.lstat(p).st_uid or os.lstat(p).st_gid or not p.is_symlink() and os.lstat(p).st_mode & (stat.S_IWGRP | stat.S_IWOTH | stat.S_ISUID | stat.S_ISGID)]
     check("the program is root's and nobody else can change it", not bad, bad[:5])
@@ -118,10 +156,12 @@ def main(archive):
         KEY.unlink()
         r = sh(str(top / "install"))
         check("data without their key: a new key is not made", r.returncode == 1 and "recovery key" in r.stderr and not KEY.exists() and not (OPT / "current").exists(), r)
-        KEY.write_text("".join(key.split()) + "\n")          # введений руками, без пробілів
-        KEY.chmod(0o600)
-        r = sh(str(top / "install"))
-        check("with the key the same Mozok comes back", r.returncode == 0 and active("mozok") == "active", r.stdout + r.stderr + log())
+        half_installed(top)
+        right = "".join(key.split())             # введений руками, без пробілів
+        said = typed_key(top, ("B" if right[0] == "A" else "A") + right[1:], right)
+        check("a mistyped key is asked for again", "does not open the passwords" in said and right not in said, said.replace(right, "<key>"))
+        check("with the right one the same Mozok comes back, though an installation was cut short before", active("mozok") == "active" and KEY.read_text().strip() == right
+              and os.stat(KEY).st_mode & 0o777 == 0o600, said.replace(right, "<key>") + log())
         status = sh("timeout", "5", "/usr/local/bin/mozok", "owner")          # далі команда чекала б браузера
         check("and remembers its owner", "Owner's device" in status.stdout, status)
         r = sh("/usr/local/bin/mozok", "uninstall", "--purge", input="erase\n", stdin=None)

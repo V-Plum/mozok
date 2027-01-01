@@ -40,6 +40,7 @@ def update(argv: list[str]) -> int:
         src = fetch.get(new, sig, fetch.empty(WORK))
         fetch.try_out(src)
         place = layout.put(src)
+        change.begin(place)
     except Exception as e:
         record.tell("refused", now, new or "", str(e)[:600])
         raise

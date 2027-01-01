@@ -13,18 +13,24 @@ import units
 from words import Fail, t
 
 
-def forward(new: pathlib.Path) -> None:
-    """Returns when the new version works; otherwise the old one is back and Fail says why."""
+def begin(new: pathlib.Path) -> None:
+    """Leave word of what is about to happen. Nothing has changed yet, so this may still fail harmlessly."""
     old = layout.CURRENT.resolve(strict=True)
     layout.link(layout.RECOVER, old)
     record.begin(old.name, new.name)
+
+
+def forward(new: pathlib.Path) -> None:
+    """After `begin`. Returns when the new version works; otherwise the old one is back and Fail says why."""
+    old = layout.CURRENT.resolve(strict=True)
     try:
-        _use(new, old)
+        _replace(new, old)
+        _start(new)
     except Exception as e:           # whatever went wrong, the old version comes back
         why = (str(e) or repr(e))[:600]
         back(why)
         raise Fail(why) from None
-    record.tell("updated", old.name, new.name)
+    _tell("updated", old, new)
     record.done()
     for p in layout.RELEASES.iterdir():
         if p not in (old, new):
@@ -32,45 +38,67 @@ def forward(new: pathlib.Path) -> None:
 
 
 def back(why: str = "", boot: bool = False) -> bool:
-    """Bring back the version an unfinished update started from. why: the new one did not work; empty - the update was cut short. boot: the system is
-    starting, and systemd will start Mozok itself after this. False: there is nothing to bring back."""
+    """Bring back the version an unfinished update started from; False: there is nothing to bring back.
+
+    why: the new one did not work; empty - the update was cut short. boot: the system is starting, and systemd will
+    start Mozok itself after this. Until `done` a failure here is not the end: the next try starts from the beginning.
+    """
     r = record.unfinished()
     if not r:
         return False
     old, new = layout.RELEASES / r["from"], layout.RELEASES / r["to"]
     layout.release(old)
-    record.tell("rolled" if why else "interrupted", old.name, new.name, why)      # first: the old core reads it when it starts
-    try:
-        _files(old) if boot else _use(old, new)
-    except Fail as e:
-        if layout.CURRENT.resolve() == old:      # its files are in place and it still does not work: repeating the same would change nothing
-            record.tell("broken", old.name, new.name, f"{why}\n{e}".strip()[:900])
+    _tell("rolled" if why else "interrupted", old, new, why)      # first: the old core reads it when it starts
+    if shutil.disk_usage(layout.OPT).free < 64 * 2 ** 20:      # going back needs a little room itself
+        shutil.rmtree(new, ignore_errors=True)
+    if boot:
+        _files(old)
+    else:
+        _replace(old, new)
+        try:
+            _start(old)
+        except Fail as e:            # it was tried, and trying once more would change nothing
+            _tell("broken", old, new, f"{why}\n{e}".strip()[:900])
             record.done()
-        raise
+            raise
     record.done()
     shutil.rmtree(new, ignore_errors=True)
     return True
+
+
+def _tell(result: str, old: pathlib.Path, new: pathlib.Path, why: str = "") -> None:
+    try:
+        record.tell(result, old.name, new.name, why)
+    except OSError as e:             # a full disk must not keep the old version from coming back
+        print(f"{result}: {e}", flush=True)
 
 
 def _files(place: pathlib.Path) -> None:
     layout.switch(place)
     units.put(place)
     units.enable(place)
+    os.sync()
 
 
-def _use(place: pathlib.Path, before: pathlib.Path) -> None:
-    sockets = units.sockets(place) != units.sockets(before)
-    agents = units.active("mozok-agent.service")
-    if sockets:                      # systemd opens a socket anew only when its service is not running
-        units.stop(before)
+def _replace(place: pathlib.Path, before: pathlib.Path) -> None:
+    """Everything up to the start of the core."""
+    try:
+        other = units.sockets(place) != units.sockets(before)
+    except (OSError, Fail):          # the other release is damaged: take it that they differ
+        other = True
+    if other:                        # systemd opens a socket anew only when its service is not running
+        units.stop()
     _files(place)
-    if sockets:
+    if other:
         units.open_sockets(place)
+
+
+def _start(place: pathlib.Path) -> None:
+    version = layout.release(place)["version"]
     layout.run("systemctl", "restart", "mozok.service")
-    units.wait(layout.release(place)["version"])
-    if agents:                       # after the core: until it has started, the ports are not all held
-        layout.run("systemctl", "restart", "mozok-agent.service")
+    units.wait(version)
+    layout.run("systemctl", "restart", "mozok-agent.service")      # after the core: until it has started, the ports are not all held
+    units.steady(version)
     closed = [u for u in units.MUST if not units.active(u)]
     if closed:
         raise Fail(t("Не відкрито: ", "Not open: ") + ", ".join(closed))
-    os.sync()

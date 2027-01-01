@@ -1,6 +1,7 @@
 """Оновлення Mozok на Linux і повернення попередньої версії (AH-318). Лише для CI, від root, після package.py.
 
     sudo python3 package_update.py <mozok-linux-x86_64.tar.gz>
+    … --until-reboot <архів>, вимкнути й увімкнути комп'ютер, … --after-reboot
 
 Нові «випуски» — той самий архів з іншою версією й потрібною поломкою, підписані разовим ключем; віддає їх сервер тут-таки.
 """
@@ -9,8 +10,10 @@ import http.server
 import json
 import os
 import pathlib
+import pwd
 import shutil
 import signal
+import socket
 import sys
 import tarfile
 import tempfile
@@ -27,6 +30,22 @@ PORT = 18321
 LAST, UNFINISHED = pathlib.Path("/var/lib/mozok-update/last.json"), pathlib.Path("/var/lib/mozok-update/unfinished.json")
 UNITS = pathlib.Path("/usr/local/lib/systemd/system")
 BROKEN = "raise SystemExit('broken on purpose')\n"
+SHORT = """import json, os, socket, threading, time
+from aihome_cc import __version__, systemd_sockets
+def one(s):
+    while True:
+        c = s.accept()[0]
+        c.recv(4096)
+        body = json.dumps({"version": __version__}).encode()
+        c.sendall(b"HTTP/1.1 200 OK\\r\\nContent-Length: %d\\r\\nConnection: close\\r\\n\\r\\n" % len(body) + body)
+        c.close()
+for s in systemd_sockets.received():
+    if s.family == socket.AF_INET and s.type == socket.SOCK_STREAM and s.getsockname()[1] == 8787:
+        s.setblocking(True)
+        threading.Thread(target=one, args=(s,), daemon=True).start()
+time.sleep(6)
+os._exit(1)
+"""
 SILENT = "import time\ntime.sleep(600)\n"
 
 
@@ -124,6 +143,44 @@ def same(name, first, want_last):
 KEEP = set()
 
 
+class Ports:
+    """Поки порт ядра вільний, його міг би зайняти агент: у цю мить процесів агентів не має бути."""
+
+    def __init__(self):
+        self.free, self.bad, self.stop = 0, [], False
+        self.uid = pwd.getpwnam("mozok-agent").pw_uid
+        self.thread = threading.Thread(target=self.watch, daemon=True)
+        self.thread.start()
+
+    def closed(self):
+        with socket.socket() as s:
+            return s.connect_ex(("127.0.0.1", 8787)) != 0
+
+    def agents(self):
+        out = []
+        for p in pathlib.Path("/proc").glob("[0-9]*"):
+            try:
+                if p.stat().st_uid == self.uid:
+                    out.append((p / "cmdline").read_bytes()[:200])
+            except OSError:
+                pass
+        return out
+
+    def watch(self):
+        while not self.stop:
+            if self.closed():
+                got = self.agents()
+                if self.closed():
+                    self.free += 1
+                    self.bad += got
+            time.sleep(0.01)
+
+    def end(self):
+        self.stop = True
+        self.thread.join()
+        return self.free
+
+
 def refused(shop, first):
     """Усе, що не є новим справжнім випуском: нічого не змінюється."""
     r, last = update()
@@ -131,7 +188,7 @@ def refused(shop, first):
     shop.publish("0.0.1")
     r, last = update()
     check("an older release is not taken", r.returncode == 0 and last["result"] == "none", (r, last))
-    for name, more in (("an older file signed for its own version", {"signed": "99.0.0"}), ("another file under the signature", {"name": "other.tar.gz"})):
+    for name, more in (("a file with another version inside", {"signed": "99.0.0"}), ("another file under the signature", {"name": "other.tar.gz"})):
         shop.publish("98.0.0", **more)
         r, last = update()
         check(name + " is refused", r.returncode == 1 and last["result"] == "refused" and version() == first, (r, last))
@@ -149,8 +206,8 @@ def refused(shop, first):
     check("another key is refused", r.returncode == 1 and "signature" in last["why"] and version() == first, (r, last))
 
 
-def cut_short(shop, first, reboot):
-    """Оновлення обірвалось, коли вже запущено нову версію, що мовчить."""
+def half_way(shop):
+    """Почати оновлення й дочекатись, коли вже запущено нову версію, що мовчить."""
     def change(folder):
         core_is(SILENT)(folder)
         other_units(folder)
@@ -158,6 +215,12 @@ def cut_short(shop, first, reboot):
     sh("systemctl", "start", "--no-block", "mozok-update.service")
     new = until(lambda: UNFINISHED.exists() and (OPT / "current").resolve().name == "99.0.3" and active("mozok.service") == "active" and active("mozok-extra.socket") == "active", 240)
     time.sleep(3)
+    return new
+
+
+def cut_short(shop, first, reboot):
+    """Оновлення обірвалось посередині."""
+    new = half_way(shop)
     pid = int(sh("systemctl", "show", "mozok-update", "-p", "MainPID", "--value").stdout)
     if reboot:                       # вимкнення живлення: усе стоїть; далі systemd відкриває сокети
         sh("systemctl", "mask", "--runtime", "mozok-rollback.service")
@@ -172,6 +235,31 @@ def cut_short(shop, first, reboot):
     until(lambda: not UNFINISHED.exists() and active("mozok-rollback.service") != "activating", 120)      # запис зникає раніше, ніж тека нової версії
     check("the update was really cut in the middle", new)
     same("power lost during an update: the old version starts" if reboot else "the updater killed: the old version comes back", first, "interrupted")
+
+
+def until_reboot(archive):
+    """Перша половина справжнього обриву: лишити комп'ютер посеред оновлення. Далі CI вимикає його й вмикає знову."""
+    tmp = pathlib.Path(tempfile.mkdtemp())
+    top = package.unpack(archive, str(tmp))
+    first = json.loads((top / "release.json").read_text())["version"]
+    (tmp / "x").write_text("x")
+    r = sh(str(top / "python/bin/python3"), str(pathlib.Path(__file__).parent / "sign.py"), str(tmp / "key"), str(tmp / "x"), "1.0.0")
+    (top / "setup/source.json").write_text(json.dumps({"url": "http://127.0.0.1:%d" % PORT, "key": r.stdout.strip()}))
+    r = sh(str(top / "install"))
+    check("installed", r.returncode == 0, r.stderr)
+    half_way(Releases(top, tmp))
+    check("the computer is left in the middle of an update from " + first, UNFINISHED.exists() and version() is None)
+
+
+def after_reboot():
+    """Друга половина: systemd сам запустив комп'ютер; сюди нічого не підказуємо."""
+    first = json.loads(LAST.read_text())["from"]
+    KEEP.add(first)
+    until(lambda: version() == first, 90)
+    same("after a real power cut the old version starts by itself", first, "interrupted")
+    when = lambda unit, what: int(sh("systemctl", "show", unit, "-p", what, "--value").stdout)
+    check("the files were put back before the sockets opened", 0 < when("mozok-recover", "ExecMainExitTimestampMonotonic") <= when("mozok.socket", "ActiveEnterTimestampMonotonic"),
+          sh("journalctl", "-b", "-u", "mozok*", "-n", "60", "--no-pager").stdout)
 
 
 def main(archive):
@@ -204,12 +292,27 @@ def main(archive):
         check("a version that falls is given up at once", r.returncode == 1 and "99.0.2" in r.stderr and time.time() - begun < 200, (r, last))
         same("and the old one is back, with its own units", first, "rolled")
         check("the journal tells about it", until(lambda: journal("99.0.2") == 1, 20), journal("99.0.2"))
+
+        def torn(folder):
+            other_units(folder)
+            r = json.loads((folder / "release.json").read_text())
+            (folder / "release.json").write_text(json.dumps({**r, "units": r["units"] + ["mozok-lost.service"]}))
+        shop.publish("99.0.1", torn)
+        r, last = update()
+        check("a replacement that breaks halfway is undone", r.returncode == 1 and "mozok-lost" in last["why"], (r, last))
+        same("and the old version works again", first, "rolled")
+        shop.publish("99.0.1", core_is(SHORT))
+        r, last = update()
+        check("a version that answers and then falls does not stay", r.returncode == 1 and "99.0.1" in r.stderr, (r, last))
+        same("the old one is back after it", first, "rolled")
         cut_short(shop, first, reboot=False)
         cut_short(shop, first, reboot=True)
 
         shop.publish("99.0.4", other_units)
         KEEP.add("99.0.4")
+        seen = Ports()
         r, last = update()
+        check("while the ports are free, nothing of the agents runs", seen.end() and not seen.bad, (seen.free, seen.bad))
         check("a good version is installed", r.returncode == 0 and last["result"] == "updated" and version() == "99.0.4" and (OPT / "releases" / first).is_dir(), (r, last, log()))
         check("its new unit works", active("mozok-extra.socket") == "active" and active("mozok.socket") == "active")
         check("the owner is still signed in", got and until(lambda: got[0]("/api/v1/web/me", headers=got[1])[0] == 200, 30))
@@ -229,6 +332,6 @@ def journal(bad):
 
 if __name__ == "__main__":
     signal.alarm(2400)
-    main(sys.argv[1])
+    {"--until-reboot": lambda: until_reboot(sys.argv[2]), "--after-reboot": after_reboot}.get(sys.argv[1], lambda: main(sys.argv[1]))()
     print("%d ok, %d fail" % (package.ok, package.fail))
     raise SystemExit(1 if package.fail else 0)

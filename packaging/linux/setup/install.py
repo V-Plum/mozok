@@ -1,6 +1,7 @@
 """sudo ./install - the first installation on this server (AH-318)."""
 import os
 import pathlib
+import shutil
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -8,6 +9,7 @@ sys.path.insert(0, str(HERE))        # python -I does not look next to the scrip
 
 import fetch                         # noqa: E402
 import layout                        # noqa: E402
+import record                        # noqa: E402
 import server                        # noqa: E402
 import units                         # noqa: E402
 import vault_key                     # noqa: E402
@@ -24,16 +26,19 @@ def install(argv: list[str]) -> int:
     now = layout.installed()
     if now:
         raise Fail(t(f"Mozok {now} уже встановлено.", f"Mozok {now} is installed already."))
+    lock = record.alone(wait=False)      # noqa: F841 - until the process ends
+    units.remove()                   # an installation that was cut short: its own sockets would look like a taken port
     server.ports()
     fetch.try_out(src)
     say(t(f"Встановлюю Mozok {new}…", f"Installing Mozok {new}…"))
     server.users()
-    vault_key.ensure(sys.stdin.isatty())
     place = layout.put(src)
-    layout.switch(place)
+    vault_key.ensure(place, sys.stdin.isatty())
+    shutil.rmtree(record.DIR, ignore_errors=True)      # of a Mozok that was here before: its releases are gone
     layout.link(layout.RECOVER, place)
     units.put(place)
     units.enable(place)
+    layout.switch(place)             # the last one: from here on Mozok counts as installed
     run = layout.run("systemctl", "start", "mozok.service", ok=True)
     if run.returncode:
         raise Fail(run.stderr.strip()[:600])

@@ -9,6 +9,8 @@ import os
 import pathlib
 import time
 
+from words import Fail, t
+
 DIR = pathlib.Path("/var/lib/mozok-update")
 UNFINISHED, LAST = DIR / "unfinished.json", DIR / "last.json"
 RESULTS = ("none", "updated", "refused", "rolled", "interrupted", "broken")
@@ -16,10 +18,13 @@ RESULTS = ("none", "updated", "refused", "rolled", "interrupted", "broken")
 # broken: the old version did not start again either
 
 
-def alone():
+def alone(wait: bool = True):
     """One at a time; held until the returned file is closed."""
     f = open("/run/mozok-update.lock", "w")
-    fcntl.flock(f, fcntl.LOCK_EX)
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+    except BlockingIOError:
+        raise Fail(t("Mozok саме оновлюється, встановлюється або видаляється. Дочекайтесь кінця.", "Mozok is being updated, installed or removed right now. Wait for it to end.")) from None
     return f
 
 

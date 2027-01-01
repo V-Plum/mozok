@@ -27,15 +27,17 @@ def uninstall(argv: list[str]) -> int:
             return 1
     elif not yes(t("Видалити Mozok із цього сервера? Дані й ключ до паролів залишаться.", "Remove Mozok from this server? The data and the key to the passwords stay.")):
         return 1
-    if layout.run("systemctl", "is-active", "mozok-update.service", ok=True).stdout.strip() == "activating":
-        raise Fail(t("Триває оновлення. Дочекайтесь його кінця.", "An update is running. Wait for it to end."))
+    lock = record.alone(wait=False)      # noqa: F841 - until the process ends
     units.remove()
     if argv:
-        for d in (layout.CORE, layout.AGENT, layout.ETC, record.DIR):
+        for d in (layout.CORE, layout.AGENT, layout.ETC):
             if os.path.lexists(d):
                 shutil.rmtree(d)     # does not follow links
         for user in ("mozok-agent", "mozok"):
-            layout.run("userdel", user, ok=True)
+            r = layout.run("userdel", user, ok=True)
+            if r.returncode not in (0, 6):      # 6: there is no such user
+                say(t(f"Користувача {user} не видалено: ", f"The user {user} was not removed: ") + r.stderr.strip()[:300])
+    shutil.rmtree(record.DIR, ignore_errors=True)
     shutil.rmtree(layout.OPT)        # last: this very program lies there
     say(t("Mozok видалено.", "Mozok has been removed.") if argv else
         t(f"Mozok видалено. Дані лишились у {layout.CORE} і {layout.AGENT}, ключ — у {layout.ETC}.", f"Mozok has been removed. The data are still in {layout.CORE} and {layout.AGENT}, the key in {layout.ETC}."))
