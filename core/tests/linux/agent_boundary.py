@@ -417,6 +417,27 @@ def control():
         check(f"control: under the core's user it {name}", got.get(name) is True, got or r.stderr)
 
 
+def official_cli():
+    """THROWAWAY: the real installers and sign-in commands, through the real service."""
+    r = core("""
+        import re
+        from aihome_cc import setup_agent as sa
+        hide = lambda t: re.sub(r'(https://[^?\\s]+\\?)\\S+', r'\\1...', re.sub(r'\\x1b\\[[0-9;?]*[a-zA-Z]', '', t))
+        def go(name, sec, cmd):
+            try: c, o, e = A.run(['/bin/bash', '-c', cmd], '', sec)
+            except Exception as x: c, o, e = repr(x), '', ''
+            print('PROBE', name, c, '|', hide(o)[-900:], '|', hide(e)[-600:], flush=True)
+        go('env', 20, 'env | cut -d= -f1 | tr "\\\\n" " "; id; ls -la ~')
+        for w in ('claude_install', 'codex_install'):
+            go(w, 240, sa.TERMINALS[w][2].split("'")[1].replace('; exec bash', ''))
+        go('where', 20, 'ls -la ~/.local/bin ~/.claude/local ~/.codex 2>&1; for x in claude codex; do ~/.local/bin/$x --version; done')
+        go('claude login', 40, 'script -qec "timeout 25 $HOME/.local/bin/claude auth login" /dev/null < <(sleep 24)')
+        go('codex login', 40, 'script -qec "timeout 25 $HOME/.local/bin/codex login --device-auth" /dev/null < <(sleep 24)')
+        go('codex sandbox', 40, 'cd /tmp; ~/.local/bin/codex sandbox linux /bin/echo sandboxed-echo; ~/.local/bin/codex sandbox /bin/echo sandboxed-echo2')
+    """, 600)
+    print(r.stdout, r.stderr[-1500:])
+
+
 if __name__ == "__main__":
     install()
     core_ports()                               # спершу ядро: лише воно, отримавши порти, робить UDP неподільним
@@ -430,6 +451,7 @@ if __name__ == "__main__":
     crash_loop()
     core_dies()
     sandbox()
+    official_cli()
     control()
     print(f"{ok} ok, {fail} fail")
     if fail:
