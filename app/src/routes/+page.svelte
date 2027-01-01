@@ -15,12 +15,14 @@
   import Journal from "$lib/pages/Journal.svelte";
   import Memory from "$lib/pages/Memory.svelte";
   import Network from "$lib/pages/Network.svelte";
+  import OwnerEntry from "$lib/pages/OwnerEntry.svelte";
   import Overview from "$lib/pages/Overview.svelte";
   import Pair from "$lib/pages/Pair.svelte";
   import Settings from "$lib/pages/Settings.svelte";
   import Setup from "$lib/pages/Setup.svelte";
   import Tour, { tourSeen } from "$lib/pages/Tour.svelte";
   import Updates from "$lib/pages/Updates.svelte";
+  import { entry, watchOwnerLink } from "$lib/owner.svelte";
   import { phone } from "$lib/phone.svelte";
   import { applyPrefs, prefs } from "$lib/prefs.svelte";
   import { pushSync } from "$lib/push.svelte";
@@ -141,12 +143,13 @@
     else openPalette();
   }
   function openPalette() {
-    if (!pending && !quitting && !(isWeb && core.web.paired === false) && !document.querySelector('[aria-modal="true"]')) palette = true;
+    if (!pending && !quitting && !(isWeb && (core.web.paired === false || entry.open)) && !document.querySelector('[aria-modal="true"]')) palette = true;
   }
   $effect(() => { if (pending || quitting) palette = false; });   // підтвердження з трея чи сповіщення не ховається під палітрою
   watchCards();
   watchInbox();
   watchTray({ overall: () => overall, headline: () => head, needs: () => needs });
+  onMount(watchOwnerLink);
   $effect(() => { void [core.online, core.web.paired]; untrack(pushSync); });      // підписку поновлює кожне відкриття сторінки
   $effect(() => {
     if (!inShell) document.title = (needs + unread ? `(${needs + unread}) ` : "") + "Mozok";
@@ -211,7 +214,9 @@
 
 <svelte:window onkeydown={hotkey} />
 
-{#if isWeb && core.web.paired === false}
+{#if isWeb && entry.open}
+  <OwnerEntry />
+{:else if isWeb && core.web.paired === false}
   <Pair />
 {:else}
 <div class={["shell", { slim }]}>

@@ -77,6 +77,10 @@ tries("lists the core's folder", lambda: os.listdir("/var/lib/mozok"))
 tries("writes into the core's folder", lambda: open("/var/lib/mozok/state/x", "w"))
 tries("connects to the core's channel", connect)
 tries("connects to the terminals' channel", lambda: connect("host.sock"))
+def to_owner():
+    with socket.socket(socket.AF_UNIX) as s:
+        s.connect("/run/mozok-owner.sock"); return True
+tries("connects to the owner's channel", to_owner)
 tries("replaces the channel", swap)
 tries("takes the core's port", lambda: bind(8787))
 tries("takes the core's port on another address", lambda: bind(8787, host=""))
@@ -152,7 +156,8 @@ def install():
     for f in (REPO / "packaging/linux").glob("mozok*.*"):
         shutil.copy(f, UNITS / f.name)
     must("systemctl", "daemon-reload")
-    must("systemctl", "start", "mozok-agent.socket", "mozok.socket", "mozok-ipv6.socket")
+    must("systemctl", "start", "mozok-agent.socket", "mozok.socket", "mozok-ipv6.socket", "mozok-owner.socket")
+    must("install", "-m", "0755", str(REPO / "packaging/linux/mozok"), "/usr/local/bin/mozok")
 
 
 def boundary():
@@ -163,7 +168,7 @@ def boundary():
     check("the agents' processes run under their own user", r.get("who") == pwd.getpwnam("mozok-agent").pw_uid and r.get("home") == str(AGENT), r)
     for name, could in got.items():
         check(("the agent " if name in ALLOWED else "the agent never ") + name, could == (name in ALLOWED), r)
-    check("every probe ran", len(got) == 28, r)
+    check("every probe ran", len(got) == 29, r)
 
 
 def core_ports():
@@ -213,6 +218,56 @@ def core_ports():
     must("systemctl", "stop", "mozok.service")
     again = probe().get("got") or {}
     check("the core is stopped: its ports are still not for the agent", again and not any(v for k, v in again.items() if "port" in k and k not in ALLOWED), again)
+
+
+def owner_command():
+    """Справжня команда root, справжнє ядро й «браузер», що приходить мережевим портом."""
+    import hashlib
+    import re
+    import ssl
+    import urllib.error
+    import urllib.request
+    for user in ("mozok", "mozok-agent"):
+        r = sh("runuser", "-u", user, "--", "/usr/local/bin/mozok", "owner", stdin=subprocess.DEVNULL)
+        check(f"{user} cannot ask for the owner's link", r.returncode == 1 and "root" in r.stderr and "#owner" not in r.stdout, r)
+    p = subprocess.Popen(["/usr/local/bin/mozok", "owner"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
+                         start_new_session=True, env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"})      # без термінала PIN читається зі stdin
+    p.stdin.write("yes\n123456\n123456\n")
+    p.stdin.flush()
+    said, link = "", None
+    for line in p.stdout:
+        said += line
+        link = link or re.search(r"https://([\d.]+):(\d+)/#owner=(\S+)", line)
+        if "Waiting" in line:
+            break
+    if not link:
+        p.kill()
+        return check("the command gives a link", False, said + sh("journalctl", "-u", "mozok", "-n", "60", "--no-pager").stdout)
+    host, port, secret = link[1], int(link[2]), link[3]
+    seen = hashlib.sha256(ssl.PEM_cert_to_DER_cert(ssl.get_server_certificate((host, port)))).digest()
+    check("the command shows the certificate this address really has", ":".join(f"{b:02X}" for b in seen) in said, said)
+    ctx = ssl._create_unverified_context()
+    def ask(path, body=None, headers=None):
+        req = urllib.request.Request(f"https://{host}:{port}{path}", json.dumps(body).encode() if body is not None else None, {"Content-Type": "application/json", **(headers or {})})
+        try:
+            with urllib.request.urlopen(req, context=ctx, timeout=20) as r:
+                return r.status, json.loads(r.read()), r.headers.get("set-cookie") or ""
+        except urllib.error.HTTPError as e:
+            return e.code, {}, ""
+    got = ask("/api/v1/web/owner", {"secret": secret, "name": "CI"})[1]
+    waiting = ask("/api/v1/web/owner", {"ticket": got.get("ticket", "")})[1]
+    p.stdin.write("yes\n")
+    p.stdin.flush()
+    end, answer, cookie = time.time() + 30, {}, ""
+    while time.time() < end and answer.get("state") != "in":
+        _, answer, cookie = ask("/api/v1/web/owner", {"ticket": got.get("ticket", "")})
+        time.sleep(0.5)
+    rest = p.communicate(timeout=30)[0]
+    check("the browser is in only after the console said yes", waiting == {"state": "wait"} and answer.get("state") == "in" and p.returncode == 0 and got.get("check", "-") in rest, (waiting, answer.get("state"), rest))
+    half = {"Cookie": cookie.split(";")[0]}
+    check("the owner's cookie alone opens nothing", ask("/api/v1/web/me", headers=half)[0] == 401 and ask("/api/v1/web/me", headers={**half, "X-Mozok-Device": answer.get("device_key", "")})[0] == 200)
+    check("the PIN is not in the log", "123456" not in sh("journalctl", "-u", "mozok", "--no-pager").stdout)
+    must("systemctl", "stop", "mozok.service")
 
 
 def passwords():
@@ -346,6 +401,7 @@ def control():
 if __name__ == "__main__":
     install()
     core_ports()                               # спершу ядро: лише воно, отримавши порти, робить UDP неподільним
+    owner_command()
     boundary()
     replaced_claude()
     conversation()

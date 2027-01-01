@@ -43,7 +43,7 @@ from ..systemd_sockets import Parked, held, tcp_ports
 from .. import state as state_mod
 from ..facade import ServiceFacade
 from .. import ha_link, web_push, web_tls
-from . import (http_agents, http_approvals, http_backups, http_board, http_chats, http_data, http_home, http_network, http_overview, http_read, http_setup, http_web)
+from . import (http_agents, http_approvals, http_backups, http_board, http_chats, http_data, http_home, http_network, http_overview, http_owner, http_read, http_setup, http_web)
 from .http_shared import shared
 from .http_agents import _FromChat
 from .http_base import AGENT_SETUP, AGENT_WRITES, COOKIE, COOKIE_TLS, FULL_ONLY, NO_AGENTS, OPEN_READ_DAYS, ORIGINS, agent_path
@@ -112,7 +112,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
         async def no_ui(_r):
             return PlainTextResponse("Mozok: інтерфейс не зібрано (немає теки зі сторінками).", status_code=503)
         routes = [
-            *http_web.device_routes(facade, g),
+            *http_web.device_routes(facade, g), *http_owner.device_routes(facade, g),
             *web_push.routes(facade, g.session_of, g.lang_of), *ha_link.routes(facade, g.session_of, g.lang_of),
             *http_agents.mcp_routes(facade, g),
             *api,
