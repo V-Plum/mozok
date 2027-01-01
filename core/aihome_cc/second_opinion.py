@@ -278,7 +278,7 @@ class SecondOpinion:
         return {k: v for k, v in said.items() if v}, (getattr(c, "PROVIDER", "claude"), str((getattr(c, "info", None) or {}).get("model") or c.meta.get("model") or ""))
 
     @staticmethod
-    def _before(rows: list[dict], visible) -> list[str]:
+    def _before(rows: list[dict], visible) -> list[dict]:
         """Кілька реплік перед останнім проханням: «Вечірнє світло» саме по собі — не прохання, а відповідь на «Яку автоматизацію вимкнути?» (AH-351)."""
         out, answered = [], False
         for e in reversed(rows):
@@ -286,10 +286,10 @@ class SecondOpinion:
                 break
             kind, text = e.get("kind"), str(e.get("text") or "").strip()
             if kind == "user" and text:
-                out.append("owner: " + _cut(visible(text), MAX_SAID // 3))
+                out.append({"owner": _cut(visible(text), MAX_SAID // 3)})
                 answered = False
             elif kind == "text" and text and not e.get("parent") and not answered:      # з ходу агента — лише останні слова
-                out.append("agent: " + _cut(visible(text), MAX_SAID // 3))
+                out.append({"agent": _cut(visible(text), MAX_SAID // 3)})
                 answered = True
         return out[::-1]
 

@@ -185,11 +185,14 @@ class Assistant:
         if not re.fullmatch(r"\d{4,20}", str(owner)):
             raise AssistantError("Код треба надіслати боту особистим повідомленням.")
         self.refuse(token)
+        from .tg_pair import same_bot
+        was = self.conf()
+        again = bool(was.get("enabled")) and was.get("owner") == str(owner) and same_bot(token, self.token())      # той самий бот і власник: код лише підтверджує
+        via = "chat" if again and self.via() == "chat" else self.via(fresh=True)
         try:
             self._kr().set_password(_SERVICE, _ACCOUNT, token)
         except Exception:                       # noqa: BLE001
             raise AssistantError("Не вдалося зберегти токен у сховищі паролів.") from None
-        via = self.via(fresh=True)
         if via == "session":                       # хто може писати сесії, вирішує плагін — за цим файлом
             CHANNEL.mkdir(parents=True, exist_ok=True)
             (CHANNEL / "access.json").write_text(json.dumps({"dmPolicy": "allowlist", "allowFrom": [str(owner)], "groups": {}, "pending": {}}), encoding="utf-8")
@@ -197,7 +200,8 @@ class Assistant:
             self.talk.remember(token, offset)      # код під'єднання вже прочитано: агентові він не повідомлення
         self.talk.stop()                           # бот чи власник могли змінитись
         lights = self.lights() and self.sealed(fresh=True) != "bad"      # змінено чужою рукою: що вибрав власник, не знаємо, тож питаємо
-        self._keep({"enabled": True, "name": name, "owner": str(owner), "via": via, **({} if lights else {"lights": False})})
+        self._keep({"enabled": True, "name": name, "owner": str(owner), "via": via, **({} if lights else {"lights": False}),
+                    **({"chat": was["chat"]} if again and was.get("chat") else {})})
 
     def install_plugin(self, run=subprocess.run) -> None:
         """Офіційний плагін: встановити й вимкнути для решти сесій. Уже встановлений не чіпаємо."""

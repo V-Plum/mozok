@@ -11,9 +11,10 @@ from . import foresee, ha_tools
 
 SERVICES = ("light.turn_on", "light.turn_off", "light.toggle")
 WRAPPERS = ("switch_as_x", "template", "")      # за таким «світильником» може бути що завгодно; "" — у реєстрі його немає, тож не знаємо
-_LIGHT = re.compile(r"\b(світл(?!ан)|ламп|люстр|торшер|нічник|підсвіт|гірлянд|темн|яскрав|lights?\b|lamp|led\b|bright|dim|dark)", re.I)
+_LIGHT = re.compile(r"\b(світл(?!ан)|освітлен|ламп|люстр|торшер|нічник|підсвіт|гірлянд|темн|яскрав|lights?\b|lamp|led\b|bright|dim|dark)", re.I)
 # Запитання, заперечення й подяка — не прохання ввімкнути: сумнів вирішує картка.
-_NOT = re.compile(r"\b(не|ні|чому|коли|хто|чи|скільки|де|дякую|not|no|never|why|when|who|where|thanks?)\b|n't\b", re.I)
+_NOT = re.compile(r"\?|\b(не|ні|що|чому|коли|хто|чи|скільки|де|як|як(ий|а|е|і|у)|дякую|досить|годі|перестань(те)?|"
+                  r"not|no|never|stop|what|which|why|when|who|where|how|is|are|thanks?)\b|n't\b", re.I)
 
 
 def about(text: str, names: list[str]) -> bool:

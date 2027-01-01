@@ -134,7 +134,8 @@ woken[0] = ["Ворота за світлом"]; check("it would wake an automat
 woken[:] = [[], True]; check("not every automation could be checked: a request", not say()); woken[1] = False
 ht._registry = lambda: 1 / 0; check("the home did not answer: a request", not say()); ht._registry = lambda: reg
 for text, yes in (("дякую", False), ("що сталося сьогодні?", False), ("у вітальні", True), ("зроби темніше", True), ("turn on the lamp", True), ("на кухні", False),
-                  ("що там в освіті?", False), ("привітай Світлану", False), ("book a flight", False), ("чому світло не горить?", False), ("не вмикай світло", False), ("don't touch the light", False), ("хто ввімкнув лампу", False), ("lights on", True)):
+                  ("що там в освіті?", False), ("привітай Світлану", False), ("book a flight", False), ("чому світло не горить?", False), ("не вмикай світло", False), ("don't touch the light", False), ("хто ввімкнув лампу", False), ("lights on", True), ("увімкни освітлення", True),
+                  ("яке світло зараз увімкнене", False), ("which lights are on", False), ("світло горить?", False), ("перестань вмикати світло", False)):
     says(text); check(f"«{text}»: {'at once' if yes else 'a request'}", say() is yes)
 says("увімкни світло")
 rows += [{"entity_id": "light.all", "state": "off", "attributes": {"entity_id": ["light.a", "light.in"]}}, {"entity_id": "light.in", "state": "off", "attributes": {"entity_id": ["light.b"]}}]
@@ -174,11 +175,14 @@ check("a direct request is known for its turn only", talk.asked_for("c1") == "у
 talk._ask(talk._halts, "чуже"); check("somebody else's words in the same turn take the trust away", talk.asked_for("c1") == "")
 talk._ask(talk._halts, "увімкни світло", direct=True); check("...and a new request does not bring it back", talk.asked_for("c1") == "")
 talk.halt(); check("the stop switch forgets it", not talk._jobs)
-now[0] += 400; c.busy = False; talk._ask(talk._halts, "увімкни світло", direct=True); talk.halt(); c.busy = False; talk._ask(talk._halts, "усюди", direct=True)
+now[0] += 400; c.busy = False; talk._ask(talk._halts, "увімкни світло", direct=True); talk.halt(); c.busy = False; c.events.append({"kind": "text", "text": "Де саме?"}); talk._ask(talk._halts, "усюди", direct=True)
 check("an answer is read together with the request before it", "світло" in talk.asked_for("c1")); talk.halt(); now[0] += 400; c.busy = False
 talk._ask(talk._halts, "усюди", direct=True); check("...but not with an old one", talk.asked_for("c1") == "усюди"); talk.halt(); c.busy = False
 talk._ask(talk._halts, "розкажи мені докладно про погоду на завтра вранці", direct=True); check("a longer message has its own meaning", "усюди" not in talk.asked_for("c1"))
-c.events.append({"kind": "user", "by": "window"}); check("the owner went on in the window: the words from here are spent", talk.asked_for("c1") == ""); talk.halt(); now[0] += 400
+talk.halt(); c.busy = False; talk._ask(talk._halts, "увімкни світло", direct=True); talk.halt(); c.busy = False; c.events.append({"kind": "text", "text": "Увімкнено."}); talk._ask(talk._halts, "покажи журнал", direct=True)
+check("the agent asked nothing: the next message stands alone", talk.asked_for("c1") == "покажи журнал")
+c.events.append({"kind": "user", "by": "window"}); check("the owner went on in the window: the words from here are spent", talk.asked_for("c1") == "")
+talk._ask(talk._halts, "добре, світло", direct=True); check("...and the next message from here does not bring them back", talk.asked_for("c1") == ""); talk.halt(); now[0] += 400
 c.busy = True; talk._ask(talk._halts, "увімкни світло", direct=True); check("a turn begun in the window is not a request from here", talk.asked_for("c1") == ""); talk.halt()
 fac.chats.chats["c1"] = chat; talk._gen = 1
 
@@ -262,6 +266,11 @@ for bad in ({"owner": "666"}, {"lights": True}, {"via": "session"}):
     check("...the bot is not listened to, and no click blesses it", said == A.CHANGED and again == [A.CHANGED] * 2 and not x.talk.on and x.sealed(fresh=True) == "bad" and kr.d == blessed)
 x = helper_of(dict(h.conf(), lights=True)); x.via = lambda fresh=False: "chat"; x.save("Помічник", TOK, OWNER)
 check("a new code after such a change: the owner is known again, lights are asked about", x.sealed(fresh=True) == "ok" and not x.lights())
+real_via = A._claude_exe, A.Assistant._pick; A._claude_exe, A.Assistant._pick = lambda: "claude", lambda self: "claude"
+x = helper_of(dict(old, chat="c1")); x.save("Помічник", TOK, OWNER)
+check("confirmed by a new code: the same conversation goes on, though a new assistant would be a session", x.conf()["via"] == "chat" and x.conf()["chat"] == "c1" and x.sealed(fresh=True) == "ok", x.conf())
+A._claude_exe, A.Assistant._pick = real_via
+x = helper_of(dict(old, chat="c1")); x.via = lambda fresh=False: "chat"; x.save("Помічник", TOK, "88001122"); check("another owner starts a conversation of their own", "chat" not in x.conf())
 x = helper_of(dict(old)); x._keep(dict(old)); keep = x.facade.config.set
 def full(*_a): raise OSError("диск")
 x.facade.config.set = full

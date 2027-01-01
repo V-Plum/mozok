@@ -24,7 +24,7 @@ def may_leave(facade, rec: dict, said: dict, opinion: dict) -> bool:
     """rec — запит, said — слова розмови, які дали другому агентові, opinion — його відповідь."""
     try:
         known = chat_text.known_secrets(facade)
-        heard, texts = [str(x) for v in said.values() if v for x in (v if isinstance(v, list) else [v])], [opinion["uk"], opinion["en"]]
+        heard, texts = [str(x) for v in said.values() if v for x in ([w for row in v for w in row.values()] if isinstance(v, list) else [v])], [opinion["uk"], opinion["en"]]
         if holds_secret(rec.get("args"), known) or any(knows(x, known) or holds_secret({"text": x}, known, x) for x in (*heard, *texts)):
             return False
         args = json.dumps(rec.get("args"), ensure_ascii=False, default=str)
