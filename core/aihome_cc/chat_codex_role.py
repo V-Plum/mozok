@@ -55,7 +55,7 @@ class CodexRole:
         import base64
         path = base64.urlsafe_b64encode(str(self.reg.perm_config(self)).encode("utf-8")).decode("ascii")
         errand = f" --errand {base64.urlsafe_b64encode(str(self.meta.get('cwd') or DEFAULT_CWD).encode('utf-8')).decode('ascii')}" if self.is_errand() else ""
-        return f" --role {role}{' --plan' if self._role_mode() == 'plan' else ''}{errand} --ask {path}"
+        return f" --role {agent_roles.wire(role)}{' --plan' if self._role_mode() == 'plan' else ''}{errand} --ask {path}"
 
     def _role_hooks(self, rows: list[dict]) -> dict:
         """Власні хуки користувача: один міг би переписати команду після згоди людини, інший — погодитись за неї. У розмові з роллю їх вимкнено.
@@ -90,7 +90,7 @@ class CodexRole:
             raise ChatError("У налаштуваннях Codex задано власні інструкції (model_instructions_file), а запитання з пристрою їх бачити не має. " + self._way_out("Приберіть їх із config.toml"))
         if not isinstance(have, dict) or any(not _NAME.fullmatch(str(n)) for n in have):      # назву, яку не вписати в налаштування, не вимкнути
             raise ChatError("Не вдалося вимкнути чужі сервери MCP для розмови з роллю; розмову не почато.")
-        return {"config": {**codex_roles.config(have), "mcp_servers.mozok.env.MOZOK_CHAT_KEY": self.key}, "developerInstructions": codex_roles.prompt(role, codex_roles.ERRAND_WORDS if role == codex_roles.ERRAND else agent_roles.ROLES[role]["prompt"], self._role_mode() == "plan")}
+        return {"config": {**codex_roles.config(have), "mcp_servers.mozok.env.MOZOK_CHAT_KEY": self.key}, "developerInstructions": codex_roles.prompt(role, codex_roles.ERRAND_WORDS if role == codex_roles.ERRAND else agent_roles.get(role)["prompt"], self._role_mode() == "plan")}
 
     def _role_sources(self, got: dict) -> None:
         """Запитання голосу надсилає пристрій, який міг потрапити в чужі руки, а файл інструкцій користувача (~/.codex/AGENTS.md) Codex

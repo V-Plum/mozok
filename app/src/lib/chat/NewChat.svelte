@@ -31,7 +31,7 @@
     {#if form.role}<p class="muted">{roleOf(form.role)?.note ?? ""} {t("Змінити роль потім не можна: відкрийте нову розмову.")}</p>{/if}
     {#if fresh === "codex" && form.role === "watcher"}<p class="hint">{t("Codex читає файли лише командами, а команд ця роль не має: наглядач у Codex бачить дім і журнали Mozok, але не файли на комп'ютері.")}</p>
     {:else if fresh === "codex" && picked?.own && !picked.cli?.includes("shell") && picked.cli?.includes("files")}<p class="hint">{t("Codex читає файли лише командами, а команд ця роль не має: файлів на комп'ютері він не побачить.")}</p>
-    {:else if fresh === "codex" && picked?.own && picked.cli?.some((c) => c === "shell" || c === "edit")}<p class="hint">{t("У Codex роль питає про кожну команду й правку, навіть якщо в ній вибрано не питати.")}</p>
+    {:else if fresh === "codex" && picked?.own && picked.cli?.some((c) => c === "shell" || c === "edit")}<p class="hint">{t("У Codex роль питає про кожну команду й правку, на яку ви не дали сталого дозволу, навіть якщо в ній вибрано не питати.")}</p>
     {:else if fresh === "codex" && form.role === "maker"}<p class="hint">{t("Codex читає файли командами, тож майстер питатиме вас і про читання.")}</p>{/if}
   {/if}
   <label><span class="muted">{t("Модель")}</span>
