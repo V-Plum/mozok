@@ -129,7 +129,11 @@ class AppCore:
         else:
             from .agent_place.terminals import PlaceRegistry
             self.facade.agents = PlaceRegistry(self.log, place, make_ready=lambda: self.facade.kit.make_ready())
-        self.facade.mcp = McpRegistry(self.log)
+        if place is None:
+            self.facade.mcp = McpRegistry(self.log)
+        else:
+            from .agent_place.mcp import PlaceMcp                              # AH-329
+            self.facade.mcp = PlaceMcp(self.log, place)
         codex = CodexCli(self.log) if place is None else CodexCli(self.log, exe=place.codex, spawn=place.spawn)      # AH-237, AH-326
         self.facade.mcp_codex = CodexMcp(self.log, codex, own_login=place is None)
         self.notifier = Notifier(self.log, self.config, self.facade.mute_until, self.facade.telegram)

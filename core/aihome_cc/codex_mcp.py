@@ -129,6 +129,13 @@ class CodexMcp(McpRegistry):
         return out
 
     # ---- зміни ----
+    def _expand(self, command: str) -> str:
+        if self.own_login:
+            return super()._expand(command)
+        if command.startswith("~") or "$" in command:      # агенти — інший користувач: змінні ядра не для них, а сам Codex їх не підставляє
+            raise McpError("Вкажіть повний шлях до команди, без ~ і змінних.")
+        return command
+
     def _write(self, edits: list[dict]) -> None:
         self._ask(("config/batchWrite", {"edits": edits, "reloadUserConfig": False}), wait=30.0)
 

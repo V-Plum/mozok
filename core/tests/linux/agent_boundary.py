@@ -311,6 +311,26 @@ def conversation():
         check("chat: " + name, good, detail)
 
 
+def owner_pages():
+    """Пам'ять, сервери MCP, скасування правок і решта сторінок власника: файли агентів ядру недоступні, усе через службу."""
+    r = core(f"""
+        import logging, pathlib
+        os.environ.update(MOZOK_AGENT_SOCKET='/run/mozok-agent/launch.sock', MOZOK_AGENT_HOME={str(AGENT)!r})
+        sys.path.insert(0, '/opt/mozok/current/probes')
+        import place_owner
+        from aihome_cc.agent_place import place
+        state = pathlib.Path('/var/lib/mozok/state/pages'); state.mkdir()
+        try:
+            os.listdir({str(AGENT)!r}); closed = False
+        except PermissionError:
+            closed = True
+        print('ROWS' + json.dumps([('the core itself cannot look there', closed, '')] + place_owner.run(place.current(logging.getLogger('t')), state)))""", 180)
+    rows = next((json.loads(x[4:]) for x in r.stdout.splitlines() if x.startswith("ROWS")), [])
+    check("the owner's pages went through", len(rows) > 30, r.stderr[-2500:])
+    for name, good, detail in rows:
+        check("owner: " + name, good, detail)
+
+
 def crash_loop():
     """Ядро падає одразу після старту, раз за разом: порти однаково тримає systemd."""
     drop = UNITS / "mozok.service.d"
@@ -401,6 +421,7 @@ if __name__ == "__main__":
     boundary()
     replaced_claude()
     conversation()
+    owner_pages()
     terminals()
     passwords()
     lost_key()

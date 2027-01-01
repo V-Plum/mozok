@@ -1,6 +1,7 @@
 """Помічник ядра на боці агентів (AH-321): процес служби агентів, що виконує кілька відомих прохань про їхні файли.
 
     python -m aihome_cc.agent_place.helper      # рядок JSON {"do", ...} на вході — рядок {"ok"} чи {"error"} на виході
+    python -m aihome_cc.agent_place.helper --once      # те саме для одного прохання, що може тривати: черги воно не тримає
 
 Працює користувачем агентів, у його теці даних. Ядро знає всі шляхи саме (place.py) і вірить лише в «вдалось» чи «ні».
 """
@@ -15,6 +16,7 @@ import sys
 import uuid
 
 from .. import agent_guard, agent_roles, paths
+from . import owner_asks
 
 CHATS, FILES, KIT = paths.STATE / "agent_chats", paths.STATE / "agent_chat_files", paths.STATE / "agent_kit" / "mozok"
 TERMINALS = paths.STATE / "agents"
@@ -149,23 +151,26 @@ def terminal_drop(tab: str) -> bool:
     return True
 
 
-DO = {f.__name__: f for f in (private, token, guard, guard_works, attach, drop, kit, folder, voice, inside, refusal, programs, terminal, terminal_states, terminal_drop)}
+DO = {f.__name__: f for f in (private, token, guard, guard_works, attach, drop, kit, folder, voice, inside, refusal, programs, terminal, terminal_states, terminal_drop)} | owner_asks.QUICK
 
 
-def answer(line: str) -> dict:
+def answer(line: str, do: dict = DO) -> dict:
     n = None
     try:
         ask = json.loads(line)
         n = ask.pop("id", None)
-        return {"id": n, "ok": DO[ask.pop("do")](**ask)}
+        return {"id": n, "ok": do[ask.pop("do")](**ask)}
     except Exception as e:                    # noqa: BLE001 — помічник відповідає на все й не вмирає від одного прохання
         return {"id": n, "error": f"{type(e).__name__}: {e}"[:300]}
 
 
 def main() -> None:
-    os.umask(0o077)
+    owner_asks.umask = os.umask(0o077)
     paths.ensure()
     (pathlib.Path.home() / "work").mkdir(exist_ok=True)
+    if sys.argv[1:] == ["--once"]:
+        sys.stdout.buffer.write(json.dumps(answer(sys.stdin.readline(), owner_asks.ONCE), ensure_ascii=False).encode("utf-8", "replace"))
+        return
     for line in sys.stdin:
         print(json.dumps(answer(line)), flush=True)      # лише ASCII: половина емоджі у файлі агента не має нас зупинити
 

@@ -5,8 +5,10 @@ import math
 import os
 import secrets
 import threading
+from functools import partial
 
 from . import agent_roles, own_roles, difftext, safe_json
+from .agent_place import files as place_files
 from .agents import DEFAULT_CWD
 from .chat_base import ChatError, LIMIT_FRESH, ROLE_MODES, _ARG_DROP
 
@@ -271,7 +273,8 @@ class ChatProcess:
     def _diff(self, tool: str, data) -> dict:
         """Правка файла — ще й дифом «було / стало» (AH-224); помилка показу не має зупиняти розмову."""
         try:
-            d = difftext.for_tool(tool or "", data, self.meta.get("cwd") or DEFAULT_CWD, disk=self.reg.place is None)
+            d = difftext.for_tool(tool or "", data, self.meta.get("cwd") or DEFAULT_CWD,
+                                  difftext.spots if self.reg.place is None else partial(place_files.spots, self.reg.place))
         except Exception as e:      # noqa: BLE001
             self.reg.log.debug("розмова %s: диф не побудовано: %r", self.meta["id"], e)
             return {}

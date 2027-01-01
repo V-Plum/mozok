@@ -264,6 +264,9 @@ class McpRegistry:
             out[k] = "" if v is None else str(v)
         return out
 
+    def _expand(self, command: str) -> str:
+        return os.path.expandvars(command)
+
     def _build(self, body: dict, old: dict | None = None) -> dict:
         """Визначення сервера для CLI з того, що прислав інтерфейс. Порожнє значення = лишити старе."""
         transport = str(body.get("transport") or (self._transport(old) if old else "stdio")).lower()
@@ -282,7 +285,7 @@ class McpRegistry:
                 out[k] = v
             return out
         if transport == "stdio":
-            command = os.path.expandvars(str(body.get("command") or "").strip().strip('"'))
+            command = self._expand(str(body.get("command") or "").strip().strip('"'))
             if not command:
                 raise McpError("Вкажіть команду.")
             args = body.get("args")

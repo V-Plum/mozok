@@ -165,7 +165,7 @@ def routes(facade: ServiceFacade, g) -> list:
     def _memory_cwds() -> list[str]:
         from ..agent_place.place import separate
         from ..agents import DEFAULT_CWD
-        if separate():                                           # пам'ять агентів — у теці їхнього користувача (AH-321, AH-329)
+        if separate() and getattr(facade.chats, "place", None) is None:      # агентів вимкнено: їхньої пам'яті ядро саме не читає
             return []
         out = [DEFAULT_CWD] + [c.meta.get("cwd") or "" for c in list(facade.chats.chats.values())] if facade.chats else [DEFAULT_CWD]
         try:
@@ -176,6 +176,15 @@ def routes(facade: ServiceFacade, g) -> list:
         return out
     memory, others = agent_memory.AgentMemory(_memory_cwds), {}
 
+    def _memory():
+        place = getattr(facade.chats, "place", None)      # розмови ядро ставить пізніше за маршрути
+        if place is None:
+            return memory
+        if "memory" not in others:                               # пам'ять агентів — у теці їхнього користувача (AH-321, AH-329)
+            from ..agent_place.memory import PlaceMemory
+            others["memory"] = PlaceMemory(place, _memory_cwds)
+        return others["memory"]
+
     def _memory_all(place) -> dict:
         """Пам'ять Claude Code і, окремим полем, що відомо про пам'ять Codex (AH-347)."""
         from ..agent_place.place import separate
@@ -183,7 +192,7 @@ def routes(facade: ServiceFacade, g) -> list:
         chats = facade.chats
         if "codex" not in others and chats is not None:
             others["codex"] = CodexMemory(getattr(chats, "codex", None), bool(separate()))
-        return dict(memory.describe(place), codex=others["codex"].describe() if "codex" in others else None, claude=bool(chats is not None and chats.exe()))
+        return dict(_memory().describe(place), codex=others["codex"].describe() if "codex" in others else None, claude=bool(chats is not None and chats.exe()))
 
     # Самі записи — JSONResponse, а не _Json: слова агента не перекладаються.
     async def agents_log(_r):
@@ -197,7 +206,7 @@ def routes(facade: ServiceFacade, g) -> list:
     async def memory_get(r):
         try:
             if r.query_params.get("file"):
-                return JSONResponse(await run_in_threadpool(memory.read, r.query_params.get("place") or "", r.query_params["file"]))
+                return JSONResponse(await run_in_threadpool(_memory().read, r.query_params.get("place") or "", r.query_params["file"]))
             return JSONResponse(await run_in_threadpool(_memory_all, r.query_params.get("place")))
         except agent_memory.MemoryError_ as e:
             return _Json({"error": str(e)}, status_code=404)
@@ -213,16 +222,16 @@ def routes(facade: ServiceFacade, g) -> list:
         text = lambda k: body[k] if isinstance(body.get(k), str) else None
         try:
             if isinstance(body.get("body"), str):
-                out = await run_in_threadpool(memory.save, place, name, sha, body["body"], text("description"), text("title"), text("hook"))
+                out = await run_in_threadpool(_memory().save, place, name, sha, body["body"], text("description"), text("title"), text("hook"))
                 facade.journal.add(who, "memory.edit", True, f"Пам'ять агента: виправлено запис «{out['title']}»")
                 return JSONResponse(dict(await run_in_threadpool(_memory_all, place), saved=out))
             if body.get("delete") is True:
-                title = (await run_in_threadpool(memory.read, place, name))["title"]
-                gone = await run_in_threadpool(memory.delete, place, name, sha)
+                title = (await run_in_threadpool(_memory().read, place, name))["title"]
+                gone = await run_in_threadpool(_memory().delete, place, name, sha)
                 facade.journal.add(who, "memory.delete", True, f"Пам'ять агента: видалено запис «{title}»")
                 return JSONResponse(dict(await run_in_threadpool(_memory_all, place), deleted=gone["id"]))
             if isinstance(body.get("restore"), str):
-                back = await run_in_threadpool(memory.restore, body["restore"])
+                back = await run_in_threadpool(_memory().restore, body["restore"])
                 facade.journal.add(who, "memory.restore", True, f"Пам'ять агента: повернуто запис {back['file']}")
                 return JSONResponse(await run_in_threadpool(_memory_all, back["place"]))
         except agent_memory.Changed as e:
