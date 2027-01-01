@@ -34,6 +34,7 @@ import time
 from . import paths
 from . import seal as sl
 from .file_seal import REDO, FileSeal
+from .protect_hints import DOMAINS, GROUPS, _ENTITY, candidates
 from .snapshot import _line
 
 FILE = paths.STATE / "ha_protected.json"
@@ -44,110 +45,11 @@ REMIND_RECHECK = 600           # «запису нічого не відпові
                                # одразу після старту HA половини сутностей ще немає
 DISK_EVERY = 60                # як часто звіряти файл на диску з тим, що в пам'яті
 MAX_PATTERNS = 500
-PER_GROUP = 80                 # кандидатів однієї групи у вікні; решта — числом
-_ENTITY = re.compile(r"[a-z_][a-z0-9_]*\.[a-z0-9_]+")
 _PATTERN = re.compile(r"[a-z0-9_*?]+\.[a-z0-9_*?]+")
-
-# Домени, де звичайна служба (turn_on, press, set_value) може зробити щось фізичне. Замки, ворота й решта з
-# ha_tools.FORBIDDEN сюди не входять: вони закриті завжди.
-DOMAINS = frozenset(("switch", "button", "input_button", "input_boolean", "number", "input_number", "select", "input_select",
-                     "script", "automation", "water_heater", "climate", "fan", "humidifier", "remote", "vacuum", "text", "input_text"))
-# (id групи, назва, слова в id чи назві сутності). Слова — початки: «ворот» знайде й «ворота», і «воротами».
-# Слова з пробілом чи підкресленням — сполука з початків сусідніх слів («тепл підлог» знайде й «теплої підлоги»).
-GROUPS = (
-    ("gate", "Ворота, хвіртки, двері", ("gate", "garage", "wicket", "barrier", "door", "opener", "strike", "intercom", "shutter", "ворот",
-                                        "воріт", "хвіртк", "гараж", "шлагбаум", "брам", "двер", "домофон", "ролет")),
-    ("lock", "Замки й охорона", ("lock", "unlock", "alarm", "siren", "security", "disarm", "arm_away", "nfc", "замок", "замк", "охорон",
-                                 "сигналіз", "сирен", "тривог")),
-    ("car", "Автомобіль", ("homelink", "keyless", "valet", "sentry", "speed_limit", "frunk", "trunk", "charge_port", "remote_start", "honk",
-                           "charging", "charger", "eveus", "багажник", "зарядк", "зарядн")),
-    ("water", "Вода: насоси, клапани, полив", ("pump", "valve", "irrigation", "sprinkler", "watering", "water_main", "well", "насос", "клапан",
-                                               "полив", "кран", "свердловин")),
-    ("heat", "Нагрів і газ", ("boiler", "heater", "heating", "furnace", "stove", "oven", "kettle", "sauna", "fireplace", "iron", "gas", "бойлер",
-                             "котел", "котл", "обігрів", "плит", "духов", "газ", "газов", "чайник", "тепл підлог", "водонагрів",
-                             "саун", "камін", "праск")),
-    ("power", "Живлення будинку", ("inverter", "generator", "breaker", "contactor", "mains", "grid", "ups", "discharge", "інвертор",
-                                  "генератор", "контактор", "автомат ввод", "ввід", "розряд")),
-    ("keep", "Те, що не можна вимикати", ("fridge", "freezer", "refrigerator", "aquarium", "холодильник", "морозил", "акваріум")),
-)
-# Короткі слова — лише окремим словом (дозволено одну літеру закінчення: lock → locks, газ → газу):
-# «ups» не має ловити «upset», «газ» — «газон», «плит» — «плитка», «well» — «wellness».
-_WHOLE = frozenset(("ups", "gas", "газ", "nfc", "кран", "lock", "oven", "gate", "pump", "плит", "door", "well", "iron", "grid", "honk", "ввід"))
-# Слово поруч, яке скасовує певні ключі (не всю назву): замок від дітей на розетці, мелодія сигналу, градус
-# відкриття термоголовки, зарядка телефона. «Обігрівач у дитячій» лишається обігрівачем.
-_ALARM = ("alarm", "siren", "сигналіз", "сирен", "тривог")
-_CHARGE = ("charger", "charging", "зарядк", "зарядн")
-_NOT = {"child": ("lock",), "ringtone": _ALARM, "volume": _ALARM, "melody": _ALARM, "мелодія": _ALARM, "sensitivity": _ALARM,
-        "brightness": _ALARM + ("door", "gate", "garage"), "degree": ("valve", "клапан"), "bell": ("door", "двер"),
-        "phone": _CHARGE, "usb": _CHARGE, "laptop": _CHARGE, "телефон": _CHARGE, "телефона": _CHARGE, "телефону": _CHARGE, "телефонів": _CHARGE,
-        "ноутбук": _CHARGE, "ноутбука": _CHARGE}
-_SPLIT = re.compile(r"[^0-9a-zа-яіїєґ']+")
 
 
 class ProtectError(ValueError):
     """Помилка з текстом для людини."""
-
-
-def _words(text: str) -> list[str]:
-    return [w for w in _SPLIT.split(str(text or "").lower().replace("ʼ", "'").replace("’", "'")) if w]
-
-
-def _has(key: str, words: list[str]) -> bool:
-    parts = re.split(r"[ _]", key)
-    if len(parts) > 1:
-        return any(all(words[i + j].startswith(p) for j, p in enumerate(parts)) for i in range(len(words) - len(parts) + 1))
-    if key in _WHOLE:
-        return any(w == key or (w.startswith(key) and len(w) == len(key) + 1) for w in words)
-    return any(w.startswith(key) for w in words)
-
-
-def group_of(entity_id: str, name: str = "") -> str | None:
-    """Група, під яку сутність підпадає за назвою, або None. Домен має бути з тих, де служба щось фізично робить."""
-    domain, _, obj = str(entity_id).lower().partition(".")
-    if domain not in DOMAINS:
-        return None
-    if domain == "water_heater":
-        return "heat"
-    for part in (obj, name):                    # id і назва — окремо: слова з різних частин у сполуку не зливаються
-        words = _words(part)
-        if not words:
-            continue
-        cancel = {k for w in words for k in _NOT.get(w, ())}
-        for gid, _title, keys in GROUPS:
-            if any(k not in cancel and _has(k, words) for k in keys):
-                return gid
-    return None
-
-
-def covered(entity_id: str, patterns) -> bool:
-    eid = str(entity_id).lower()
-    return any(fnmatch.fnmatchcase(eid, p) for p in patterns)
-
-
-def candidates(states: list[dict], patterns=(), per_group: int | None = PER_GROUP) -> tuple[list[dict], int]:
-    """(сутності, які варто показати власникові, скільки ще не вмістилось). За групами, у групі за назвою."""
-    order = {g[0]: i for i, g in enumerate(GROUPS)}
-    exact = set(patterns)
-    rows = []
-    for s in states or []:
-        eid = s.get("entity_id") if isinstance(s, dict) else None
-        if not isinstance(eid, str) or not _ENTITY.fullmatch(eid):
-            continue
-        name = (s.get("attributes") or {}).get("friendly_name") if isinstance(s.get("attributes"), dict) else ""
-        name = name if isinstance(name, str) else ""
-        gid = group_of(eid, name)
-        if gid:
-            prot = covered(eid, patterns)             # by_pattern: закрито шаблоном, а не власним записом — зняти окремо не можна
-            rows.append({"id": eid, "name": _line(name or eid, 120), "group": gid, "protected": prot, "by_pattern": prot and eid not in exact})
-    rows.sort(key=lambda r: (order[r["group"]], r["name"].lower(), r["id"]))
-    if per_group is None:
-        return rows, 0
-    out, used = [], {}
-    for r in rows:                                    # обрізаємо в кожній групі окремо: велика група не ховає решту
-        used[r["group"]] = used.get(r["group"], 0) + 1
-        if used[r["group"]] <= per_group or r["protected"]:
-            out.append(r)
-    return out, len(rows) - len(out)
 
 
 def clean_pattern(p) -> str:

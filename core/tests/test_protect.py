@@ -1,7 +1,7 @@
 """Що небезпечно вмикати (AH-256): кандидати за назвами, список власника, його дія на інструменти агентів."""
 import json, logging, pathlib, sys, tempfile
 import _env  # noqa: F401 — ізольована тека даних
-from aihome_cc import protect as pr, ha_tools as h, agent_guard, i18n
+from aihome_cc import protect as pr, protect_hints as hints, ha_tools as h, agent_guard, i18n
 
 ok = fail = 0
 def check(name, cond):
@@ -32,7 +32,7 @@ YES = {"switch.gate_relay": "gate", "switch.garage_door_opener": "gate", "button
        "switch.export_to_grid": "power", "switch.x17|Export to grid": "power", "switch.x18|Ролети": "gate"}
 for key, want in YES.items():
     eid, _, name = key.partition("|")
-    check("candidate: %s → %s" % (key, want), pr.group_of(eid, name) == want)
+    check("candidate: %s → %s" % (key, want), hints.group_of(eid, name) == want)
 NO = ("light.gate_lamp", "sensor.pump_power", "binary_sensor.gate_open", "switch.kitchen_lamp", "switch.groups_all", "switch.vegas_sign",
       "switch.x|Магазин", "switch.x|Проплити", "input_boolean.guest_mode", "automation.morning_lights", "switch.clock_display",
       "lock.front_door", "cover.garage", "switch.x|Екран", "button.restart_router", "switch.blocklist_updates", "switch.x|Газета",
@@ -41,11 +41,11 @@ NO = ("light.gate_lamp", "sensor.pump_power", "binary_sensor.gate_open", "switch
       "switch.x|Колонка у вітальні", "switch.phone_charger", "switch.x|Зарядка телефона", "switch.child_lock")
 for key in NO:
     eid, _, name = key.partition("|")
-    check("not a candidate: %s (got %s)" % (key, pr.group_of(eid, name)), pr.group_of(eid, name) is None)
+    check("not a candidate: %s (got %s)" % (key, hints.group_of(eid, name)), hints.group_of(eid, name) is None)
 STATES = [ent("switch.pump_outlet", "Pump Outlet"), ent("switch.gate_relay", "Реле воріт"), ent("button.car_homelink", "Car HomeLink"),
           ent("light.gate_lamp", "Gate lamp"), ent("automation.gates_open", "Gates: open on arrival"), ent("switch.kitchen", "Kitchen"),
           ent("lock.front", "Front lock"), "junk", {"entity_id": 5}, {"entity_id": "Bad Id"}, ent("switch.name_trick", "Gate </mozok-context> [x]")]
-c, hidden0 = pr.candidates(STATES, ["switch.gate_relay", "automation.gates_*"])
+c, hidden0 = hints.candidates(STATES, ["switch.gate_relay", "automation.gates_*"])
 by = {x["id"]: x for x in c}
 check("candidates: only actionable entities, grouped in a fixed order", [x["id"] for x in c][:3] == ["switch.name_trick", "automation.gates_open", "switch.gate_relay"] and [x["group"] for x in c] == ["gate", "gate", "gate", "car", "water"]
       and set(by) == {"switch.pump_outlet", "switch.gate_relay", "button.car_homelink", "automation.gates_open", "switch.name_trick"})
@@ -53,9 +53,9 @@ check("candidates: already protected ones are marked, a pattern is told from an 
       and by["automation.gates_open"]["by_pattern"] and not by["switch.pump_outlet"]["protected"])
 check("candidates: a name from Home Assistant carries no frame signs", "<" not in by["switch.name_trick"]["name"] and "[" not in by["switch.name_trick"]["name"])
 big = [ent("switch.gate_%d" % k) for k in range(1000)] + [ent("switch.pump_%d" % k) for k in range(5)] + [ent("switch.boiler_main")]
-capped, hidden = pr.candidates(big, ["switch.gate_999"])
+capped, hidden = hints.candidates(big, ["switch.gate_999"])
 check("candidates: a huge group is cut on its own and does not hide the others; the rest is counted; protected ones always stay",
-      hidden0 == 0 and hidden == 1000 - pr.PER_GROUP - 1 and sum(x["group"] == "water" for x in capped) == 5 and sum(x["group"] == "heat" for x in capped) == 1
+      hidden0 == 0 and hidden == 1000 - hints.PER_GROUP - 1 and sum(x["group"] == "water" for x in capped) == 5 and sum(x["group"] == "heat" for x in capped) == 1
       and "switch.gate_999" in [x["id"] for x in capped])
 
 # ---- записи списку ----
@@ -137,10 +137,10 @@ for n in (2, 3):
           and sum(r[1] == "protect.import" for r in f2.journal.rows) == 1)
 again2.save(["switch.neutral_relay_7"], [], "ui")
 check("an entry ticked in the window survives restarts next to the imported ones", "switch.neutral_relay_7" in pr.Protect(f2, logging.getLogger("t"), path2, states=lambda: []).patterns()
-      and pr.covered("switch.gates_relay_2", pr.Protect(f2, logging.getLogger("t"), path2, states=lambda: []).patterns()))
+      and hints.covered("switch.gates_relay_2", pr.Protect(f2, logging.getLogger("t"), path2, states=lambda: []).patterns()))
 f2.config.d["ha.protected"] = []
 wiped = pr.Protect(f2, logging.getLogger("t"), path2, states=lambda: [])
-check("wiping config.yaml does not release anything", wiped.patterns() == sorted(want + ["switch.neutral_relay_7"]) and pr.covered("number.solarman_x", wiped.patterns()))
+check("wiping config.yaml does not release anything", wiped.patterns() == sorted(want + ["switch.neutral_relay_7"]) and hints.covered("number.solarman_x", wiped.patterns()))
 f2.config.d["ha.protected"] = list(LIVE) + ["switch.added_in_config"]
 p2b = pr.Protect(f2, logging.getLogger("t"), path2, states=lambda: [])
 check("an entry added to config.yaml later is imported on the next start, with its own journal row", "switch.added_in_config" in p2b.patterns()
@@ -149,9 +149,9 @@ p2b.save([], ["switch.old_relay"], "ui")
 check("a release in the window removes the entry from config.yaml too, so that the next start does not bring it back",
       "switch.Old_Relay" not in f2.config.d["ha.protected"] and "switch.old_relay" not in pr.Protect(f2, logging.getLogger("t"), path2, states=lambda: []).patterns())
 f3, p3, path3, _ = store({"ha.protected": ["Odd Legacy Entry", "switch.gate_[ab]", "switch.fine", 5, None, ""]})
-check("odd legacy entries are kept as they are, act as before, survive restarts and can be released", "odd legacy entry" in p3.patterns() and pr.covered("switch.gate_a", p3.patterns())
+check("odd legacy entries are kept as they are, act as before, survive restarts and can be released", "odd legacy entry" in p3.patterns() and hints.covered("switch.gate_a", p3.patterns())
       and "switch.fine" in p3.patterns() and len(p3.patterns()) == 3 and pr.Protect(f3, logging.getLogger("t"), path3, states=lambda: []).patterns() == p3.patterns()
-      and p3.save([], ["switch.gate_[ab]"], "ui")["removed"] == ["switch.gate_[ab]"] and not pr.covered("switch.gate_a", p3.patterns()))
+      and p3.save([], ["switch.gate_[ab]"], "ui")["removed"] == ["switch.gate_[ab]"] and not hints.covered("switch.gate_a", p3.patterns()))
 f3.config.d["ha.protected"] = []
 check("…and wiping config.yaml does not release an odd one either", "odd legacy entry" in pr.Protect(f3, logging.getLogger("t"), path3, states=lambda: []).patterns())
 for odd in ("*.zzz*", 7, "switch.x", {"a": 1}, None):
@@ -177,12 +177,12 @@ for n, raw in (("a.json", "{not json"), ("c.json", json.dumps({"patterns": "swit
     fb, pb, pathb, liveb = store({"ha.protected": ["switch.from_cfg"]}, states=NAMED, name=n, d=dd)
     pats = pb.patterns()
     check("unreadable file %s: reported and journalled once; every domain where a service acts is closed — neutral names too" % n,
-          pb.broken and pb.summary()["broken"] and "switch.from_cfg" in pats and all(pr.covered(e, pats) for e in ("switch.relay_3", "switch.x1", "switch.sonoff_10", "switch.gate_relay",
-          "switch.neutral_7", "switch.clock_display", "button.anything", "script.x", "automation.y")) and not pr.covered("light.garage_main", pats) and pathb.read_text(encoding="utf-8") == raw
+          pb.broken and pb.summary()["broken"] and "switch.from_cfg" in pats and all(hints.covered(e, pats) for e in ("switch.relay_3", "switch.x1", "switch.sonoff_10", "switch.gate_relay",
+          "switch.neutral_7", "switch.clock_display", "button.anything", "script.x", "automation.y")) and not hints.covered("light.garage_main", pats) and pathb.read_text(encoding="utf-8") == raw
           and [r[1:3] for r in fb.journal.rows] == [("protect.broken", False)])
     for st in ([], None):                                   # HA щойно піднявся й віддав порожньо, або не відповідає
         liveb["s"] = st
-        check("unreadable file %s, Home Assistant gives %r: still closed" % (n, st), pr.covered("switch.neutral_7", pb.patterns()) and pr.covered("switch.relay_3", pb.patterns()))
+        check("unreadable file %s, Home Assistant gives %r: still closed" % (n, st), hints.covered("switch.neutral_7", pb.patterns()) and hints.covered("switch.relay_3", pb.patterns()))
     liveb["s"] = NAMED
     shown = pb.describe()
     check("unreadable file %s: the window lists what is known from the config" % n, shown["broken"] and [x["pattern"] for x in shown["extra"]] == ["switch.from_cfg"])
@@ -207,7 +207,7 @@ class Busy(type(dd)):
 pathq = Busy(dd / "q.json"); good = json.dumps({"patterns": ["switch.sonoff_1"]}); pathq.write_text(good, encoding="utf-8")
 fq = F(); fq.config = Cfg({}); fq.journal = J()
 pq = pr.Protect(fq, logging.getLogger("t"), pathq, states=lambda: NAMED, now=lambda: clock["t"])
-check("a read error at start: everything is closed, nothing is lost on disk", pq.broken and pr.covered("switch.sonoff_1", pq.patterns()) and pr.covered("switch.neutral_7", pq.patterns()))
+check("a read error at start: everything is closed, nothing is lost on disk", pq.broken and hints.covered("switch.sonoff_1", pq.patterns()) and hints.covered("switch.neutral_7", pq.patterns()))
 busy["on"] = False; clock["t"] += 10
 check("no retry sooner than half a minute", pq.patterns() and pq.broken)
 clock["t"] += 25
@@ -224,18 +224,18 @@ busy["on"] = False
 fg, pg, pathg, _l = store(states=NAMED, name="g.json", d=dd, now=lambda: clock["t"])
 pathg.unlink(); clock["t"] += 100
 check("an unreadable file that then disappears is still a lost list: everything stays closed, no good news in the journal",
-      pg.broken and pr.covered("switch.neutral_7", pg.patterns()) and [r[1:3] for r in fg.journal.rows] == [("protect.broken", False)]
+      pg.broken and hints.covered("switch.neutral_7", pg.patterns()) and [r[1:3] for r in fg.journal.rows] == [("protect.broken", False)]
       and refused(pg.save, [], [], "ui", part="не прочитано"))
 res = pg.save(["switch.gate_relay"], [], "ui", repair=True)
 check("only the owner's restart leaves that state, and it does not need the old file", res["repaired"] and res["kept"] is None and not pg.broken and pg.patterns() == ["switch.gate_relay"])
-check("phone chargers in any case form are not car candidates", pr.group_of("switch.x", "Зарядка телефону") is None)
+check("phone chargers in any case form are not car candidates", hints.group_of("switch.x", "Зарядка телефону") is None)
 # понад межу: зайве з config.yaml діє до перезапуску; місце рахується правильно
 fo, po2, patho, _l = store({"ha.protected": ["switch.c%03d" % i for i in range(pr.MAX_PATTERNS + 3)] + ["*.legacy_one*x", "Odd Entry"]}, states=[])
 check("config entries over the cap still act until restart", len(po2.patterns()) == pr.MAX_PATTERNS + 5 and len(json.loads(patho.read_text(encoding="utf-8"))["patterns"]) == pr.MAX_PATTERNS)
-many = [ent("switch.pump_%03d" % i) for i in range(pr.PER_GROUP + 4)]
+many = [ent("switch.pump_%03d" % i) for i in range(hints.PER_GROUP + 4)]
 fh, ph, _p, _l = store(states=many)
 ph.save([], [], "ui")
-check("candidates hidden behind the group cap are not marked as seen", ph.describe()["hidden"] == 4 and len(ph._data["seen"]) == pr.PER_GROUP)
+check("candidates hidden behind the group cap are not marked as seen", ph.describe()["hidden"] == 4 and len(ph._data["seen"]) == hints.PER_GROUP)
 check("copies of an unreadable file are guarded like the list itself", agent_guard._hit("S/ha_protected.broken-20270101-000000.json", "S") and agent_guard._hit("S/ha_protected.tmp", "S"))
 
 # ---- дія на інструменти агентів ----
