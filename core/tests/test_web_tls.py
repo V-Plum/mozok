@@ -175,6 +175,10 @@ async def no_finder(port, tls=lambda: False):
 http_api.discovery.start = no_finder
 srv = http_api.HttpApi.__new__(http_api.HttpApi)
 srv.facade, srv.log, srv.static_dir, srv.port = f, log, static, 8787
+class Rows(logging.Handler):
+    rows = []
+    def emit(s, r): s.rows.append(r.getMessage())
+slog = logging.getLogger("stop-test"); slog.addHandler(Rows()); slog.propagate = False
 servers, Server_ = [], http_api.uvicorn.Server
 http_api.uvicorn.Server = lambda c: servers.append(Server_(c)) or servers[-1]
 loop = asyncio.new_event_loop(); stop = asyncio.Event()
@@ -265,6 +269,10 @@ st, _, _ = get("/api/v1/web/pair", method="POST", body=json.dumps({"code": "0", 
 check("a large body over TLS", st in (403, 413))
 
 # ---- HTTP вимкнено ----
+loop.call_soon_threadsafe(lambda: http_api.loop_errors(loop, slog))
+try: ws(True, "lang=укр; " + tls_ck, f"https://127.0.0.1:{PORT}")
+except OSError: pass
+check("a foreign cookie that breaks the handshake does not put the key into the log", until(lambda: Rows.rows, 5) and tls_ck.split("=", 1)[1] not in str(Rows.rows))
 class Ghost:      # з'єднання, якого давно немає, а сервер його ще чекає: так порт не відкрився власникові (AH-339)
     def shutdown(s): pass
 servers[-1].server_state.connections.add(Ghost())

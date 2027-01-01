@@ -6,8 +6,10 @@
 """
 from __future__ import annotations
 import asyncio
+import pathlib
 import sys
 import time
+import traceback
 
 GRACE = 5.0             # секунд на те, щоб сторінки й термінали закрились самі
 HURRY = 1.0             # …і скільки, коли зупиняється саме ядро: lifecycle.EXIT_BUDGET — 4,5 с на все
@@ -39,10 +41,10 @@ def _quiet(log, fn, *a):
     try:
         return fn(*a)
     except Exception as e:                       # noqa: BLE001
-        log.warning("зупинка веб-сервера: %r", e)
+        log.warning("зупинка веб-сервера: %s", brief(e))
 
 
-async def _cut(server, log, tail: float) -> None:
+async def _cut(server, log, stop) -> None:
     for c in list(server.server_state.connections):
         transport = getattr(c, "transport", None) or getattr(c, "_transport", None)
         if transport is not None:
@@ -51,8 +53,12 @@ async def _cut(server, log, tail: float) -> None:
         if hasattr(s, "abort_clients"):          # Python 3.13+
             _quiet(log, s.abort_clients)
     tasks = {t for t in server.server_state.tasks if not t.done()}
-    if tasks:
-        await asyncio.wait(tasks, timeout=tail)
+    end = time.monotonic() + TAIL
+    while tasks and time.monotonic() < end and not all(t.done() for t in tasks):
+        if stop is not None and stop.is_set():
+            end = min(end, time.monotonic() + 0.5)
+            stop = None
+        await asyncio.wait(tasks, timeout=0.1)
     server.force_exit = True
     for t in tasks:
         t.cancel()
@@ -72,34 +78,45 @@ async def halt(server, task, log, stop: asyncio.Event | None = None, grace: floa
         if now - started >= grace or hurry is not None and now - hurry >= HURRY or empty is not None and now - empty >= HURRY:
             break
         await asyncio.wait({task}, timeout=0.1)
-    tail = 0.5 if stop is not None and stop.is_set() else TAIL
+    for s in getattr(server, "servers", []):     # помер, не дійшовши до зупинки, — порт досі слухав би
+        _quiet(log, s.close)
     failed = task.exception() if task.done() and not task.cancelled() else None
     if failed is not None:
-        log.warning("веб-сервер зупинився з помилкою: %r", failed)
+        log.warning("веб-сервер зупинився з помилкою: %s", brief(failed))
     if not task.done() or st.connections or st.tasks:      # помилка посеред зупинки лишає решту з'єднань живими
         log.warning("веб-сервер не закрився сам, обриваю: %s", _quiet(log, _what, server))
-        await _cut(server, log, tail)
+        await _cut(server, log, stop)
         if not task.done():
-            await asyncio.wait({task}, timeout=min(tail, 0.5))
+            await asyncio.wait({task}, timeout=0.5)
         if not task.done():
             task.cancel()
-            await asyncio.wait({task}, timeout=min(tail, 1.0))
+            await asyncio.wait({task}, timeout=0.5)
         if task.done() and not task.cancelled():
             task.exception()                     # прочитано: asyncio не нарікатиме, що помилку ніхто не побачив
 
 
-def loop_errors(loop, log, every: float = 600.0) -> None:
-    """Помилки самого циклу — у журнал ядра: pythonw не має куди їх друкувати. Однакові — не частіше ніж раз на every секунд."""
-    told: dict[str, float] = {}
+def brief(e) -> str:
+    """Помилка без її тексту: у ньому буває те, що надіслав клієнт, — разом із cookie. Тип, номер і місця в коді."""
+    if not isinstance(e, BaseException):
+        return "без винятку"
+    num = (getattr(e, "winerror", None) or e.errno) if isinstance(e, OSError) else None
+    at = [f"{pathlib.PurePath(f.filename).name}:{f.lineno} {f.name}" for f in traceback.extract_tb(e.__traceback__)[-4:]]
+    return type(e).__name__ + (f" {num}" if num else "") + (f" ({' → '.join(at)})" if at else "")
+
+
+def loop_errors(loop, log, every: float = 600.0, most: int = 20) -> None:
+    """Помилки самого циклу — у журнал ядра: pythonw не має куди їх друкувати. За every секунд — кожна раз і не більше за most усіх:
+    викликати їх може й чужий пристрій у мережі."""
+    told: set[str] = set()
+    since = time.monotonic()
 
     def on_error(_loop, ctx):
-        e = ctx.get("exception")
-        text = f"{str(ctx.get('message') or '')[:160]}: {e!r}"[:300]
-        key, now = text.split("0x")[0], time.monotonic()
-        if now - told.get(key, -every) < every:
-            return
-        if len(told) > 200:
+        nonlocal since
+        if time.monotonic() - since >= every:
             told.clear()
-        told[key] = now
-        log.warning("цикл asyncio: %s", text, exc_info=e if isinstance(e, BaseException) else None)
+            since = time.monotonic()
+        text = brief(ctx.get("exception"))
+        if text not in told and len(told) < most:
+            told.add(text)
+            log.warning("цикл asyncio: %s", text)
     loop.set_exception_handler(on_error)

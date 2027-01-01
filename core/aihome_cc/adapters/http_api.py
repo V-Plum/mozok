@@ -46,7 +46,7 @@ from .. import ha_link, web_push, web_tls
 from . import (http_agents, http_approvals, http_backups, http_board, http_chats, http_data, http_home, http_network, http_overview, http_owner, http_read, http_setup, http_web)
 from .http_shared import shared
 from .http_agents import _FromChat
-from .http_stop import halt, loop_errors
+from .http_stop import brief, halt, loop_errors
 from .http_base import AGENT_SETUP, AGENT_WRITES, COOKIE, COOKIE_TLS, FULL_ONLY, NO_AGENTS, OPEN_READ_DAYS, ORIGINS, agent_path
 from .http_guard import _LanGuard, _LocalGuard, _PageHeaders, local_host_ok, page_csp
 
@@ -146,6 +146,7 @@ class HttpApi:
         web = self.facade.web
         server = task = finder = None
         port = None
+        told = ""
         failed = None      # (порт, час) останньої невдалої спроби зайняти порт
         parked = Parked()  # порт, який тримає systemd, поки доступу з мережі немає
         clock, tls_at, maker = asyncio.get_running_loop().time, 0.0, None
@@ -182,7 +183,10 @@ class HttpApi:
                                 await asyncio.sleep(0.05)
                         notes, tls.notes = tls.notes, []
                         for action, ok, text in notes:
-                            self.facade.journal.add("mozok", action, ok, text)
+                            try:
+                                self.facade.journal.add("mozok", action, ok, text)
+                            except Exception as e:      # noqa: BLE001 — журнал не має закрити порт
+                                self.log.warning("шифрування: запис у журнал не вдався: %s", brief(e))
                     if task is not None and task.done():
                         self.log.error("доступ із мережі: сервер зупинився: %r", "скасовано" if task.cancelled() else task.exception())
                         await close()      # з'єднання зупиненого сервера живуть і без нього
@@ -223,12 +227,14 @@ class HttpApi:
                                               "https" if tls is not None and tls.context else "http", want[0], self.static_dir)
                                 try:
                                     finder = await discovery.start(want[0], tls=lambda: web.tls is not None and web.tls.context is not None)
-                                except OSError as e:      # без пошуку клієнт під'єднується за адресою
+                                except Exception as e:      # noqa: BLE001 — без пошуку клієнт під'єднується за адресою
                                     self.log.warning("пошук у мережі не працює: %r", e)
                     if task is None:
                         await parked.only(tcp_ports() - {self.port})
                 except Exception as e:      # noqa: BLE001 — один збій не має назавжди лишити порт закритим (AH-339)
-                    self.log.exception("доступ із мережі: %r, пробую ще", e)
+                    if brief(e) != told:            # та сама щоразу — один рядок
+                        told = brief(e)
+                        self.log.error("доступ із мережі: %s, пробую ще", told)
                     await close()
                     pause = 5.0
                 try:
