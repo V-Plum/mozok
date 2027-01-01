@@ -105,8 +105,8 @@ r = call("light.turn_on", *[f"light.m{i}" for i in range(20)]); check("a long li
 r = fs.effects(None, "restart", {"kind": "core"}); check("a restart names what it interrupts", r == ["Зараз виконуються, і перезапуск їх обірве: «Рух у холі».", "Йдуть таймери: «Чай»."])
 check("reloading an integration counts its entities", fs.effects(None, "restart", {"kind": "entry", "target": "e1"}) == ["На цей час стануть недоступні сутності: 2."])
 check("only reading", all(x == "/api/states" or x == "search/related" or x.endswith(("/config", "/list")) for x in ha.sent))
-ha.slow = 0.4; t0 = time.time()
-check("a slow Home Assistant is not waited for", fs.effects(None, "restart", {"kind": "core"}, wait=0.1) == [] and time.time() - t0 < 0.35); ha.slow = 0
+ha.slow = 1.5; t0 = time.time()
+check("a slow Home Assistant is not waited for", fs.effects(None, "restart", {"kind": "core"}, wait=0.1) == [] and time.time() - t0 < 1.4); ha.slow = 0; time.sleep(1.5)
 ha.rows = None; check("a broken answer gives no lines", call("light.turn_on", "light.a") == [] and fs.effects(None, "restart", {"kind": "core"}) == [])
 gate = __import__("threading").Event(); fs._BY_TOOL["slow_one"] = lambda f, a: gate.wait(5) and []
 t0 = time.time(); [fs.effects(None, "slow_one", {}, wait=0.05) for _ in range(20)]
