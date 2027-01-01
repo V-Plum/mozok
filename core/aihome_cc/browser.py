@@ -34,7 +34,7 @@ def open_page(url: str) -> bool:
         return bool(webbrowser.open(url))
     try:
         _by_explorer(url)
-    except Exception as e:                # noqa: BLE001 — Провідник не працює чи зайнятий: краще так, ніж ніяк
+    except Exception as e:                # noqa: BLE001 — Провідник не працює: краще так, ніж ніяк, хоча такий браузер закриється разом із Mozok
         logging.getLogger("aihome_cc").warning("браузер: Провідник не відкрив сторінку (%r), відкриваю напряму", e)
         os.startfile(url)
     return True

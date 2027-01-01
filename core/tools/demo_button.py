@@ -6,6 +6,7 @@
 демо не завершили в ньому самому; тоді зупиняє демо-ядро й прибирає теку.
 """
 from __future__ import annotations
+import http.client
 import itertools
 import json
 import os
@@ -68,7 +69,7 @@ def fill(port: int, token: str, data: pathlib.Path, lang: str) -> None:
     try:
         demo_seed.chats(port, token, data, lang, waiting=False)      # запити агента закрили б новачкові пів сторінки ще до першого погляду
         demo_seed.warm(port, token, data, lang)
-    except (OSError, ValueError):
+    except (OSError, ValueError, http.client.HTTPException):
         pass                            # демо закрили раніше, ніж воно наповнилось
 
 
