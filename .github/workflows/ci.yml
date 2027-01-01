@@ -107,6 +107,28 @@ jobs:
       - name: Shell tests
         working-directory: app/src-tauri
         run: cargo test --locked
+  shell-linux:
+    # The oldest system the window is built for
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: app/src-tauri
+          cache-directories: app/src-tauri/target/sherpa-onnx-prebuilt
+          prefix-key: v2-rust
+      - name: System libraries
+        run: sudo apt-get update -q && sudo apt-get install -y -q libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libasound2-dev
+      - name: Interface for the shell to embed
+        working-directory: app
+        run: bun install --frozen-lockfile && bun run build
+      - name: Shell tests
+        working-directory: app/src-tauri
+        run: cargo test --locked
       # Частина коду є лише у збірці для випуску (cfg(not(debug_assertions))): тести її не компілюють.
       - name: Shell release build compiles
         working-directory: app/src-tauri
