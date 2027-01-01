@@ -40,6 +40,7 @@ export const core = $state({
   // level (AH-257): view — перегляд; act — ще й дії; full — ще й розмови та термінал агентів;
   // ask (AH-325) — лише запитання до агента, для Home Assistant: сторінки такий пристрій не має.
   web: { paired: null as boolean | null, name: "", can_act: false, level: "view" as WebLevel, host: "" },
+  ownerDoor: false, // тут вікна застосунку немає: власник входить браузером за посиланням із консолі (AH-317)
 });
 
 /** Що зараз перед очима: відкрита розмова (її запити видно в самій стрічці) і прохання відкрити іншу. */
@@ -57,7 +58,8 @@ const GRACE_MS = 5000; // короткий обрив не показуємо
 let uiSeen = "";
 /** На сервері оновили інтерфейс — після відновлення зв'язку сторінка перечитується сама. */
 async function sameUi(): Promise<boolean> {
-  const { ui } = await call<{ ui: string }>("/api/v1/web/hello", undefined, LINK_MS).catch(() => ({ ui: "" }));
+  const { ui, owner } = await call<{ ui: string; owner?: boolean }>("/api/v1/web/hello", undefined, LINK_MS).catch(() => ({ ui: "", owner: core.ownerDoor }));
+  core.ownerDoor = owner === true;
   if (ui && uiSeen && ui !== uiSeen) {
     location.reload();
     return false;
@@ -692,7 +694,11 @@ export async function jobLog(id: string): Promise<string> {
 /** Браузер: обмін коду з вікна застосунку на сеанс цього пристрою. */
 export async function pair(code: string, name: string): Promise<void> {
   const got = await call<{ device_key?: string }>("/api/v1/web/pair", { code, name, device_key: true });
-  keepDeviceKey(got.device_key ?? "");
+  paired(got.device_key ?? "");
+}
+/** Ядро впустило цей браузер: зберегти другу половину ключа й під'єднатись наново. */
+export function paired(key: string): void {
+  keepDeviceKey(key);
   core.web.paired = null;
   reopen?.();
 }

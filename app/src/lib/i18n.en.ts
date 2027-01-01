@@ -2120,4 +2120,9 @@ export const EN: Record<string, string> = {
   "Дозволити запитання до агента": "Allow questions to the agent",
   "Цей пристрій під'єднано лише для запитань до агента: такий рівень дають Home Assistant, сторінок Mozok він не відкриває. Щоб відкрити їх тут, видайте код іншого рівня: Mozok на комп'ютері, Налаштування → Доступ із мережі.":
     "This device is connected only for questions to the agent: that level is meant for Home Assistant and does not open the pages of Mozok. To open them here, issue a code of another level: Mozok on the computer, Settings → Network access.",
+  "Я власник": "I am the owner",
+  "Увійти як власник": "Sign in as the owner",
+  "Посилання з консолі": "Link from the console",
+  "Консоль сервера питає, чи це ваш браузер. Звірте цифри й відповідайте там «так».": "The server's console asks whether this is your browser. Compare the digits and answer “yes” there.",
+  "Цей браузер стане пристроєм власника: зможе все, що й вікно застосунку. Посилання дає команда на сервері: sudo mozok owner.": "This browser becomes the owner's device: it can do everything the app window can. The link comes from a command on the server: sudo mozok owner.",
 };

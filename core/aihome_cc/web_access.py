@@ -148,7 +148,7 @@ def _sessions_payload(items, legacy: bool = False) -> bytes:
     й прав не дають."""
     def day(v):
         return int(v // 86400) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
-    rows = [{**{k: s.get(k) for k in ("id", "hash", "level", "can_act", "name", "created")}, **({} if legacy else {"seen_day": day(s.get("seen"))})}
+    rows = [{**{k: s.get(k) for k in ("id", "hash", "level", "can_act", "name", "created")}, **({"owner": s["owner"]} if "owner" in s else {}), **({} if legacy else {"seen_day": day(s.get("seen"))})}
             for s in items if isinstance(s, dict)]      # legacy — вигляд перших збірок із печаткою, без доби
     return json.dumps(sorted(rows, key=lambda r: str(r.get("id"))), ensure_ascii=False, sort_keys=True).encode("utf-8")
 
@@ -388,20 +388,36 @@ class WebAccess:
                 self.log.warning("доступ із мережі: хибний код під'єднання з %s", ip)
                 raise WebAccessError("Код не підходить або вже не діє. Отримайте новий у вікні застосунку.")
             level = c.get("level") if c.get("level") in LEVELS else "view"
-            live, gone = self._pruned(), None
-            if len(live) >= MAX_SESSIONS:
-                gone = min(live, key=lambda s: s.get("seen", 0))
-                if now - gone.get("seen", 0) < STALE_DAYS * 86400:
-                    raise WebAccessError("Під'єднано забагато пристроїв. Відкличте зайві у вікні застосунку.")
-                live = [s for s in live if s is not gone]
-            token = secrets.token_urlsafe(32)
-            name = " ".join(str(name or "").split())[:40] or "Пристрій"
-            sess = {"id": secrets.token_hex(6), "hash": _hash(joined(token, key)), "name": name, "created": now,
-                    "seen": now, "ip": ip, "agent": str(agent or "")[:200], "level": level, "can_act": level == "full"}
-            self._commit([*live, sess])
+            got = self._enter(name, ip, agent, key, level)
             self._code = None                       # код одноразовий; якщо запис не вдався, він ще діє — пристрій спробує знову
-            self.log.info("доступ із мережі: під'єднано пристрій «%s» (%s), рівень %s", name, ip, level)
-            return token, {**self._public(sess), **({"instead": gone["name"]} if gone else {})}
+            return got
+
+    def admit_owner(self, name: str, ip: str, agent: str, key: str) -> tuple[str, dict]:
+        """Сеанс власника (AH-317): хто його заслужив, вирішує owner_access. Лише з другою половиною ключа."""
+        if not key or not self._enabled:
+            raise WebAccessError(OLD_CLIENT)
+        with self._lock:
+            return self._enter(name, ip, agent, key, "full", {"owner": True})
+
+    def owners(self) -> list[dict]:
+        with self._lock:
+            return [self._public(s) for s in self._pruned() if s.get("owner") is True]
+
+    def _enter(self, name: str, ip: str, agent: str, key: str, level: str, more: dict | None = None) -> tuple[str, dict]:
+        """Новий сеанс, уже на диску. Під замком."""
+        now, live, gone = self._now(), self._pruned(), None
+        if len(live) >= MAX_SESSIONS:
+            gone = min(live, key=lambda s: s.get("seen", 0))
+            if now - gone.get("seen", 0) < STALE_DAYS * 86400 and not more:      # власник, що втратив пристрій, має увійти завжди
+                raise WebAccessError("Під'єднано забагато пристроїв. Відкличте зайві у вікні застосунку.")
+            live = [s for s in live if s is not gone]
+        token = secrets.token_urlsafe(32)
+        name = " ".join(str(name or "").split())[:40] or "Пристрій"
+        sess = {"id": secrets.token_hex(6), "hash": _hash(joined(token, key)), "name": name, "created": now,
+                "seen": now, "ip": ip, "agent": str(agent or "")[:200], "level": level, "can_act": level == "full", **(more or {})}
+        self._commit([*live, sess])
+        self.log.info("доступ із мережі: під'єднано пристрій «%s» (%s), рівень %s", name, ip, level)
+        return token, {**self._public(sess), **({"instead": gone["name"]} if gone else {})}
 
     # ---- сеанси ----
     def _pruned(self) -> list[dict]:
@@ -508,6 +524,8 @@ class WebAccess:
         with self._lock:
             for s in self._sessions:
                 if s["id"] == sid:
+                    if s.get("owner") is True:
+                        raise WebAccessError("Це пристрій власника: рівень у нього завжди повний. Його можна лише відкликати.")
                     new = dict(s, level=level, can_act=level == "full")      # can_act — для старішого ядра (див. level_of)
                     self._commit([new if x is s else x for x in self._sessions])
                     return s["name"]
@@ -520,7 +538,7 @@ class WebAccess:
     def _public(self, s: dict) -> dict:
         lv = level_of(s)
         return {**{k: s.get(k) for k in ("id", "name", "created", "seen", "ip", "agent")}, "level": lv,
-                "can_act": lv in ("act", "full"), "agents": lv == "full", "secure": self._ways.get(s["id"])}
+                "can_act": lv in ("act", "full"), "agents": lv == "full", "owner": s.get("owner") is True, "secure": self._ways.get(s["id"])}
 
     def bases(self) -> list[str]:
         """Адреси мережевого порту: за IP і, останньою, за ім'ям комп'ютера."""

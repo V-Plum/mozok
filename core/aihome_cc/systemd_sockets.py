@@ -35,6 +35,12 @@ def held(port: int, kind: int = socket.SOCK_STREAM, families=(socket.AF_INET, so
     return [s.dup() for s in received() if s.family in families and s.type == kind and s.getsockname()[1] == port]
 
 
+def channel(path: str) -> socket.socket | None:
+    """Канал (сокет-файл), який systemd відкрив для служби."""
+    unix = getattr(socket, "AF_UNIX", None)
+    return next((s.dup() for s in received() if s.family == unix and s.getsockname() == path), None)
+
+
 class Parked:
     """Порти, які systemd тримає, а ядро зараз не обслуговує: кожного, хто під'єднався, відпускаємо одразу, а не лишаємо чекати."""
 
