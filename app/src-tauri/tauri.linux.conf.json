@@ -1,4 +1,5 @@
 {
+  "productName": "Mozok Desktop",
   "mainBinaryName": "mozok-desktop",
   "app": {
     "windows": [
@@ -15,6 +16,19 @@
   },
   "bundle": {
     "targets": ["deb"],
-    "createUpdaterArtifacts": false
+    "createUpdaterArtifacts": false,
+    "linux": {
+      "deb": {
+        "depends": ["libayatana-appindicator3-1", "libasound2", "pkexec | policykit-1", "ca-certificates"],
+        "section": "utils",
+        "desktopTemplate": "mozok-desktop.desktop",
+        "files": {
+          "/usr/lib/mozok-desktop/owner": "../../packaging/linux/window/owner",
+          "/usr/lib/mozok-desktop/install": "../../packaging/linux/window/install",
+          "/usr/lib/mozok-desktop/mozok-linux-x86_64.tar.gz": "../../target/linux/mozok-linux-x86_64.tar.gz",
+          "/usr/share/polkit-1/actions/app.mozok.policy": "../../packaging/linux/window/app.mozok.policy"
+        }
+      }
+    }
   }
 }

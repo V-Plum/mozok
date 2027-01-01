@@ -1,0 +1,4 @@
+#!/bin/sh
+# Run by Mozok's window through pkexec (app.mozok.policy): makes the window the owner's device. --uk: words in Ukrainian.
+[ -x /usr/local/bin/mozok ] || { echo '{"error": "Mozok is not installed on this computer."}'; exit 1; }
+exec /usr/local/bin/mozok window "$@"

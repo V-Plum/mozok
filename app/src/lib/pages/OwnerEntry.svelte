@@ -1,10 +1,11 @@
 <script lang="ts">
   // Вхід власника за посиланням із консолі сервера (AH-317).
-  import { onDestroy } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import { ApiError } from "$lib/core.svelte";
   import { guessName } from "$lib/deviceName";
   import { t } from "$lib/i18n.svelte";
   import { entry, ownerEnter, secretOf } from "$lib/owner.svelte";
+  import { isClient, loadMode } from "$lib/shell.svelte";
   import Button from "$lib/ui/Button.svelte";
   import EntryCard from "./EntryCard.svelte";
 
@@ -18,8 +19,16 @@
 
   const secret = $derived(entry.secret || secretOf(link));
 
-  async function submit(e: Event) {
-    e.preventDefault();
+  // Вікно застосунку відкриває посилання саме, щойно людина назвала пароль адміністратора (here.rs): питати ще раз нічого.
+  onMount(async () => {
+    if (!isClient || !entry.secret) return;
+    const device = await loadMode().then((m) => m.device, () => "");
+    if (device) name = device + " · Mozok";
+    void submit();
+  });
+
+  async function submit(e?: Event) {
+    e?.preventDefault();
     if (!secret || !name.trim() || busy) return;
     busy = true;
     error = "";

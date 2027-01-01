@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-here-say"
+description = "Enables the here_say command without any pre-configured scope."
+commands.allow = ["here_say"]
+
+[[permission]]
+identifier = "deny-here-say"
+description = "Denies the here_say command without any pre-configured scope."
+commands.deny = ["here_say"]

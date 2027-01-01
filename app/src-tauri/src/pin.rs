@@ -15,6 +15,12 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{CertificateError, ClientConfig, ClientConnection, DigitallySignedStruct, Error, SignatureScheme, StreamOwned};
 use sha2::{Digest, Sha256};
 
+/// Чи це сертифікат із таким відбитком SHA-256 («AB:CD:…», як його називає ядро).
+pub fn same(cert: &[u8], print: &str) -> bool {
+    let hex: Vec<String> = Sha256::digest(cert).iter().map(|b| format!("{b:02X}")).collect();
+    hex.join(":") == print
+}
+
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Bad {
     /// Сертифікат підписано не тим коренем або він узагалі не сертифікат Mozok.
@@ -217,7 +223,9 @@ mod tests {
         assert_eq!(s.len(), 24);
         assert!(from_pem("nothing here").is_none());
         let ca = from_pem(CA).unwrap();
-        assert_eq!(from_pem(&to_pem(&ca)), Some(ca));
+        assert_eq!(from_pem(&to_pem(&ca)), Some(ca.clone()));
+        let full: String = Sha256::digest(&ca).iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(":");
+        assert!(same(&ca, &full) && !same(&ca, "") && !same(&ca, &full[..59]));
     }
 
     #[test]

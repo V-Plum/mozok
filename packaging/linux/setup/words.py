@@ -2,7 +2,10 @@
 import os
 import sys
 
-UK = "uk" in (os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or "").lower()[:2]
+import talk
+
+WINDOW = "--window" in sys.argv[1:]      # Mozok's window is on the other side, not a person (talk.py)
+UK = "--uk" in sys.argv[1:] or "uk" in (os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or "").lower()[:2]
 
 
 class Fail(Exception):
@@ -14,7 +17,10 @@ def t(uk: str, en: str) -> str:
 
 
 def say(text: str = "") -> None:
-    print(text, flush=True)
+    if not WINDOW:
+        print(text, flush=True)
+    elif text:
+        talk.tell(say=text)
 
 
 def ask(question: str) -> str:
@@ -38,6 +44,8 @@ def main(fn) -> None:
     try:
         raise SystemExit(fn(sys.argv[1:]))
     except Fail as e:
+        if WINDOW:
+            talk.tell(error=str(e))
         print(e, file=sys.stderr)
     except KeyboardInterrupt:
         print()
