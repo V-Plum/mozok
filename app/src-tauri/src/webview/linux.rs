@@ -44,6 +44,11 @@ pub fn tune(w: &tauri::WebviewWindow) {
             asked.deny();
             true
         });
+        // Власної сторінки помилки рушій не показує: вона стерла б екран з'єднання, а той пробує знову що три секунди.
+        view.connect_load_failed(|_, _, uri, e| {
+            eprintln!("webview: {} не відкрилось: {e}", uri.split('#').next().unwrap_or_default());
+            true
+        });
         let allowed = std::cell::RefCell::new(String::new());
         view.connect_load_failed_with_tls_errors(move |view, uri, cert, _| {
             let trusted = app.state::<crate::mode::Mode>().trusted();
