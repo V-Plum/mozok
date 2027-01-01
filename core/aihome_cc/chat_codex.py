@@ -145,6 +145,8 @@ class CodexChat(CodexRole, Chat):
                     self.stop()
                 if isinstance(e, (OSError, AttributeError, ValueError)):
                     raise ChatError("Codex не запустився; спробуйте ще раз.") from e
+                if "unknown configuration field" in str(e):      # інша версія не знає налаштування, без якого запобіжник неповний
+                    raise ChatError("Ця версія Codex не знає одного з налаштувань, якими Mozok обмежує агента; розмову не почато. Оновіть Codex і Mozok.") from e
                 raise
             self._ready = proc
 
@@ -162,7 +164,7 @@ class CodexChat(CodexRole, Chat):
             raise ChatError(problem)
         trust = self._trust(self._call(proc, "hooks/list", {"cwds": [cwd]}, HANDSHAKE))
         mode, role = self._role_mode(), self._role()
-        sandbox, when, who = codex_roles.rules(role, mode) if role else RULES.get(mode, RULES["manual"])
+        sandbox, when, who = codex_roles.rules(role) if role else RULES.get(mode, RULES["manual"])
         extra = self._role_thread(proc, cwd, HANDSHAKE)
         params = {"cwd": cwd, "sandbox": sandbox, "approvalPolicy": when, "approvalsReviewer": who, "modelProvider": "openai",
                   # мережу й зайві теки, дозволені у власних налаштуваннях Codex, розмова Mozok не успадковує

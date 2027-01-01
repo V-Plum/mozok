@@ -173,6 +173,8 @@ def main(argv=None) -> int:
         if any(guard.blocked(v, state, w if w == cwd else guard._folder(w, cwd), tool, look) for v in _views(data) for w in where):
             return _say(guard.REASON)
     if role and codex_roles.asks(role, tool):
+        if isinstance(data, dict) and codex_roles.unmarkable(str(data.get("command"))):
+            return _say(codex_roles.FIRST)
         if why := _agreed(argv, event, data):
             return _say(why)
         # Дозволено: далі Codex має спитати й сам, з текою та оболонкою (codex_roles.MARK).

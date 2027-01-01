@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 import os
+import re
 
 OWN = ("mcp__mozok__",)                  # інструменти Mozok: їх обмежує шлюз, за роллю розмови
 SHELL, PATCH = "Bash", "apply_patch"     # так їх називає хукам сам Codex, на будь-якій системі
@@ -16,7 +17,7 @@ _TALK = frozenset({"userMessage", "agentMessage", "reasoning", "plan", "contextC
 _ACTS = {"commandExecution": SHELL, "fileChange": PATCH}
 
 # Вимикаємо все, чого роль не має, ще до хука: інструмента просто немає. Повідомлення «немає такого» дешевше за відмову.
-# Лише сталі можливості: через назву, якої ця версія Codex не знає, він не запускається зовсім. Ті, що ще в розробці й типово вимкнені, відхиляє хук.
+# Лише сталі можливості: через назву, якої ця версія Codex не знає, він не запускається зовсім. Ті, що ще в розробці, — у _NEW.
 _OFF = ("apps", "plugins", "image_generation", "browser_use", "browser_use_external", "in_app_browser", "computer_use", "tool_suggest", "goals", "sleep_tool",
         "memories", "view_image")
 # Ввід у вже запущену програму хука не кличе й дозволу не питає, тож агент міг би дописувати команди в дозволений процес. Без tty писати
@@ -28,6 +29,13 @@ NO_TYPING = "features.unified_exec_tty=false"
 # теку й оболонку не знає, тож після згоди людини ставить перед командою порожнє присвоєння: за правилами користувача це вже
 # інша команда, і Codex питає про неї сам — з повним рядком запуску й текою, які Mozok звіряє з дозволеним (chat_codex_role.py).
 MARK = "$null = 0\n" if os.name == "nt" else "MOZOK_ASKS=1\n"
+# У PowerShell ці слова діють лише на самому початку: після позначки `param($Dry=$true)` стало б невідомою командою, а скрипт пішов би далі з
+# порожніми змінними — не те, що людина прочитала. Таку команду хук відхиляє ще до питання.
+_FIRST = re.compile(r"^(?:[\s\ufeff]|`\r?\n|#[^\n]*(?:\n|$)|<#.*?#>)*(?:(?:param|using|begin|process|end|dynamicparam|clean)\b|\[.*?\][\s]*param\b)", re.I | re.S)
+FIRST = ("Mozok: команду, що починається з param, using чи begin/process/end, тут не виконати дослівно. Власника не питали. "
+         "Загорніть її: & { param(…) … }, або запишіть скрипт у файл через apply_patch і запустіть його.")
+# Можливості в розробці, які людина могла ввімкнути: їх вимикаємо в самій розмові — там незнайома назва Codex не спиняє.
+_NEW = ("request_permissions_tool", "config_tools", "multi_agent_v2", "host_skills_read", "multi_env_copy_file")
 
 
 def known(role: str) -> bool:
@@ -45,9 +53,17 @@ def refusal(role: str, tool: str, plan: bool = False) -> str | None:
     return f"Mozok: роль цієї розмови не має інструмента {tool[:80]}. Виклик не виконано, власника не питали; якщо це потрібно, скажіть йому у відповіді."
 
 
-def prompt(role: str, words: str) -> str:
+def unmarkable(command: str) -> bool:
+    """Чи змінила б позначка зміст команди."""
+    return os.name == "nt" and bool(_FIRST.match(command))
+
+
+def prompt(role: str, words: str, plan: bool = False) -> str:
     """Слова ролі для агента; «Майстрові» — ще й чим у Codex правити файли: латку командою хук відхилить."""
-    return words + (" Edit files only with the apply_patch tool, never through a shell command: the owner has to see the change. Put each shell command in its own call. "
+    if plan and PATCH in TOOLS[role]:
+        return words + (" The conversation is in plan mode: files cannot be edited, so describe the changes in words. Every shell command shows the owner a request by itself; "
+                        "use commands only to read, one per call, without the shell parameter.")
+    return words + (" Edit files only with the apply_patch tool, never through a shell command: the owner has to see the change. Put each shell command in its own call, without the shell parameter. "
                     "Do not ask for approval in words or with other tools: every shell command and every edit shows the owner a request by itself." if PATCH in TOOLS[role] else "")
 
 
@@ -64,10 +80,10 @@ def flags(role: str) -> list[str]:
 
 def config(servers) -> dict:
     """Налаштування самої розмови: без підагентів і без чужих серверів MCP — про їхні інструменти роль нічого не знає."""
-    return {"agents.enabled": False, **{f"mcp_servers.{name}.enabled": False for name in servers if name != "mozok"}}
+    return {"agents.enabled": False, **{f"features.{f}": False for f in _NEW}, **{f"mcp_servers.{name}.enabled": False for name in servers if name != "mozok"}}
 
 
-def rules(role: str, mode: str) -> tuple[str, str, str]:
+def rules(role: str) -> tuple[str, str, str]:
     """(пісочниця, коли питати, хто відповідає). Пісочниця завжди лише для читання, але дозволену людиною команду Codex виконує поза нею;
     питає лише той, хто має що виконувати, — і в режимі «план» теж."""
     return "read-only", "untrusted" if role == "maker" else "never", "user"

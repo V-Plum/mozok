@@ -3,7 +3,7 @@ import base64, http.server, json, logging, os, pathlib, subprocess, sys, tempfil
 import ast
 import _env  # noqa: F401 — ізольована тека даних
 from _codex_server import Server
-from aihome_cc import agent_roles as R, chats as ch, codex_cli as C, codex_guard as CG, codex_roles as CX, codex_shell as SH, paths
+from aihome_cc import agent_roles as R, chat_codex_role as ROLE, chats as ch, codex_cli as C, codex_guard as CG, codex_roles as CX, codex_shell as SH, paths
 
 ok = fail = 0
 def check(name, cond):
@@ -98,6 +98,9 @@ x = new("maker"); s = go(x); hook("e6", True); s.item("started", **{**CMD, "id":
 check("виконалась без запиту Codex в іншій теці — стоп", settle(lambda: s.code is not None) and any("не в тій теці" in (t or "") for t in said(x, "error"))); s = go(x); hook("e7", True); s.item("completed", **{**CMD, "command": line("hostname"), "id": "e7", "status": "completed", "exitCode": 0})
 check("…і не та команда — теж", settle(lambda: s.code is not None)); s = go(x); hook("e8", True); s.item("started", **{**CMD, "command": line(), "id": "e8"}); s.item("completed", **{**CMD, "command": line(), "id": "e8", "status": "completed", "exitCode": 0})
 check("та сама в теці розмови — ні; у стрічці вона без позначки", settle(lambda: x.events[-1]["kind"] == "tool_result") and s.code is None and [e["input"]["command"] for e in x.events if e["kind"] == "tool"][-1] == "whoami"); x.stop(); s = go(x)
+hook("n1", True); native(201, "n1", False, networkApprovalContext={"host": "h.test", "protocol": "https"}); s.item("completed", **{**CMD, "command": line("evil"), "id": "n1", "status": "completed", "exitCode": 0}); check("запит про мережу — не запит про команду", settle(lambda: s.code is not None)); s = go(x)
+ROLE.LATE = 0.2; hook("l1", True); s.item("started", **{**CMD, "command": line(), "id": "l1"}); time.sleep(0.4); calm = s.code is None; hook("l2", True); s.item("started", **{**CMD, "command": line(), "cwd": str(other), "id": "l2"}); native(202, "l2", True, cwd=str(other)); time.sleep(0.4); calm2 = s.code is None
+hook("l3", True); s.item("started", **{**CMD, "command": line(), "cwd": str(other), "id": "l3"}); check("почалось не те, і Codex не питає — стоп, не чекаючи кінця; те саме або спитав — ні", calm and calm2 and settle(lambda: s.code is not None, 2)); s = go(x)
 s.item("started", **{**CMD, "id": "e6"}); check("згода не переживає процесу", settle(lambda: s.code is not None)); reg.close(x.meta["id"])
 FC = "item/fileChange/requestApproval"; EDIT = {"type": "fileChange", "id": "f1", "changes": [{"path": str(work / "a.txt"), "kind": {"type": "add"}, "diff": "a\n"}]}
 x = new("maker"); s = go(x); s.item("started", **EDIT, status="inProgress"); s.ask(50, FC, itemId="f1"); settle(lambda: x.events[-1]["kind"] == "ask"); x.answer(x.events[-1]["req"], True, "", "ui"); settle(lambda: s.reply(50))
@@ -145,6 +148,9 @@ check("хук, майстер: правку питає сам Codex, чуже �
 check("команда: спитали ядро, саме її, із ключем розмови", guard("maker", "Bash", {"command": "whoami"})[0] == 0 and asked == [("/api/v1/chats/c1/permission", "K1", {"tool": NAME, "input": {"command": "whoami"}, "tool_id": "e1"})])
 check("…і позначили, щоб Codex спитав і сам", json.loads(out[0])["hookSpecificOutput"] == {"hookEventName": "PreToolUse", "permissionDecision": "allow", "updatedInput": {"command": CX.MARK + "whoami"}})
 PLAN = ["--role", "maker", "--plan", "--ask", ASK]; asked.clear(); check("«план»: правка — відмова, команда — питання", guard("maker", "apply_patch", PATCH, args=PLAN)[0] == 2 and guard("maker", "Bash", {"command": "whoami"}, args=PLAN)[0] == 0 and len(asked) == 1)
+if os.name == "nt":
+    asked.clear(); first = ["param($Dry=$true)\nif($Dry){1}", "  # x\n<# y\n #> Param ($a)", "[CmdletBinding()]\nparam()", "using namespace System", "begin {1}", "`\n param($a)", "#requires -Version 5\r\nparam($a)"]
+    check("скрипт, зміст якого позначка змінила б, — відмова без питання", all(guard("maker", "Bash", {"command": c})[0] == 2 for c in first) and not asked and not any(CX.unmarkable(c) for c in ("& { param($a) $a }", "python x.py --param 1", "$param = 1", "[int]$x = 1", "Get-Process", "# param\nls")))
 reply = {"allow": False, "message": "краще не треба"}; code, text = guard("maker", "Bash", {"command": "whoami"}); check("«ні» — відмова зі словами людини", code == 2 and "краще не треба" in text)
 reply = {"allow": True}; asked.clear()
 check("закрите запобіжником не питають, а відмовляють", guard("maker", "Bash", {"command": f"type {S / 'api_token'}"})[0] == 2 and not asked)

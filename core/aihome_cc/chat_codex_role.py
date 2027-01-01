@@ -14,12 +14,15 @@ from __future__ import annotations
 import os
 import pathlib
 import re
+import threading
 
 from . import agent_roles, codex_roles, codex_shell
 from .agents import DEFAULT_CWD
 from .chat_base import ROLE_MODES, ChatError
 
+LATE = 5.0                               # с: за стільки Codex мав би спитати про команду, яку почав
 HOOK_WAIT = 3700                         # с: довше, ніж людина може думати (3600). Не встиг би хук — Codex виконав би команду без нього
+OTHER = "Codex виконав не ту команду або не в тій теці, на які ви погодились, тож розмову зупинено."
 _NAME = re.compile(r"[A-Za-z0-9_-]+")
 
 
@@ -77,7 +80,7 @@ class CodexRole:
         have = ((got or {}).get("config") or {}).get("mcp_servers") or {}
         if not isinstance(have, dict) or any(not _NAME.fullmatch(str(n)) for n in have):      # назву, яку не вписати в налаштування, не вимкнути
             raise ChatError("Не вдалося вимкнути чужі сервери MCP для розмови з роллю; розмову не почато.")
-        return {"config": {**codex_roles.config(have), "mcp_servers.mozok.env.MOZOK_CHAT_KEY": self.key}, "developerInstructions": codex_roles.prompt(role, agent_roles.ROLES[role]["prompt"])}
+        return {"config": {**codex_roles.config(have), "mcp_servers.mozok.env.MOZOK_CHAT_KEY": self.key}, "developerInstructions": codex_roles.prompt(role, agent_roles.ROLES[role]["prompt"], self._role_mode() == "plan")}
 
     # ---- нагляд ----
     def _role_watch(self, it: dict, over: bool) -> bool:
@@ -95,9 +98,13 @@ class CodexRole:
             if got is None:
                 self._halt_unsafe("Codex почав команду без вашої згоди, тож розмову зупинено.")
                 return False
-            if over and not got[1] and it.get("status") != "declined" and not (self._same_command(it.get("command"), got[0]) and self._same_folder(it.get("cwd"))):
-                self._halt_unsafe("Codex виконав не ту команду або не в тій теці, на які ви погодились, тож розмову зупинено.")
-                return False
+            if not got[1] and it.get("status") != "declined" and not (self._same_command(it.get("command"), got[0]) and self._same_folder(it.get("cwd"))):
+                if over:
+                    self._halt_unsafe(OTHER)
+                    return False
+                t = threading.Timer(LATE, self._role_late, (self.proc, tid))      # зараз Codex ще може спитати сам; не спитає — команда вже виконується
+                t.daemon = True
+                t.start()
         elif kind == "fileChange" and over and it.get("status") != "declined":
             with self.lock:
                 fine = tid in self._granted
@@ -105,6 +112,12 @@ class CodexRole:
             if not fine:
                 self._halt_unsafe("Codex змінив файли без вашої згоди, тож розмову зупинено.")
         return True
+
+    def _role_late(self, proc, tid: str) -> None:
+        with self.lock:
+            silent = self.proc is proc and self._agreed.get(tid, ("", True))[1] is False
+        if silent:
+            self._halt_unsafe(OTHER)
 
     def _typed_in(self, p: dict) -> None:
         """Ввід у запущену програму: хука він не кличе, тож не має його бути в жодній розмові (AH-341). Ctrl+C — не ввід: так агент зупиняє своє."""
@@ -119,7 +132,7 @@ class CodexRole:
     def _role_shown(self, line) -> tuple[str, str] | None:
         """Команда для стрічки й картки — без позначки хука. None — показати рядок запуску як є."""
         got = codex_shell.exact(line) if self._role() else None
-        return (got[0], got[1].removeprefix(codex_roles.MARK)) if got else None
+        return None if not got else (got[0], got[1].removeprefix(codex_roles.MARK)) if got[0] == codex_shell.DEFAULT else got
 
     def _same_folder(self, cwd) -> bool:
         home = self.meta.get("cwd") or DEFAULT_CWD
@@ -146,9 +159,11 @@ class CodexRole:
         """Чи це той самий запит, на який людина щойно погодилась у відповідь хукові. Згода діє на один запит."""
         if not self._role():
             return False
+        if p.get("kind") not in (None, "command") or p.get("networkApprovalContext"):      # це не про саму команду: про неї Codex ще не питав
+            return False
         tid = str(p.get("itemId") or "")
-        plain = p.get("kind") in (None, "command") and p.get("environmentId") in (None, "local") and self._same_folder(p.get("cwd")) \
-            and not any(p.get(k) for k in ("approvalId", "networkApprovalContext", "additionalPermissions", "reason"))
+        plain = p.get("environmentId") in (None, "local") and self._same_folder(p.get("cwd")) \
+            and not any(p.get(k) for k in ("approvalId", "additionalPermissions", "reason"))
         with self.lock:
             agreed, asked = self._agreed.get(tid, ("", True))
             if asked:

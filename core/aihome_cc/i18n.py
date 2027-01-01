@@ -1116,6 +1116,8 @@ EN = {
         "Codex typed into a running program without your approval, so the conversation was stopped.",
     "Відколи запит створено, нова версія змінилась: дозволяли іншу. Попросіть ще раз.":
         "The new version has changed since the request was made: a different one was approved. Ask again.",
+    "Ця версія Codex не знає одного з налаштувань, якими Mozok обмежує агента; розмову не почато. Оновіть Codex і Mozok.":
+        "This version of Codex does not know one of the settings Mozok uses to limit the agent; the conversation was not started. Update Codex and Mozok.",
     "Codex не прийняв запобіжник Mozok (файли з ключами були б відкриті агентові); розмову не почато. Можливо, хуки вимкнено в налаштуваннях Codex.": "Codex did not accept the Mozok guard (files with keys would be open to the agent); the conversation was not started. Hooks may be turned off in the Codex settings.",
     "Цієї проблеми вже немає в стані системи.": "This problem is no longer in the system state.",
     "Такої картки стану немає.": "There is no such status card.",
