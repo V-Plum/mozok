@@ -160,8 +160,9 @@ try:
     check("backups in the demo never leave its folder", answers == [400] * 5 and post("/api/v1/backups", row(home_files, inside / "z"))[0] == 200)
     shut = [post("/api/v1/web", {"enabled": True}), post("/api/v1/notifications/telegram", {"token": "1:x"}), post("/api/v1/setup", {"telegram": {"token": "1:x"}})]
     check("no access from the network and no Telegram bot, and the page says so", all(c == 400 and "switched off in the demo" in b["error"] or print(c, b) for c, b in shut))
+    refused = post("/api/v1/chats", {"title": "x", "provider": "codex"})
     codex = json.loads(get(base + "/api/v1/chats", token)[2])["codex"]
-    check("a Codex installed on this computer is neither seen nor started", not codex["available"] and not codex["ready"] and post("/api/v1/chats", {"title": "x", "provider": "codex"})[0] == 400)
+    check("a Codex installed on this computer is neither seen nor started", not codex["available"] and not codex["ready"] and refused[0] == 400 and "switched off in the demo" in refused[1]["error"])
     s = json.loads(get(base + "/api/v1/setup", token)[2]); check("a demo does not offer a demo inside itself", s["demo"] is None)
     check("its data is a throwaway folder", len(list(temp.glob(demo_button.PREFIX + "*"))) == 1)
     get(base + "/api/v1/shutdown", token, b'{"deliberate": true}')
