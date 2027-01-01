@@ -546,10 +546,11 @@ export interface SetupStep {
   installed?: boolean; signed_in?: boolean; codex?: { installed: boolean; signed_in: boolean; checking: boolean; note: string }; ready?: boolean | string[]; // агент; ready — ще й помічник
   vms?: SetupVm[]; chosen?: string; found?: boolean; job?: { state: "running" | "done" | "failed"; detail: string; pct: number } | null; // машина
   options?: string[];                                                           // серцебиття: служби notify.*
+  by_link?: boolean;                                                            // CLI стоїть на сервері без браузера
   missing?: string[]; name?: string;                                            // помічник
 }
 export interface PreflightItem {
-  id: "agent" | "ports" | "home" | "disk" | "antivirus"; title: string; state: "ok" | "info" | "warn" | "bad"; detail: string; note?: string;
+  id: "machine" | "sandbox" | "agent" | "ports" | "home" | "disk" | "antivirus"; title: string; state: "ok" | "info" | "warn" | "bad"; detail: string; note?: string;
   fix?: { label: string; action?: string; params?: Record<string, unknown>; step?: SetupStep["id"] };
 }
 /** Що у файлі профілю (AH-218) — без ключів. Рядки «назва → куди, якою командою чи який дозвіл». */

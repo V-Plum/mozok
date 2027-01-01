@@ -20,7 +20,7 @@ import time
 from xml.sax.saxutils import escape
 
 from . import beat as beat_mod
-from . import ha_tools, paths, safe_json, setup_agent
+from . import ha_tools, paths, safe_json, setup_agent, setup_linux
 from .agent_cli import codex_exe
 from .agents import AgentError, _claude_exe
 from .assistant import AssistantError, FOLDER
@@ -49,7 +49,8 @@ STEPS = {
     "assistant": ("Помічник у Telegram", "З ним можна говорити з телефону. Ім'я обираєте ви.", True),
 }
 # Передстартова перевірка (AH-216): те, без чого кроки майстра впираються в незрозумілу помилку.
-PREFLIGHT = {"agent": "Агент", "ports": "Порти Mozok", "home": "Зв'язок із Home Assistant", "disk": "Місце на диску", "antivirus": "Антивірус"}
+PREFLIGHT = {"machine": "Комп'ютер", "sandbox": "Пісочниця агентів", "agent": "Агент", "ports": "Порти Mozok", "home": "Зв'язок із Home Assistant", "disk": "Місце на диску", "antivirus": "Антивірус"}
+NO_HELPER = "Помічник поки працює лише з Mozok на Windows"
 DISK_BAD, DISK_WARN = 1 << 30, 5 << 30          # вільного місця на диску з даними, байт
 _RANK = {"ok": 0, "info": 0, "warn": 1, "bad": 2}
 _AV_SCRIPT = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
@@ -172,7 +173,7 @@ class Onboarding:
     def _agent(self) -> dict:
         if self._no_agents():
             return {"state": "na", "detail": getattr(self.facade, "agents_why", "") or "Агентів вимкнено", "installed": False, "signed_in": False, "plan": "", "ready": []}
-        return setup_agent.step(self._login(), self._codex())
+        return setup_agent.step(self._login(), self._codex()) | ({"by_link": True} if self._place() is not None else {})      # браузера поруч із CLI немає
 
     def _codex(self) -> dict:
         v = setup_agent.codex_state(self.facade.chats, self._busy_with("codex") or not self._login()["signed_in"])
@@ -222,8 +223,15 @@ class Onboarding:
         with self._slow_lock:
             return hit["value"], hit["has"]
 
+    def _pf_machine(self) -> dict:
+        return self._cached("machine", 600, setup_linux.computer)
+
+    def _pf_sandbox(self) -> dict:
+        v, known = self._slowly("sandbox", lambda v: 600 if v and v["state"] == "ok" else 15, lambda: setup_linux.sandbox(self._place().run))
+        return dict(v) if v else {"state": "info", "detail": "Не вдалося перевірити" if known else "Перевіряю…"}
+
     def _pf_agent(self) -> dict:
-        return setup_agent.preflight(self._login(), self._codex())
+        return setup_agent.preflight(self._login(), self._codex(), self._place() is not None)
 
     def _pf_ports(self) -> dict:
         agents, bad, fix, used, starting = self.facade.agents, [], None, ["ядро"], time.time() - self._born < 90
@@ -244,7 +252,7 @@ class Onboarding:
         if d.get("enabled") and d.get("listening"):
             used.append(f"доступ із мережі ({d.get('port')})")
         elif d.get("enabled") and d.get("error"):
-            bad.append(f"Порт {d.get('port')} для доступу з мережі не відкрився: його тримає інша програма або Windows зарезервувала його для себе. "
+            bad.append(f"Порт {d.get('port')} для доступу з мережі не відкрився: його тримає інша програма або його зарезервувала система. "
                        "Змініть порт у налаштуваннях доступу з мережі.")
         if bad:                                  # друга проблема — окремим полем: кожен текст перекладається цілим
             return {"state": "bad", "detail": bad[0], **({"note": bad[1]} if len(bad) > 1 else {}), **({"fix": fix} if fix else {})}
@@ -322,7 +330,9 @@ class Onboarding:
         for pid, title in PREFLIGHT.items():
             if pid == "antivirus" and not WINDOWS:      # перевірка питає Центр безпеки Windows
                 continue
-            if pid == "agent" and self._no_agents():
+            if pid in ("machine", "sandbox") and self._place() is None:      # лише там, де агенти — окрема служба Linux
+                continue
+            if pid in ("machine", "sandbox", "agent") and self._no_agents():
                 continue
             try:
                 r = getattr(self, "_pf_" + pid)()
@@ -429,6 +439,8 @@ class Onboarding:
             return {"state": "done" if up else "error", "detail": f"{ext.helper.name} працює" if up else f"{ext.helper.name} не запущений", "missing": []}
         if self._no_agents():
             return {"state": "na", "detail": "Агентів вимкнено", "missing": []}
+        if self._place() is not None:            # його сесію ядро запускає саме, своїм користувачем, а claude стоїть в агентів
+            return {"state": "na", "detail": NO_HELPER, "missing": []}
         a = self.facade.assistant
         lack = a.missing()
         if "claude" not in lack and not self._login()["signed_in"]:      # помічник живе лише в Claude Code, навіть коли майстра веде Codex
@@ -681,6 +693,8 @@ class Onboarding:
         elif isinstance(body.get("token"), str):
             if body.get("purpose") == "assistant" and self._no_agents():
                 raise SetupError("Агентів вимкнено")
+            if body.get("purpose") == "assistant" and self._place() is not None:
+                raise SetupError(NO_HELPER)
             if body.get("purpose") == "assistant" and self.facade.assistant is not None:
                 self.facade.assistant.refuse(body["token"])
             self.pair.begin(body["token"], private=body.get("purpose") == "assistant")

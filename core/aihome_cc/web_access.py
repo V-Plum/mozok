@@ -42,9 +42,9 @@ from .file_seal import REDO, Background, FileSeal, SealDown
 
 SEAL_SESSIONS, SEAL_SETTINGS = "web_sessions", "web_access"
 SESSIONS_CHANGED = ("Перелік під'єднаних пристроїв змінено не через Mozok: жоден пристрій із нього не має доступу. "
-                    "Під'єднайте потрібні пристрої заново у вікні застосунку")
+                    "Під'єднайте потрібні пристрої заново")
 SETTINGS_CHANGED = ("Налаштування доступу з мережі змінено не через Mozok: доступ вимкнено. "
-                    "Увімкніть його заново у вікні застосунку, якщо він потрібен")
+                    "Увімкніть його заново, якщо він потрібен")
 CONSOLE_CHANGED = {"settings": "Налаштування доступу з мережі змінено не через Mozok: доступ вимкнено. Нічого не зроблено; щоб видати посилання, повторіть команду.",
                    "sessions": "Перелік під'єднаних пристроїв змінено не через Mozok: жоден пристрій із нього не має доступу. Нічого не зроблено; щоб видати посилання, повторіть команду."}
 SEALED = {"sessions": "Сеанси під'єднаних пристроїв запечатано: зміни не через Mozok тепер буде видно",
@@ -483,7 +483,7 @@ class WebAccess:
                     if c["tries"] >= CODE_TRIES or now > c["until"]:
                         self._code = None
                 self.log.warning("доступ із мережі: хибний код під'єднання з %s", ip)
-                raise WebAccessError("Код не підходить або вже не діє. Отримайте новий у вікні застосунку.")
+                raise WebAccessError("Код не підходить або вже не діє. Новий беруть на комп'ютері з Mozok або з пристрою власника: Налаштування → Доступ із мережі.")
             level = c.get("level") if c.get("level") in LEVELS else "view"
             got = self._enter(name, ip, agent, key, level)
             self._code = None                       # код одноразовий; якщо запис не вдався, він ще діє — пристрій спробує знову
@@ -514,7 +514,7 @@ class WebAccess:
         if len(live) >= MAX_SESSIONS:
             gone = min(live, key=lambda s: s.get("seen", 0))
             if now - gone.get("seen", 0) < STALE_DAYS * 86400 and not more:      # власник, що втратив пристрій, має увійти завжди
-                raise WebAccessError("Під'єднано забагато пристроїв. Відкличте зайві у вікні застосунку.")
+                raise WebAccessError("Під'єднано забагато пристроїв. Зайві відкликають на комп'ютері з Mozok або з пристрою власника: Налаштування → Доступ із мережі.")
             live = [s for s in live if s is not gone]
         token = secrets.token_urlsafe(32)
         name = " ".join(str(name or "").split())[:40] or "Пристрій"

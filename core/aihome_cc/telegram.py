@@ -123,7 +123,7 @@ class TelegramSettings:
                 try:
                     _keyring().set_password(self._service, _ACCOUNT, token)
                 except Exception:
-                    raise TelegramError("Не вдалося зберегти токен у сховищі облікових даних Windows.")
+                    raise TelegramError("Не вдалося зберегти токен у сховищі паролів.")
                 self._conf["bot"] = bot
             elif chat_id is not None and not self._app_token():
                 raise TelegramError("Щоб змінити чат, вкажіть і токен бота: нинішній токен дає плагін дому, "

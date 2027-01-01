@@ -44,10 +44,10 @@ _STATE = paths.STATE / "tg_approve.json"
 _OPEN = paths.STATE / "tg_approve_open.json"
 CHANGED = "Налаштування схвалень у Telegram змінено не через Mozok: вони не діють. Під'єднайте бота заново."
 AGAIN = 60                       # с між спробами, доки сховище паролів мовчить
-NO_VAULT = "Сховище облікових даних Windows недоступне: схвалення в Telegram поки не діють."
+NO_VAULT = "Сховище паролів недоступне: схвалення в Telegram поки не діють."
 REFUSED = "Telegram не прийняв одне з повідомлень. Цей запит можна вирішити лише у вікні Mozok."
 SAME = "Цього бота вже під'єднано. Щоб змінити власника, спершу від'єднайте його."
-LEFT = "Схвалення від'єднано, але токен бота лишився у сховищі облікових даних Windows. Відкличте його в @BotFather."
+LEFT = "Схвалення від'єднано, але токен бота лишився у сховищі паролів. Відкличте його в @BotFather."
 DEAD = "Цей запит уже не діє. Якщо нижче є новіше повідомлення, дивіться його."
 BUSY = "Цього бота вже слухає інша програма. Створіть для схвалень окремого бота в @BotFather."
 TAKEN = "Це бот помічника: він сам агент і схвалювати запити не може. Створіть окремого бота в @BotFather."
@@ -137,7 +137,7 @@ class TgApprove(Engine):
         tmp = self._file.with_suffix(".tmp")
         try:
             if self.seal is not None and self.seal.stamp(SEAL, self._payload(conf)) is None:
-                raise TelegramError("Сховище облікових даних Windows недоступне: налаштування не збережено.")
+                raise TelegramError("Сховище паролів недоступне: налаштування не збережено.")
             tmp.write_text(json.dumps(conf, ensure_ascii=False), encoding="utf-8")
             tmp.replace(self._file)
         except OSError:
@@ -199,7 +199,7 @@ class TgApprove(Engine):
                 try:
                     self._kr().set_password(_SERVICE, _ACCOUNT, c["token"])
                 except Exception:             # noqa: BLE001 — текст помилки сховища токена не показуємо
-                    raise TelegramError("Не вдалося зберегти токен у сховищі облікових даних Windows.") from None
+                    raise TelegramError("Не вдалося зберегти токен у сховищі паролів.") from None
                 try:
                     self._save({"enabled": True, "chat": c["chat"]["id"], "name": c["chat"]["title"][:60], "bot": c["bot"], "delay": self._conf.get("delay", 60), "chats": self._conf.get("chats", not self._conf.get("chat")), "lang": lang})
                 except TelegramError:
@@ -415,7 +415,7 @@ class TgApprove(Engine):
         try:
             token = self.token()
             if not token:
-                raise TelegramError("Токен бота зі сховища облікових даних Windows зник. Під'єднайте бота заново.")
+                raise TelegramError("Токен бота зі сховища паролів зник. Під'єднайте бота заново.")
             self._put_out(token)
             if self.on:
                 self._sync(token)

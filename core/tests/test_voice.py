@@ -102,7 +102,7 @@ check("типово вимкнено", refuses(vo.submit, "ПК", "ui", text="п
 d = vo.save({"enabled": True, "stt": {"provider": "fake"}, "tts": {"provider": "fake", "engine": "t1", "voice": "polina"}, "words": [" Znimok ", ""]}, True)
 check("збережено", d["enabled"] and d["target"] == "helper" and d["stt"]["provider"] == "fake" and d["tts"]["voice"] == "polina" and d["words"] == ["Znimok"])
 check("адресати й сервіси", [t["id"] for t in d["targets"]] == ["helper", "chat"] and d["stt"]["providers"][0]["engines"][0]["id"] == "e1" and d["tts"]["providers"][-1]["id"] == "none" and d["tts"]["providers"][0]["voices"][0]["id"] == "polina")
-check("ключ лише з сервера", refuses(vo.save, {"provider": "keyed", "key": "sk-secret"}, False, has="на сервері") and not keys.d)
+check("ключ лише з сервера", refuses(vo.save, {"provider": "keyed", "key": "sk-secret"}, False, has="лише власник") and not keys.d)
 vo.save({"provider": "keyed", "key": " sk-secret "}, True)
 blob = json.dumps(vo.describe(), ensure_ascii=False) + json.dumps(f.config.d)
 check("ключ у сховищі й ніде більше", keys.d == {"speech:keyed": "sk-secret"} and "sk-secret" not in blob and next(p for p in vo.describe()["stt"]["providers"] if p["id"] == "keyed")["has_key"])

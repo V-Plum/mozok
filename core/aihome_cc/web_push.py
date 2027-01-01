@@ -49,7 +49,7 @@ CONTACT = "https://github.com/V-Plum/mozok"      # RFC 8292 просить ад�
 HOSTS = ("fcm.googleapis.com", "jmt17.google.com", "updates.push.services.mozilla.com", "web.push.apple.com")
 SUFFIXES = (".push.apple.com", ".notify.windows.com", ".push.services.mozilla.com")
 BAD_SUB = "Браузер дав підписку, якої Mozok не розуміє."
-NO_STORE = "Сховище паролів Windows зараз не відповідає: сповіщення не ввімкнено. Спробуйте ще раз."
+NO_STORE = "Сховище паролів зараз не відповідає: сповіщення не ввімкнено. Спробуйте ще раз."
 
 
 class PushError(Exception):

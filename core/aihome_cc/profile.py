@@ -252,7 +252,7 @@ def collect(facade, keyring_fn=_keyring, now=time.time) -> dict:
             if v := kr.get_password(SERVICE, account):
                 secrets[account] = v
     except Exception as e:                       # noqa: BLE001 — профіль без ключів виглядав би повним, а не був би таким
-        raise ProfileError("Сховище паролів Windows не відповідає: профіль без ключів не роблю. Спробуйте ще раз.") from e
+        raise ProfileError("Сховище паролів не відповідає: профіль без ключів не роблю. Спробуйте ще раз.") from e
     jobs_state, guarded = _own("jobs.json", dict), _own("ha_protected.json", dict)
     return {
         "v": 1, "app": __version__, "made": round(now()), "config": conf, "secrets": secrets, "secrets_file": _text(paths.SECRETS),
@@ -650,7 +650,7 @@ def stage(p: dict, seal, keyring_fn=_keyring) -> None:
         _over = False
     except Exception as e:                       # noqa: BLE001
         cancel(seal, logging.getLogger("aihome_cc"))
-        raise ProfileError("Профіль не збережено: сховище паролів Windows або диск не відповідає. Тут нічого не змінилось.") from e
+        raise ProfileError("Профіль не збережено: сховище паролів або диск не відповідає. Тут нічого не змінилось.") from e
 
 
 def apply(config, seal, log) -> str | None:

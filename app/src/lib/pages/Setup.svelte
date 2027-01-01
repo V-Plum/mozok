@@ -193,7 +193,7 @@
       <p class="muted">{t("У Telegram відкрийте @BotFather, надішліть /newbot і скопіюйте токен, який він дасть.")}</p>
       <label class="field"><span>{t("Токен бота")}</span>
         <input type="password" bind:value={token} autocomplete="off" spellcheck="false" placeholder="123456789:AA…" /></label>
-      <p class="muted">{t("Токен зберігається у сховищі облікових даних Windows; агенти його не бачать.")}</p>
+      <p class="muted">{t("Токен зберігається у сховищі паролів; агенти його не бачать.")}</p>
       <div class="row"><Button kind="accent" busy={busy === "pair"} disabled={!token.trim()}>{t("Далі")}</Button></div>
     </form>
   {/if}
@@ -208,9 +208,11 @@
 
 {#snippet body(s: SetupStep)}
   {#if remote()}
-    <p class="muted">{t("Кроки виконують у вікні Mozok на сервері; тут видно лише їхній стан.")}</p>
+    <p class="muted">{t("Кроки виконує власник; тут видно лише їхній стан.")}</p>
   {:else if (s.id === "agent" || s.id === "assistant") && !withAgent}
     <p class="muted">{t("Агентів вимкнено в config.yaml ядра (agents → enabled: false). Решта Mozok працює й без них.")}</p>
+  {:else if s.state === "na" && s.id !== "vm"}
+    <p class="muted">{t("Тут цей крок не потрібен.")}</p>
   {:else if s.id === "agent"}
     <SetupAgent {s} busy={busy === "terminal"} onterminal={(what) => terminal("agent", what)} />
     {@render stepTerm()}

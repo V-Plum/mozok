@@ -2,10 +2,12 @@
   // Термінал сесії з хоста: лише показує й передає клавіші. Нова сесія чи її перезапуск — новий екземпляр ({#key}).
   import { onMount } from "svelte";
   import { FitAddon } from "@xterm/addon-fit";
+  import { WebLinksAddon } from "@xterm/addon-web-links";
   import { Terminal } from "@xterm/xterm";
   import "@xterm/xterm/css/xterm.css";
-  import { agentSocket } from "$lib/core.svelte";
-  import { N } from "$lib/i18n.svelte";
+  import { agentSocket, isWeb } from "$lib/core.svelte";
+  import { inShell } from "$lib/shell.svelte";
+  import { N, t } from "$lib/i18n.svelte";
   import { canPaste, copyText, menu, type MenuItem } from "$lib/menu";
   import { prefs } from "$lib/prefs.svelte";
 
@@ -34,12 +36,18 @@
       : { background: "#f6f7fa", foreground: "#14171c", cursor: "#14171c", selectionBackground: "#c5d6ea" };
   }
   onMount(() => {
+    // Посилання входу в Claude Code чи Codex на сервері відкриває той, хто за браузером. Сторінка не дізнається, звідки прийшли.
+    const visit = (url: string) => { if (/^https:\/\//.test(url)) window.open(url, "_blank", "noopener,noreferrer"); };
+    const links = isWeb && !inShell;
     const tm = new Terminal({
+      // Claude Code ховає адресу за текстом (OSC 8): справжню показуємо до переходу.
+      ...(links && { linkHandler: { activate: (_e: MouseEvent, url: string) => { if (confirm(t("Програма в терміналі пропонує відкрити цю адресу:") + "\n\n" + url)) visit(url); } } }),
       fontFamily: '"Cascadia Mono", "Cascadia Code", Consolas, monospace', fontSize: 13, lineHeight: 1.15,
       cursorBlink: true, scrollback: 5000, theme: palette(), allowProposedApi: true,
     });
     const fit = new FitAddon();
     tm.loadAddon(fit);
+    if (links) tm.loadAddon(new WebLinksAddon((_e, url) => visit(url)));
     tm.open(box);
     fit.fit();
     term = tm;
