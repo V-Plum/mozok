@@ -269,6 +269,8 @@ check("a new code after such a change: the owner is known again, lights are aske
 real_via = A._claude_exe, A.Assistant._pick; A._claude_exe, A.Assistant._pick = lambda: "claude", lambda self: "claude"
 x = helper_of(dict(old, chat="c1")); x.save("Помічник", TOK, OWNER)
 check("confirmed by a new code: the same conversation goes on, though a new assistant would be a session", x.conf()["via"] == "chat" and x.conf()["chat"] == "c1" and x.sealed(fresh=True) == "ok", x.conf())
+x = helper_of(dict(old, chat="c1", owner="666555")); x.save("Помічник", TOK, OWNER)
+check("...also when somebody had changed the owner in the file, but then the conversation is new", x.conf()["via"] == "chat" and "chat" not in x.conf() and x.conf()["owner"] == OWNER, x.conf())
 A._claude_exe, A.Assistant._pick = real_via
 x = helper_of(dict(old, chat="c1")); x.via = lambda fresh=False: "chat"; x.save("Помічник", TOK, "88001122"); check("another owner starts a conversation of their own", "chat" not in x.conf())
 x = helper_of(dict(old)); x._keep(dict(old)); keep = x.facade.config.set

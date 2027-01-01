@@ -187,8 +187,9 @@ class Assistant:
         self.refuse(token)
         from .tg_pair import same_bot
         was = self.conf()
-        again = bool(was.get("enabled")) and was.get("owner") == str(owner) and same_bot(token, self.token())      # той самий бот і власник: код лише підтверджує
-        via = "chat" if again and self.via() == "chat" else self.via(fresh=True)
+        same = bool(was.get("enabled")) and same_bot(token, self.token())      # той самий бот: код лише підтверджує, спосіб роботи не міняється
+        again = same and was.get("owner") == str(owner)
+        via = "chat" if same and self.via() == "chat" else self.via(fresh=True)
         try:
             self._kr().set_password(_SERVICE, _ACCOUNT, token)
         except Exception:                       # noqa: BLE001
