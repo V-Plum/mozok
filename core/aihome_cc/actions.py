@@ -167,8 +167,11 @@ class ActionRegistry:
             if not (isinstance(r, dict) and isinstance(r.get("id"), str)):
                 continue
             params = r.get("params") if isinstance(r.get("params"), dict) else None
-            if params and r["id"] != "mcp.call" and set(params) != {"args"}:      # позначка з версії до AH-340: параметри в ній відкриті
+            if params and r["id"] != "mcp.call" and r.get("v") != 2:      # позначка з версії до AH-340: параметри й підсумок у ній відкриті
+                if isinstance(r.get("result"), str):
+                    r = dict(r, result=self._scrub(params, r["result"]))
                 params = {"args": self._mask(params)}
+                r = dict(r, params=params, v=2)
             known = isinstance(r.get("result"), str)      # дія тоді завершилась, не записався лише рядок журналу
             ok = r.get("ok") if known and isinstance(r.get("ok"), bool) else None
             self.log.warning("дію %s (%s) застав перезапуск ядра: %s", r["id"], r.get("actor"),
@@ -310,7 +313,7 @@ class ActionRegistry:
             if action_id in self._running:
                 raise ActionError("Ця дія вже виконується.")
             self._running.add(action_id)
-        mark = {"id": action_id, "actor": actor, "params": told, "started": time.time()}
+        mark = {"id": action_id, "actor": actor, "params": told, "started": time.time(), "v": 2}
         self._mark(action_id, mark)
         try:
             result, ok = action.run(params), True

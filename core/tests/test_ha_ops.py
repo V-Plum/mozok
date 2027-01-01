@@ -39,7 +39,7 @@ class FakeHa:
         self.entry_state = "loaded"; self.addon_state = "started"
         self.check = {"result": "valid"}
         self.becomes = None               # яка версія стає насправді (None — та, що просили)
-        self.install_fails = None; self.install_noop = False; self.never_down = False; self.after_unavail = None
+        self.fails_code = 500; self.install_fails = None; self.install_noop = False; self.never_down = False; self.after_unavail = None
         self.core_state = "RUNNING"; self.gone = set()      # gone: сутності, яких у HA зараз просто немає
         self.late = {}                    # номер сутності → через скільки секунд після повернення HA вона оживає
         self.down_for = 35
@@ -63,7 +63,7 @@ class FakeHa:
         self._up(); self.calls.append((path, body))
         if path == "/api/config/core/check_config": return self.check
         if path == "/api/services/update/install":
-            if self.install_fails: raise o.OpsError(self.install_fails)
+            if self.install_fails: raise o.OpsRefused(self.install_fails, self.fails_code)
             if not self.install_noop:
                 self.upd.update(installed=self.becomes or body.get("version") or self.upd["latest"], state="off")
                 if body["entity_id"] == o.CORE:
@@ -173,7 +173,10 @@ sent = lambda ha: [b for p_, b in ha.calls if p_.endswith("/update/install")]
 def between(change, feats=9, left=0.0, longer=False, mute_fails=False):
     """Прогін, посеред якого (після вікна тиші, перед командою) світ змінився; вікно тиші — справжнє, з відліком."""
     ops, ha, x = make(); ha.upd["feats"] = feats; until = [ha.t + left]
-    ops._quiet_left = lambda: max(0.0, until[0] - ha.t)
+    def quiet_left():
+        if left > 600 and ha.upd["latest"] == "2.15.0": change(ha)      # наше вікно тиші тут не вмикається, тож і світ міняється не в ньому
+        return max(0.0, until[0] - ha.t)
+    ops._quiet_left = quiet_left
     def quiet(m):
         if mute_fails and len(x.quiet) == 1: raise o.OpsError("ні")
         x.quiet.append(m); until[0] = ha.t + m * 60
@@ -197,7 +200,7 @@ for name, change in (("no answer", deaf), ("entity unavailable", lambda ha: ha.u
 r, ha, x, left = between(newer, left=300)
 check("a shorter window of the owner's is back as it was", 290 <= left <= 295 and sent(ha) == [])
 r, ha, x, left = between(newer, left=3600)
-check("a longer one was never touched", x.quiet == [] and left > 600 and len(sent(ha)) == 1)
+check("a longer one was never touched", x.quiet == [] and left == 3600 and sent(ha) == [] and r["state"] == "failed")
 r, ha, x, left = between(newer, longer=True)
 check("one made longer meanwhile stays", left == 7200 and sent(ha) == [])
 r, ha, x, left = between(newer, mute_fails=True)
@@ -205,7 +208,12 @@ check("could not take it off: said so", r["state"] == "failed" and "2.16.0" in r
 for feats in (9, 11):
     ops, ha, x = make(); ha.becomes = "2.16.0"; ha.upd["feats"] = feats
     r = run(ops, ops.plan_update("update.zigbee2mqtt_update"))
-    check("another version got installed: neither done nor failed, both named", r["state"] == "unknown" and steps(r)[3] == ("wait", "unknown") and "2.15.0" in r["result"] and "2.16.0" in r["result"] and x.journal[-1][2] is None)
+    check("another version got installed: neither done nor failed, both named, the comparison is made", r["state"] == "unknown" and steps(r)[3:] == [("wait", "unknown"), ("settle", "done"), ("compare", "done")] and r["report"] is not None and "2.15.0" in r["result"] and "2.16.0" in r["result"] and x.journal[-1][2] is None)
+
+for code, off in ((400, True), (500, False)):
+    def refuse(ha, code=code): ha.install_fails, ha.fails_code = "Backup is not supported", code
+    r, ha, x, left = between(refuse)
+    check(f"Home Assistant said {code}: the quiet window " + ("is off, nothing had begun" if off else "stays, something may have begun"), r["state"] == "failed" and (left == 0) is off)
 
 # ---- перезапуск Core ----
 ops, ha, x = make()

@@ -510,9 +510,9 @@ export async function opAsk(req: OpRequest): Promise<{ plan: OpPlan; ops?: undef
   if (r.ok && Array.isArray(data.runs)) return { ops: data as OpsInfo };
   throw new ApiError(r.status, refusal(r, data), data.code ?? "");
 }
-/** Запуск після згоди людини в діалозі; для небезпечних дій ядро звіряє введену назву цілі. */
+/** Запуск після згоди людини в діалозі; для небезпечних дій ядро звіряє введену назву цілі, для оновлень — версію (інша — 409 з новим планом). */
 export async function opStart(req: OpRequest, plan: OpPlan): Promise<OpsInfo> {
-  return call<OpsInfo>("/api/v1/ops", { ...req, confirmed: true, confirm: plan.target });
+  return call<OpsInfo>("/api/v1/ops", { ...req, confirmed: true, confirm: plan.target, ...(plan.to ? { to: plan.to } : {}) });
 }
 
 export async function backups(): Promise<BackupsInfo> {

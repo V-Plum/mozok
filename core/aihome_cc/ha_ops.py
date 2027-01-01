@@ -21,7 +21,7 @@ from . import updates as updates_mod
 from .home import HomeError, link
 from .ha_compare import diff, shrink, snapshot
 from .ha_ops_base import (AFTER, EXTERNAL_LOST, EXTERNAL_TITLE, INTERRUPTED_NOT_SENT, INTERRUPTED_PC, INTERRUPTED_UNKNOWN, PC_DONE, KEEP_RUNS,
-                          KEEP_TIMES, OUTAGE_TITLE, OpsError, OpsNotSent, OpsUnknown, QUIET, STEP_TITLES, WAIT)
+                          KEEP_TIMES, OUTAGE_TITLE, OpsError, OpsNotSent, OpsRefused, OpsUnknown, QUIET, STEP_TITLES, WAIT)
 from .ha_ops_mcp import MCP_TOOLS, mcp_execute, mcp_plan, mcp_read
 from .ha_ops_settle import Settle
 from .ha_ops_watch import Watch
@@ -45,7 +45,7 @@ class Ha:
                 text = json.loads(text).get("message") or text
             except ValueError:
                 pass
-            raise OpsError(f"Home Assistant відповів {e.code}: {text[:300]}") from None
+            raise OpsRefused(f"Home Assistant відповів {e.code}: {text[:300]}", e.code) from None
 
     def get(self, path: str, timeout: float = 30):
         return self._req("GET", path, None, timeout)
@@ -309,7 +309,7 @@ class HaOps(Watch, Settle):
             return
         try:
             self._quiet(max(0.0, until - self._now()) / 60)
-            self._step(run, "quiet", "done", "Дію не надіслано — вікно тиші повернуто, як було")
+            self._step(run, "quiet", "done", "Дія не почалась — вікно тиші повернуто, як було")
         except Exception as e:           # noqa: BLE001 — відмова лишається відмовою, але мовчання людина має бачити
             self.log.warning("прогін %s: вікно тиші не знялось: %r", run["id"], e)
             self._step(run, "quiet", "failed", f"Вікно тиші зняти не вдалося: вартовий мовчатиме ще до {minutes} хв")
@@ -399,7 +399,12 @@ class HaOps(Watch, Settle):
         if "wait" in todo:
             cur[0] = "wait"
             self._step(run, cur[0], "running")
-            self._step(run, cur[0], "done", self._wait(plan, before, resumed))
+            try:
+                self._step(run, cur[0], "done", self._wait(plan, before, resumed))
+            except OpsUnknown as e:      # стала інша версія: звіт «до й після» тут найпотрібніший, тож ідемо далі, а підсумок — «невідомо»
+                with self._lock:
+                    run["unsure"] = str(e)
+                self._step(run, cur[0], "unknown", str(e))
             rearm(True)                  # HA повернувся: стабілізація попереду, а вікно рахувалось від початку
         if "settle" in todo:
             cur[0] = "settle"
@@ -417,6 +422,8 @@ class HaOps(Watch, Settle):
         with self._lock:
             run["report"] = rep
         self._step(run, cur[0], "done", "Без погіршень" if not rep["worse"] else f"Варто глянути: {rep['worse']}")
+        if run.get("unsure"):
+            return self._finish(run, "unknown", run["unsure"])
         if rep["worse"]:                 # те, що просто довго стартує, ще повернеться: стежимо й знімаємо позначку самі (AH-290)
             with self._lock:
                 run["follow_until"] = self._now() + self.follow_sec
@@ -490,6 +497,10 @@ class HaOps(Watch, Settle):
             elif kind == "entry":
                 self.ha.post(f"/api/config/config_entries/entry/{plan['entry']}/reload", timeout=WAIT[kind])
             return "Команду надіслано"
+        except OpsRefused as e:          # 4xx — запит не прийнято, нічого не почалось; за 5xx дія могла початись
+            if 400 <= e.code < 500:
+                raise OpsNotSent(str(e)) from None
+            raise
         except OpsError:
             raise                        # HA відповів відмовою — це справжня помилка
         except Exception:                # noqa: BLE001 — з'єднання обірвалось, бо HA вже перезапускається

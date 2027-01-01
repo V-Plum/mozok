@@ -3,7 +3,7 @@
   // (знімок стану → вікно тиші → дія → очікування → порівняння) і його звіт.
   import { onMount } from "svelte";
   import { slide } from "svelte/transition";
-  import { core, isWeb, opAsk, ops as loadOps, opStart, opsTargets, updateNotes, updateReview, updates as loadUpdates, why } from "$lib/core.svelte";
+  import { ApiError, core, isWeb, opAsk, ops as loadOps, opStart, opsTargets, updateNotes, updateReview, updates as loadUpdates, why } from "$lib/core.svelte";
   import { locale, N, t } from "$lib/i18n.svelte";
   import { prefs } from "$lib/prefs.svelte";
   import type { ActionDef, OpPlan, OpRequest, OpRun, OpsInfo, OpsTargets, UpdateItem, UpdateReview, UpdatesInfo } from "$lib/types";
@@ -138,24 +138,28 @@
         if (key === "entry") entry = "";
         return;
       }
-      const plan = got.plan;
-      ask = {
-        // назву цілі вводять лише для перезавантаження машини; оновлення й перезапуск Core — одне підтвердження
-        def: { id: key, title: opTitle(plan), risk: plan.ask === "type" ? "dangerous" : "confirm", target: plan.target, running: false, summary: about(plan) },
-        run: async () => {
-          try {
-            ops = await opStart(req, plan);
-            wasRunning = ops.current?.id ?? "";
-          } catch (e) {
-            toast(false, why(e, t("Не вдалося почати: ядро не відповіло.")));
-          }
-        },
-      };
+      confirm(req, key, got.plan);
     } catch (e) {
       toast(false, why(e, t("Ядро не відповіло.")));
     } finally {
       planning = "";
     }
+  }
+  function confirm(req: OpRequest, key: string, plan: OpPlan) {
+    ask = {
+      // назву цілі вводять лише для перезавантаження машини; оновлення й перезапуск Core — одне підтвердження
+      def: { id: key, title: opTitle(plan), risk: plan.ask === "type" ? "dangerous" : "confirm", target: plan.target, running: false, summary: about(plan) },
+      run: async () => {
+        try {
+          ops = await opStart(req, plan);
+          wasRunning = ops.current?.id ?? "";
+        } catch (e) {
+          toast(false, why(e, t("Не вдалося почати: ядро не відповіло.")));
+          // поки діалог був відкритий, вийшла новіша версія: питаємо про неї окремо
+          if (e instanceof ApiError && e.status === 409 && e.data.plan) confirm(req, key, e.data.plan as OpPlan);
+        }
+      },
+    };
   }
   // Стеження здалося й лишило незавантажені інтеграції (AH-293): кнопка — лише тим, хто не піднявся й досі.
   const stuck = $derived((ops?.runs ?? []).flatMap((r) => r.report?.stuck ?? []).join());

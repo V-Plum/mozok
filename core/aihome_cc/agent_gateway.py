@@ -542,7 +542,8 @@ class AgentGateway:
             try:
                 rec, chat = self.approvals.get(_str(args, "id")), (ORIGIN.get() or {}).get("chat") or ""
                 # Однаковий запит двох розмов — один, тож стан бачать обидві; підсумок — лише та, що просила.
-                return self._public(rec) if not rec.get("chat") or rec["chat"] == chat else {k: v for k, v in self._public(rec).items() if k != "result"}
+                # Знімок стереже eyes.py: за його номером у підсумку він і каже чужій розмові, чому зображення немає.
+                return self._public(rec) if not rec.get("chat") or rec["chat"] == chat or rec["tool"] in eyes_mod.MCP_TOOLS else {k: v for k, v in self._public(rec).items() if k != "result"}
             except KeyError:
                 raise GatewayError("Такого запиту немає (старі записи прибираються).") from None
         if tool == "guide":
@@ -696,7 +697,7 @@ class AgentGateway:
             # Клас ризику дій і завдань та захист пристроїв HA виконавець звіряє ще раз, уже на зараз (_execute).
             ok, result = True, self._perform(rec["tool"], rec["args"], f"{rec['actor']} (дозволив {by})", rec["title"], rec["target"], rid)
         except Exception as e:           # noqa: BLE001
-            ok, result = False, str(e) or repr(e)
+            ok, result = False, approval_params.scrubbed(self.facade, rec["args"], str(e) or repr(e))      # лягає на диск: без секретів із запиту
             self.log.warning("схвалення %s: виконання не вдалося: %s", rid, result)
         if keep and not ok:              # власник просив не питати далі, але дія не виконалась: кажемо, що не запам'ятали
             result += " Дозвіл наперед не збережено: дія не виконалась."

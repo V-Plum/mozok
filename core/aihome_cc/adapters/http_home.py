@@ -91,7 +91,7 @@ def routes(facade: ServiceFacade, g) -> list:
             return _Json({"error": str(e)}, status_code=502)
 
     async def ops_start(r):
-        """{"update": "update.…"} або {"restart": "core|host|addon|entry|pc", "target": "…"}.
+        """{"update": "update.…", "to": версія з плану, який бачила людина} або {"restart": "core|host|addon|entry|pc", "target": "…"}.
         Як питати людину, каже план (`ask`, AH-242): "none" — лагодження, починається одразу ("start": true); "click" — "confirmed": true;
         "type" — "confirm" = назва цілі, введена людиною (перезавантаження машини). Однаково у вікні й у під'єднаному
         пристрої з правом дій. Без потрібного підтвердження повертає 409 з планом — його показує діалог."""
@@ -121,6 +121,8 @@ def routes(facade: ServiceFacade, g) -> list:
             elif ask == "none" and body.get("start") is not True and body.get("confirmed") is not True:
                 # без явного «починай» це лише запит плану: стара сторінка проти нового ядра нічого не запустить ненароком
                 return _Json({"error": "потрібне підтвердження", "needs_confirmation": True, "plan": plan}, status_code=409)
+            if plan.get("to") != body.get("to"):      # людина погодилась на версію, яку бачила; стара сторінка її не називає (AH-340)
+                return _Json({"error": f"Версія змінилась: тепер доступна {plan.get('to')}. Підтвердьте ще раз.", "needs_confirmation": True, "plan": plan}, status_code=409)
             await run_in_threadpool(facade.ops.start, plan, r.state.actor)
         except OpsError as e:
             return _Json({"error": str(e)}, status_code=400)

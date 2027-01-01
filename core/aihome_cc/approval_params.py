@@ -17,7 +17,7 @@ import unicodedata
 
 from . import chat_text
 from .gateway_error import GatewayError
-from .tg_secrets import LABELS, holds_secret, knows
+from .tg_secrets import LABELS, TooBig, holds_secret, knows
 from .tg_text import visible
 
 MAX = 8000                 # знаків на всі параметри: картка показує їх повністю, тож довших не приймаємо
@@ -124,13 +124,27 @@ def masked(facade, params: dict) -> dict:
 def scrubbed(facade, params: dict, text: str) -> str:
     """Підсумок чи помилка дії без значень, які в її параметрах приховано: дія часто цитує те, що їй дали."""
     try:
-        known, found = chat_text.known_secrets(facade), _leaves(params)
-        for (_p, _o, _n, v), hide in zip(found, _secret(params, found, known)):
-            if hide and str(v):
-                text = text.replace(str(v), HIDDEN)
-        return chat_text.mask(text, known)
+        return _unquoted(params, text, chat_text.known_secrets(facade))
     except Exception:                 # noqa: BLE001
         return HIDDEN
+
+
+def _unquoted(params: dict, text: str, known) -> str:
+    found = _leaves(params)
+    try:
+        secret = [v for (_p, _o, _n, v), hide in zip(found, _secret(params, found, known)) if hide]
+    except TooBig:                    # завеликі, щоб звірити: вважаємо секретом кожне довше значення, а решту слів помилки лишаємо
+        secret = [v for _p, _o, _n, v in found if len(str(v)) >= 6]
+    forms = {f for v in secret if v is not None and not isinstance(v, bool) for f in _forms(v)} - {""}
+    if forms:                         # одним проходом і від найдовшого: коротке значення не відкриє хвоста довшого
+        text = re.sub("|".join(re.escape(f) if len(f) > 3 else rf"(?<!\w){re.escape(f)}(?!\w)" for f in sorted(forms, key=len, reverse=True)), HIDDEN, text)
+    return chat_text.mask(text, known)
+
+
+def _forms(v) -> tuple:
+    """Якими текст цитує значення: як є, з repr і з JSON (лапки, зворотні риски й нові рядки там екрановано)."""
+    s = str(v)
+    return s, repr(s)[1:-1], json.dumps(s)[1:-1], json.dumps(s, ensure_ascii=False)[1:-1]
 
 
 def _told(tool: str, args: dict) -> dict:
@@ -190,7 +204,9 @@ def journal_rule(r: dict) -> tuple[str, dict | None]:
     return r["title"] + (f" — {target}" if target else ""), {"rule": r["target"]}
 
 
-_OWN = ("title", "target", "kind", "id", "entity", "chars", "error", "chat", "approval")      # поля, які в журнал пише саме ядро
+# Поля, які в журнал пише саме ядро, — лише в його власних рядках: параметр дії теж може зватися title.
+_OBJECT = ("kind", "id", "entity")
+_OWN = {"ha.config.save": _OBJECT, "ha.config.delete": _OBJECT, "ha.changes.restore": _OBJECT, "agents.send": ("chars",), "voice.turn": ("chars",), "mcp.call": ("title", "target")}
 
 
 def slim_row(row: dict, agent: bool = False) -> dict:
@@ -201,7 +217,13 @@ def slim_row(row: dict, agent: bool = False) -> dict:
         row = dict(row, result=str(row["result"]).split(" (", 1)[0])
     if not isinstance(p, dict):
         return row
-    row = dict(row, params={k: v for k, v in p.items() if k in _OWN and not (agent and k == "error")})
+    own = ("title", "target", *(() if agent else ("error",))) if name.startswith("failed.") else _OWN.get(name, ())
+    row = dict(row, params={k: v for k, v in p.items() if k in ("chat", "approval", *own)})
+    if old := {k: v for k, v in p.items() if k not in row["params"] and k not in ("args", "rule", "error")}:      # рядок до AH-340: підсумок міг їх цитувати
+        try:
+            row["result"] = _unquoted(old, str(row.get("result") or ""), ())
+        except Exception:             # noqa: BLE001
+            row["result"] = HIDDEN
     return dict(row, result=f"{p.get('title', '')} — {p.get('target', '')}") if agent and name.startswith("failed.") else row
 
 
