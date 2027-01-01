@@ -145,7 +145,7 @@ class AppCore:
             shell_update.note(self.facade.journal, self.log)
         except Exception as e:                                                 # noqa: BLE001 — нотатка не має зірвати старт
             self.log.warning("повернення версії: нотатку не записано: %r", e)
-        from .agent_gateway import Rules
+        from .standing_rules import Rules
         self.facade.gateway = AgentGateway(self.facade, self.log, rules=Rules(seal=self.seal))      # AH-287: і сталих дозволів
         self.facade.links = Links()
         self.facade.backups = Backups(self.facade, self.log)

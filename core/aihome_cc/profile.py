@@ -776,7 +776,7 @@ def _files(config) -> dict[str, pathlib.Path]:
 
 
 def _seals() -> dict[str, str]:
-    from .agent_gateway import SEAL_RULES
+    from .standing_rules import SEAL_RULES
     from .plugins import SEAL as PLUGINS
     from .protect import SEAL as GUARD
     return {"approval_rules.json": SEAL_RULES, "plugins.json": PLUGINS, "ha_protected.json": GUARD}
@@ -807,7 +807,7 @@ def _part(v) -> str:
 def _plan(p: dict, config) -> dict:
     """Усе, що ляже на диск, — ще до першого запису: відкат має знати наше в обличчя."""
     from . import backup_records as br, backup_verify
-    from .agent_gateway import Rules
+    from .standing_rules import Rules
     from .config import _deep_merge
     from .jobs import read_defs
     from .plugins import Plugins

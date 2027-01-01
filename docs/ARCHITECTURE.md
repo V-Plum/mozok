@@ -117,7 +117,7 @@ Codex), сповіщення. Спершу він замінює розсип с
 | Маршрути API | `adapters/http_<розділ>.py`: функція `routes(facade, g)`; перевірки доступу — `http_guard.py`, `http_shared.py` (WebSocket, `/mcp`, запит дозволу й вимкнення ядра застосовують їх самі); `http_api.py` лише збирає | новий розділ — новий `http_*.py` |
 | Розмови з агентом | `chats.py` (реєстр) і частини класу `Chat`: `chat_process`, `chat_stream`, `chat_send`, `chat_ask` | у частину за темою |
 | Інструменти HA | `ha_tools.py` (з'єднання, запис), `ha_limits` (заборони), `ha_check` (перевірка чернеток), `ha_look` (читання) | обмеження — лише в `ha_limits` |
-| Інструменти агентів (шлюз) | `agent_gateway.py` — дозволи й запити; `gateway_parts.py` — який модуль відповідає за який інструмент | свій модуль із `MCP_TOOLS` і рядок у `PARTS` |
+| Інструменти агентів (шлюз) | `agent_gateway.py` — запити на схвалення; `standing_rules.py` — сталі дозволи; `gateway_parts.py` — який модуль відповідає за який інструмент | свій модуль із `MCP_TOOLS` і рядок у `PARTS` |
 | Друга думка про запити | `second_opinion.py` (запуск, межі, режим), `lib/approvals/`, `lib/settings/OpinionMode.svelte` | у частину за темою |
 | Дошка доручень | `board.py` (задачі й стани), `board_mcp.py` (інструменти), `adapters/http_board.py`, `lib/board/` | у частину за темою |
 | Оновлення HA | `ha_ops.py` і `ha_ops_watch`, `ha_ops_settle`, `ha_compare`, `ha_ops_mcp` | у частину за темою |
