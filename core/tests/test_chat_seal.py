@@ -236,6 +236,7 @@ r = start(); ring.d = {}; grant(r.get(n), "Bash", LS, always=True)
 check("a new key in the store: every conversation is signed again", all(runs(start().get(y["id"])) for y in rows() if not y.get("unsure")) and start().get(n).meta["allow"] == ["Bash: ls"])
 
 # Знахідки другого проходу
+kept_file, kept_ring = FILE.read_text(encoding="utf-8"), dict(ring.d)
 u = stripped("watcher")
 try: r.branch(u, 1); check("an unconfirmed conversation cannot be branched", False)      # noqa: E701
 except ChatError as e: check("an unconfirmed conversation cannot be branched", "підтвердьте" in str(e))      # noqa: E701
@@ -252,6 +253,7 @@ def blink(self, s, u):
 Ring.get_password = blink; r = start(); Ring.get_password = g; r.save()
 check("the store went silent between two questions: the role is still checked, not signed", not runs(r.get(u)) and "sig" not in next(y for y in rows() if y["id"] == u))
 ring.down = True; r = start(); ring.down = False; r.perms.sign([z.meta for z in r.chats.values()]); check("rows not checked yet are not signed", "sig" not in r.get(u).meta and not runs(r.get(u)))
+FILE.write_text(kept_file, encoding="utf-8"); ring.d = kept_ring
 
 # Перше запечатування: обірвалось між файлом і сховищем
 x = [{k: v for k, v in y.items() if k not in ("sig", "unsure")} for y in rows()]; put(x); ring = Ring(); stamp = sl.Seal.stamp
