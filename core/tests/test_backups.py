@@ -231,6 +231,10 @@ try:
     done_ = bk5.run_check("розклад")
     check("the outcome of a check did not get to the disk: it is still known, and a new check may start", json.loads(cf.read_text(encoding="utf-8"))["state"] == "running" and bk5.check_state()["state"] == done_["state"] != "running")
     stuck.on = False; bk5.recover(); check("…and it is written as soon as the file is free", json.loads(cf.read_text(encoding="utf-8"))["state"] == done_["state"] and not bk5._unsaved)
+    cf.write_text(json.dumps({"state": "running", "started": NOW - 60, "ok": None, "result": "", "by": "розклад", "owner": GONE}), encoding="utf-8"); stuck.on = True; n = len(journal); bk5.recover(); bk5.recover(); bk5.recover()
+    check("a lost check is told once, also when that cannot be written", len(journal) == n + 1 and bk5.check_state()["state"] == "unknown" and "owner" not in bk5.check_state())
+    cf.write_text(json.dumps({"state": "done", "started": NOW + 60, "ok": True, "result": "нова", "by": "розклад"}), encoding="utf-8"); stuck.on = False; bk5.recover()
+    check("a newer check of another process is not written over", bk5.check_state()["result"] == "нова" and json.loads(cf.read_text(encoding="utf-8"))["result"] == "нова" and not bk5._unsaved)
 finally: b.pathlib.Path.replace = real_replace
 here_, b.os_child.here = b.os_child.here, lambda m: None
 cf.write_text(json.dumps({"state": "running", "started": NOW - 60, "ok": None, "result": "", "by": "розклад", "owner": GONE}), encoding="utf-8"); young = bk5.check_state()["state"]

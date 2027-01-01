@@ -154,8 +154,9 @@ class Backups:
         for tid in [t["id"] for t in self.targets if "restic" in t]:
             self._lost_check(tid)
         with self._lock:
-            for st, tid in [] if self._checking else list(self._unsaved.values()):
-                self._write_check(st, tid, 1)
+            for _st, tid in [] if self._checking else list(self._unsaved.values()):
+                if kept := self._kept(tid):
+                    self._write_check(kept, tid, 1)
         with self._lock:                            # позначка нового відновлення з'являється під цим самим замком
             try:
                 st = json.loads(self._restore_file().read_text(encoding="utf-8"))
@@ -180,8 +181,10 @@ class Backups:
         return not alive if alive is not None else self._now() - st.get("started", 0) > CHECK_TIMEOUT + 300
 
     def _lost_check(self, tid: str | None) -> None:
-        st = self._check_read(tid)
-        if st and st.get("state") == "running" and st.get("owner") and not self._checking and self._gone(st):
+        if self._kept(tid):                        # про цю вже сказано, лише на диск не лягло
+            return
+        idle, st = not self._checking, self._check_read(tid)
+        if st and st.get("state") == "running" and st.get("owner") and idle and not self._checking and self._gone(st):
             self._write_check(dict(st, state="unknown", ok=None, result=CHECK_LOST, finished=self._now()), tid)
             self._tell(CHECK_ACTION, f"Перевірка сховища restic: {CHECK_LOST}")
 
@@ -448,12 +451,21 @@ class Backups:
             return None
         return st if isinstance(st, dict) else None
 
-    def check_state(self, tid: str | None = None) -> dict | None:
+    def _kept(self, tid: str | None) -> dict | None:
+        """Підсумок, який не ліг на диск, — доки там не з'явилась новіша перевірка (її міг почати інший процес)."""
         key = str(self._check_path(tid))
-        if key in self._unsaved and not self._checking:
-            return dict(self._unsaved[key][0])
+        st = self._unsaved.get(key)
+        if st and ((self._check_read(tid) or {}).get("started") or 0) > (st[0].get("started") or 0):
+            self._unsaved.pop(key, None)
+            return None
+        return st and st[0]
+
+    def check_state(self, tid: str | None = None) -> dict | None:
+        idle = not self._checking                  # до читання: перевірка могла скінчитись, доки ми читали
+        if idle and (kept := self._kept(tid)):
+            return {k: v for k, v in kept.items() if k != "owner"}
         st = self._check_read(tid)
-        if st and st.get("state") == "running" and not self._checking and (self._gone(st) or st.get("owner") == os_child.mark()):
+        if st and st.get("state") == "running" and idle and not self._checking and (self._gone(st) or st.get("owner") == os_child.mark()):
             st.update(state="unknown", ok=None, result=CHECK_LOST)      # процес зник, не дописавши
         if st:
             st.pop("owner", None)
