@@ -113,7 +113,7 @@ def _registry() -> dict:
     out = {}
     for e in entities or []:
         d = devs.get(e.get("device_id")) or {}
-        out[e["entity_id"]] = {"area": names.get(e.get("area_id") or d.get("area_id")) or "", "platform": e.get("platform") or "",
+        out[e["entity_id"]] = {"area": names.get(e.get("area_id") or d.get("area_id")) or "", "platform": e.get("platform") or "", "category": e.get("entity_category"),
                                "device": d.get("name_by_user") or d.get("name") or "", "model": d.get("model") or "",
                                "manufacturer": d.get("manufacturer") or "", "unique_id": e.get("unique_id"), "disabled": bool(e.get("disabled_by")), "reg_id": e.get("id"),
                                "device_id": e.get("device_id"), "area_id": e.get("area_id"), "labels": list(e.get("labels") or [])}

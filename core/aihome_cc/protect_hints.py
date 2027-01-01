@@ -43,6 +43,18 @@ _NOT = {"child": ("lock",), "ringtone": _ALARM, "volume": _ALARM, "melody": _ALA
         "brightness": _ALARM + ("door", "gate", "garage"), "degree": ("valve", "клапан"), "bell": ("door", "двер"),
         "phone": _CHARGE, "usb": _CHARGE, "laptop": _CHARGE, "телефон": _CHARGE, "телефона": _CHARGE, "телефону": _CHARGE, "телефонів": _CHARGE,
         "ноутбук": _CHARGE, "ноутбука": _CHARGE}
+# ---- налаштування замість дії (AH-357): «garage» у назві ще не робить запис камери чи індикатор вимикача небезпечним ----
+# Сценарії, автоматизації й помічники людина робить сама: налаштувань пристрою серед них немає, їх не відсіваємо.
+_MADE = frozenset(("script", "automation", "input_button", "input_boolean", "input_number", "input_select", "input_text"))
+# Налаштування, яке видно з назви, навіть коли Home Assistant не каже, що це воно.
+_SETTING = ("power on behavior", "power on behaviour", "power on state", "multi click", "multiple click", "multiclick", "click mode",
+            "indicator", "identify", "поведінка при", "поведінка після", "стан після", "індикатор", "ідентифік")
+_MODE = ("operation mode", "operating mode", "режим роботи")       # лише біля воріт: режим роботи котла — це вже сам котел
+_CAMERA = ("camera", "record", "snapshot", "detect", "камер", "запис", "детект")      # лише ворота й замки: є ще морозильна камера
+_ITSELF = ("door", "gate", "barrier", "двер", "ворот", "воріт", "хвіртк", "шлагбаум")      # власна назва перемикача, без назви камери
+# Те, чим сама камера чи домофон справді щось відчиняє або вмикає: таке лишається підказкою.
+_ACTS = ("relay", "open", "unlock", "lock", "strike", "siren", "output", "реле", "відчин", "відкр", "відмик", "відімк", "замок", "замк",
+         "сирен", "вихід")
 _SPLIT = re.compile(r"[^0-9a-zа-яіїєґ']+")
 
 
@@ -82,17 +94,51 @@ def covered(entity_id: str, patterns) -> bool:
     return any(fnmatch.fnmatchcase(eid, p) for p in patterns)
 
 
-def candidates(states: list[dict], patterns=(), per_group: int | None = PER_GROUP) -> tuple[list[dict], int]:
-    """(сутності, які варто показати власникові, скільки ще не вмістилось). За групами, у групі за назвою."""
+def _named(s) -> tuple[str, str, dict] | None:
+    """(id, назва, атрибути) зі стану HA або None, коли це не стан сутності."""
+    eid = s.get("entity_id") if isinstance(s, dict) else None
+    if not isinstance(eid, str) or not _ENTITY.fullmatch(eid):
+        return None
+    attrs = s.get("attributes") if isinstance(s.get("attributes"), dict) else {}
+    name = attrs.get("friendly_name")
+    return eid, name if isinstance(name, str) else "", attrs
+
+
+def settings_of(states: list[dict], registry: dict | None = None) -> set[str]:
+    """Сутності, які за назвою підпали б під підказку, але є налаштуванням пристрою чи перемикачем камери.
+
+    registry — реєстр із ha_tools._registry(): id → category, device_id, device. Без нього (HA не віддав) судимо лише
+    за назвою: підказок тоді більше, а не менше."""
+    registry = registry or {}
+    cameras = {r.get("device_id") for eid, r in registry.items() if eid.startswith("camera.") and r.get("device_id")}
+    out = set()
+    for eid, name, attrs in filter(None, map(_named, states or [])):
+        gid, domain = group_of(eid, name), eid.split(".", 1)[0]
+        if not gid or domain in _MADE:
+            continue
+        reg, parts = registry.get(eid) or {}, [_words(eid.split(".", 1)[1]), _words(name)]
+        said = lambda keys: any(_has(k, words) for words in parts for k in keys)      # noqa: E731, B023
+        # Перемикач камери: те, що додано до назви пристрою («Гараж» + «Snapshots»). Названий, як сам пристрій, — його головна дія.
+        device = _words(reg.get("device"))
+        own = [w for w in parts[1] if w not in device]
+        camera = reg.get("device_id") in cameras and own and not any(_has(k, own) for k in _ITSELF)
+        if (reg.get("category") in ("config", "diagnostic") or attrs.get("device_class") == "identify" or said(_SETTING)
+                or gid == "gate" and said(_MODE)
+                or gid in ("gate", "lock") and (camera or said(_CAMERA)) and not said(_ACTS)):
+            out.add(eid)
+    return out
+
+
+def candidates(states: list[dict], patterns=(), per_group: int | None = PER_GROUP, skip=()) -> tuple[list[dict], int]:
+    """(сутності, які варто показати власникові, скільки ще не вмістилось). За групами, у групі за назвою.
+
+    skip — налаштування (settings_of): їх не підказуємо. Відмічене людиною власним записом лишається на своєму місці."""
     order = {g[0]: i for i, g in enumerate(GROUPS)}
     exact = set(patterns)
     rows = []
-    for s in states or []:
-        eid = s.get("entity_id") if isinstance(s, dict) else None
-        if not isinstance(eid, str) or not _ENTITY.fullmatch(eid):
+    for eid, name, _attrs in filter(None, map(_named, states or [])):
+        if eid in skip and eid not in exact:
             continue
-        name = (s.get("attributes") or {}).get("friendly_name") if isinstance(s.get("attributes"), dict) else ""
-        name = name if isinstance(name, str) else ""
         gid = group_of(eid, name)
         if gid:
             prot = covered(eid, patterns)             # by_pattern: закрито шаблоном, а не власним записом — зняти окремо не можна

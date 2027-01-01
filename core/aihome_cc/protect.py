@@ -12,7 +12,7 @@
     пошкоджений файл не означає «нічого не захищено» (див. нижче), а кожна зміна через вікно йде в журнал;
   * записи `ha.protected` з config.yaml діють лише після того, як їх перенесено сюди (це робиться на старті, з рядком
     у журналі): стерти їх у config.yaml — не означає зняти захист; зняти можна тільки у вікні;
-  * кандидати — лише підказка за назвою: Mozok нічого не захищає сам і нічого не знімає сам;
+  * кандидати — лише підказка за назвою (protect_hints.py): Mozok нічого не захищає сам і нічого не знімає сам;
   * файл запечатано (seal.py, AH-269): відбиток вмісту рахується із секретом зі сховища паролів Windows. Список,
     змінений чи стертий не через Mozok, не діє мовчки: записи з нього лишаються закритими, а разом із ними — усі
     домени, де служба щось фізично робить, доки власник у вікні не перегляне список і не прийме його;
@@ -34,7 +34,7 @@ import time
 from . import paths
 from . import seal as sl
 from .file_seal import REDO, FileSeal
-from .protect_hints import DOMAINS, GROUPS, _ENTITY, candidates
+from .protect_hints import DOMAINS, GROUPS, _ENTITY, candidates, settings_of
 from .snapshot import _line
 
 FILE = paths.STATE / "ha_protected.json"
@@ -74,7 +74,7 @@ def clean_pattern(p) -> str:
 class Protect:
     """Список захищеного: читання для ha_tools, перегляд і зміна для вікна."""
 
-    def __init__(self, facade, log, path: pathlib.Path = FILE, states=None, now=time.time, seal=None):
+    def __init__(self, facade, log, path: pathlib.Path = FILE, states=None, now=time.time, seal=None, registry=None):
         self.facade, self.log, self.path, self._now = facade, log, path, now
         self.seal = seal                           # seal.Seal або None (тести без печатки)
         self._fs = FileSeal(seal, SEAL)
@@ -87,6 +87,7 @@ class Protect:
         self._stale_seen: set[str] = set()         # що не мало відповідників під час попереднього читання станів
         self._disk_at = 0.0
         self._states = states                      # функція, що дає стани HA; у тестах підмінюється
+        self._registry = registry                  # так само реєстр сутностей; None поруч зі своїми станами — без реєстру
         self._lock = threading.RLock()
         self.broken = False                        # файл є, але не читається цілком
         self.lost = 0                              # записів у файлі, які не вдалося прочитати (решта діє)
@@ -266,6 +267,21 @@ class Protect:
         from . import ha_tools
         return ha_tools._states()
 
+    def _settings(self, states: list[dict]) -> set[str]:
+        """Налаштування пристроїв і камер, яких не підказуємо. Реєстр не відповів — судимо лише за назвами."""
+        try:
+            if self._registry is not None:
+                reg = self._registry()
+            elif self._states is not None:
+                reg = {}
+            else:
+                from . import ha_tools
+                reg = ha_tools._registry()
+        except Exception as e:                               # noqa: BLE001
+            self.log.info("захист від агентів: реєстр сутностей не прочитано: %r", e)
+            reg = {}
+        return settings_of(states, reg)
+
     def patterns(self) -> list[str]:
         """Усе, що закрито агентам. Читається щоразу наново тими, хто перевіряє дії агентів.
         Файл списку не читається — закрито всі домени, де служба щось фізично робить: відмічене власником могло мати
@@ -353,7 +369,8 @@ class Protect:
         except Exception as e:                               # noqa: BLE001 — без HA список усе одно видно й можна правити
             self.log.info("захист від агентів: стани Home Assistant не прочитано: %r", e)
             states, error = [], "Home Assistant не відповідає: кандидатів зараз не видно, але список можна правити."
-        cands, hidden = candidates(states, pats)
+        skip = self._settings(states)
+        cands, hidden = candidates(states, pats, skip=skip)
         ids = [s["entity_id"] for s in states if isinstance(s, dict) and isinstance(s.get("entity_id"), str)]
         names = {s["entity_id"]: (s.get("attributes") or {}).get("friendly_name") for s in states
                  if isinstance(s, dict) and isinstance(s.get("entity_id"), str) and isinstance(s.get("attributes"), dict)}
@@ -366,7 +383,7 @@ class Protect:
         fresh = {c["id"] for c in cands if not c["protected"] and c["id"] not in seen}
         return {"groups": [{"id": g, "title": t} for g, t, _k in GROUPS], "candidates": [dict(c, new=c["id"] in fresh) for c in cands],
                 "extra": extra, "reviewed": reviewed, "new": len(fresh), "protected": len(pats), "error": error, "broken": self.broken,
-                "lost": self.lost, "hidden": hidden, "stale": sum(1 for x in extra if x["matches"] == 0),
+                "lost": self.lost, "hidden": hidden, "settings": len(skip - shown), "stale": sum(1 for x in extra if x["matches"] == 0),
                 "unsigned": self.unsigned, "vanished": self.vanished,
                 "sealed": self.seal is not None and not self.unsigned and not self.broken and not self.unsealed,
                 "over": sorted(self._over), "digest": self._digest()}
@@ -402,7 +419,7 @@ class Protect:
             states = self._fetch()
             if isinstance(states, list) and states:          # порожня відповідь — HA ще піднімається: нічого не знаємо
                 pats = self._own()
-                cands, _hidden = candidates(states, pats)
+                cands, _hidden = candidates(states, pats, skip=self._settings(states))
                 ids = [s["entity_id"] for s in states if isinstance(s, dict) and isinstance(s.get("entity_id"), str)]
                 with self._lock:
                     seen, reviewed, quiet = set(self._data["seen"]), self._data["reviewed"], set(self._data["stale_ok"])
@@ -469,7 +486,7 @@ class Protect:
             raise ProtectError("Той самий запис не можна і додати, і прибрати.")
         try:
             states = self._fetch()
-            seen = [c["id"] for c in candidates(states, self._own())[0]]            # лише показані: сховане за межею групи ще буде «новим»
+            seen = [c["id"] for c in candidates(states, self._own(), skip=self._settings(states))[0]]      # лише показані: сховане за межею групи ще буде «новим»
             ids = [s["entity_id"] for s in states if isinstance(s, dict) and isinstance(s.get("entity_id"), str)] or None
         except Exception:                                    # noqa: BLE001 — HA не відповів: перегляд не позначаємо
             seen = ids = None

@@ -58,6 +58,29 @@ check("candidates: a huge group is cut on its own and does not hide the others; 
       hidden0 == 0 and hidden == 1000 - hints.PER_GROUP - 1 and sum(x["group"] == "water" for x in capped) == 5 and sum(x["group"] == "heat" for x in capped) == 1
       and "switch.gate_999" in [x["id"] for x in capped])
 
+# ---- налаштування пристроїв і камер не підказуємо (AH-357) ----
+def row(category=None, device="", dev=None): return {"category": category, "device": device, "device_id": dev}
+REG = {"camera.garage": row(None, "Гараж", "cam"), "switch.garage_hdr": row(None, "Гараж", "cam"), "switch.garage_relay": row(None, "Гараж", "cam"),
+       "switch.garage_cam_door": row(None, "Гараж", "cam"), "switch.garage": row(None, "Гараж", "cam"), "switch.fridge_cool": row(None, "Fridge", "fr"), "camera.fridge": row(None, "Fridge", "fr"),
+       "switch.gate_x": row("config", "Gate", "g"), "sensor.x": row("diagnostic"), "number.gate_delay": row("config", "Gate", "g"), "button.gate_restart": row("diagnostic", "Gate", "g"),
+       "switch.gate_main": row(None, "Gate", "g"), "automation.gate_open": row("config"), "input_boolean.gate_auto": row("config")}
+SETTINGS = [ent("switch.garage_hdr", "Гараж HDR"), ent("switch.gate_x", "Gate X"), ent("number.gate_delay", "Gate delay"), ent("button.gate_restart", "Gate restart"),
+            ent("switch.garage_detect", "Garage Detect"), ent("switch.garage_recordings", "Garage Recordings"), ent("switch.y1", "Гараж: запис"), ent("switch.y2", "Гараж: детектор руху"),
+            ent("switch.garage_switch_led_indicator"), ent("switch.garage_multi_click"), ent("select.garage_power_on_behavior"), ent("select.garage_operation_mode"),
+            ent("select.y3", "Вимикач у гаражі: режим роботи"), ent("button.y4", "Гараж: Ідентифікувати"),
+            dict(ent("button.garage_x"), attributes={"friendly_name": "Garage X", "device_class": "identify"})]
+ACTIONS = [ent("switch.garage_relay", "Гараж Реле"), ent("switch.garage_cam_door", "Гараж Ворота"), ent("switch.garage", "Гараж"), ent("switch.gate_main", "Gate main"), ent("automation.gate_open", "Gate open"),
+           ent("input_boolean.gate_auto", "Gate auto"), ent("switch.fridge_cool", "Fridge Cool"), ent("switch.z1", "Морозильна камера"), ent("select.boiler_operation_mode", "Boiler operation mode"),
+           ent("button.doorbell_camera_open_gate", "Doorbell camera: open gate"), ent("automation.garage_recording_on", "Garage camera: record"), ent("number.gate_position", "Gate position"),
+           ent("switch.pump_outlet", "Pump Outlet")]
+skip = hints.settings_of(SETTINGS + ACTIONS + ["junk", {"entity_id": 5}], REG)
+for s in SETTINGS: check("a setting, not an action: " + s["entity_id"], hints.group_of(s["entity_id"], s["attributes"].get("friendly_name", "")) and s["entity_id"] in skip)
+for s in ACTIONS: check("still offered: " + s["entity_id"], hints.group_of(s["entity_id"], s["attributes"].get("friendly_name", "")) and s["entity_id"] not in skip)
+bare = hints.settings_of(SETTINGS + ACTIONS)
+check("without the registry only names are judged: fewer are dropped, never more", bare < skip and "switch.gate_x" not in bare and "switch.garage_detect" in bare)
+kept, _ = hints.candidates(SETTINGS, ["switch.garage_detect", "switch.garage_rec*"], skip=skip)
+check("a setting ticked earlier by its own id stays in its group; one closed by a pattern is not repeated", [(x["id"], x["protected"]) for x in kept] == [("switch.garage_detect", True)])
+
 # ---- записи списку ----
 check("pattern: ids and patterns are accepted and lowered", pr.clean_pattern(" Switch.Gate_Relay ") == "switch.gate_relay" and pr.clean_pattern("automation.gates_*") == "automation.gates_*")
 check("pattern: any-domain patterns with a real name part are fine (they are in use)", pr.clean_pattern("*.gates_relay_*") == "*.gates_relay_*" and pr.clean_pattern("*.pump_outlet*") == "*.pump_outlet*")
@@ -124,6 +147,24 @@ check("a save without Home Assistant keeps the entries but does not count as a r
 ro, pro, _, _ = store()
 pro._write = lambda data: (_ for _ in ()).throw(PermissionError("busy"))
 check("a failed disk write is reported and changes nothing in memory", refused(pro.save, ["switch.gate_relay"], [], "ui", part="не записано") and pro.patterns() == [])
+
+# ---- налаштування в самому списку (AH-357) ----
+fs, ps, _, ls = store(states=SETTINGS + ACTIONS)
+ps._registry = lambda: REG
+ps.save(["switch.garage_detect", "switch.garage_rec*", "switch.gate_x"], [], "ui")
+ds = ps.describe()
+check("the window: settings are not offered but counted; what was protected stays protected, in sight and can be released",
+      {c["id"] for c in ds["candidates"]} == {a["entity_id"] for a in ACTIONS} | {"switch.garage_detect", "switch.gate_x"} and ds["settings"] == len(SETTINGS) - 2
+      and all(hints.covered(e, ps.patterns()) for e in ("switch.garage_detect", "switch.garage_recordings", "switch.gate_x")) and [x["pattern"] for x in ds["extra"]] == ["switch.garage_rec*"]
+      and ps.save([], ["switch.garage_detect"], "ui")["removed"] == ["switch.garage_detect"])
+ls["s"] = SETTINGS + ACTIONS + [ent("switch.gate_new_led", "Gate new led indicator")]
+ps._now = lambda: 5000.0 + 9 * 86400; ps.problems(); ps._now = lambda: 5000.0 + 20 * 86400
+check("a new setting never turns into a reminder", ps.problems() == [])
+ls["s"] = ls["s"] + [ent("switch.gate_second", "Gate second")]
+ps._now = lambda: 5000.0 + 30 * 86400; ps.problems(); ps._now = lambda: 5000.0 + 40 * 86400
+check("...while a new relay still does", [k for k, _t in ps.problems()] == ["protect:new"])
+ps._registry = lambda: (_ for _ in ()).throw(OSError("no registry"))
+check("the registry is silent: the window still works, by names alone", "switch.gate_main" in {c["id"] for c in ps.describe()["candidates"]} and ps.describe()["error"] is None)
 
 # ---- config.yaml: записи переносяться у файл стану; стерти їх там — не зняти захист ----
 LIVE = ["*.gates_relay_*", "*.pump_outlet*", "*.boiler_outlet*", "*.solarman_*", "switch.Old_Relay", "automation.security_*"]
