@@ -2137,6 +2137,6 @@ export const EN: Record<string, string> = {
   "Я власник": "I am the owner",
   "Увійти як власник": "Sign in as the owner",
   "Посилання з консолі": "Link from the console",
-  "Консоль сервера питає, чи це ваш браузер. Звірте цифри й відповідайте там «так».": "The server's console asks whether this is your browser. Compare the digits and answer “yes” there.",
+  "Введіть ці цифри в консолі сервера, де ви отримали посилання.": "Type these digits into the server's console where you got the link.",
   "Цей браузер стане пристроєм власника: зможе все, що й вікно застосунку. Посилання дає команда на сервері: sudo mozok owner.": "This browser becomes the owner's device: it can do everything the app window can. The link comes from a command on the server: sudo mozok owner.",
 };

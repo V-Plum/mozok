@@ -1,4 +1,4 @@
-#!/opt/mozok/venv/bin/python -I
+#!/opt/mozok/venv/bin/python -IS
 """`sudo mozok owner` - let a browser in as the owner of Mozok (AH-317).
 
     sudo mozok owner           a link for one browser; the first time it also asks for a PIN
@@ -39,6 +39,11 @@ class Link:
 
 class Refused(Exception):
     pass
+
+
+def clean(text):
+    """What came from a browser must not steer root's terminal."""
+    return "".join(c if c.isprintable() else " " for c in str(text))
 
 
 def good(answer):
@@ -99,13 +104,22 @@ def owner(talk, ask, secret, say, pin=False, reset=False):
         if state == "claim" and before != "claim":
             say(t(f"Посилання відкрив «{r['name']}», адреса {r['ip']}", f"The link was opened by “{r['name']}”, address {r['ip']}"))
             say("  " + r["agent"])
-            mine = yes(ask, t(f"На його екрані цифри {r['check']}. Це ваш браузер і ті самі цифри?", f"Its screen shows {r['check']}. Is it your browser, with the same digits?"))
-            good(talk(do="answer", yes=mine))
-            if not mine:
+            if r["here"]:
+                say(t("Увага: цей браузер працює на самому сервері. Там працюють і агенти: продовжуйте, лише якщо відкрили посилання там самі.",
+                      "Careful: this browser runs on the server itself. Agents run there too: go on only if you opened the link there yourself."))
+            said = "again"
+            while said == "again":
+                digits = ask(t("Введіть чотири цифри з екрана вашого браузера (порожньо — відмовити): ", "Type the four digits your browser shows (empty to refuse): "))
+                said = good(talk(do="answer", digits=digits))["state"]
+                if said == "again":
+                    say(t("Не ті цифри.", "Those are not the digits."))
+            if said == "gone":
+                continue
+            if said == "no":
                 say(t("Відмовлено. Посилання більше не діє.", "Refused. The link is no longer valid."))
                 return 1
         elif state == "in":
-            say(t("Готово: цей браузер — пристрій власника.", "Done: this browser is the owner's device."))
+            say(t("Готово: цей браузер — пристрій власника. Якщо сторінка каже інше, повторіть команду.", "Done: this browser is the owner's device. If the page says otherwise, run the command again."))
             return 0
         elif state == "gone":
             say(t("Вхід не відбувся. Посилання більше не діє.", "Nobody came in. The link is no longer valid."))
@@ -125,9 +139,9 @@ def main(argv):
         print(t("Mozok не відповідає", "Mozok does not answer") + f" ({PATH}: {e.strerror or e}). systemctl status mozok", file=sys.stderr)
         return 1
     try:
-        return owner(talk, input, getpass.getpass, lambda s: print(s, flush=True), pin="--pin" in argv, reset="--reset" in argv)
+        return owner(talk, input, getpass.getpass, lambda s: print(clean(s), flush=True), pin="--pin" in argv, reset="--reset" in argv)
     except (Refused, OSError) as e:
-        print(e, file=sys.stderr)
+        print(clean(e), file=sys.stderr)
     except (KeyboardInterrupt, EOFError):
         print()
     return 1

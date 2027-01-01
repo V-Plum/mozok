@@ -229,7 +229,7 @@ def owner_command():
     import urllib.request
     for user in ("mozok", "mozok-agent"):
         r = sh("runuser", "-u", user, "--", "/usr/local/bin/mozok", "owner", stdin=subprocess.DEVNULL)
-        check(f"{user} cannot ask for the owner's link", r.returncode == 1 and "root" in r.stderr and "#owner" not in r.stdout, r)
+        check(f"{user} cannot ask for the owner's link", r.returncode == 1 and "Root is needed" in r.stderr and "#owner" not in r.stdout, r)
     p = subprocess.Popen(["/usr/local/bin/mozok", "owner"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
                          start_new_session=True, env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"})      # без термінала PIN читається зі stdin
     p.stdin.write("yes\n123456\n123456\n")
@@ -256,14 +256,14 @@ def owner_command():
             return e.code, {}, ""
     got = ask("/api/v1/web/owner", {"secret": secret, "name": "CI"})[1]
     waiting = ask("/api/v1/web/owner", {"ticket": got.get("ticket", "")})[1]
-    p.stdin.write("yes\n")
+    p.stdin.write(got.get("check", "") + "\n")
     p.stdin.flush()
     end, answer, cookie = time.time() + 30, {}, ""
     while time.time() < end and answer.get("state") != "in":
         _, answer, cookie = ask("/api/v1/web/owner", {"ticket": got.get("ticket", "")})
         time.sleep(0.5)
     rest = p.communicate(timeout=30)[0]
-    check("the browser is in only after the console said yes", waiting == {"state": "wait"} and answer.get("state") == "in" and p.returncode == 0 and got.get("check", "-") in rest, (waiting, answer.get("state"), rest))
+    check("the browser is in only after its digits were typed in the console", waiting == {"state": "wait"} and answer.get("state") == "in" and p.returncode == 0 and "Agents run there too" in rest, (waiting, answer.get("state"), rest))
     half = {"Cookie": cookie.split(";")[0]}
     check("the owner's cookie alone opens nothing", ask("/api/v1/web/me", headers=half)[0] == 401 and ask("/api/v1/web/me", headers={**half, "X-Mozok-Device": answer.get("device_key", "")})[0] == 200)
     check("the PIN is not in the log", "123456" not in sh("journalctl", "-u", "mozok", "--no-pager").stdout)

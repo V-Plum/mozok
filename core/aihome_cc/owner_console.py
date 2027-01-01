@@ -11,6 +11,7 @@ import asyncio
 import json
 import socket
 import struct
+import sys
 
 from . import i18n
 from .owner_access import OwnerAccess, OwnerError
@@ -30,7 +31,8 @@ class OwnerConsole:
         self.owner, self.journal, self.log, self._addresses, self._uid = owner, journal, log, addresses, uid
 
     async def serve(self, stop: asyncio.Event, sock) -> None:
-        server = await asyncio.start_unix_server(self.talk, sock=sock, limit=4096)
+        keep = {"cleanup_socket": False} if sys.version_info >= (3, 13) else {}      # файл сокета належить systemd
+        server = await asyncio.start_unix_server(self.talk, sock=sock, limit=4096, **keep)
         try:
             await stop.wait()
         finally:
@@ -73,14 +75,18 @@ class OwnerConsole:
         if mine is None or not owner.mine(mine):
             return {"state": "gone"}
         if do == "answer":
-            owner.answer(ask.get("yes") is True)
-            if ask.get("yes") is not True:
+            said = owner.answer(str(ask.get("digits") or "").strip())
+            if said == "no":
                 self.journal.add("консоль", "web.owner", True, "Вхід власника відхилено в консолі")
-            return {"state": "said"}
+            return {"state": said}
         if do == "wait":
             was, end = ask.get("state"), asyncio.get_running_loop().time() + WAIT
             while (got := owner.asked())["state"] == was and asyncio.get_running_loop().time() < end:
                 await asyncio.sleep(0.3)
+                if not owner.mine(mine):          # інша консоль видала своє: показувати її гостя тут не можна
+                    return {"state": "gone"}
+            if got["state"] == "claim":
+                got["here"] = got["ip"].startswith("127.") or got["ip"] in self._addresses()
             return got
         return {"error": "do"}
 
@@ -98,10 +104,12 @@ class OwnerConsole:
         if not was:
             self.journal.add("консоль", "web.access", True, "Доступ із мережі ввімкнено")
         end = asyncio.get_running_loop().time() + UP
-        while not (web.listening and web.tls is not None and all(web.tls.covers(ip) for ip in ips)):
+        while not (web.listening and web.tls is not None and any(web.tls.covers(ip) for ip in ips)):
             if asyncio.get_running_loop().time() > end:
                 owner.cancel(secret)
+                if not was:                       # ввімкнули лише заради цього посилання
+                    await asyncio.to_thread(web.configure, False)
                 raise OwnerError(web.listen_error or (web.tls.error if web.tls is not None else "") or "Мережевий порт не відкрився. Причина — у журналі служби: journalctl -u mozok.")
             await asyncio.sleep(0.2)
         self.journal.add("консоль", "web.owner", True, "Видано посилання для входу власника")
-        return {"links": [f"https://{ip}:{web.port}/#owner={secret}" for ip in ips], "keys": web.tls.fingerprints(), "minutes": owner.minutes()}, secret
+        return {"links": [f"https://{ip}:{web.port}/#owner={secret}" for ip in ips if web.tls.covers(ip)], "keys": web.tls.fingerprints(), "minutes": owner.minutes()}, secret

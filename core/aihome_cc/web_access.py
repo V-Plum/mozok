@@ -392,20 +392,22 @@ class WebAccess:
             self._code = None                       # код одноразовий; якщо запис не вдався, він ще діє — пристрій спробує знову
             return got
 
-    def admit_owner(self, name: str, ip: str, agent: str, key: str) -> tuple[str, dict]:
-        """Сеанс власника (AH-317): хто його заслужив, вирішує owner_access. Лише з другою половиною ключа."""
+    def admit_owner(self, name: str, ip: str, agent: str, key: str, instead: str | None = None) -> tuple[str, dict]:
+        """Сеанс власника (AH-317): хто його заслужив, вирішує owner_access. Лише з другою половиною ключа.
+        instead — попередній сеанс того самого браузера: його місце й займаємо."""
         if not key or not self._enabled:
             raise WebAccessError(OLD_CLIENT)
         with self._lock:
-            return self._enter(name, ip, agent, key, "full", {"owner": True})
+            return self._enter(name, ip, agent, key, "full", {"owner": True}, instead)
 
     def owners(self) -> list[dict]:
         with self._lock:
             return [self._public(s) for s in self._pruned() if s.get("owner") is True]
 
-    def _enter(self, name: str, ip: str, agent: str, key: str, level: str, more: dict | None = None) -> tuple[str, dict]:
+    def _enter(self, name: str, ip: str, agent: str, key: str, level: str, more: dict | None = None,
+               instead: str | None = None) -> tuple[str, dict]:
         """Новий сеанс, уже на диску. Під замком."""
-        now, live, gone = self._now(), self._pruned(), None
+        now, live, gone = self._now(), [s for s in self._pruned() if s["id"] != instead], None
         if len(live) >= MAX_SESSIONS:
             gone = min(live, key=lambda s: s.get("seen", 0))
             if now - gone.get("seen", 0) < STALE_DAYS * 86400 and not more:      # власник, що втратив пристрій, має увійти завжди

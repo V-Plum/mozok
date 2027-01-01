@@ -60,7 +60,9 @@ try: own.unlock("s1", "wrong!")
 except oa.OwnerError: pass
 own = mk()
 check("the pause outlives a restart, and the right PIN waits too", no(own.unlock, "s1", "відро-7", part="Забагато") is not True and no(own.unlock, "s1", "відро-7", part="Забагато") > 800)
-clock[0] -= 10 ** 6; check("a clock set back does not make it longer", no(own.unlock, "s1", "відро-7") <= 901); clock[0] += 10 ** 6 + 901
+clock[0] -= 10 ** 6; 
+check("a clock set back: fifteen minutes from now, not until the old time comes", no(own.unlock, "s1", "відро-7") <= 901 and (clock.__setitem__(0, clock[0] + 901) or own.unlock("s1", "відро-7")))
+clock[0] += 10 ** 6
 check("after the pause the right PIN works and the count starts over", own.unlock("s1", "відро-7") and no(own.unlock, "s1", "wrong!", part="не підходить") is True)
 count = []
 class Dying(Ring):
@@ -78,9 +80,9 @@ check("a wrong secret is refused and does not spoil the link", all(no(own.claim,
 c = own.claim(secret, "  My \x1b[31m  PC ", "192.168.1.9", "Mozilla\x1b]0;evil\x07")
 check("the second to bring the link is refused", no(own.claim, secret, "n", "192.168.1.66", "", part="іншому пристрої"))
 a = own.asked()
-check("the console learns who asks, without control characters", a["state"] == "claim" and a["ip"] == "192.168.1.9" and a["check"] == c["check"] and "\x1b" not in a["agent"] + a["name"] and "\x07" not in a["agent"], a)
+check("the console learns who asks, without control characters", a["state"] == "claim" and a["ip"] == "192.168.1.9" and "check" not in a and "\x1b" not in a["agent"] + a["name"] and "\x07" not in a["agent"], a)
 check("nobody is in before the answer", own.take(c["ticket"], "k" * 43) is None and not web.owners() and no(own.take, "other", "k"))
-own.answer(True)
+own.answer(c["check"])
 tok, sess = own.take(c["ticket"], "k" * 43)
 check("yes: a full session with the owner's mark", sess["owner"] and sess["level"] == "full" and web.auth(wa.joined(tok, "k" * 43))["owner"] and web.auth(tok) is None and own.asked()["state"] == "in")
 check("the ticket works once", no(own.take, c["ticket"], "k"))
@@ -89,14 +91,14 @@ check("the owner's level cannot be lowered, only revoked", no(web.set_level, ses
 again = mkweb(); check("the mark is under the seal and outlives a restart", again.owners() and not again.changed)
 raw = json.loads((tmp / "ss.json").read_text(encoding="utf-8")); raw[-1]["owner"] = True; saved = (tmp / "ss.json").read_text(encoding="utf-8")
 (tmp / "ss.json").write_text(json.dumps(raw), encoding="utf-8"); bad = mkweb(); check("a mark written by hand gives nothing", bad.changed == ["sessions"] and not bad.owners()); (tmp / "ss.json").write_text(saved, encoding="utf-8")
-s2 = own.invite(); c = own.claim(s2, "n", "192.168.1.66", ""); own.answer(False)
-check("no: refused, and the link is dead", no(own.take, c["ticket"], "k", part="«ні»") and no(own.claim, s2, "n", "192.168.1.9", "") and len(web.owners()) == 1)
+s2 = own.invite(); c = own.claim(s2, "n", "192.168.1.66", ""); own.answer("")
+check("no: refused, and the link is dead", no(own.take, c["ticket"], "k", part="не підтвердили") and no(own.claim, s2, "n", "192.168.1.9", "") and len(web.owners()) == 1)
 s3 = own.invite(); clock[0] += 601; check("ten minutes, then the link is dead", no(own.claim, s3, "n", "192.168.1.9", "") and own.asked()["state"] == "gone")
 s4 = own.invite(); s5 = own.invite(); check("a new link replaces the old one", no(own.claim, s4, "n", "192.168.1.9", "") and own.mine(s5) and not own.mine(s4))
 for i in range(25):
     try: web.pair(web.new_code("view")["code"], f"d{i}", "192.168.1.7", key="q" * 43)
     except wa.WebAccessError: break
-c = own.claim(s5, "New PC", "192.168.1.9", ""); own.answer(True); own.take(c["ticket"], "z" * 43)
+c = own.claim(s5, "New PC", "192.168.1.9", ""); own.answer(c["check"]); own.take(c["ticket"], "z" * 43)
 check("the owner gets in even when every place is taken", len(web._sessions) == wa.MAX_SESSIONS and any(s["name"] == "New PC" for s in web.owners()))
 own.invite(pin="third-pin", reset=True); check("reset: every owner's device is revoked, a new PIN is a must", not web.owners() and no(own.invite, reset=True) and own.unlock("s9", "third-pin"))
 
@@ -112,9 +114,9 @@ check("without encryption the link is not taken", client("http").post(U, json={"
 r = c.post(U, json={"secret": "nope", "name": "x"}, headers={"accept-language": "en"}); check("a refusal is translated", r.status_code == 403 and "sudo mozok owner" in r.json()["error"] and "The owner" in r.json()["error"], r.text)
 t = c.post(U, json={"secret": s, "name": "Laptop"}).json()
 check("the page waits for the console", c.post(U, json={"ticket": t["ticket"]}).json() == {"state": "wait"} and "set-cookie" not in c.post(U, json={"ticket": t["ticket"]}).headers)
-own.answer(True); r = c.post(U, json={"ticket": t["ticket"]}); H = {"X-Mozok-Device": r.json().get("device_key", "")}
+own.answer(t["check"]); r = c.post(U, json={"ticket": t["ticket"]}); H = {"X-Mozok-Device": r.json().get("device_key", "")}
 check("then it is in, with both halves of a key", r.json()["state"] == "in" and "__Host-mozok_session" in r.headers["set-cookie"] and c.get("/api/v1/web/me", headers=H).status_code == 200 and c.get("/api/v1/web/me").status_code == 401)
-n = len(web._sessions); s = own.invite(); t = c.post(U, json={"secret": s, "name": "Laptop"}, headers=H).json(); own.answer(True); r = c.post(U, json={"ticket": t["ticket"]}, headers=H)
+n = len(web._sessions); s = own.invite(); t = c.post(U, json={"secret": s, "name": "Laptop"}, headers=H).json(); own.answer(t["check"]); r = c.post(U, json={"ticket": t["ticket"]}, headers=H)
 check("the same browser once more replaces its old session", r.json()["state"] == "in" and len(web._sessions) == n and c.get("/api/v1/web/me", headers=H).status_code == 401)
 f.owner = None; check("where there is an app window there is no such door", c.post(U, json={"secret": "x"}).status_code == 404 and "owner" not in c.get("/api/v1/web/hello").json()); f.owner = own
 H = {"X-Mozok-Device": r.json()["device_key"]}
@@ -144,26 +146,38 @@ def console(answers, pins, browser=None, uid=0, **flags):
         def say(x):
             said.append(x)
             if browser and "#owner=" in x: browser(x.split("#owner=")[1])
-        try: return await asyncio.to_thread(lambda: cmd.owner(call, lambda q: (said.append(q), answers.pop(0))[1], lambda q: pins.pop(0), say, **flags))
+        try: return await asyncio.to_thread(lambda: cmd.owner(call, lambda q: (said.append(q), (lambda a: a() if callable(a) else a)(answers.pop(0)))[1], lambda q: pins.pop(0), say, **flags))
         finally: r.feed_eof(); await asyncio.wait_for(talk, 20)
     try: code = asyncio.run(go())
     except (OSError, cmd.Refused, IndexError) as e: code = repr(e)
     return code, "\n".join(said), journal.rows
 web.listening = True
 box = {}
+DIGITS = lambda: box["ticket"]["check"]      # noqa: E731
 def opens(secret): box["ticket"] = c.post(U, json={"secret": secret, "name": "Desk"}).json()
-code, text, rows = console(["what?", "yes"], [], lambda s: (opens(s), __import__("threading").Timer(1, lambda: box.update(got=c.post(U, json={"ticket": box["ticket"]["ticket"]}).json())).start()))
-check("the command: a link, the fingerprints, the digits, and the browser is in", code == 0 and "https://192.168.1.10:8788/#owner=" in text and "AA:BB" in text and box["ticket"]["check"] in text and box["got"]["state"] == "in" and "owner's device" in text, (code, text))
+code, text, rows = console([lambda: f"{(int(DIGITS()) + 1) % 10000:04d}", DIGITS], [], lambda s: (opens(s), __import__("threading").Timer(1, lambda: box.update(got=c.post(U, json={"ticket": box["ticket"]["ticket"]}).json())).start()))
+check("the command: a link, the fingerprints, the digits, and the browser is in", code == 0 and "https://192.168.1.10:8788/#owner=" in text and "AA:BB" in text and box["ticket"]["check"] not in text and "not the digits" in text and box["got"]["state"] == "in" and "owner's device" in text, (code, text))
 check("the journal says what the console did, without the secret or the PIN", any("Видано посилання" in r[3] for r in rows) and "#owner" not in str(rows))
-code, text, rows = console(["no"], [], opens); check("the command: no", code == 1 and c.post(U, json={"ticket": box["ticket"]["ticket"]}).status_code == 403, (code, text))
+other = lambda: f"{(int(box['ticket']['check']) + 1) % 10000:04d}"      # noqa: E731
+code, text, rows = console([other, other, other], [], opens); check("the command: wrong digits three times refuse the browser", code == 1 and text.count("not the digits") == 2 and c.post(U, json={"ticket": box["ticket"]["ticket"]}).status_code == 403, (code, text))
+code, text, rows = console([""], [], opens); check("the command: no", code == 1 and c.post(U, json={"ticket": box["ticket"]["ticket"]}).status_code == 403, (code, text))
 code, text, rows = console([], [], lambda s: box.update(secret=s) or (_ for _ in ()).throw(OSError("terminal closed")))
 check("the terminal was closed: its link is dead", c.post(U, json={"secret": box["secret"], "name": "x"}).status_code == 403)
-code, text, rows = console(["yes", "no"], ["12345", "pin-four", "pin-5555", "pin-four", "pin-four"], opens, reset=True)
+code, text, rows = console(["yes", ""], ["12345", "pin-four", "pin-5555", "pin-four", "pin-four"], opens, reset=True)
 check("--reset: a PIN typed twice, every owner's device revoked", "do not match" in text and "6 to 64" in text and not web.owners() and own.unlock("x", "pin-four") and any("відкликано" in r[3] for r in rows), (code, text, rows))
 web.configure(enabled=False); code, text, rows = console(["no"], []); check("access from the network is not switched on without a yes", code == 1 and not web.enabled and "Turn it on" in text)
 code, text, rows = console([], [], uid=1000); check("anyone but root gets nothing at all", "closed" in str(code) and not text, code)
 Tls.ready = False; web.listen_error = "Порт 8788 зайнятий іншою програмою."; oc.UP = 0.5
-code, text, rows = console(["yes"], []); check("the port did not open: the command says why, no link is left", "Refused" in str(code) and own.asked()["state"] == "gone", code)
+code, text, rows = console(["yes"], []); check("the port did not open: the command says why, no link is left", "Refused" in str(code) and own.asked()["state"] == "gone" and not web.enabled, code)
+Tls.ready = True; web.configure(enabled=True)
+def steals(_): own.claim(own.invite(), "Stranger", "192.168.1.66", "")
+code, text, rows = console([], [], steals); check("another console gave a link: its visitor is not shown here", code == 1 and "Stranger" not in text and own.asked()["state"] == "claim", (code, text))
+local = TestClient(app, base_url="https://192.168.1.10:8788", client=("192.168.1.10", 5000))
+code, text, rows = console([""], [], lambda s: local.post(U, json={"secret": s, "name": "Agent"})); check("a browser on the server itself: the console warns", "Agents run there too" in text, text)
+while len(web._sessions) < wa.MAX_SESSIONS: web.pair(web.new_code("view")["code"], "d", "192.168.1.7", key="q" * 43)
+mine = web._sessions[-1]; names = {s["id"] for s in web._sessions}; t = own.claim(own.invite(), "n", "192.168.1.9", ""); own.answer(t["check"]); own.take(t["ticket"], "z" * 43, mine["id"])
+check("with every place taken, the same browser takes its own place and nobody else's", names - {s["id"] for s in web._sessions} == {mine["id"]})
+check("odd characters are a refusal, not a crash", c.post(U, content=b'{"secret": "\\ud800"}').status_code == 403)
 for x in (oa.BAD_LINK, oa.USED_LINK, oa.SAID_NO, oa.NO_PIN, oa.BAD_PIN, oa.SHORT_PIN): check("has English: " + x[:30], i18n.tr(x, "en") != x)
 
 print("RESULT", ok, "ok,", fail, "failed"); raise SystemExit(1 if fail else 0)

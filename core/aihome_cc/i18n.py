@@ -495,9 +495,9 @@ EN = {
     # owner_access.py, owner_console.py, http_owner.py (AH-317): вхід власника без вікна застосунку
     "Посилання власника не підходить або вже не діє. Отримайте нове на сервері: sudo mozok owner.":
         "The owner's link is wrong or no longer valid. Get a new one on the server: sudo mozok owner.",
-    "Це посилання вже відкрили на іншому пристрої. Якщо це були не ви, відповідайте в консолі «ні» й отримайте нове: sudo mozok owner.":
-        "This link has already been opened on another device. If that was not you, answer “no” in the console and get a new one: sudo mozok owner.",
-    "У консолі сервера відповіли «ні». Отримайте нове посилання: sudo mozok owner.": "The answer in the server's console was “no”. Get a new link: sudo mozok owner.",
+    "Це посилання вже відкрили на іншому пристрої. Якщо це були не ви, натисніть у консолі Enter без цифр і отримайте нове: sudo mozok owner.":
+        "This link has already been opened on another device. If that was not you, press Enter in the console without the digits and get a new one: sudo mozok owner.",
+    "У консолі сервера цей браузер не підтвердили. Отримайте нове посилання: sudo mozok owner.": "This browser was not confirmed in the server's console. Get a new link: sudo mozok owner.",
     "PIN ще не задано. Задайте його на сервері: sudo mozok owner.": "There is no PIN yet. Set it on the server: sudo mozok owner.",
     "PIN не підходить.": "Wrong PIN.",
     "PIN має бути від 6 до 64 знаків.": "The PIN must be 6 to 64 characters long.",

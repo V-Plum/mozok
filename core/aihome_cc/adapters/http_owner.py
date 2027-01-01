@@ -26,16 +26,11 @@ def device_routes(facade: ServiceFacade, g) -> list:
             if isinstance(body.get("secret"), str):
                 return _Json(await run_in_threadpool(owner.claim, body["secret"], body.get("name", ""), g.client_ip(r), r.headers.get("user-agent", "")))
             key = secrets.token_urlsafe(32)
-            got = await run_in_threadpool(owner.take, str(body.get("ticket", "")), key)
+            before = g.session_of(r)
+            got = await run_in_threadpool(owner.take, str(body.get("ticket", "")), key, before and before["id"])
             if got is None:
                 return _Json({"state": "wait"})
             tok, sess = got
-            before = g.session_of(r)              # цей браузер уже був пристроєм: новий сеанс заступає старий
-            if before is not None:
-                try:
-                    await run_in_threadpool(facade.web.revoke, before["id"])
-                except (WebAccessError, OSError, KeyError):      # новий уже діє, і ключ від нього треба віддати
-                    pass
         except WebAccessError as e:
             return _Json({"error": i18n.tr(str(e), lang)}, status_code=403)
         except OSError:
