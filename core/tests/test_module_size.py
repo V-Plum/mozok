@@ -19,7 +19,6 @@ OLD = {
     "app/src-tauri/src/voice.rs": 912,
     "core/tests/test_chats.py": 896,
     "app/src/lib/pages/Data.svelte": 871,
-    "app/src/lib/types.ts": 822,
 }
 
 ok = fail = 0
