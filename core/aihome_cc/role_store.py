@@ -22,6 +22,8 @@ from .seal import OFF, OK
 FILE = paths.STATE / "agent_roles.json"
 SEAL = "agent_roles"
 MAX = 30
+# Знаки, що переставляють чи ховають текст: ними назва підробила б на вигляд рядок про можливості ролі.
+HIDDEN = frozenset(map(chr, (*range(0x7F, 0xA0), 0x61C, 0x200B, 0x200E, 0x200F, *range(0x2028, 0x202F), *range(0x2060, 0x2070), 0x3164, 0xFEFF)))
 CHANGED = "Власні ролі агентів змінено не через Mozok: жодна з них не діє, розмови й доручення з ними не запускаються."
 BUSY = "Файл із власними ролями зараз не читається: доки це так, вони не діють. Mozok спробує ще раз сам."
 SILENT = "Сховище паролів зараз не відповідає, тож власні ролі агентів ще не звірено: доки це так, вони не діють."
@@ -37,9 +39,14 @@ def _text(raw, key: str, limit: int, what: str, lines: bool = False) -> str:
         return ""
     if not isinstance(v, str) or len(v) > limit:
         raise RoleError(f"{what}: не більше {limit} знаків.")
-    if any(ord(c) < 32 and not (lines and c in "\n\t\r") or 0xD800 <= ord(c) < 0xE000 for c in v):
+    if any(ord(c) < 32 and not (lines and c in "\n\t\r") or 0xD800 <= ord(c) < 0xE000 or c in HIDDEN for c in v):
         raise RoleError(f"{what}: недозволені знаки.")
     return v.replace("\r\n", "\n").replace("\r", "\n").strip()
+
+
+def sound(raw) -> bool:
+    """Чи це перелік ролей, який ядро розуміє цілком."""
+    return isinstance(raw, list) and all(own_roles.shape(r) and own_roles.ID.fullmatch(str(r.get("id"))) and isinstance(r.get("note"), str) and isinstance(r.get("text"), str) for r in raw)
 
 
 def clean(raw: dict) -> dict:
@@ -90,7 +97,7 @@ class RoleStore:
                     self.problem = BUSY
                     return
                 time.sleep(0.2)
-        good = isinstance(raw, list) and all(own_roles.shape(r) and own_roles.ID.fullmatch(str(r.get("id"))) and isinstance(r.get("note"), str) and isinstance(r.get("text"), str) for r in raw)
+        good = sound(raw)
         self._rows = raw if good else []
         self._readable = good
         self._settle(self.seal.check(self._payload(raw if isinstance(raw, list) else [{"?": "зіпсований файл"}])), self.path.exists())

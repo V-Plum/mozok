@@ -1292,6 +1292,10 @@ EN = {
     "У профілі є налаштування, яких Mozok не розуміє. Такий профіль не відкриваю.": "The profile has settings that Mozok does not understand. It will not be opened.",
     "У профілі є завдання або копія, яких Mozok не розуміє. Такий профіль не відкриваю.": "The profile has a job or a backup that Mozok does not understand. It will not be opened.",
     "Список захищеного від агентів змінено не через Mozok або він не читається. Перегляньте його в налаштуваннях, тоді зберігайте профіль.": "The list of things protected from agents was changed outside Mozok or cannot be read. Review it in the settings, then save the profile.",
+    "Налаштування перенесено з іншого комп'ютера. Завдання, копії й доручення стоять на паузі, плагіни вимкнені. Деяким дорученням треба вибрати роль заново: «Агенти» → «Доручення»": "Settings were brought from another computer. Jobs, backups and errands are paused, plugins are off. Some errands need their role chosen again: Agents → Errands",
+    "Перелік власних ролей на цьому комп'ютері змінено не через Mozok, тож ролі з файла не додаються. Спершу перегляньте його: «Агенти» → «Ролі».": "The list of own roles on this computer was changed outside Mozok, so the roles from the file are not added. Look through it first: Agents → Roles.",
+    "Власних ролей на цьому комп'ютері вже стільки, скільки можна, тож ролі з файла вмістились не всі.": "This computer already has as many own roles as it can, so not all roles from the file fit.",
+    "Перелік власних ролей зараз не звірити: диск або сховище паролів не відповідає. Спробуйте ще раз.": "The list of own roles cannot be checked now: the disk or the password store does not answer. Try again.",
     "Налаштування перенесено з іншого комп'ютера. Завдання, копії й доручення стоять на паузі, плагіни вимкнені": "Settings were brought from another computer. Jobs, backups and errands are paused, plugins are off",
     "Адресу або токен Home Assistant задано змінними середовища (HA_URL, HA_TOKEN): вхід через браузер їх не замінить.": "The Home Assistant address or token is set by environment variables (HA_URL, HA_TOKEN): signing in with the browser does not replace them.",
     "Не вдалося записати налаштування Mozok на диск.": "Could not write the Mozok settings to disk.",
@@ -2141,10 +2145,16 @@ def tr(s, lang: str = "uk", plugins: bool = True):
 
 
 _RAW = ("records", "input", "shown_params", "args", "own_roles")   # налаштування копій і власні ролі (їх редагують) і дані, які агент дав дії чи інструменту (їх схвалюють): як є
-_FIELDS = ("title", "detail", "label", "summary", "target", "result", "error", "schedule", "note", "keeps", "reason", "hint")
+_FIELDS = ("title", "detail", "label", "summary", "target", "result", "error", "schedule", "note", "keeps", "reason", "hint", "roles_why")
 
 
-_ROLE_IN = re.compile(r"^(.+?) \(роль: ([^()]+)\)((?: → .*)?)$", re.S)      # рядок доручення у вмісті профілю: решта — слова людини
+_ROLE_IN = re.compile(r"^(.+?) \(роль: ((?:[^()]|\([^()]*\))+)\)((?: → .*)?)$", re.S)      # рядок доручення у вмісті профілю: решта — слова людини
+
+
+def _role(title: str, lang: str) -> str:
+    """Назва ролі в рядку доручення: власну писала людина, тож перекладаємо лише наші."""
+    from .agent_roles import ROLES
+    return tr(title, lang, False) if title == "невідома" or any(r["title"] == title for r in ROLES.values()) else title
 
 
 def tr_actor(who: str, lang: str = "uk") -> str:
@@ -2161,7 +2171,7 @@ def localize(obj, lang: str = "uk", plugins: bool = True):
             return obj
         ours = plugins and not {"tool", "risk"} <= obj.keys()       # запит агента на дозвіл
         return {k: (v if k in _RAW else [tr_log(x, lang) if isinstance(x, str) else localize(x, lang, ours) for x in v] if k == "lines" and isinstance(v, list)
-                    else [_ROLE_IN.sub(lambda m: f"{m[1]} (role: {tr(m[2], lang, ours)}){m[3]}", x) if isinstance(x, str) else localize(x, lang, ours) for x in v] if k == "errands" and isinstance(v, list)
+                    else [_ROLE_IN.sub(lambda m: f"{m[1]} (role: {_role(m[2], lang)}){m[3]}", x) if isinstance(x, str) else localize(x, lang, ours) for x in v] if k == "errands" and isinstance(v, list)
                     else (_log_text(v) or tr(v, lang, ours)) if k == "detail" and "last_ok" in obj and isinstance(v, str)      # стан копії: підсумок із її журналу
                     else tr_actor(v, lang) if k == "actor" and isinstance(v, str)
                     else tr(v, lang, ours) if k in _FIELDS and isinstance(v, str)

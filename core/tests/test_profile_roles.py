@@ -6,7 +6,7 @@ import logging
 import shutil
 import types
 
-from aihome_cc import agent_roles, home, i18n, own_roles, paths, profile as P, profile_check as PC, profile_collect as PL, profile_file as PF, role_store as RS
+from aihome_cc import agent_roles, home, i18n, own_roles, paths, profile as P, profile_check as PC, profile_collect as PL, profile_file as PF, profile_roles as PR, role_store as RS
 from aihome_cc.config import Config
 from aihome_cc.seal import Seal
 
@@ -49,20 +49,30 @@ def machine(store=None):
     return store, f, seal, P.Profile(f, seal, lambda: store)
 
 
+def bare(r): return {k: v for k, v in r.items() if k != "id"}
 def roles(f, seal): return RS.RoleStore(f, log, paths.STATE / "agent_roles.json", seal)
 def saved(name): return json.loads((paths.STATE / name).read_text(encoding="utf-8"))
 def write(name, v): (paths.STATE / name).write_text(json.dumps(v), encoding="utf-8")
 def here(seal, *rows): write("agent_roles.json", list(rows)); seal.stamp(RS.SEAL, RS.RoleStore._payload(list(rows)))
 
 
+def pack(rs, errands): return base64.b64encode(PF.lock({"v": 1, "config": {"ha": {"url": "http://ha.test:8123"}}, "roles": rs, "errands": errands}, PW)).decode()
+
+
 def bring(m, rs, errands):
-    """Прийняти файл і перезапустити ядро. Повертає (ролі після старту, доручення, сховище ролей)."""
+    """Прийняти файл і перезапустити ядро. Повертає (ролі після старту, доручення, сховище ролей). Показане до згоди має справдитись."""
     _st, f, seal, prof = m
-    prof.bring(base64.b64encode(PF.lock({"v": 1, "config": {"ha": {"url": "http://ha.test:8123"}}, "roles": rs, "errands": errands}, PW)).decode(), PW, "ui")
+    own_roles.publish([])
+    shown = prof.preview(pack(rs, errands), PW)["summary"]
+    prof.bring(pack(rs, errands), PW, "ui")
     said = P.apply(f.config, seal, log)
     assert said.startswith("Налаштування перенесено"), said
     s = roles(f, seal)
-    return own_roles.listed(), saved("errands.json"), s
+    got, er = own_roles.listed(), saved("errands.json")
+    check("показане до згоди — те, що стало", all(r in got for r in shown["own_roles"]) and shown["homeless"] == [e["title"] for e in er if agent_roles.role_of(e) == "?"]
+          and shown["errands"] == [f"{e['title']} (роль: {agent_roles.title(agent_roles.role_of(e))}) → {e['prompt']}" for e in er] and ("вибрати роль" in said) == bool(shown["homeless"]))
+    m[3].why = shown["roles_why"]
+    return got, er, s
 
 
 # ---- туди й назад ----
@@ -82,11 +92,20 @@ check("слова людини в ролі не перекладаються, н
 m = machine()
 own_roles.publish([])                            # інший процес, інший комп'ютер
 said = m[3].preview(out["data"], PW)["summary"]
-check("до застосування видно, що дозволяє роль, і нічого не записано", said["own_roles"] == s["own_roles"] and said["errands"] == s["errands"] and not (paths.STATE / "agent_roles.json").exists())
+check("до застосування видно, що дозволяє роль, і нічого не записано", [bare(r) for r in said["own_roles"]] == [role()] and said["errands"] == s["errands"] and not (paths.STATE / "agent_roles.json").exists())
 m[3].bring(out["data"], PW, "ui"); P.apply(m[1].config, m[2], log)
 st = roles(m[1], m[2])
-check("після старту роль чинна, печатка визнана", not st.problem and own_roles.listed() == [{"id": A, **role()}])
-check("доручення з нею стоїть на паузі", [(e["id"], e.get("role"), e["paused"]) for e in saved("errands.json")] == [("e1", A, True), ("e2", None, True), ("e3", "watcher", True)])
+check("після старту роль чинна, печатка визнана", not st.problem and [bare(r) for r in own_roles.listed()] == [role()])
+new = own_roles.listed()[0]["id"]
+check("id свій, від змісту: тут нічого не могло на нього посилатись", new != A and own_roles.ID.fullmatch(new))
+check("доручення з нею стоїть на паузі", [(e["id"], e.get("role"), e["paused"]) for e in saved("errands.json")] == [("e1", new, True), ("e2", None, True), ("e3", "watcher", True)])
+
+said = i18n.localize({"errands": ["Звіт (роль: Завдання) → x", "Звіт (роль: Оглядач (2)) → x", "Звіт (роль: Наглядач) → x", "Звіт (роль: невідома) → x"]}, "en")["errands"]
+check("у рядку доручення перекладено лише наші назви ролей", said[:2] == ["Звіт (role: Завдання) → x", "Звіт (role: Оглядач (2)) → x"] and "Наглядач" not in said[2] and "невідома" not in said[3])
+m = machine(); m[1].config.set("ha.url", "http://ha.test:8123"); write("errands.json", [errand()])
+m[1].roles = types.SimpleNamespace(verify=lambda force: None, problem=RS.SILENT)
+try: m[3].export(PW, "ui"); check("ролі не звірено — профілю немає", False)
+except PF.ProfileError as e: check("ролі не звірено — профілю немає", str(e) == RS.SILENT)
 
 # ---- збіги з тутешніми ----
 m = machine(); here(m[2], {"id": A, **role("Моя", areas={"home": "act"})})
@@ -98,7 +117,7 @@ rows, er, st = bring(m, [{"id": A, **role()}], [errand()])
 check("така сама роль уже є — друга не потрібна", not st.problem and [r["id"] for r in rows] == [B] and er[0]["role"] == B)
 m = machine(); here(m[2], {"id": B, **role("оглядач", ask=False)})
 rows, er, st = bring(m, [{"id": A, **role()}], [errand()])
-check("назву зайнято", [r["title"] for r in rows] == ["оглядач", "Оглядач (2)"] and er[0]["role"] == A)
+check("назву зайнято", [r["title"] for r in rows] == ["оглядач", "Оглядач (2)"] and er[0]["role"] == rows[1]["id"])
 builtin = next(r["title"] for r in agent_roles.ROLES.values())
 m = machine(); long = "Д" * own_roles.MAX_TITLE
 rows, er, st = bring(m, [{"id": A, **role(builtin)}, {"id": B, **role(long)}, {"id": C, **role(long, ask=False)}], [errand(), errand("e2", B), errand("e3", C)])
@@ -106,14 +125,26 @@ check("назва вбудованої ролі не підмінює її, до
       and len(rows[2]["title"]) <= own_roles.MAX_TITLE and not st.problem)
 m = machine(); here(m[2], *({"id": f"own-{i:08x}", **role(f"Р{i}")} for i in range(100, 100 + RS.MAX)))
 rows, er, st = bring(m, [{"id": A, **role()}], [errand()])
-check("місця немає: роль не створено, доручення без чинної ролі, а не без обмежень", len(rows) == RS.MAX and agent_roles.role_of(er[0]) == "?")
+check("місця немає: роль не створено, доручення без чинної ролі, а не без обмежень", len(rows) == RS.MAX and agent_roles.role_of(er[0]) == "?" and m[3].why == PR.FULL)
+
+wide = {"id": A, **role("Моя широка", areas={"home": "act"}, cli=["edit", "shell"], ask=False)}
+for what, rs in (("зіпсоване", [{"id": A, **role(areas={"нове": "act"})}]), ("відсутнє", [])):
+    m = machine(); here(m[2], wide)
+    rows, er, st = bring(m, rs, [errand()])
+    check(f"{what} визначення й тутешня роль із тим самим id: доручення її не дістає", rows == [wide] and er[0]["role"] == "")
+m = machine(); here(m[2], wide, *({"id": f"own-{i:08x}", **role(f"Р{i}")} for i in range(101, 100 + RS.MAX)))
+rows, er, st = bring(m, [{"id": A, **role()}], [errand()])
+check("місця немає, id зайнято ширшою — теж не дістає", len(rows) == RS.MAX and er[0]["role"] == "")
+m = machine(); rows, er, st = bring(m, [{"id": A, **role()}], [errand()]); guess = rows[0]["id"]
+m = machine(); rows, er, st = bring(m, [{"id": A, **role()}], [errand(), errand("e2", guess)])
+check("вгаданий новий id не дає ролі", [e["role"] for e in er] == [guess, ""])
 
 # ---- чужий і зіпсований вміст ----
 for what, bad in (("невідомий розділ", role(areas={"home": "read", "нове": "act"})), ("невідомий рівень", role(areas={"home": "усе"})), ("невідома можливість", role(cli=["files", "усе"])),
-                  ("без можливостей", role(areas={}, cli=[])), ("без назви", role("")), ("довгі вказівки", role(text="x" * (own_roles.MAX_TEXT + 1))), ("керівні знаки", role(note="a\x1b[2J")),
+                  ("без можливостей", role(areas={}, cli=[])), ("без назви", role("")), ("довгі вказівки", role(text="x" * (own_roles.MAX_TEXT + 1))), ("керівні знаки", role(note="a\x1b[2J")), ("перевертання тексту", role("Оглядач\u202e")), ("невидима назва", role("\u200b")), ("розділювач рядків", role(note="a\u2028b")),
                   ("не словник", 5)):
     p = PC.check({"v": 1, "roles": [{"id": A, **bad} if isinstance(bad, dict) else bad], "errands": [errand()]})
-    check("визначення відкинуто: " + what, p["roles"] == [] and p["errands"][0]["role"] == A and PC.summary(p)["homeless"] == ["Звіт e1"])
+    check("визначення відкинуто: " + what, p["roles"] == [] and p["errands"][0]["role"] == "" and PC.summary(p)["homeless"] == ["Звіт e1"])
 m = machine()
 rows, er, st = bring(m, [{"id": A, **role(areas={"нове": "act"})}], [errand()])
 check("зіпсована роль: нічого не створено, доручення не запуститься", rows == [] and not (paths.STATE / "agent_roles.json").exists() and agent_roles.role_of(er[0]) == "?" and er[0]["paused"])
@@ -130,13 +161,24 @@ check("старий профіль без ролей", PC.check({"v": 1, "errand
 m = machine(); here(m[2], {"id": B, **role("Моя")}); write("agent_roles.json", [{"id": B, **role("Моя", areas={"home": "act"}, ask=False)}])
 was = (paths.STATE / "agent_roles.json").read_bytes()
 rows, er, st = bring(m, [{"id": A, **role()}], [errand()])
-check("файл, змінений не через Mozok, імпорт не робить чинним", st.problem == RS.CHANGED and rows == [] and (paths.STATE / "agent_roles.json").read_bytes() == was and agent_roles.role_of(er[0]) == "?")
+check("файл, змінений не через Mozok, імпорт не робить чинним", st.problem == RS.CHANGED and rows == [] and (paths.STATE / "agent_roles.json").read_bytes() == was and er[0]["role"] == "" and m[3].why == PR.CHANGED)
 m = machine(); write("agent_roles.json", [{"id": B, **role("Підкинута")}])
 rows, er, st = bring(m, [{"id": A, **role()}], [errand()])
 check("файл без печатки — теж", st.problem == RS.CHANGED and rows == [])
 m = machine(); here(m[2], {"id": B, **role("Моя")}); m = machine(m[0])
 rows, er, st = bring(m, [{"id": A, **role()}], [errand()])
-check("Mozok поставили заново, печатка лишилась у сховищі: роль переноситься", not st.problem and [r["id"] for r in rows] == [A])
+check("Mozok поставили заново, печатка лишилась у сховищі: роль переноситься", not st.problem and [bare(r) for r in rows] == [role()])
+m = machine(); write("agent_roles.json", "[" * 5000); (paths.STATE / "agent_roles.json").write_text("[" * 5000, encoding="utf-8")
+rows, er, st = bring(m, [{"id": A, **role()}], [errand()])
+check("файл із тисячами дужок — не визнано, а не «чекаємо на диск»", rows == [] and er[0]["role"] == "")
+m = machine(); here(m[2], {"id": B, **role("Новіша", areas={"space": "read"})})
+rows, er, st = bring(m, [{"id": A, **role()}], [errand()])
+check("перелік від новішої версії не переписано", [r["id"] for r in saved("agent_roles.json")] == [B] and er[0]["role"] == "")
+m = machine()
+class Mute:
+    def check(self, *a): return "off"
+try: PR.settle([{"id": A, **role()}], [errand()], b"[]", Mute()); check("сховище мовчить — перенесення чекає", False)
+except OSError: check("сховище мовчить — перенесення чекає", True)
 
 # ---- відкат ----
 m = machine(); here(m[2], {"id": B, **role("Моя")})

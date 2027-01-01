@@ -105,14 +105,14 @@ def _plan(p: dict, config, seal) -> dict:
     from .config import _deep_merge
     from .jobs import read_defs
     from .plugins import Plugins
-    from .profile_roles import settle
+    from .profile_roles import homeless, settle
     from .protect import Protect
     from .role_store import RoleStore
 
     def dump(v) -> bytes:
         return json.dumps(v, ensure_ascii=False, indent=1).encode("utf-8")
     files, sealed = {}, {}
-    roles, errands = settle(p.get("roles") or [], p["errands"], _peek(paths.STATE / "agent_roles.json"), seal)
+    roles, used, errands, _why = settle(p.get("roles") or [], p["errands"], _peek(paths.STATE / "agent_roles.json"), seal)
     if roles:
         files["agent_roles.json"], sealed["agent_roles.json"] = dump(roles), RoleStore._payload(roles)
     if p["plugins"]:                             # довіра від колишнього плагіна з тією самою назвою
@@ -134,7 +134,7 @@ def _plan(p: dict, config, seal) -> dict:
     files["setup.json"] = json.dumps({**_read("setup.json", dict), "started": True}).encode("utf-8")      # решту кроків доведе майстер
     if (secrets := _peek(STAGED_SECRETS)) is not None:
         files["secrets"] = secrets
-    return {"files": files, "sealed": sealed,
+    return {"files": files, "sealed": sealed, "homeless": bool(homeless(errands, used)),
             "held": {jid: {"paused": True, **({"mode": "native"} if jid in p["job_modes"] else {})} for jid in sorted(held)},
             "config": {s: _deep_merge(config.get(s) or {}, v) if isinstance(v, dict) else v for s, v in p["config"].items()},
             "plugins": {pid: {n: base64.b64decode(b) for n, b in inside.items()} for pid, inside in p["plugins"].items()}}

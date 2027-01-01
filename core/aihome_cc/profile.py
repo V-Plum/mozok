@@ -36,6 +36,7 @@ from . import paths
 from .profile_file import NOT_OURS, ProfileError, lock, unlock
 from .profile_collect import MAX_FILE, SERVICE, _accounts, _keyring, _own_jobs, collect
 from .profile_check import check, summary
+from .profile_roles import settle
 from .profile_place import BEFORE, NEW, STAGED_SECRETS, TRIED, _keys_in, _peek, _plan, _remember, _spread, _tmp, _undo, _write
 
 STAGED, SEAL = paths.STATE / "profile_import.json", "profile_import"
@@ -257,7 +258,8 @@ def apply(config, seal, log) -> str | None:
             return AGAIN
         return _close(seal, log, FAILED)
     log.info("профіль: налаштування перенесено")
-    return _close(seal, log, "Налаштування перенесено з іншого комп'ютера. Завдання, копії й доручення стоять на паузі, плагіни вимкнені")
+    return _close(seal, log, "Налаштування перенесено з іншого комп'ютера. Завдання, копії й доручення стоять на паузі, плагіни вимкнені"
+                  + (". Деяким дорученням треба вибрати роль заново: «Агенти» → «Доручення»" if plan["homeless"] else ""))
 
 
 def _close(seal, log, text: str) -> str:
@@ -339,10 +341,18 @@ class Profile:
             raise ProfileError(NOT_OURS) from None
         return check(unlock(blob, password if isinstance(password, str) else ""))
 
+    def _seen(self, p: dict) -> dict:
+        """Підсумок для людини: ролі й доручення — такими, якими вони ляжуть саме на цей комп'ютер."""
+        try:
+            s = settle(p["roles"], p["errands"], _peek(paths.STATE / "agent_roles.json"), self.seal)
+        except OSError:
+            raise ProfileError("Перелік власних ролей зараз не звірити: диск або сховище паролів не відповідає. Спробуйте ще раз.") from None
+        return summary({**p, "roles": s.used, "errands": s.errands}, s.why)
+
     def preview(self, data, password) -> dict:
         if configured(self.facade):
             raise ProfileError(BUSY)
-        return {"summary": summary(self._open(data, password))}
+        return {"summary": self._seen(self._open(data, password))}
 
     def bring(self, data, password, actor: str, rules: bool = False) -> dict:
         """rules — людина окремо погодилась на сталі дозволи з файла: вони діють без запиту."""
@@ -355,9 +365,10 @@ class Profile:
                 for part in (j, j.get("native") or {}):
                     if part.get("risk") == "safe":
                         part["risk"] = "confirm"
+        seen = self._seen(p)
         stage(p, self.seal, self._kr)
         self.facade.journal.add(actor, "profile.import", True, "Профіль з іншого комп'ютера прийнято: налаштування почнуть діяти після перезапуску Mozok")
-        return {"summary": summary(p), "restart": True}
+        return {"summary": seen, "restart": True}
 
     def cancel(self, actor: str) -> dict:
         """Передумали до перезапуску."""
