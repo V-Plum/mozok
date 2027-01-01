@@ -44,7 +44,7 @@ for role, when in (("watcher", "never"), ("network", "never"), ("maker", "untrus
     check(f"{role}: місток називає розмову, а ключа в командному рядку немає", f'MOZOK_CHAT = "{x.meta["id"]}"' in " ".join(f) and x.key and x.key not in " ".join(s.argv) and st["config"]["mcp_servers.mozok.env.MOZOK_CHAT_KEY"] == x.key)
     x.stop()
 x = new(""); s = go(x); st = s.of("thread/start")[0]
-check("без ролі все, як було", "developerInstructions" not in st and not s.of("config/read") and "--role" not in flags(s)[0] and not any("features." in a for a in flags(s)) and st["approvalPolicy"] == "on-request"); reg.close(x.meta["id"])
+check("без ролі все, як було", "developerInstructions" not in st and not s.of("config/read") and "--role" not in flags(s)[0] and [a for a in flags(s) if "features." in a] == ["features.unified_exec_tty=false"] and st["approvalPolicy"] == "on-request"); reg.close(x.meta["id"])
 x = new("watcher", mcp={"дивна назва": {}}); check("сервер, якого не вимкнути, — розмова не починається", raises(lambda: x.send("раз", "ui"), "чужі сервери")); reg.close(x.meta["id"])
 x = new("maker"); x.meta["mode"] = "auto"; s = go(x); check("режим із файла ширшим роль не зробить", s.of("thread/start")[0]["sandbox"] == "read-only" and s.of("thread/start")[0]["approvalsReviewer"] == "user"); reg.close(x.meta["id"])
 x = new("maker", "plan"); s = go(x); check("«план»: Codex не питає нічого, крім хука", s.of("thread/start")[0]["approvalPolicy"] == "never"); reg.close(x.meta["id"])
@@ -61,8 +61,9 @@ for role in CX.TOOLS:
 check("майстер: команда без згоди — стоп", dies("maker", **CMD))
 x = new("watcher"); s = go(x); s.item("started", type="mcpToolCall", id="m1", server="mozok", tool="mozok_state", arguments={}); s.item("completed", type="reasoning", id="r", summary=[]); s.item("completed", type="agentMessage", id="a", text="ок")
 check("своє — дозволено", settle(lambda: "ок" in said(x, "text")) and s.code is None); reg.close(x.meta["id"])
-x = new("maker"); s = go(x); s.ev("item/commandExecution/terminalInteraction", itemId="e1", processId="1", stdin=""); time.sleep(0.1); calm = s.code is None
-s.ev("item/commandExecution/terminalInteraction", itemId="e1", processId="1", stdin="hostname\n"); check("ввід у запущену програму — стоп, читання її виводу — ні", calm and settle(lambda: s.code is not None)); reg.close(x.meta["id"])
+for role in ("maker", ""):
+    x = new(role); s = go(x); s.ev("item/commandExecution/terminalInteraction", itemId="e1", processId="1", stdin=""); s.ev("item/commandExecution/terminalInteraction", itemId="e1", processId="1", stdin="\x03"); time.sleep(0.1); calm = s.code is None
+    s.ev("item/commandExecution/terminalInteraction", itemId="e1", processId="1", stdin="hostname\n"); check(f"ввід у запущену програму — стоп, читання її виводу й Ctrl+C — ні ({role or 'без ролі'})", calm and settle(lambda: s.code is not None)); reg.close(x.meta["id"])
 
 # ---- «Майстер»: одна картка на одну команду ----
 APPROVE = "item/commandExecution/requestApproval"

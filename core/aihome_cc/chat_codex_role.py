@@ -97,9 +97,9 @@ class CodexRole:
                 self._halt_unsafe("Codex змінив файли без вашої згоди, тож розмову зупинено.")
         return True
 
-    def _role_typed(self, p: dict) -> None:
-        """Ввід у запущену програму: хука він не кличе, тож у розмові з роллю його не буває."""
-        if self._role() and str(p.get("stdin") or ""):
+    def _typed_in(self, p: dict) -> None:
+        """Ввід у запущену програму: хука він не кличе, тож не має його бути в жодній розмові (AH-341). Ctrl+C — не ввід: так агент зупиняє своє."""
+        if str(p.get("stdin") or "").strip("\x03"):
             self._halt_unsafe("Codex вводив текст у запущену програму без вашої згоди, тож розмову зупинено.")
 
     def _same_folder(self, cwd) -> bool:

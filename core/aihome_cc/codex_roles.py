@@ -16,8 +16,10 @@ _ACTS = {"commandExecution": SHELL, "fileChange": PATCH}
 
 # Вимикаємо все, чого роль не має, ще до хука: інструмента просто немає. Повідомлення «немає такого» дешевше за відмову.
 _OFF = ("apps", "plugins", "image_generation", "browser_use", "browser_use_external", "in_app_browser", "computer_use", "tool_suggest", "goals", "sleep_tool",
-        "memories", "view_image",
-        "unified_exec_tty")              # ввід у вже запущену програму хука не кличе й дозволу не питає: без tty писати нікуди
+        "memories", "view_image")
+# Ввід у вже запущену програму хука не кличе й дозволу не питає, тож агент міг би дописувати команди в дозволений процес. Без tty писати
+# нікуди. Діє в кожній розмові з Codex, з роллю чи без (AH-341).
+NO_TYPING = "features.unified_exec_tty=false"
 
 
 def known(role: str) -> bool:
@@ -47,7 +49,7 @@ def asks(role: str, tool: str) -> bool:
 
 def flags(role: str) -> list[str]:
     off = [*_OFF, *(() if SHELL in TOOLS.get(role, ()) else ("shell_tool",))]
-    return [x for f in off for x in ("-c", f"features.{f}=false")] + ["-c", 'web_search="disabled"']
+    return [x for f in off for x in ("-c", f"features.{f}=false")] + ["-c", NO_TYPING, "-c", 'web_search="disabled"']
 
 
 def config(servers) -> dict:

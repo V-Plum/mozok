@@ -131,7 +131,7 @@ class CodexChat(CodexRole, Chat):
         out, role, more = [exe, "app-server"], self._role(), self._role_hook()
         for event, flag, rest, wait in (("PreToolUse", "--undo", more, HOOK_WAIT if more else 15), ("PostToolUse", "--undo-after", "", 15)):
             out += ["-c", f'hooks.{event}=[{{matcher="*",hooks=[{{type="command",command={json.dumps(f"{call} {flag} {undo}{rest}")},timeout={wait}}}]}}]']
-        out += codex_roles.flags(role) if role else []
+        out += codex_roles.flags(role) if role else ["-c", codex_roles.NO_TYPING]
         bridge = self._role_bridge()
         if bridge or self.reg.kit is not None:
             mcp = codex_mcp(bridge) if bridge else self.reg.kit.codex_args()
@@ -464,7 +464,7 @@ class CodexChat(CodexRole, Chat):
         elif kind == "hook/completed":
             self._hooked(p.get("run") or {})
         elif kind == "item/commandExecution/terminalInteraction":
-            self._role_typed(p)
+            self._typed_in(p)
 
     def _hooked(self, run: dict):
         """Наш хук перед викликом: відмовив — видно у стрічці; не спрацював — далі без запобіжника не йдемо."""
