@@ -17,13 +17,20 @@ _NAMED = re.compile(r"(?i)passw(?:or)?d|passphrase|passcode|(?<![a-z])(?:pass|pw
 _PLAIN = re.compile(r"(?i)(?:page|next|sync|continuation|cancel\w*)[_\-]?token$|tokeni[sz]|(?:policy|length|count|limit|type|enabled|required|expires?(?:_?(?:in|at))?|_?id|url|path|file|name|label|placeholder|hint|title|message|error|colou?r|consent)$")
 _TOKENS = re.compile(r"(?i)tokens?(?:_\w+)?$|_tokens?$")
 _REF = re.compile(r"\$\{[^}\n]*\}|\$env:\w+|(?<!')\$[A-Za-z_]\w*|%[A-Za-z_]\w*%|\{\{[^}\n]*\}\}|<(?!/)[^<>\n\d]{1,60}>(?![^<\n]*</)")      # '$…' в одинарних лапках і <тег>…</тег> — не посилання
-# Код, який лише бере чи перевіряє секрет: «self.token = token», «apiKey: process.env.API_KEY», «conf["token"]», «token === undefined».
-_CODE = [(re.compile(r":="), "="), (re.compile(r"[!=]==?[ \t]*(?:undefined|null|nil|None|true|false|True|False|[\"']{2})"), " "), (re.compile(r"([:=][ \t]*)(?:await|new|yield)[ \t]+"), r"\1"),
-         (re.compile(r"([:=][ \t]*)[A-Za-z_][\w.]{0,80}\[[ \t]*[\"'][^\"'\n]{0,80}[\"'][ \t]*\]"), r"\1•••"), (re.compile(r"([:=][ \t]*)(?![A-Za-z_.]*\d)[A-Za-z_]+(?:\??\.[A-Za-z_]+)+(?=[,;)\s]|$)"), r"\1•••"),
+# Порівняння й назви на кшталт «passwordLabel» — не значення ніде.
+_ALWAYS = [(re.compile(r":="), "="),
+           (re.compile(r"[!=]==?[ \t]*(?:undefined|null|nil|None|true|false|True|False|[\"']{2})"), " "),
+           (re.compile(r"(?i)[\w\-]{0,60}(?:password|passwd|token|secret|key)[\w\-]{0,20}?(?:label|placeholder|hint|title|message|error|colou?r)(?![\w])"), "x")]
+# У файлі з кодом слово без лапок — назва, а не сам пароль: «self.token = token», «apiKey: process.env.API_KEY», «conf["token"]».
+# У команді, YAML чи .env те саме слово без лапок і є паролем, тож там цих правил немає.
+_CODE = [(re.compile(r"([:=][ \t]*)(?:await|new|yield)[ \t]+"), r"\1"),
+         (re.compile(r"([:=][ \t]*)[A-Za-z_][\w.]{0,80}\[[ \t]*[\"'][^\"'\n]{0,80}[\"'][ \t]*\]"), r"\1•••"),
+         (re.compile(r"([:=][ \t]*)(?![A-Za-z_.]*\d)[A-Za-z_]+(?:\??\.[A-Za-z_]+)+(?=[,;)\s]|$)"), r"\1•••"),
          (re.compile(r"(:[ \t]*)[A-Z][A-Za-z]{1,20}\[[^\]\n\d]{1,80}\]"), r"\1•••"),
-         (re.compile(r"(?i)([:=][ \t]*)[a-z_]{0,40}(?:password|passwd|token|secret|key|credentials?)(?=[,;)\s]|$)"), r"\1•••"),
-         (re.compile(r"(?i)[\w\-]{0,60}(?:password|passwd|token|secret|key)[\w\-]{0,20}?(?:label|placeholder|hint|title|message|error|colou?r)(?![\w])"), "x"),
-         (re.compile(r"(?i)([:=][ \t]*)(?:must|should|cannot|can|is|are|not|required|invalid|missing|too|stored|read|taken|from|in|зберіга\w+|брати|беремо|береться|лежить|має|не|у|в|із|зі|з|через|від|лише)(?=[ \t]+[^\W\d])"), r"\1•••")]
+         (re.compile(r"(?i)([:=][ \t]*)[a-z_]{0,40}(?:password|passwd|token|secret|key|credentials?)(?=[,;)\s]|$)"), r"\1•••")]
+# Розповідь: «Токен: брати зі сховища». Лише в планах, текстах .md і повідомленнях у коді.
+_PROSE = [(re.compile(r"(?i)([:=][ \t]*)(?:must|should|cannot|can|is|are|not|required|invalid|missing|too|stored|read|taken|from|in|зберіга\w+|брати|беремо|береться|лежить|має|не|у|в|із|зі|з|через|від|лише)(?=[ \t]+[^\W\d])"), r"\1•••")]
+_CODE_FILE = re.compile(r"(?i)\.(?:py|pyi|[cm]?[jt]sx?|svelte|vue|go|rs|java|kt|kts|cs|c|cc|cpp|h|hpp|swift|rb|php|lua|dart|css|scss|gd)$")
 _CALL = re.compile(r"\$\(|\b[A-Za-z_][\w.]*\(")
 _BLOCK = re.compile(r"(?m)^([ \t]*(?:async |}? ?)?(?:if|elif|else|while|for|def|class|with|except|case)\b[^\n]*):[ \t]*$")
 _WORDS = re.compile(r"(?i)([:=][ \t]*)([\"'])(?:passwords?|parole?|парол[ьі]|tokens?|токени?|secrets?|секрети?|passphrase|pin|пін)\2")
@@ -81,10 +88,18 @@ def _filled(name: str, v) -> bool:
     return bool(text) and not re.fullmatch(r"(?i)[*•.\-_x]+|(?:bearer|basic)|true|false|yes|no|on|off|так|ні|none|null|[a-z_][\w.]*\(\)", text)
 
 
-def _calm(text: str) -> str:
+def _kind(data) -> list:
+    """Які послаблення доречні: правка файла з кодом, розповідь чи жодних."""
+    files = [str(x) for x in getattr(data, "paths", ())] or [data[k] for k in ("file_path", "notebook_path", "path") if isinstance(data, dict) and isinstance(data.get(k), str)]
+    if files:
+        return [*_CODE, *_PROSE] if all(_CODE_FILE.search(x) for x in files) else _PROSE if all(x.lower().endswith(".md") for x in files) else []
+    return _PROSE if isinstance(data, dict) and isinstance(data.get("plan"), str) else []
+
+
+def _calm(text: str, more=()) -> str:
     """Те, що лише посилається на секрет, — позначкою, яку маскування обминає; вміст дужок лишається на перевірку."""
     text = _REF.sub("•••", _WORDS.sub(r"\1•••", _BLOCK.sub(r"\1", text)))
-    for rule, to in _CODE:
+    for rule, to in (*_ALWAYS, *more):
         text = rule.sub(to, text)
     text = _CALL.sub("••• (", text)
     return _CARRY.sub("•••", _CARRY.sub("•••", text))
@@ -95,29 +110,34 @@ def knows(text: str, known) -> bool:
     return any(isinstance(k, str) and len(k) >= 6 and k in text for k in known)
 
 
-def _told(text: str, known) -> bool:
+def _told(text: str, known, more=()) -> bool:
     """Чи видно секрет у самому тексті."""
     if knows(text, known) or _SETS.search(_REF.sub("•••", text)):
         return True
-    text = _calm(text)
+    text = _calm(text, more)
     return bool(_COMMANDS.search(text)) or chat_text.mask(text) != text
 
 
-def _label(value: dict) -> str | None:
-    """Поле, яке називає сусіднє: {"name": "DB_PASSWORD", "value": …}, {"path": ["wifi", "password"], …}."""
+def _label(value: dict) -> list[tuple[str, str]]:
+    """Поля, які називають сусіднє: {"name": "DB_PASSWORD", "value": …}, {"path": ["wifi", "password"], …}."""
+    out = []
     for k in _WHAT:
         n = value.get(k)
         n = n.get("name") if isinstance(n, dict) else n[-1] if isinstance(n, (list, tuple)) and n else n
-        if _names(n) and not (k == "path" and isinstance(value[k], str) and re.search(r"[\\/.]", n)):
-            return k
-    return None
+        if k == "path" and isinstance(n, str):
+            n = re.split(r"[\\/.]", n)[-1]             # «/mqtt/password», «mqtt.password»
+        if _names(n):
+            out.append((k, n))
+    return out
 
 
 def _pairs(value, under: bool = False) -> bool:
     """Поле, назване паролем (і все в ньому), або пара «назва — значення» в сусідніх полях."""
     if isinstance(value, dict):
         what = _label(value)
-        near = () if what is None else _VALUE if what in ("name", "key") else (*_VALUE, *_TYPED)
+        # «Token Ring» у полі name чи файл «docs/token» — ще не назва секрету для тексту поруч, а «DB_PASSWORD» — назва.
+        sure = any(k not in ("name", "key", "path") or k != "path" and not re.search(r"\s", n) or k == "path" and isinstance(value[k], (list, tuple)) for k, n in what)
+        near = () if not what else (*_VALUE, *_TYPED) if sure else _VALUE
         for k, v in value.items():
             named = under or _names(str(k)) or k in near
             if _pairs(v, named) if isinstance(v, (dict, list, tuple)) else named and _filled(str(k), v):
@@ -141,7 +161,8 @@ def holds_secret(data, known=(), *texts: str) -> bool:
     if _pairs(data) or secret_file(data):
         return True
     keys = "\n".join(dict.fromkeys(k for k, _v in fields if len(k) > 20))      # назвою поля може бути що завгодно
-    return any(_told(x, known) for x in dict.fromkeys((*texts, keys, *(v for _k, v in fields), *_rows(data))) if x)
+    more = _kind(data)
+    return any(_told(x, known, more) for x in dict.fromkeys((*texts, keys, *(v for _k, v in fields), *_rows(data))) if x)
 
 
 def secret_file(data) -> bool:
