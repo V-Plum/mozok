@@ -20,7 +20,7 @@ sudo apt install ./mozok-desktop_amd64.deb
 
 Open Mozok from the list of applications and choose “On this computer”. The system asks for an administrator's password, and the window
 installs the service, shows the recovery key and asks you to think of a PIN. Nothing has to be typed in a terminal. Save the
-recovery key outside this computer.
+recovery key outside this computer. If you missed it, `sudo cat /etc/mozok/vault.key` shows it.
 
 - The service works on when the window is closed, and starts with the computer.
 - Access from the network stays off until you switch it on in the settings; the window on this computer does not need it.

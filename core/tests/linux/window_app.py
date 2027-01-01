@@ -219,6 +219,7 @@ def main():
     check("once it is out of sight, the window starts its new version in the same place", until(lambda: app.poll() is None and os.stat("/proc/%d/exe" % app.pid).st_ino != before, 90) and live(90))
     start("mozok-desktop").wait(20)                              # другий запуск показує те саме вікно
     check("the new one comes back into sight", window() and app.poll() is None)
+    time.sleep(3)
     shot("7-new-version")
     person("xdotool", "key", "--clearmodifiers", "alt+F4")
     check("there is no tray here: closing the window quits it, and the service works on", until(lambda: app.poll() is not None, 20) and service())

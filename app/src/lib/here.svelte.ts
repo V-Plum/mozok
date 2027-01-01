@@ -42,6 +42,7 @@ function fail(text: string): void {
 }
 
 function take(m: Said): void {
+  if (here.step === "") return; // людина скасувала або про збій уже сказано: решта слів помічника ні до чого
   if (m.exit !== undefined) return ended(m.exit, m.why ?? "");
   heard = true;
   if (m.error) return fail(m.error);
@@ -85,7 +86,7 @@ export function hereStop(): void {
 }
 
 function ended(code: number, why: string): void {
-  if (here.error || here.step === "" || code === 0) return;
+  if (code === 0) return;
   if (!heard && code === 126) fail(t("Пароль адміністратора не введено."));
   else if (!heard && code === 127) fail(t("Система не дала цих прав або не має чим запитати пароль. Можна інакше: команда sudo mozok owner у терміналі дасть посилання для браузера."));
   else if (!heard && code === 2) fail(t("Служба Mozok тут старіша за це вікно. Оновіть її командою sudo mozok update."));
