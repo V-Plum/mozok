@@ -98,7 +98,6 @@ def run(place, state: pathlib.Path, secrets: list[str], agent_uid: int) -> list:
     before = c.files_bytes()
     check("an attachment that did not get there is a plain refusal", "Вкладення не передано" in (no(c.send, "ще", "ui", files=[{"name": "a.txt", "type": "text/plain", "data": "eA=="}]) or "") and c.files_bytes() == before)
     place.attach = kept_attach
-    check("undoing is honest about not being here", "ще недоступне" in (no(c.undo_plan, 1) or ""))
     code, reply, _ = place.run(second_opinion.argv("claude", "sonnet"), "дані", 20)
     got = second_opinion.parse(reply)
     check("the second opinion runs there too, in no project", code == 0 and got["uk"] == f"{agent_uid} /" and got["en"] == "дані", got)

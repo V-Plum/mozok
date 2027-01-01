@@ -105,8 +105,11 @@ class ChatAsk:
             self._settle(p, False, "Власник не відповів за годину.", "mozok", forced=True)
         with self.lock:
             self.pending.pop(req, None)
-        if p["allow"] and self.reg.place is None:   # поки картка чекала, файл могла змінити людина: скасування поверне її версію
-            for one in self._touches(tool, data):
+        files, place = self._touches(tool, data) if p["allow"] else [], self.reg.place      # поки картка чекала, файл могла змінити людина: скасування поверне її версію
+        if place is not None and files:
+            place.aside.yes("keep", chat=self.meta["id"], files=files, cwd=self.meta.get("cwd") or DEFAULT_CWD)      # не відповіли — слід у журналі, правці це не заважає
+        elif files:
+            for one in files:
                 agent_guard.keep_before(str(self.undo_dir), "Edit", {"file_path": one}, self.meta.get("cwd") or DEFAULT_CWD)
         out = {"allow": p["allow"], "message": p["message"]}
         if p["allow"] and p.get("answers"):         # відповіді їдуть агентові у вхідних даних інструмента — так їх чекає CLI

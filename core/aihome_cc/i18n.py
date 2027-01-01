@@ -157,7 +157,15 @@ EN = {
     "Забагато процесів агентів водночас.": "Too many agent processes at once.",
     "На Linux агенти працюють лише окремою службою mozok-agent, а її тут немає.": "On Linux agents run only in a separate service, mozok-agent, and it is not here.",
     "Ядро ще не має перевірки власника, тож агентів не запускає.": "The core cannot check the owner yet, so it does not start agents.",
-    "Скасування правок на Linux ще недоступне: файли агента належать його власному користувачеві.": "Undoing edits is not available on Linux yet: the agent's files belong to its own user.",
+    # решта можливостей агентів на Linux (AH-329)
+    "Служба агентів зайнята. Спробуйте ще раз за хвилину.": "The agents' service is busy. Try again in a minute.",
+    "Служба агентів не договорила: зміна могла відбутись лише частково. Оновіть сторінку й перевірте запис.": "The agents' service broke off: the change may have been made only in part. Refresh the page and check the record.",
+    "Служба агентів не змогла прочитати чи записати пам'ять.": "The agents' service could not read or write the memory.",
+    "Служба агентів не договорила: зміна могла відбутись. Оновіть перелік і перевірте сервер.": "The agents' service broke off: the change may have been made. Refresh the list and check the server.",
+    "Claude Code працює під окремим користувачем: увійти на сервер звідси не можна. Додайте ключ сервера заголовком.": "Claude Code runs under its own user: you cannot sign in to a server from here. Add the server's key as a header.",
+    "Вкажіть повний шлях до команди, без ~ і змінних.": "Give the full path to the command, without ~ or variables.",
+    "в імені файла є знаки не з UTF-8, звідси такий не змінюється": "the file name has characters that are not UTF-8, such a file is not changed from here",
+    "Скасування обірвалось: частину файлів могло бути вже повернуто. Відкрийте перелік ще раз — він покаже, що лишилось.": "The undo broke off: some files may already be restored. Open the list again to see what is left.",
     "Mozok: перевірити цю правку не вдалося, тож її не виконано.": "Mozok: this edit could not be checked, so it was not made.",
     "Служба агентів не відповідає. Подробиці — journalctl -u mozok-agent.": "The agents' service does not answer. Details: journalctl -u mozok-agent.",
     "Помічник у Telegram на Linux ще недоступний.": "The Telegram assistant is not available on Linux yet.",
@@ -1453,6 +1461,11 @@ def _adapt_text(body: str) -> str:
 
 _FIELD_EN = {"Назва": "Name", "Пояснення": "Note", "Вказівки агентові": "Instructions"}       # поля власної ролі
 _PATTERNS = [
+    (re.compile(r"^Агенти відповіли: «(.*)»$", re.S), "The agents answered: “{0}”", ()),      # AH-329
+    (re.compile(r"^Переліку правок не отримано: (.+)$", re.S), "The list of edits did not come: {0}", (0,)),
+    (re.compile(r"^Правок не скасовано: (.+)$", re.S), "The edits were not undone: {0}", (0,)),
+    (re.compile(r"^Скасування правок обірвалось: служба агентів не договорила\. Частину файлів могло бути вже повернуто; версії до скасування — у (.+)\.$", re.S),
+     "Undoing the edits broke off: the agents' service did not finish. Some files may already be restored; the versions from before it are in {0}.", ()),
     (re.compile(r"^Роль агентів «(.+)»: збережено$", re.S), "Agent role “{0}” saved", ()),
     (re.compile(r"^Роль агентів «(.+)»: вилучено$", re.S), "Agent role “{0}” removed", ()),
     (re.compile(r"^Роль «(.+)» ще використовують: розмов — (\d+), доручень — (\d+)\. Закрийте розмови й виберіть дорученням іншу роль\.$", re.S), "The role “{0}” is still in use: chats — {1}, errands — {2}. Close the chats and choose another role for the errands.", ()),

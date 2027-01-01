@@ -2,6 +2,7 @@
 from __future__ import annotations
 import asyncio
 import threading
+from functools import partial
 
 from starlette.concurrency import run_in_threadpool
 from starlette.routing import Route
@@ -68,9 +69,11 @@ def routes(facade: ServiceFacade, g) -> list:
         Право «дії»: пристрій лише для перегляду агентові не пише, тож і назви файлів теки йому ні до чого."""
         from .. import mentions
         chat = facade.chats.chats.get(r.query_params.get("chat") or "") if facade.chats else None
-        # агенти живуть окремо (AH-321): у їхні теки ядро не заглядає, підказок файлів немає
-        cwd = chat.meta.get("cwd") if chat is not None and facade.chats.place is None else ""
-        return _Json(await run_in_threadpool(mentions.search, r.query_params.get("q") or "", cwd or ""))
+        cwd, how = chat.meta.get("cwd") if chat is not None else "", {}
+        if cwd and facade.chats.place is not None:      # агенти живуть окремо: їхні теки обходить їхня служба (AH-329)
+            from ..agent_place import files
+            how["names"] = partial(files.names, facade.chats.place)
+        return _Json(await run_in_threadpool(partial(mentions.search, r.query_params.get("q") or "", cwd or "", **how)))
 
     async def chats_get(_r):
         return _Json(await run_in_threadpool(facade.chats.describe))

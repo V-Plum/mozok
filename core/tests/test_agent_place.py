@@ -34,6 +34,8 @@ import place_chat
 place = P.current(log)
 try:
     for row in place_chat.run(place, state, ["canary-1", "canary-2"], os.getuid()): check(*row)
+    import place_owner
+    for row in place_owner.run(place, pathlib.Path(tempfile.mkdtemp())): check(*row)
     # ---- помічник, що бреше: ядро не вірить ні в що, крім True ----
     def lying(reply):
         q = P.Place(log, sock, str(home)); q._helper = q.launcher.popen([sys.executable, "-u", "-c", f"import json, sys\nfor l in sys.stdin: print({reply!r}.replace('{{', '{{\"id\": \"' + json.loads(l)['id'] + '\", ', 1).replace(', }}', '}}'))"]); q._python = "/bin/false"; return q

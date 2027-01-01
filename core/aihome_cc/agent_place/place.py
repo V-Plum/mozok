@@ -11,6 +11,7 @@ import base64
 import json
 import os
 import secrets
+import subprocess
 import sys
 import threading
 import time
@@ -21,6 +22,7 @@ from .launch import AgentLauncher, AgentsDown, RemoteProcess
 SOCKET_ENV, HOME_ENV = "MOZOK_AGENT_SOCKET", "MOZOK_AGENT_HOME"
 ANSWER = 15.0                        # с на одне прохання до помічника, разом із чергою
 DOWN = 5.0                           # с після мовчання, коли не питаємо знову
+ONCE = 3                             # разових прохань водночас
 FRESH = 5.0                          # с, доки віримо, що claude і codex стоять, де стояли
 SILENT = "Служба агентів не відповідає."
 
@@ -94,8 +96,16 @@ class PlaceError(OSError):
     """Помічник служби агентів відмовив."""
 
 
+class CutShort(AgentsDown):
+    """Прохання почалось, а кінця не видно: що з нього встигло статись — невідомо."""
+
+
 class Place:
+    patience: float | None = None    # с на прохання; None — ANSWER
+    silence = DOWN
+
     def __init__(self, log, socket_path: str = "", home: str = "", python: str = sys.executable):
+        self._slots, self._aside, self._lock_aside = threading.BoundedSemaphore(ONCE), None, threading.Lock()
         self.log, self.launcher = log, AgentLauncher(socket_path or os.environ[SOCKET_ENV])
         self.home = home or os.environ.get(HOME_ENV) or "/var/lib/mozok-agent"
         self.state, self.work = self.home + "/mozok/state", self.home + "/work"
@@ -104,6 +114,15 @@ class Place:
         self._seen = Recent(lambda: self.ask("programs"), FRESH, log)
         self._kit: dict | None = None
         self._token = ""
+
+    @property
+    def aside(self) -> Place:
+        """Другий помічник, для показу (номери рядків) і копій перед правкою: файл, що не читається, не має зупинити перевірок запобіжника."""
+        with self._lock_aside:
+            if self._aside is None:
+                self._aside = Place(self.log, self.launcher.path, self.home, self._python)
+                self._aside.launcher, self._aside.patience, self._aside.silence = self.launcher, 4.0, 30.0
+            return self._aside
 
     @property
     def host_socket(self) -> str:
@@ -168,18 +187,38 @@ class Place:
     def ask(self, do: str, **args):
         """Одне прохання. OSError — служби немає або вона відмовила. Довше за ANSWER не чекає ніхто, хоч би скільки їх
         стояло в черзі; після мовчання ще DOWN секунд усім відповідаємо «ні» одразу."""
-        until = time.monotonic() + ANSWER
+        wait = self.patience or ANSWER
+        until = time.monotonic() + wait
         self._up()
-        if not self._lock.acquire(timeout=ANSWER):
+        if not self._lock.acquire(timeout=wait):
             raise AgentsDown(SILENT)
         try:
             self._up()                       # поки чекали, службу вже могли визнати мертвою
             got = self._exchange(do, args, until)
         except AgentsDown:
-            self._down_until = time.monotonic() + DOWN
+            self._down_until = time.monotonic() + self.silence
             raise
         finally:
             self._lock.release()
+        if "ok" not in got:
+            raise PlaceError(_words(got.get("error")) or "Служба агентів відмовила.")
+        return got["ok"]
+
+    def once(self, do: str, timeout: float, **args):
+        """Прохання, що може тривати або щось змінює: окремим процесом, повз чергу, і ніколи не повторюється саме. OSError — як у ask;
+        CutShort — почалось і обірвалось."""
+        mark = secrets.token_hex(8)
+        if not self._slots.acquire(timeout=ANSWER):      # місця в службі спільні з розмовами
+            raise AgentsDown("Служба агентів зайнята. Спробуйте ще раз за хвилину.")
+        try:
+            _, out, _ = self.run([self._python, "-X", "utf8", "-m", "aihome_cc.agent_place.helper", "--once"], json.dumps({"do": do, "id": mark, **args}) + "\n", timeout, str(_code()))
+            got = safe_json.loads(out)
+        except (subprocess.TimeoutExpired, ValueError) as e:
+            raise CutShort(SILENT) from e
+        finally:
+            self._slots.release()
+        if not isinstance(got, dict) or got.get("id") != mark:
+            raise CutShort(SILENT)
         if "ok" not in got:
             raise PlaceError(_words(got.get("error")) or "Служба агентів відмовила.")
         return got["ok"]

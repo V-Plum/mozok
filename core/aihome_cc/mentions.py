@@ -105,6 +105,17 @@ def _entities() -> list[dict]:
     return have[1] if have else []
 
 
+def fit(rel: str) -> bool:
+    """Чи годиться в підказку шлях, який назвав хтось інший (служба агентів, AH-329): за тими самими правилами, що й обхід."""
+    *dirs, name = rel.split("/")
+    return (0 < len(rel) <= MAX_PATH and rel.isprintable() and not _BAD_CHARS.search(rel) and bool(name) and not secret_name(name)
+            and not any(not d or d.startswith(".") or d.lower() in SKIP_ANY or (not k and d.lower() in SKIP_TOP) or secret_name(d) for k, d in enumerate(dirs)))
+
+
+def walk(cwd: str) -> list[str]:
+    return _walk(cwd) if os.path.isdir(cwd) else []
+
+
 def _walk(cwd: str) -> list[str]:
     """Файли теки, обхід ушир: спершу ближчі до кореня. Посилання й з'єднання тек не розкриваються."""
     out, end, queue = [], time.monotonic() + WALK_SEC, [("", cwd)]
@@ -136,7 +147,7 @@ def _walk(cwd: str) -> list[str]:
     return out
 
 
-def _file_list(cwd: str) -> list[str]:
+def _file_list(cwd: str, names=walk) -> list[str]:
     """Перелік файлів теки з пам'яті; застарілий оновлюється у фоні, щоб набір не чекав обходу диска."""
     key = os.path.normcase(os.path.abspath(cwd))
     with _lock:
@@ -146,11 +157,11 @@ def _file_list(cwd: str) -> list[str]:
         _building.add(key)
 
     def build():
-        rows = []
+        rows = have[1] if have else []
         try:
-            rows = _walk(cwd) if os.path.isdir(cwd) else []
+            rows = names(cwd)
         except Exception:      # noqa: BLE001 — невдалий обхід теж запам'ятовується: не починати його на кожну літеру
-            rows = []
+            pass
         finally:
             with _lock:
                 _files[key] = (_clock(), rows)
@@ -182,8 +193,8 @@ def _rank(q: str, full: str, short: str, name: str = "", where: str = "") -> int
     return 4 if q not in full and q not in name else 3      # збіг лише за зоною — останнім
 
 
-def search(q: str, cwd: str = "", limit: int = LIMIT) -> dict:
-    """Підказки для тексту після @. Порожній запит — нічого: перелік усього дому нікому не потрібен."""
+def search(q: str, cwd: str = "", limit: int = LIMIT, names=walk) -> dict:
+    """Підказки для тексту після @. names — хто перелічує файли теки: ядро саме чи служба агентів. Порожній запит — нічого: перелік усього дому нікому не потрібен."""
     q = _one_line(q, MAX_Q).casefold()
     if not q:
         return {"items": []}
@@ -197,7 +208,7 @@ def search(q: str, cwd: str = "", limit: int = LIMIT) -> dict:
         if r is not None:
             ents.append((r, 0 if e["kind"] == "automation" else 1, len(e["id"]), e["id"], e))
     if cwd:
-        for f in _file_list(cwd):
+        for f in _file_list(cwd, names):
             base = f.rsplit("/", 1)[-1]
             r = _rank(q, f, base)
             if r is not None:

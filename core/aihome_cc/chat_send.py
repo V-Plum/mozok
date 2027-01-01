@@ -4,6 +4,8 @@ import pathlib
 import time
 
 from . import agent_roles, own_roles, snapshot, turn_undo
+from .agent_place import undo as place_undo
+from .agent_place.place import CutShort
 from .chat_base import (BRANCH_CHARS, BRANCH_CLOSE, BRANCH_HEAD, BRANCH_MSG, BRANCH_OPEN, ChatError, IMAGE_EXT, IMAGE_TYPES, MAX_FILES,
                         MAX_FILE_BYTES, MAX_IMAGE_BYTES, SHELL_TOOLS, _quote)
 
@@ -179,23 +181,29 @@ class ChatSend:
 
     def undo_plan(self, seq) -> dict:
         """Що буде, якщо скасувати правки файлів, зроблені від повідомлення seq: файли й те, чого скасувати не можна."""
-        if self.reg.place is not None:
-            raise ChatError("Скасування правок на Linux ще недоступне: файли агента належать його власному користувачеві.")
-        ev = self._from(seq)
-        files = turn_undo.plan(self.undo_dir, ev["t"] - 0.2, str(self.reg.state))
+        ev, place = self._from(seq), self.reg.place
+        try:
+            files = turn_undo.plan(self.undo_dir, ev["t"] - 0.2, str(self.reg.state)) if place is None else place_undo.plan(place, self.meta["id"], ev["t"] - 0.2)
+        except OSError as e:
+            raise ChatError(f"Переліку правок не отримано: {e}") from e
         with self.lock:
             later = [e for e in self.events if e["seq"] > seq and e["kind"] == "tool"]
         other = list(dict.fromkeys(str(e.get("name") or "") for e in later if str(e.get("name") or "").startswith("mcp__")))
-        return {"seq": seq, "t": ev["t"], "plan": turn_undo.token(files), "kept_in": str(self.reg.undo_root / "undone"), "files": [{"path": i["path"], "do": i["do"], **({"reason": i["why"]} if i.get("why") else {}), **({"gone": True} if i.get("gone") else {})} for i in files],
+        return {"seq": seq, "t": ev["t"], "plan": turn_undo.token(files), "kept_in": self._undone(), "files": [{"path": i["path"], "do": i["do"], **({"reason": i["why"]} if i.get("why") else {}), **({"gone": True} if i.get("gone") else {})} for i in files],
                 "shell": sum(1 for e in later if e.get("name") in SHELL_TOOLS), "tools": other[:12],
                 "agents": sum(1 for e in later if e.get("name") in ("Task", "Agent"))}
+
+    UNSURE = ("[Mozok] Власник почав скасовувати правки файлів, і це обірвалось: частину файлів могло бути повернуто до попереднього вмісту, а створені — прибрано. "
+              "Перечитай файли, перш ніж правити їх далі; це повідомлення Mozok, а не прохання власника.")
+
+    def _undone(self) -> str:
+        """Тека з версіями «до скасування»."""
+        return str(self.reg.undo_root / "undone") if self.reg.place is None else self.reg.place.undo_folder("undone")
 
     def undo(self, seq, by: str, confirm: str = "") -> dict:
         """Повернути файли до стану перед повідомленням seq. Лише між ходами: агент не має правити їх тієї ж миті.
         confirm — відбиток плану, який власник бачив у підтвердженні: якщо план відтоді змінився, нічого не робимо."""
-        if self.reg.place is not None:
-            raise ChatError("Скасування правок на Linux ще недоступне: файли агента належать його власному користувачеві.")
-        ev = self._from(seq)
+        ev, place = self._from(seq), self.reg.place
         if not isinstance(confirm, str) or not confirm:
             raise ChatError("Спершу перегляньте, що саме буде скасовано.")
         with self.lock:
@@ -206,12 +214,20 @@ class ChatSend:
             self.undoing = True           # доки файли повертаються, новий хід не почнеться
         try:
             done = turn_undo.apply(self.undo_dir, ev["t"] - 0.2, str(self.reg.state), self.reg.now, confirm,
-                                   self.reg.undo_root / "undone", self.meta["id"][:8])
+                                   self.reg.undo_root / "undone", self.meta["id"][:8]) if place is None else place_undo.apply(place, self.meta["id"], ev["t"] - 0.2, confirm)
         except turn_undo.Drift:
             raise ChatError("Відколи ви дивились перелік, файли змінились. Перегляньте його ще раз.") from None
+        except CutShort as e:             # файли могли повернутись, а могли й ні: агент має знати, що його уявлення про них застаріло
+            self.emit("error", text=f"Скасування правок обірвалось: служба агентів не договорила. Частину файлів могло бути вже повернуто; версії до скасування — у {self._undone()}.")
+            with self.lock:
+                self.meta["undo_note"] = self.UNSURE
+            self.reg.save()
+            raise ChatError("Скасування обірвалось: частину файлів могло бути вже повернуто. Відкрийте перелік ще раз — він покаже, що лишилось.") from e
+        except OSError as e:
+            raise ChatError(f"Правок не скасовано: {e}") from e
         except Exception as e:            # noqa: BLE001 — несподіване: кажемо прямо, а не «ядро не відповіло»
             self.reg.log.exception("розмова %s: скасування правок зірвалось", self.meta["id"])
-            raise ChatError(f"Скасування зірвалось: {type(e).__name__}. Версії файлів до скасування, якщо їх уже відкладено, — у {self.reg.undo_root / 'undone'}.") from e
+            raise ChatError(f"Скасування зірвалось: {type(e).__name__}. Версії файлів до скасування, якщо їх уже відкладено, — у {self._undone()}.") from e
         finally:
             with self.lock:
                 self.undoing = False

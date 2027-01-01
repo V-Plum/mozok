@@ -47,6 +47,7 @@ WHY = {
     "busy": "файл не вдалося замінити (зайнятий або немає прав)",
     "changed": "після агента файл змінив хтось іще (ви, інша розмова чи команда): теперішній вміст не чіпаємо",
     "between": "між правками агента файл, схоже, змінив хтось іще (ви, інша розмова, команда чи форматувальник): повернення могло б стерти й ту зміну",
+    "name": "в імені файла є знаки не з UTF-8, звідси такий не змінюється",
     "link": "це посилання або файл із кількома іменами: такі звідси не змінюються",
 }
 
@@ -153,6 +154,13 @@ def _linked(path: str) -> bool:
     return _stat.S_ISLNK(st.st_mode) or getattr(st, "st_nlink", 1) > 1 or bool(getattr(st, "st_file_attributes", 0) & 0x400)
 
 
+def _plain_name(path: str) -> bool:
+    try:
+        return bool(path.encode("utf-8"))
+    except UnicodeEncodeError:
+        return False
+
+
 def _state(row: dict) -> str | None:
     """Яким був файл на копії «до», тією ж мовою, що й відбиток «після»; None — невідомо."""
     return "absent" if row["was"] == "absent" else row["copy"][:-4] if row["was"] == "file" else None
@@ -196,7 +204,9 @@ def plan(directory: pathlib.Path, since: float, state_dir: str = "") -> list[dic
         path, item = r["path"], {"path": r["path"], "do": "none"}
         now_sha = _sha(path) if os.path.isfile(path) else None
         gone = not os.path.lexists(path)
-        if _inside(path, state_dir) or agent_guard.blocked({"file_path": path}, state_dir, "", "Write"):
+        if not _plain_name(path):
+            item["why"] = WHY["name"]
+        elif _inside(path, state_dir) or agent_guard.blocked({"file_path": path}, state_dir, "", "Write"):
             item["why"] = WHY["keys"]
         elif _linked(path):
             item["why"] = WHY["link"]
