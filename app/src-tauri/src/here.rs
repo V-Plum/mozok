@@ -103,8 +103,9 @@ pub fn here_start(app: AppHandle, here: State<Here>, install: bool, uk: bool) ->
             }
         }
         let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
-        *app.state::<Here>().0.lock().unwrap() = Talk::default();
+        // Спершу сказати, потім звільнити місце: інакше нова розмова прийняла б цей кінець за свій.
         tell(&app, json!({ "exit": code, "why": why.join().unwrap_or_default() }));
+        *app.state::<Here>().0.lock().unwrap() = Talk::default();
     });
     Ok(())
 }

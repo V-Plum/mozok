@@ -111,6 +111,7 @@
   }
 
   let trying = false;
+  let opened = 0; // коли востаннє відкривали сторінку сервера
   async function reach() {
     if (trying || mode.role !== "client") return;
     trying = true;
@@ -124,8 +125,11 @@
         await setRole("client", s.url, mode.name, s.key);
         await loadMode();
       }
-      if (!newer) await openServer();
-      else if (upd.status === "idle") checkUpdate();
+      // Попереднє завантаження ще може тривати, а друге поверх нього його скасовує.
+      if (!newer && Date.now() - opened > 10_000) {
+        opened = Date.now();
+        await openServer();
+      } else if (newer && upd.status === "idle") checkUpdate();
     } catch (e) {
       refused = e === "key" || e === "clock" || e === "plain" ? String(e) : "";
       down = true;
