@@ -42,6 +42,7 @@
   import { watchTray } from "$lib/shell/tray.svelte";
   import type { ActionDef, Health } from "$lib/types";
   import Dialog from "$lib/ui/Dialog.svelte";
+  import DemoBar from "$lib/ui/DemoBar.svelte";
   import Dot from "$lib/ui/Dot.svelte";
   import Icon from "$lib/ui/Icon.svelte";
   import Palette from "$lib/ui/Palette.svelte";
@@ -239,6 +240,7 @@
       {/if}
       {#if st}<MuteMenu {st} />{/if}
     </header>
+    <DemoBar />
     {#if waitBar}
       <button class="waits" onclick={() => { const one = waiting.length === 1 && waiting[0].kind === "ask" ? waiting[0].chat : ""; if (one) openChat(one); else page = "inbox"; }}>
         <Dot state="warn" size="s" />

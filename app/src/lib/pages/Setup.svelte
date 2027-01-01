@@ -17,6 +17,7 @@
   import HomeLink from "./HomeLink.svelte";
   import Profile from "./Profile.svelte";
   import Protect from "./Protect.svelte";
+  import SetupDemo from "./SetupDemo.svelte";
   import SetupAgent from "./SetupAgent.svelte";
 
   let { toast, onclose }: { toast: (ok: boolean, text: string) => void; onclose: () => void } = $props();
@@ -317,6 +318,9 @@
         {/if}
       </div>
       {#if (data.fresh || data.moving) && !isWeb}<Profile {toast} bring moving={data.moving} cancelled={data.cancelled} />{/if}
+      {#if data.demo && !isWeb && (step("home")?.state !== "done" || data.demo.state !== "off")}
+        <SetupDemo demo={data.demo} onchange={(next) => { if (!next) return refresh(); gen++; apply(next); }} />
+      {/if}
       {#if pre}
         <article class={["step", "pre", "glass-2", "rise", pre.state, { on: checksShown }]}>
           <button class="head" aria-expanded={checksShown} onclick={() => (checksOpen = !checksShown)}>

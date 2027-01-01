@@ -24,6 +24,7 @@ from . import ha_tools, paths, safe_json, setup_agent
 from .agent_cli import codex_exe
 from .agents import AgentError, _claude_exe
 from .assistant import AssistantError, FOLDER
+from .demo_try import DemoTry
 from .extensions import ext
 from .home import HomeError, link
 from .os_process import NO_WINDOW
@@ -100,6 +101,7 @@ class Onboarding:
     def __init__(self, facade, log, vm: Vmware | None = None, run=subprocess.run, path: pathlib.Path = STATE):
         self.facade, self.log, self._run, self._path = facade, log, run, path
         self._port_open, self._open, self._disk = _port_open, getattr(os, "startfile", None), shutil.disk_usage
+        self.demo = DemoTry(log, lambda: self._open)
         self._slow: dict[str, dict] = {}
         self._slow_lock, self._born = threading.Lock(), time.time()
         self._bg = lambda fn: threading.Thread(target=fn, daemon=True, name="setup-check").start()
@@ -452,7 +454,7 @@ class Onboarding:
         from .profile import cancelled, configured, pending
         return {"active": self.active(), "fresh": not configured(self.facade), "moving": pending(), "cancelled": cancelled(), "steps": rows, "next": left[0] if left else None, "left": len(left), "focus": self.focus,
                 "chat": self._chat(), "pair": self.pair.public(),
-                "tested": self.saved.get("tested"), "terminal": self.terminal, "terminal_for": self.terminal_for, "preflight": self.preflight()}
+                "tested": self.saved.get("tested"), "terminal": self.terminal, "terminal_for": self.terminal_for, "preflight": self.preflight(), "demo": self.demo.public()}
 
     # ---- дії ----
     def do(self, action: str, p: dict, actor: str) -> str:
@@ -546,6 +548,22 @@ class Onboarding:
 
     def do_open_protection(self, p, actor):
         return self._show(PROTECTION_PAGE, "Відкрито «Безпека Windows»")
+
+    # ---- демо без Home Assistant (AH-299) ----
+    def do_demo(self, p, actor):
+        if not self.demo.available():
+            raise SetupError("Демо можна запустити лише з вікна Mozok на Windows.")
+        self.demo.start(str(p.get("lang") or ""))
+        return "Демо запускається й відкриється у браузері"
+
+    def do_demo_open(self, p, actor):
+        if not self.demo.show():
+            raise SetupError("Демо не відкрилось: воно вже завершилось або Windows не відкрила браузер.")
+        return "Демо відкрито у браузері"
+
+    def do_demo_stop(self, p, actor):
+        self.demo.stop()
+        return "Демо завершено"
 
     def do_terminal_close(self, p, actor):
         tid, self.terminal = self.terminal, None

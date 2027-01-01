@@ -184,14 +184,20 @@ Releases are built by GitHub Actions when a `vX.Y.Z` tag is pushed (the version 
 
 ### Try it without Home Assistant
 
+In the app on Windows: the first-run wizard has **Try it without Home Assistant**. It starts a made-up home next to your
+Mozok and opens it in the browser; **Leave the demo** on that page ends it and removes its data.
+
+From the source code:
+
 `python core/tools/demo.py` starts a real core on a made-up home: a stand-in that answers like Home Assistant
 (rooms, devices, updates, add-ons), separate ports (8797–8799) and a throwaway data folder. It keeps away from
 the data and ports of a Mozok installed on the machine and from the Windows password store, talks to no real
 Home Assistant, and never starts Claude Code: conversations and errands work with a made-up agent that has a few
 prepared answers, with no model and no subscription (`--no-agent` turns it off). The first-run wizard sees a made-up
 computer. It is still a real core on your computer: it checks the internet connection and disk space, and its
-backups page copies wherever you tell it to. Add `--lang en` for English names. Open the development window on it with the address the script prints
-(`bun run dev` in `app`, then `http://localhost:1420/?core=…&token=…`).
+backups page copies wherever you tell it to. The Data page has a model of the made-up home and nine days of its events.
+Add `--lang en` for English names. With the interface built (`bun run build` in `app`) the script prints an address for the
+browser; or open the development window on it with the parameters it prints (`bun run dev` in `app`, then `http://localhost:1420/?core=…&token=…`).
 
 `python core/tools/demo_shots.py` takes the screenshots above from that demo (it needs Edge or Chrome).
 

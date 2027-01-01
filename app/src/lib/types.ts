@@ -563,7 +563,7 @@ export interface SetupInfo {
   cancelled?: boolean;             // його вже скасовано: перезапуск лише поверне все, як було
   preflight?: { state: "ok" | "warn" | "bad"; items: PreflightItem[]; problems: number };
   active: boolean; steps: SetupStep[]; next: SetupStep["id"] | null; left: number; focus: SetupStep["id"] | null;
-  chat: string | null; terminal: string | null; terminal_for?: string; tested: number | null; result?: string;
+  chat: string | null; terminal: string | null; terminal_for?: string; tested: number | null; result?: string; demo?: { state: "off" | "starting" | "on"; error: string } | null;
   pair: { bot: string; code: string; private: boolean; found: string | null } | null;
 }
 export interface HomeInfo {

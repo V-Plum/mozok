@@ -18,7 +18,8 @@ Home Assistant, робити знімки екрана без чужих наз�
 Що лишається справжнім: це той самий комп'ютер. Вартовий перевіряє інтернет і місце на диску, сторінка копій
 працює по-справжньому (копіює туди, куди їй скажуть). Майстер першого запуску бачить вигаданий комп'ютер.
 
-Вікно до демо-ядра під'єднується адресою з параметром ?core=…&token=… (її друкує цей скрипт).
+Зібраний інтерфейс демо-ядро віддає саме (demo_page.py): адресу для браузера друкує цей скрипт. Вікно для розробки
+під'єднується до нього параметрами ?core=…&token=…. Та сама річ кнопкою в застосунку — demo_button.py.
 """
 from __future__ import annotations
 import argparse
@@ -166,6 +167,12 @@ def end_with_launcher() -> None:
     null = os.open(os.devnull, os.O_RDONLY)
     os.dup2(null, 0)
     os.close(null)
+    if os.name == "nt":                   # у процесі без консолі (pythonw) dup2 не міняє каналу самого процесу: лишився б закритий, і дочірні не запускались би
+        import ctypes
+        import msvcrt
+        k32 = ctypes.WinDLL("kernel32")
+        k32.SetStdHandle.argtypes = [ctypes.c_ulong, ctypes.c_void_p]
+        k32.SetStdHandle(0xFFFFFFF6, msvcrt.get_osfhandle(0))      # STD_INPUT_HANDLE
 
     def wait():
         try:
@@ -194,6 +201,8 @@ def run_core() -> None:
     made_up_machine(bool(os.environ.get("MOZOK_DEMO_AGENT")))
     import demo_router
     demo_router.install()
+    import demo_page
+    demo_page.install()                   # останнім: тягне за собою весь HTTP-адаптер
     from aihome_cc.__main__ import main
     main([])
 
@@ -268,8 +277,8 @@ def busy(port: int) -> bool:
         return False
 
 
-def start(port: int = 8797, lang: str = "uk", data: pathlib.Path | None = None, seed=None, agent: bool = False):
-    """Запускає заступника й ядро. agent — разом із вигаданим агентом: розмови й доручення працюють. Повертає (процес ядра, функція зупинки, тека даних, токен)."""
+def start(port: int = 8797, lang: str = "uk", data: pathlib.Path | None = None, seed=None, agent: bool = False, quiet: bool = False):
+    """Запускає заступника й ядро. agent — разом із вигаданим агентом: розмови й доручення працюють. quiet — журнал ядра лише у файл. Повертає (процес ядра, функція зупинки, тека даних, токен)."""
     import demo_data
     import demo_home
     home_port = port + 1
@@ -290,7 +299,8 @@ def start(port: int = 8797, lang: str = "uk", data: pathlib.Path | None = None, 
         seed(data, lang)
     server = demo_home.serve(home_port, lang)
     threading.Thread(target=lambda: asyncio.run(server.serve()), daemon=True).start()
-    proc = subprocess.Popen([sys.executable, "-X", "utf8", str(pathlib.Path(__file__).resolve()), "--core"], cwd=str(data), stdin=subprocess.PIPE, env=child_env(data, home_port, lang, agent))
+    proc = subprocess.Popen([sys.executable, "-X", "utf8", str(pathlib.Path(__file__).resolve()), "--core"], cwd=str(data), stdin=subprocess.PIPE, env=child_env(data, home_port, lang, agent),
+                            **({"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL} if quiet else {}))
 
     def stop():
         try:
@@ -327,10 +337,13 @@ def main() -> None:
     args = ap.parse_args()
     if args.core:
         return run_core()
+    import demo_page
     import demo_seed
     proc, stop, data, token = start(args.port, args.lang, args.data, demo_seed.seed, agent=not args.no_agent)
     print(f"Mozok demo core: http://127.0.0.1:{args.port}   data: {data}")
-    print(f"Window address:  ?core=http://127.0.0.1:{args.port}&token={token}")
+    if demo_page.web_dir() is not None:
+        print(f"Open in a browser: {demo_page.address(args.port, token)}")
+    print(f"Development window:  ?core=http://127.0.0.1:{args.port}&token={token}")
     print("Ctrl+C to stop.")
     try:
         while proc.poll() is None:
