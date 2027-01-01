@@ -304,6 +304,7 @@ export const EN: Record<string, string> = {
   "Рядки скопійовано.": "Lines copied.",
   "Скопіювати рядки": "Copy the lines",
   "Додайте ці рядки в кінець файлу .codex/config.toml у теці користувача на комп'ютері агента «{name}». Токен у них показується лише зараз.": "Add these lines to the end of the .codex/config.toml file in the user folder on the computer of the agent “{name}”. The token in them is shown only now.",
+  "{cli} працює під окремим користувачем, тож увійти на сервер через браузер звідси не можна. Додайте ключ сервера заголовком.": "{cli} runs under a user of its own, so signing in to a server in the browser is not possible from here. Add the server's key as a header.",
   "Сервери MCP": "MCP servers",
   "Інструменти для агентів: знімки екрана, Jira, GitHub тощо. Набір спільний із сесіями {cli} поза Mozok.": "Tools for agents: screenshots, Jira, GitHub and more. The set is shared with {cli} sessions outside Mozok.",
   "Перевірено о {t}.": "Checked at {t}.",

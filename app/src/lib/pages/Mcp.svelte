@@ -4,7 +4,7 @@
   // лише назви змінних і заголовків; при зміні порожнє поле значення означає «лишити як є».
   import { onMount } from "svelte";
   import { slide } from "svelte/transition";
-  import { mcpAction, mcpAdd, mcpList, type McpAgent, type McpBoth, type McpServer } from "$lib/agents/mcp";
+  import { mcpAction, mcpAdd, mcpList, type McpAgent, type McpInfo, type McpLists, type McpServer } from "$lib/agents/mcp";
   import { cli } from "$lib/chat/names";
   import { core, why } from "$lib/core.svelte";
   import { locale, t } from "$lib/i18n.svelte";
@@ -23,21 +23,23 @@
     env: Pair[]; headers: Pair[]; argsHidden: boolean; urlHidden: boolean;
   };
 
-  let info = $state<McpBoth | null>(null);
+  let info = $state<McpLists>({});
   let chosen = $state<McpAgent | null>(null);
   let error = $state("");
-  let loading = $state(false);
+  let loading = $state<Record<McpAgent, number>>({ claude: 0, codex: 0 });      // скільки читань триває
   let busy = $state(false);
   let form = $state<Form | null>(null);
   let ask = $state<{ def: ActionDef; run: () => void } | null>(null);
   let showPlugins = $state(false);
 
-  const agents = $derived<McpAgent[]>([...(info?.available ? ["claude" as const] : []), ...(info?.codex?.available ? ["codex" as const] : [])]);
-  const agent = $derived<McpAgent>(chosen && agents.includes(chosen) ? chosen : (agents[0] ?? "claude"));
-  const shown = $derived(agent === "codex" ? (info?.codex ?? null) : info);      // сервери вибраного агента
+  const agents = $derived<McpAgent[]>([...(info.claude?.available ? ["claude" as const] : []), ...(info.codex?.available ? ["codex" as const] : [])]);
+  const agent = $derived<McpAgent>(chosen && agents.includes(chosen) ? chosen : info.claude === undefined ? "claude" : (agents[0] ?? "claude"));
+  const known = $derived(info.claude !== undefined && info.codex !== undefined);      // обох уже спитали
+  const shown = $derived<McpInfo | null>(info[agent] ?? null);      // сервери вибраного агента
   const own = $derived(shown?.servers.filter((s) => s.scope !== "plugin") ?? []);
   const plugins = $derived(shown?.servers.filter((s) => s.scope === "plugin") ?? []);
-  const waiting = $derived([...(info?.servers ?? []), ...(info?.codex?.servers ?? [])].some((s) => s.login && !s.login.done));
+  const signing = (who: McpAgent) => !!info[who]?.servers.some((s) => s.login && !s.login.done);
+  const waiting = $derived(signing("claude") || signing("codex"));
 
   const PRESETS: { title: string; fill: Partial<Form> }[] = [
     { title: "GitHub", fill: { name: "github", transport: "http", url: "https://api.githubcopilot.com/mcp/" } },
@@ -62,27 +64,35 @@
     return new Date(ts * 1000).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
   }
 
-  async function load(refresh = false) {
+  const BOTH = ["claude", "codex"] as const;
+  let asked: Record<McpAgent, number> = { claude: 0, codex: 0 };
+  async function load(who: McpAgent, refresh = false) {
     if (!core.online) return;
-    loading = true;
+    const n = ++asked[who];
+    loading[who]++;
     try {
-      info = await mcpList(refresh);
-      error = "";
+      const got = await mcpList(who, refresh);
+      if (n === asked[who]) { info[who] = got; error = ""; }      // повільна стара відповідь не заступає новішої
     } catch (e) {
       error = why(e, t("Ядро не відповіло."));
     } finally {
-      loading = false;
+      loading[who]--;
     }
   }
-  async function act(fn: () => Promise<McpBoth>, done?: string) {
+  async function act(fn: () => Promise<McpLists>, done?: string) {
     ask = null;
     busy = true;
     try {
-      info = await fn();
+      const got = await fn();
+      for (const who of BOTH) if (got[who]) {
+        info[who] = got[who];
+        load(who);      // стан самих серверів — слідом: на нього можна чекати й хвилину
+      }
       if (done) toast(true, done);
       return true;
     } catch (e) {
       toast(false, why(e, t("Ядро не відповіло.")));
+      for (const who of BOTH) load(who);      // могло вдатися наполовину
       return false;
     } finally {
       busy = false;
@@ -148,12 +158,12 @@
   // Поки триває вхід — перечитувати частіше: результат приходить із браузера.
   $effect(() => {
     if (!waiting) return;
-    const timer = setInterval(() => load(), 3000);
+    const timer = setInterval(() => { for (const who of BOTH) if (signing(who) && !loading[who]) load(who); }, 3000);
     return () => clearInterval(timer);
   });
   let seen: Record<string, number> = {};
   $effect(() => {
-    for (const [key, s] of [...(info?.servers ?? []).map((s) => ["claude:" + s.name, s] as const), ...(info?.codex?.servers ?? []).map((s) => ["codex:" + s.name, s] as const)]) {
+    for (const [key, s] of BOTH.flatMap((who) => (info[who]?.servers ?? []).map((s) => [who + ":" + s.name, s] as const))) {
       if (s.login?.done && seen[key] !== s.login.done) {
         if (seen[key] !== undefined || Date.now() / 1000 - s.login.done < 10) {
           toast(!!s.login.ok, s.login.ok ? t("Вхід на «{n}» виконано.", { n: s.name }) : t("Вхід на «{n}» не вдався: {e}", { n: s.name, e: s.login.text }));
@@ -163,7 +173,7 @@
     }
   });
 
-  onMount(() => { load(); });
+  onMount(() => { for (const who of BOTH) load(who); });
 </script>
 
 {#snippet row(s: McpServer)}
@@ -213,7 +223,7 @@
         {#if shown?.checked}{t("Перевірено о {t}.", { t: when(shown.checked) })}{/if}
       </p>
     </div>
-    <Button kind="ghost" busy={loading} onclick={() => load(true)}>{t("Перевірити")}</Button>
+    <Button kind="ghost" busy={!!loading[agent]} onclick={() => load(agent, true)}>{t("Перевірити")}</Button>
     {#if canAct && !form && agents.length}<Button kind="accent" onclick={() => (form = blank())}>{t("Додати сервер")}</Button>{/if}
   </header>
 
@@ -221,9 +231,13 @@
     <div><Seg value={agent} options={agents.map((a) => [a, cli(a)] as const)} label={t("Чиї сервери показувати")} onchange={(v) => (chosen = v)} /></div>
   {/if}
   {#if error || shown?.error}<p class="err">{error || shown?.error}</p>{/if}
-  {#if info && !agents.length}
+  {#if shown?.note && !shown.error}<p class="muted">{shown.note}</p>{/if}
+  {#if shown?.own_login === false && own.some((s) => s.state === "auth")}
+    <p class="muted">{t("{cli} працює під окремим користувачем, тож увійти на сервер через браузер звідси не можна. Додайте ключ сервера заголовком.", { cli: cli(agent) })}</p>
+  {/if}
+  {#if known && !agents.length && !error}
     <p class="muted">{t("На цьому комп'ютері немає ні Claude Code, ні Codex.")}</p>
-  {:else if info === null && !error}
+  {:else if !shown && !error}
     <p class="muted">{t("Перевіряю з'єднання із серверами…")}</p>
   {/if}
 
@@ -260,7 +274,7 @@
         {#if form.agent === "claude"}<div class="field"><span>{t("Доступний")}</span>
           <div class="chips">
             <button class={["chip", { on: form.scope === "user" }]} onclick={() => (form!.scope = "user")}>{t("в усіх проєктах")}</button>
-            <button class={["chip", { on: form.scope === "local" }]} onclick={() => (form!.scope = "local")} title={info?.cwd}>{t("лише в цьому проєкті")}</button>
+            <button class={["chip", { on: form.scope === "local" }]} onclick={() => (form!.scope = "local")} title={info.claude?.cwd}>{t("лише в цьому проєкті")}</button>
           </div>
         </div>{/if}
       {/if}

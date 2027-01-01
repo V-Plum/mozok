@@ -1102,8 +1102,12 @@ EN = {
     "Codex завершив роботу, не відповівши.": "Codex quit without answering.",
     "Codex відмовив.": "Codex refused.",
     "Неповне або суперечливе визначення сервера.": "The server's definition is incomplete or contradictory.",
-    "Codex не прийняв таких налаштувань.": "Codex did not accept these settings.",
-    "Config.toml тим часом змінився; спробуйте ще раз.": "config.toml has changed meanwhile; try again.",
+    "Codex не прийняв таких налаштувань; якщо їх не міняли, перевірте config.toml.": "Codex did not accept these settings; if you did not change them, check config.toml.",
+    "неповне або суперечливе визначення сервера.": "the server's definition is incomplete or contradictory.",
+    "Codex не сказав, у якому стані сервери. Можливо, один із них не відповідає.": "Codex did not say what state the servers are in. One of them may not be answering.",
+    "Сервер із такою назвою звідси вилучити не можна: зробіть це в config.toml.": "A server with such a name cannot be removed from here: do it in config.toml.",
+    "Перелік серверів Claude Code прочитати не вдалося; подробиці — в журналі.": "The list of Claude Code servers could not be read; details are in the log.",
+    "Перелік серверів Codex прочитати не вдалося; подробиці — в журналі.": "The list of Codex servers could not be read; details are in the log.",
     "Codex не підтримує серверів SSE.": "Codex does not support SSE servers.",
     "Codex не має серверів для одного проєкту: вони спільні для всіх.": "Codex has no servers for a single project: they are shared by all.",
     "Сервер записано у файлі проєкту .codex/config.toml — правте його там.": "The server is written in the project file .codex/config.toml: edit it there.",
@@ -1458,7 +1462,7 @@ _PATTERNS = [
     (re.compile("^Змінна: недопустима назва «(.*)»\\.$"), "Variable: the name “{0}” is not allowed.", ()),
     (re.compile("^Заголовок: недопустима назва «(.*)»\\.$"), "Header: the name “{0}” is not allowed.", ()),
     (re.compile("^Зміну не прийнято \\((.+)\\), і старий запис не повернувся\\. Додайте сервер заново\\.$", re.S), "The change was not accepted ({0}), and the old record did not come back. Add the server again.", (0,)),
-    (re.compile("^((?:Claude Code|Codex): )(Назва: .+|Вкажіть .+|Аргументи: .+|Сервер «.+» уже є\\.|(?:Змінна|Заголовок)\\b.+)$", re.S), "{0}{1}", (1,)),
+    (re.compile("^((?:Claude Code|Codex): )(Назва: .+|Claude Code не .+|Codex не .+|Codex відмовив\\.|Codex завершив .+|Неповне .+|Невідом.+|Вкажіть .+|Аргументи: .+|Сервер «.+» уже є\\.|(?:Змінна|Заголовок)\\b.+)$", re.S), "{0}{1}", (1,)),
     (re.compile("^Для Claude Code сервер додано, а для Codex — ні: (.+)$", re.S), "The server was added for Claude Code but not for Codex: {0}", (0,)),
     (re.compile('^Доручення «(.+)»: загальний дозвіл Codex на мережу чи ширші права більше не діє — агент спитає про кожну адресу окремо$', re.S), 'Errand “{0}”: the general Codex permission for the network or wider rights no longer applies: the agent will ask about each address', ()),
     (re.compile('^У Codex уже немає вибраного в дорученні \\((.+)\\): запуск іде з типовим\\. Виберіть інше в дорученні\\.$', re.S), 'Codex no longer has what the errand names ({0}): this run uses the default. Choose another in the errand.', ()),
@@ -1807,7 +1811,7 @@ _PATTERNS = [
     (re.compile(r"^Копія «(.+?)»: перевірка відновлення не вдалась\. (.*)$", re.S), "Copy “{0}”: the restore check failed. {1}", (1,)),
     (re.compile(r"^Копія «(.+?)»: відновлення не перевірялось (\d+) дн\.$"), "Copy “{0}”: restore has not been checked for {1} days.", ()),
     (re.compile(r"^(Відновлено й звірено файлів: .+[.]) Не потрапили в копію, бо їх тримала інша програма: (\d+)\.$"), "{0} Not in the copy because another program was holding them: {1}.", (0,)),
-    (re.compile(r"^Не вдалося запустити (restic|ssh): (.+)$", re.S), "Could not start {0}: {1}", ()),
+    (re.compile(r"^Не вдалося запустити (restic|ssh|Codex|Claude Code): (.+)$", re.S), "Could not start {0}: {1}", ()),
     (re.compile(r"^Відновлено й звірено файлів: (\d+) із (\d+)\. Змінились під час перевірки: (\d+)\.$"),
      "Files restored and compared: {0} of {1}. Changed during the check: {2}.", ()),
     (re.compile(r"^Відновлено й звірено файлів: (\d+) із (\d+)\.$"), "Files restored and compared: {0} of {1}.", ()),
@@ -2091,6 +2095,7 @@ def localize(obj, lang: str = "uk"):
                     # стрічка розмови: зауваження пише Mozok, а в підсумках ходу й дій — слова агента, тож лише точний збіг
                     else tr(v, lang) if k == "text" and isinstance(v, str) and obj.get("kind") in ("note", "error")
                     else EN.get(v, v) if k in ("text", "message") and isinstance(v, str) and obj.get("kind") in ("result", "tool_result", "answer")
+                    else {**localize(v, lang), "text": tr(v["text"], lang)} if k == "login" and isinstance(v, dict) and isinstance(v.get("text"), str)
                     else localize(v, lang))
                 for k, v in obj.items()}
     if isinstance(obj, list):

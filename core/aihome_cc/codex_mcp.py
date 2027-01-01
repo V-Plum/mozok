@@ -9,7 +9,6 @@
 from __future__ import annotations
 import re
 import subprocess
-import time
 
 from .agents import DEFAULT_CWD
 from .codex_cli import clean_env
@@ -17,10 +16,12 @@ from .codex_rpc import RpcError, Session
 from .mcp_servers import _NAME, McpError, McpRegistry
 from .os_process import NO_WINDOW
 
+# Не про з'єднання, а про волю людини: лишається, навіть коли міняється тип сервера.
+_KEEP = ("enabled", "startup_timeout_sec", "tool_timeout_sec", "enabled_tools", "disabled_tools")
 _FIELDS = {"command": "command", "args": "args", "env": "env", "url": "url", "headers": "http_headers"}      # наша назва → як у config.toml
 # Помилка Codex може дослівно процитувати значення з config.toml: назовні йдуть лише відомі причини.
-_KNOWN = (("invalid transport", "неповне або суперечливе визначення сервера"), ("invalid configuration", "Codex не прийняв таких налаштувань"),
-          ("version", "config.toml тим часом змінився; спробуйте ще раз"), ("немає відповіді", "Codex не відповів вчасно"), ("процес завершився", "Codex завершив роботу, не відповівши"))
+_KNOWN = (("invalid transport", "неповне або суперечливе визначення сервера"), ("invalid configuration", "Codex не прийняв таких налаштувань; якщо їх не міняли, перевірте config.toml"),
+          ("немає відповіді", "Codex не відповів вчасно"), ("процес завершився", "Codex завершив роботу, не відповівши"))
 
 
 def _why(e: Exception) -> str:
@@ -61,7 +62,7 @@ class CodexMcp(McpRegistry):
         """cli — codex_cli.CodexCli: де Codex і як його запустити. own_login=False — агенти під власним користувачем ОС (AH-326):
         сторінка входу не відкрилась би в браузері людини, а ключ ліг би не в той профіль."""
         super().__init__(log, cwd=cwd, runner=runner)
-        self._codex, self._own_login = cli, own_login
+        self._codex, self.own_login = cli, own_login
         self._defs: dict[str, tuple[str, dict]] = {}      # визначення з останнього читання: {ім'я: (область, як у config.toml)}
 
     def exe(self) -> str | None:
@@ -96,7 +97,7 @@ class CodexMcp(McpRegistry):
     def _take(self, user, here) -> None:
         rows = lambda got: {str(n): d for n, d in (((got or {}).get("config") or {}).get("mcp_servers") or {}).items() if isinstance(d, dict)}      # noqa: E731
         mine, all_ = rows(user), rows(here)
-        self._defs = {**{n: ("user", d) for n, d in mine.items()}, **{n: ("project", d) for n, d in all_.items() if n not in mine or d != mine[n]}}
+        self._defs = {**{n: ("user", d) for n, d in mine.items()}, **{n: ("project", d) for n, d in all_.items() if n not in mine}}      # проєкт міг дописати щось до сервера людини: сервер однаково її
 
     def _reads(self) -> tuple:
         return self._READ, ("config/read", {"cwd": self.cwd, "includeLayers": False})
@@ -109,16 +110,22 @@ class CodexMcp(McpRegistry):
         return {n: (scope, _ours(d)) for n, (scope, d) in self._defs.items()}
 
     def _rows(self) -> list[dict]:
-        user, here, status = self._ask(*self._reads(), ("mcpServerStatus/list", {"detail": "toolsAndAuthOnly"}), wait=90.0)
-        self._take(user, here)
+        with self._lock:
+            self._fresh()
+            defs = dict(self._defs)
+        try:
+            status, = self._ask(("mcpServerStatus/list", {"detail": "toolsAndAuthOnly"}), wait=75.0)      # сам Codex чекає сервер 30–60 с
+        except McpError as e:      # сервер, що завис, не має ховати переліку: його ж треба змогти вилучити
+            self.log.info("Codex: стану серверів MCP не отримано: %s", e)
+            status, self._note = None, "Codex не сказав, у якому стані сервери. Можливо, один із них не відповідає."
         seen = {str(r.get("name")): r for r in (status or {}).get("data") or [] if isinstance(r, dict) and r.get("name")}
         out = []
-        for name in {**self._defs, **seen}:
-            r, (_scope, d) = seen.get(name), self._defs.get(name, (None, None))
+        for name in {**defs, **seen}:
+            r, (_scope, d) = seen.get(name), defs.get(name, (None, None))
             state, text = _state(r, d) if r is not None else ("off", "Disabled") if d and d.get("enabled") is False else ("unknown", "Not checked")
             http = bool(d.get("url")) if d else bool((r or {}).get("httpOrigin"))
             out.append({"name": name, "target": str((r or {}).get("httpOrigin") or ""), "transport": "http" if http else "stdio", "state": state, "status": text,
-                        "plugin": name not in self._defs})
+                        "plugin": name not in defs})
         return out
 
     # ---- зміни ----
@@ -131,17 +138,20 @@ class CodexMcp(McpRegistry):
     def _swap(self, name: str, scope: str, old: dict, new: dict) -> None:
         """Лише змінені поля: решта (тайм-аути, вимкнені інструменти, режим дозволів) належить людині й лишається."""
         if old["type"] != new["type"]:
-            return self._add(name, scope, new)
+            kept = {k: v for k, v in self._defs[name][1].items() if k in _KEEP}
+            return self._write([{"keyPath": f"mcp_servers.{name}", "mergeStrategy": "replace", "value": {**_theirs(new), **kept}}])
         was, now = _theirs(old), _theirs(new)
         self._write([{"keyPath": f"mcp_servers.{name}.{k}", "mergeStrategy": "replace", "value": now.get(k)} for k in {**was, **now} if was.get(k) != now.get(k)])
 
     def _drop(self, name: str, scope: str | None) -> None:
         if scope != "user":
             raise McpError("Такого сервера немає.")
+        if not _NAME.match(name):      # крапка в назві стала б шляхом до чужого розділу config.toml
+            raise McpError("Сервер із такою назвою звідси вилучити не можна: зробіть це в config.toml.")
         self._write([{"keyPath": f"mcp_servers.{name}", "mergeStrategy": "replace", "value": None}])
 
     def _cli(self, args: list[str], stdin: str | None = None, timeout: float = 90) -> str:
-        if not self._own_login:
+        if not self.own_login:
             raise McpError("Codex працює під окремим користувачем: увійти на сервер чи вийти звідси не можна. Додайте ключ сервера заголовком.")
         rc, out, err = self._runner(args, stdin, timeout)
         if rc != 0:

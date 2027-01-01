@@ -29,11 +29,19 @@ export interface McpInfo {
   scopes: string[];
   cwd: string;
   error?: string; // чому переліку немає, хоч CLI стоїть
+  note?: string; // перелік є, але не все про нього відомо
+  own_login?: boolean; // false — входити на сервери звідси не можна
+  agent?: McpAgent; // чий перелік; старіше ядро не каже й знає лише Claude Code
 }
-/** Верхній рівень — сервери Claude Code; сервери Codex — у codex (старіше ядро його не має). */
-export interface McpBoth extends McpInfo { codex?: McpInfo }
+/** Переліки, які прочитано; null — такого агента ядро не знає. */
+export type McpLists = { claude?: McpInfo | null; codex?: McpInfo | null };
 
-export const mcpList = (refresh = false) => call<McpBoth>("/api/v1/mcp" + (refresh ? "?refresh=1" : ""));
-export const mcpAdd = (agent: McpAgent | "both", body: Record<string, unknown>) => call<McpBoth>("/api/v1/mcp", { ...body, agent });
-export const mcpAction = (agent: McpAgent, name: string, body: { remove?: boolean; login?: boolean; logout?: boolean; update?: Record<string, unknown> }) =>
-  call<McpBoth>("/api/v1/mcp/" + name.split("/").map(encodeURIComponent).join("/"), { ...body, agent });
+// Кожного агента питаємо окремо: той, чий сервер завис, не має ховати іншого.
+export const mcpList = async (agent: McpAgent, refresh = false): Promise<McpInfo | null> => {
+  const got = await call<McpInfo>(`/api/v1/mcp?agent=${agent}${refresh ? "&refresh=1" : ""}`);
+  return agent === "claude" || got.agent === agent ? got : null;
+};
+const lists = (got: McpInfo | McpLists): McpLists => ("servers" in got ? { claude: got } : (got as McpLists));
+export const mcpAdd = async (agent: McpAgent | "both", body: Record<string, unknown>) => lists(await call<McpInfo | McpLists>("/api/v1/mcp", { ...body, agent }));
+export const mcpAction = async (agent: McpAgent, name: string, body: { remove?: boolean; login?: boolean; logout?: boolean; update?: Record<string, unknown> }) =>
+  lists(await call<McpInfo | McpLists>("/api/v1/mcp/" + name.split("/").map(encodeURIComponent).join("/"), { ...body, agent }));

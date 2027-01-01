@@ -1,9 +1,9 @@
 """Сторонні сервери MCP агентів: /api/v1/mcp (AH-165, для Codex — AH-346).
 
-Верхній рівень відповіді — сервери Claude Code, як і було до Codex; сервери Codex — у полі `codex` тієї самої будови. Тіло запиту на
-зміну називає агента: `agent` = claude (типово) або codex, а при додаванні ще й both."""
+Кожного агента питають окремо (`?agent=claude|codex`): той, чий сервер завис, не має гальмувати іншого. Зміна теж називає агента
+(`agent`: claude, codex, а при додаванні ще й both) і відповідає переліком лише тих, кого зачепила, — {"claude": …, "codex": …} — одразу,
+не питаючи самих серверів. Без `agent` відповідь така, як до Codex: сервери Claude Code на верхньому рівні."""
 from __future__ import annotations
-import asyncio
 
 from starlette.concurrency import run_in_threadpool
 from starlette.routing import Route
@@ -20,23 +20,32 @@ def routes(facade: ServiceFacade, g) -> list:
     regs = lambda: {"claude": facade.mcp, "codex": facade.mcp_codex}      # noqa: E731 — реєстри ставить ядро пізніше за маршрути
     words = lambda who: "" if who == "claude" else " (Codex)"             # noqa: E731
 
-    def one(reg, refresh: bool) -> dict:
+    def safe(who: str, read) -> dict:
+        """Перелік одного агента. Біда з ним — поле `error`, а не відмова: зміна перед цим могла й вдатися."""
+        reg = regs()[who]
         try:
-            return dict(reg.list(refresh), error="")
-        except McpError as e:
-            return {"available": True, "servers": [], "checked": None, "transports": list(reg.TRANSPORTS), "scopes": list(reg.SCOPES),
-                    "cwd": reg.cwd, "error": str(e)}
-
-    async def both(refresh=()) -> dict:
-        r = regs()
-        claude, codex = await asyncio.gather(*(run_in_threadpool(one, r[w], w in refresh) for w in ("claude", "codex")))
-        return dict(claude, codex=codex)
+            return dict(read(reg), agent=who, error="")
+        except Exception as e:      # noqa: BLE001 — чужий CLI міг відповісти будь-чим
+            if not isinstance(e, McpError):
+                reg.log.warning("mcp: перелік %s: %r", who, e)
+            return {"agent": who, "available": True, "servers": [], "checked": None, "transports": list(reg.TRANSPORTS), "scopes": list(reg.SCOPES),
+                    "cwd": reg.cwd, "error": str(e) if isinstance(e, McpError) else f"Перелік серверів {reg.NAME} прочитати не вдалося; подробиці — в журналі."}
 
     async def get(r):
-        return _Json(await both(("claude", "codex") if r.query_params.get("refresh") == "1" else ()))
+        who = r.query_params.get("agent")
+        if who not in (None, "claude", "codex"):
+            return _Json({"error": "agent: claude або codex"}, status_code=400)
+        got = await run_in_threadpool(safe, who or "claude", lambda reg: reg.list(r.query_params.get("refresh") == "1"))
+        return _Json(got, status_code=502 if got["error"] and who is None else 200)      # старе вікно поля error не знає
 
     def add(body: dict, whom: list[str], actor: str) -> None:
         done = []
+        if len(whom) > 1:                  # назва зайнята в когось одного — не додаємо нікому
+            for who in whom:
+                try:
+                    regs()[who].free(str(body.get("name") or "").strip())
+                except McpError as e:
+                    raise McpError(f"{regs()[who].NAME}: {e}") from e
         for who in whom:
             try:
                 got = regs()[who].add(dict(body, scope="user") if who == "codex" and len(whom) > 1 else body)
@@ -73,7 +82,9 @@ def routes(facade: ServiceFacade, g) -> list:
                 return _Json({"error": "remove, login, logout або update"}, status_code=400)
         except McpError as e:
             return _Json({"error": str(e)}, status_code=400)
-        return _Json(await both(() if body.get("login") else whom))
+        if "agent" not in body:
+            return _Json(await run_in_threadpool(safe, "claude", lambda reg: reg.list(not body.get("login"))))
+        return _Json({who: await run_in_threadpool(safe, who, lambda reg: reg.quick()) for who in whom})
 
     return [
         Route("/api/v1/mcp", v1(get, "agents-read"), methods=["GET"]),

@@ -21,14 +21,15 @@ import threading
 import time
 
 from .agents import DEFAULT_CWD, _claude_exe
+from .mcp_safe import safe_args, safe_target, safe_url
 from .os_process import NO_WINDOW
 
 _NAME = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_.-]{0,127}$")
-_SECRETISH = re.compile(r"(?i)(token|secret|password|passwd|api[-_]?key|apikey|auth|bearer|credential)")
 TRANSPORTS = ("stdio", "http", "sse")
 SCOPES = ("user", "local")
 CACHE_SEC = 60
+FAILED_SEC = 15                         # с: стільки не перепитуємо CLI, який щойно не відповів
 LOGIN_TIMEOUT = 300
 
 # Як CLI називає стан → наш стан. Невідомий текст показуємо як є.
@@ -39,34 +40,6 @@ _STATES = (("Connected", "ok"), ("Needs authentication", "auth"), ("Not configur
 
 class McpError(Exception):
     """Помилка з текстом для людини."""
-
-
-def safe_url(url: str) -> str:
-    """URL для показу: значення параметрів і дані входу в адресі приховано."""
-    url = re.sub(r"//[^/@\s]+@", "//***@", str(url))
-    return re.sub(r"([?&][^=&\s]+)=[^&\s]*", r"\1=***", url)
-
-
-def safe_args(args: list[str]) -> list[str]:
-    """Аргументи для показу: значення після прапорця на кшталт --token і в «ключ=значення» приховано."""
-    out, hide = [], False
-    for a in args:
-        a = str(a)
-        if hide:
-            out.append("***")
-            hide = False
-            continue
-        m = re.match(r"^(-{1,2}[\w-]+)=(.*)$", a)
-        if m and _SECRETISH.search(m.group(1)):
-            out.append(m.group(1) + "=***")
-        elif a.startswith("-") and _SECRETISH.search(a):
-            out.append(a)
-            hide = True
-        elif re.match(r"^https?://", a):
-            out.append(safe_url(a))
-        else:
-            out.append(a)
-    return out
 
 
 def parse_list(text: str) -> list[dict]:
@@ -98,6 +71,7 @@ class McpRegistry:
     """Сервери Claude Code; ті самі дії для Codex — codex_mcp.CodexMcp."""
     NAME = "Claude Code"
     TRANSPORTS, SCOPES = TRANSPORTS, SCOPES
+    own_login = True                       # чи можна входити на сервери звідси
 
     def __init__(self, log, cwd: str = DEFAULT_CWD, exe: str | None = None, config_dir: str | None = None,
                  runner=None):
@@ -106,8 +80,12 @@ class McpRegistry:
         self._exe = exe
         self._config_dir = config_dir
         self._runner = runner or self._run_cli
-        self._lock = threading.RLock()
+        self._lock = threading.RLock()         # визначення, кеш і зміни
+        self._reading = threading.Lock()       # читання стану: довге (CLI чекає на самі сервери), тож змін воно не тримає
         self._cache: dict | None = None
+        self._failed: tuple[float, float, str] | None = None      # (коли скінчилось, те саме за perf_counter, чому)
+        self._last: list[dict] = []            # рядки останнього читання: за ними показуємо перелік одразу після зміни
+        self._gen = 0                          # скільки було змін
         self._logins: dict[str, dict] = {}
 
     # ---- CLI ----
@@ -168,10 +146,10 @@ class McpRegistry:
 
     def _public(self, row: dict, defs: dict) -> dict:
         name = row["name"]
-        plugin = row.get("plugin") or name.startswith("plugin:")
+        plugin = self._plugin(row)
         scope, d = defs.get(name, (None, None))
         out = {"name": name, "state": row["state"], "status": row["status"], "transport": row["transport"],
-               "target": safe_url(row["target"]), "scope": "plugin" if plugin else scope,
+               "target": safe_url(row["target"]) if row["transport"] != "stdio" else safe_target(row["target"]), "scope": "plugin" if plugin else scope,
                "editable": bool(d) and not plugin and scope in self.SCOPES and bool(_NAME.match(name)),
                "removable": not plugin and scope != "project" and (self.NAME == "Claude Code" or bool(_NAME.match(name))),
                "env": [], "headers": [], "command": "", "args": [], "url": ""}
@@ -189,7 +167,7 @@ class McpRegistry:
                            headers=sorted(d["headers"]) if isinstance(d.get("headers"), dict) else [])
                 out["target"] = out["url"]
                 out["url_hidden"] = out["url"] != str(d.get("url") or "")
-        out["can_login"] = out["transport"] in ("http", "sse") and out["state"] != "off"
+        out["can_login"] = self.own_login and out["transport"] in ("http", "sse") and out["state"] != "off"
         login = self._logins.get(name)
         if login:
             out["login"] = {k: login.get(k) for k in ("started", "done", "ok", "text")}
@@ -197,19 +175,66 @@ class McpRegistry:
 
     # ---- читання ----
     def list(self, refresh: bool = False) -> dict:
-        with self._lock:
-            now = time.time()
-            if refresh or not self._cache or now - self._cache["checked"] > CACHE_SEC:
+        asked = time.perf_counter()
+        with self._reading:
+            with self._lock:
+                now, cache, failed, gen = time.time(), self._cache, self._failed, self._gen
+            # доки чекали черги, хтось міг прочитати: друге таке саме читання нічого не додасть
+            if failed and (failed[1] > asked or not refresh and now - failed[0] <= FAILED_SEC):
+                raise McpError(failed[2])
+            if not cache or not (cache["begun"] > asked or not refresh and now - cache["checked"] <= CACHE_SEC):
                 if not self.exe() and self._runner == self._run_cli:
-                    return {"available": False, "servers": [], "checked": None, "transports": list(self.TRANSPORTS),
-                            "scopes": list(self.SCOPES), "cwd": self.cwd}
-                rows = self._rows()
-                self._cache = {"rows": rows, "checked": now}
-            defs = self._definitions()
-            servers = [self._public(r, defs) for r in self._cache["rows"]]
-            servers.sort(key=lambda s: (s["scope"] == "plugin", s["name"].lower()))
-            return {"available": True, "servers": servers, "checked": self._cache["checked"],
-                    "transports": list(self.TRANSPORTS), "scopes": list(self.SCOPES), "cwd": self.cwd}
+                    return dict(self._answer([], None), available=False)
+                cache = self._read(gen)
+        with self._lock:
+            return self._answer(cache["rows"], cache["checked"], cache.get("note", ""))
+
+    def _read(self, gen: int) -> dict:
+        begun, self._note = time.perf_counter(), ""
+        try:
+            rows = self._rows()
+        except McpError as e:
+            with self._lock:
+                if gen == self._gen:
+                    self._failed = (time.time(), time.perf_counter(), str(e))
+            raise
+        with self._lock:
+            if gen != self._gen:                 # доки читали, щось змінили: вилученого не показуємо й прочитаного не запам'ятовуємо
+                defs = self._definitions()
+                rows = [r for r in rows if self._plugin(r) or r["name"] in defs]
+            self._last = rows
+            cache = {"rows": rows, "checked": time.time(), "begun": begun, "note": self._note}
+            if gen == self._gen:
+                self._cache, self._failed = cache, None
+            return cache
+
+    def quick(self) -> dict:
+        """Перелік одразу після зміни, без запиту до самих серверів: стан — з останнього читання, у змінених — «не перевірено»."""
+        with self._lock:
+            defs, had = self._definitions(), {r["name"] for r in self._last}
+            rows = [r for r in self._last if self._plugin(r) or r["name"] in defs]
+            rows += [{"name": n, "target": "", "transport": self._transport(d), "state": "unknown", "status": "Not checked"} for n, (_s, d) in defs.items() if n not in had]
+            return self._answer(rows, None)
+
+    def _answer(self, rows: list[dict], checked: float | None, note: str = "") -> dict:
+        defs = self._definitions() if rows else {}
+        servers = sorted((self._public(r, defs) for r in rows), key=lambda s: (s["scope"] == "plugin", s["name"].lower()))
+        return {"available": True, "servers": servers, "checked": checked, "transports": list(self.TRANSPORTS), "scopes": list(self.SCOPES),
+                "cwd": self.cwd, "note": note, "own_login": self.own_login}
+
+    @staticmethod
+    def _plugin(row: dict) -> bool:
+        return bool(row.get("plugin")) or row["name"].startswith("plugin:")
+
+    def _changed(self, name: str) -> None:
+        """Після зміни: прочитане раніше вже не те."""
+        with self._lock:
+            try:
+                self._fresh()
+            except McpError:      # зміна вже відбулась (чи ні — тоді про це скаже вона сама); перелік поправить наступне читання
+                pass
+            self._cache, self._failed, self._gen = None, None, self._gen + 1
+            self._last = [dict(r, state="unknown", status="Not checked") if r["name"] == name else r for r in self._last]
 
     def _rows(self) -> list[dict]:
         return parse_list(self._cli(["list"], timeout=120))
@@ -287,11 +312,9 @@ class McpRegistry:
         if scope not in self.SCOPES:
             raise McpError("Codex не має серверів для одного проєкту: вони спільні для всіх." if scope in SCOPES else "Невідома область.")
         with self._lock:
-            self._fresh()
-            if name in self._definitions():
-                raise McpError(f"Сервер «{name}» уже є.")
+            self.free(name)
             self._add(name, scope, self._build(body))
-            self._cache = None
+            self._changed(name)
         return {"name": name, "scope": scope}
 
     def update(self, name: str, body: dict) -> dict:
@@ -306,7 +329,7 @@ class McpRegistry:
             try:
                 self._swap(name, scope, old, new)
             finally:
-                self._cache = None
+                self._changed(name)
         return {"name": name, "scope": scope, "changed": True}
 
     def _swap(self, name: str, scope: str, old: dict, new: dict) -> None:
@@ -334,15 +357,31 @@ class McpRegistry:
                 raise McpError("Сервер записано у файлі проєкту .mcp.json — правте його там." if self.NAME == "Claude Code" else
                                "Сервер записано у файлі проєкту .codex/config.toml — правте його там.")
             self._drop(name, scope)
-            self._cache = None
+            self._changed(name)
             self._logins.pop(name, None)
         return {"name": name, "scope": scope}
 
     def logout(self, name: str) -> None:
+        self._must_know(name)
         self._cli(["logout", name])
         with self._lock:
-            self._cache = None
+            self._changed(name)
             self._logins.pop(name, None)
+
+    def _must_know(self, name: str) -> None:
+        """Ім'я йде аргументом CLI: лише те, що справді є сервером, а не прапорець."""
+        with self._lock:
+            if name.startswith("-") or not any(r["name"] == name for r in self._last) and name not in self._definitions():
+                self._fresh()
+                if name.startswith("-") or name not in self._definitions():
+                    raise McpError("Такого сервера немає.")
+
+    def free(self, name: str) -> None:
+        """Чи можна додати сервер із такою назвою. Ні — McpError."""
+        with self._lock:
+            self._fresh()
+            if name in self._definitions():
+                raise McpError(f"Сервер «{name}» уже є.")
 
     def login(self, name: str) -> dict:
         """Вхід на сервер: CLI відкриває сторінку входу в браузері цього комп'ютера й чекає на неї.
@@ -353,8 +392,7 @@ class McpRegistry:
             cur = self._logins.get(name)
             if cur and not cur.get("done"):
                 return cur
-            if not any(r["name"] == name for r in (self._cache or {}).get("rows", [])) and name not in self._definitions():
-                raise McpError("Такого сервера немає.")
+            self._must_know(name)
             state = {"started": time.time(), "done": None, "ok": None, "text": ""}
             self._logins[name] = state
 
@@ -367,7 +405,6 @@ class McpRegistry:
             except Exception as e:      # noqa: BLE001 — потік не має права впасти мовчки
                 state.update(ok=False, text=repr(e)[:200])
             state["done"] = time.time()
-            with self._lock:
-                self._cache = None
+            self._changed(name)
         threading.Thread(target=work, name=f"mcp-login-{name}", daemon=True).start()
         return state
