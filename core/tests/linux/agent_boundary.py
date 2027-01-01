@@ -428,12 +428,12 @@ def official_cli():
             except Exception as x: c, o, e = repr(x), '', ''
             print('PROBE', name, c, '|', hide(o)[-900:], '|', hide(e)[-600:], flush=True)
         go('env', 20, 'env | cut -d= -f1 | tr "\\\\n" " "; id; ls -la ~')
-        for w in ('claude_install', 'codex_install'):
+        go('clean', 20, 'rm -rf ~/.local/bin/claude ~/.local/share/claude')
+        for w in ('claude_install',):
             go(w, 240, sa.TERMINALS[w][2].split("'")[1].replace('; exec bash', ''))
         go('where', 20, 'ls -la ~/.local/bin ~/.claude/local ~/.codex 2>&1; for x in claude codex; do ~/.local/bin/$x --version; done')
         go('claude login', 40, 'script -qec "timeout 25 $HOME/.local/bin/claude auth login" /dev/null < <(sleep 24)')
-        go('codex login', 40, 'script -qec "timeout 25 $HOME/.local/bin/codex login --device-auth" /dev/null < <(sleep 24)')
-        go('codex sandbox', 40, 'cd /tmp; ~/.local/bin/codex sandbox linux /bin/echo sandboxed-echo; ~/.local/bin/codex sandbox /bin/echo sandboxed-echo2')
+        go('claude login raw', 40, 'stty cols 100 2>/dev/null; script -qec "stty cols 100 rows 30; timeout 25 $HOME/.local/bin/claude auth login" /dev/null < <(sleep 24) | cat -v | cut -c1-160')
     """, 600)
     print(r.stdout, r.stderr[-1500:])
 
