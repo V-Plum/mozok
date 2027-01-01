@@ -212,7 +212,7 @@
   {:else if (s.id === "agent" || s.id === "assistant") && !withAgent}
     <p class="muted">{t("Агентів вимкнено в config.yaml ядра (agents → enabled: false). Решта Mozok працює й без них.")}</p>
   {:else if s.state === "na" && s.id !== "vm"}
-    <p class="muted">{t("Тут цей крок не потрібен.")}</p>
+    <p class="muted">{t("Тут цей крок недоступний або не потрібен.")}</p>
   {:else if s.id === "agent"}
     <SetupAgent {s} busy={busy === "terminal"} onterminal={(what) => terminal("agent", what)} />
     {@render stepTerm()}

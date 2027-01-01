@@ -2165,7 +2165,7 @@ export const EN: Record<string, string> = {
   "Цей браузер теж втратить зв'язок із Mozok. Повернути доступ можна буде лише в консолі сервера: sudo mozok owner.": "This browser will lose Mozok too. Access can be turned on again only in the server's console: sudo mozok owner.",
   "Код для бота чекає. Щоб побачити його й продовжити, введіть PIN власника.": "The bot's code is waiting. To see it and go on, enter the owner's PIN.",
   "Показати код": "Show the code",
-  "Тут цей крок не потрібен.": "This step is not needed here.",
+  "Тут цей крок недоступний або не потрібен.": "This step is not available or not needed here.",
   "Програма в терміналі пропонує відкрити цю адресу:": "The program in the terminal offers to open this address:",
   "Для входу термінал покаже посилання: натисніть або скопіюйте його й увійдіть у своєму браузері. Claude Code дасть код, який треба вставити в термінал; Codex — код, який треба ввести на сторінці.": "To sign in, the terminal shows a link: click or copy it and sign in with your own browser. Claude Code gives a code to paste into the terminal; Codex gives a code to type on the page.",
 };

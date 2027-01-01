@@ -37,17 +37,19 @@
   }
   onMount(() => {
     // Посилання входу в Claude Code чи Codex на сервері відкриває той, хто за браузером. Сторінка не дізнається, звідки прийшли.
-    const visit = (url: string) => { if (/^https:\/\//.test(url)) window.open(url, "_blank", "noopener,noreferrer"); };
+    // href, а не текст: схожі літери в назві сайту тоді видно як xn--…
+    const real = (url: string) => { try { const u = new URL(url); return u.protocol === "https:" ? u.href : ""; } catch { return ""; } };
+    const visit = (url: string) => window.open(url, "_blank", "noopener,noreferrer");
     const links = isWeb && !inShell;
     const tm = new Terminal({
       // Claude Code ховає адресу за текстом (OSC 8): справжню показуємо до переходу.
-      ...(links && { linkHandler: { activate: (_e: MouseEvent, url: string) => { if (confirm(t("Програма в терміналі пропонує відкрити цю адресу:") + "\n\n" + url)) visit(url); } } }),
+      ...(links && { linkHandler: { activate: (_e: MouseEvent, url: string) => { const to = real(url); if (to && confirm(t("Програма в терміналі пропонує відкрити цю адресу:") + "\n\n" + to)) visit(to); } } }),
       fontFamily: '"Cascadia Mono", "Cascadia Code", Consolas, monospace', fontSize: 13, lineHeight: 1.15,
       cursorBlink: true, scrollback: 5000, theme: palette(), allowProposedApi: true,
     });
     const fit = new FitAddon();
     tm.loadAddon(fit);
-    if (links) tm.loadAddon(new WebLinksAddon((_e, url) => visit(url)));
+    if (links) tm.loadAddon(new WebLinksAddon((_e, url) => { const to = real(url); if (to) visit(to); }));
     tm.open(box);
     fit.fit();
     term = tm;
