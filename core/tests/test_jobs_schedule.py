@@ -87,6 +87,7 @@ go9.write_text("x")
 for _ in range(400):
     if not r9._running: break
     time.sleep(0.05)
+with r9._lock: pass                        # підсумок лягає на диск під тим самим замком: далі файл підміняє вже тест
 row = r9.list()[0]; log9 = r9.log_tail("long")
 check("its real exit code and everything it said are there", row["state"] == "warn" and row["result"] == "код 3" and "перша" in log9 and "остання" in log9 and not list(l9.glob("*.out")) and "child" not in r9._st["long"]) if os.name == "nt" else None
 (l9 / "long.55.out").write_text("половина", encoding="utf-8")
@@ -102,7 +103,9 @@ d8.write_text(json.dumps({"jobs": [job8("quick", "print(1)"), job8("noisy", "imp
 r8 = j.JobRegistry(logging.getLogger("t"), d8, tmp / "s8.json", l8); check("old output nobody waits for is swept away, fresh is not", not (l8 / "gone.123.out").exists() and (l8 / "gone.124.out").exists())
 def ends(r_, jid):
     for _ in range(300):
-        if not r_._running.get(jid): return {x["id"]: x for x in r_.list()}[jid]
+        if not r_._running.get(jid):
+            with r_._lock: pass
+            return {x["id"]: x for x in r_.list()}[jid]
         time.sleep(0.05)
 write_ = j.jobs_state.write
 def full(path, text):
