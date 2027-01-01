@@ -36,7 +36,7 @@ export const CARDS = {
   notices: { tab: "alerts", title: () => t("Сповіщення") },
   access: { tab: "net", title: () => t("Доступ із мережі"), when: here },
   device: { tab: "net", title: () => t("Цей пристрій"), when: () => isWeb },
-  router: { tab: "net", title: () => t("Роутер") },
+  router: { tab: "net", title: () => t("Мережа") },
 } satisfies Record<string, { tab: Tab; title: () => string; when?: () => boolean }>;
 export type Card = keyof typeof CARDS;
 
@@ -46,11 +46,14 @@ export const cardsOf = (tab: Tab) => (Object.keys(CARDS) as Card[]).filter((c) =
 
 const KEY = "cc.settings";
 const saved = localStorage.getItem(KEY);
-/** tab — яку вкладку обрала людина; empty — вкладки, де зараз нема жодної картки; card — до якої картки прокрутити. */
-export const place = $state<{ tab: Tab; empty: Tab[]; card: Card | null }>({ tab: has<Tab>(TABS, saved) ? saved : "general", empty: [], card: null });
+/** tab — яку вкладку обрала людина; absent — картки, які себе не показали, коли сторінку відкривали востаннє; card — до якої картки прокрутити. */
+export const place = $state<{ tab: Tab; absent: Card[]; card: Card | null }>({ tab: has<Tab>(TABS, saved) ? saved : "general", absent: [], card: null });
+const present = (tab: Tab) => cardsOf(tab).filter((c) => !place.absent.includes(c));
+/** Вкладки, де є що показати. */
+export const tabs = () => TABS.filter((tab) => present(tab).length);
 
-/** Вкладка, яку видно: порожня (ядро мовчить, пристрій без прав) не показується, але вибір людини лишається. */
-export const shown = () => (place.empty.includes(place.tab) ? "general" : place.tab);
+/** Вкладка, яку видно: порожня (у пристрою немає прав, ядро старіше) не показується, але вибір людини лишається. */
+export const shown = () => (tabs().includes(place.tab) ? place.tab : "general");
 export function openTab(tab: Tab) {
   place.tab = tab;
   place.card = null;
@@ -67,8 +70,8 @@ export function openSetting(id: string | null | undefined) {
 /** Місця для палітри команд: вкладки, а за ними картки. */
 export const settingPlaces = () => {
   const root = t("Налаштування");
-  return TABS.filter((tab) => cardsOf(tab).length).flatMap((tab) => [
+  return tabs().flatMap((tab) => [
     { id: "settings." + tab, page: "settings", title: TAB_TITLE[tab](), under: root, typed: true },
-    ...cardsOf(tab).map((c) => ({ id: "settings." + c, page: "settings", title: CARDS[c].title(), under: root + " · " + TAB_TITLE[tab](), typed: true })),
+    ...present(tab).map((c) => ({ id: "settings." + c, page: "settings", title: CARDS[c].title(), under: root + " · " + TAB_TITLE[tab](), typed: true })),
   ]);
 };

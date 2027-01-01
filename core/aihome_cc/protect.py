@@ -34,7 +34,7 @@ import time
 from . import paths
 from . import seal as sl
 from .file_seal import REDO, FileSeal
-from .protect_hints import DOMAINS, GROUPS, _ENTITY, candidates, settings_of
+from .protect_hints import DOMAINS, GROUPS, _ENTITY, candidates, covered, settings_of
 from .snapshot import _line
 
 FILE = paths.STATE / "ha_protected.json"
@@ -375,6 +375,8 @@ class Protect:
         names = {s["entity_id"]: (s.get("attributes") or {}).get("friendly_name") for s in states
                  if isinstance(s, dict) and isinstance(s.get("entity_id"), str) and isinstance(s.get("attributes"), dict)}
         shown = {c["id"] for c in cands}
+        # Сховане від підказок видно окремим переліком: людина може захистити й налаштування.
+        hushed = [{"id": i, "name": _line(names.get(i) if isinstance(names.get(i), str) else i, 120)} for i in sorted(skip - shown) if not covered(i, pats)]
         extra = [{"pattern": p, "name": _line(names.get(p) if isinstance(names.get(p), str) else "", 120), "exact": bool(_ENTITY.fullmatch(p)),
                   "matches": sum(1 for i in ids if fnmatch.fnmatchcase(i, p)) if error is None else None}
                  for p in pats if p not in shown]
@@ -383,7 +385,7 @@ class Protect:
         fresh = {c["id"] for c in cands if not c["protected"] and c["id"] not in seen}
         return {"groups": [{"id": g, "title": t} for g, t, _k in GROUPS], "candidates": [dict(c, new=c["id"] in fresh) for c in cands],
                 "extra": extra, "reviewed": reviewed, "new": len(fresh), "protected": len(pats), "error": error, "broken": self.broken,
-                "lost": self.lost, "hidden": hidden, "settings": len(skip - shown), "stale": sum(1 for x in extra if x["matches"] == 0),
+                "lost": self.lost, "hidden": hidden, "settings": hushed, "stale": sum(1 for x in extra if x["matches"] == 0),
                 "unsigned": self.unsigned, "vanished": self.vanished,
                 "sealed": self.seal is not None and not self.unsigned and not self.broken and not self.unsealed,
                 "over": sorted(self._over), "digest": self._digest()}

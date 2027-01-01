@@ -3,6 +3,7 @@
   // Усі вкладки живуть водночас, видно одну: недописане у формі не губиться, коли зазирнули в сусідню.
   import { untrack } from "svelte";
   import { core } from "$lib/core.svelte";
+  import { t } from "$lib/i18n.svelte";
   import About from "$lib/settings/About.svelte";
   import Advanced from "$lib/settings/Advanced.svelte";
   import Alerts from "$lib/settings/Alerts.svelte";
@@ -36,16 +37,34 @@
   const cardAt = (c: Card) => root?.querySelector<HTMLElement>(`[data-card="${c}"] > *`) ?? null;
 
   // Картки ховаються самі (немає прав, ядро старіше), тож порожню вкладку видно лише з того, що намальовано.
-  // Спершу даємо їм завантажитись, інакше вкладки блимали б щоразу.
+  // Поява картки видна одразу, а відсутність — лише за 1,5 с і з живим ядром: інакше вкладки блимали б щоразу.
+  let settled = $state(false);
   $effect(() => {
     if (!root) return;
+    const sure = settled && core.online;
     const look = () => {
-      const empty = TABS.filter((tab) => !cardsOf(tab).some(cardAt));
-      if (empty.join() !== untrack(() => place.empty.join())) place.empty = empty;
+      const was = untrack(() => place.absent);
+      const now = TABS.flatMap(cardsOf).filter((c) => !cardAt(c) && (sure || was.includes(c)));
+      if (now.join() !== was.join()) place.absent = now;
     };
+    look();
     const eye = new MutationObserver(look);
-    const wait = setTimeout(() => { look(); eye.observe(root!, { childList: true, subtree: true }); }, 1500);
-    return () => { clearTimeout(wait); eye.disconnect(); place.empty = []; };
+    eye.observe(root, { childList: true, subtree: true });
+    return () => eye.disconnect();
+  });
+  $effect(() => {
+    if (!core.online) return;
+    const wait = setTimeout(() => (settled = true), 1500);
+    return () => { clearTimeout(wait); settled = false; };
+  });
+
+  // Інша вкладка відкривається згори, а не на місці, докуди прокрутили попередню.
+  let seen = shown();
+  $effect(() => {
+    const now = shown();
+    if (now === seen) return;
+    seen = now;
+    if (!untrack(() => place.card)) root?.closest("section")?.scrollTo({ top: 0 });
   });
 
   // Перехід до картки: чекаємо, доки вона намалюється, і тримаємо її вгорі, поки довантажуються сусідні. Рух людини це спиняє.
@@ -94,6 +113,7 @@
   {#each TABS as tab (tab)}
     <div class="tab" role="group" aria-label={TAB_TITLE[tab]()} hidden={shown() !== tab}>
       {#each cardsOf(tab) as id (id)}<div class="slot" data-card={id}>{@render card(id)}</div>{/each}
+      {#if !core.online && tab !== "general"}<p class="muted">{t("Ядро не відповіло.")}</p>{/if}
     </div>
   {/each}
 </div>

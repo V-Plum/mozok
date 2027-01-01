@@ -34,7 +34,7 @@ GROUPS = (
 )
 # Короткі слова — лише окремим словом (дозволено одну літеру закінчення: lock → locks, газ → газу):
 # «ups» не має ловити «upset», «газ» — «газон», «плит» — «плитка», «well» — «wellness».
-_WHOLE = frozenset(("ups", "gas", "газ", "nfc", "кран", "lock", "oven", "gate", "pump", "плит", "door", "well", "iron", "grid", "honk", "ввід"))
+_WHOLE = frozenset(("ups", "gas", "газ", "nfc", "кран", "lock", "oven", "gate", "pump", "плит", "door", "well", "iron", "grid", "honk", "ввід", "led", "ir"))
 # Слово поруч, яке скасовує певні ключі (не всю назву): замок від дітей на розетці, мелодія сигналу, градус
 # відкриття термоголовки, зарядка телефона. «Обігрівач у дитячій» лишається обігрівачем.
 _ALARM = ("alarm", "siren", "сигналіз", "сирен", "тривог")
@@ -47,14 +47,18 @@ _NOT = {"child": ("lock",), "ringtone": _ALARM, "volume": _ALARM, "melody": _ALA
 # Сценарії, автоматизації й помічники людина робить сама: налаштувань пристрою серед них немає, їх не відсіваємо.
 _MADE = frozenset(("script", "automation", "input_button", "input_boolean", "input_number", "input_select", "input_text"))
 # Налаштування, яке видно з назви, навіть коли Home Assistant не каже, що це воно.
-_SETTING = ("power on behavior", "power on behaviour", "power on state", "multi click", "multiple click", "multiclick", "click mode",
-            "indicator", "identify", "поведінка при", "поведінка після", "стан після", "індикатор", "ідентифік")
-_MODE = ("operation mode", "operating mode", "режим роботи")       # лише біля воріт: режим роботи котла — це вже сам котел
-_CAMERA = ("camera", "record", "snapshot", "detect", "камер", "запис", "детект")      # лише ворота й замки: є ще морозильна камера
-_ITSELF = ("door", "gate", "barrier", "двер", "ворот", "воріт", "хвіртк", "шлагбаум")      # власна назва перемикача, без назви камери
-# Те, чим сама камера чи домофон справді щось відчиняє або вмикає: таке лишається підказкою.
-_ACTS = ("relay", "open", "unlock", "lock", "strike", "siren", "output", "реле", "відчин", "відкр", "відмик", "відімк", "замок", "замк",
-         "сирен", "вихід")
+_SETTING = ("power on behavior", "power on behaviour", "power on state", "power outage memory", "multi click", "multiple click", "multiclick",
+            "click mode", "indicator", "led", "status light", "sensitivity", "chime", "identify", "поведінка при", "поведінка після", "стан після",
+            "індикатор", "чутлив", "ідентифік")
+# Решта правил — лише для того, що підпало тільки під ворота чи замки: обігрівач, насос і морозильна камера в гаражі лишаються підказками.
+_NEAR = {"gate", "lock"}
+_MODE = ("operation mode", "operating mode", "режим роботи")
+# Відомі перемикачі камер. Незнайоме слово лишає підказку: зайвий рядок дешевший за сховане реле.
+_CAMERA = ("record", "snapshot", "detect", "motion", "hdr", "infrared", "ir", "night vision", "privacy", "overlay", "audio", "microphone", "autotrack",
+           "ptz", "review", "contrast", "запис", "знімк", "детект", "виявл", "рух", "приватн", "мікрофон", "нічн")
+# Те, чим камера, домофон чи реле справді щось відчиняє або вмикає: таке лишається підказкою.
+_ACTS = ("relay", "open", "unlock", "lock", "strike", "siren", "output", "buzz", "release", "trigger", "pulse", "реле", "відчин", "відкр", "відмик",
+         "відімк", "замок", "замк", "сирен", "вихід", "впуст", "імпульс")
 _SPLIT = re.compile(r"[^0-9a-zа-яіїєґ']+")
 
 
@@ -71,13 +75,13 @@ def _has(key: str, words: list[str]) -> bool:
     return any(w.startswith(key) for w in words)
 
 
-def group_of(entity_id: str, name: str = "") -> str | None:
-    """Група, під яку сутність підпадає за назвою, або None. Домен має бути з тих, де служба щось фізично робить."""
+def _groups(entity_id: str, name: str = ""):
+    """Усі групи, під які сутність підпадає за назвою. Домен має бути з тих, де служба щось фізично робить."""
     domain, _, obj = str(entity_id).lower().partition(".")
     if domain not in DOMAINS:
-        return None
+        return
     if domain == "water_heater":
-        return "heat"
+        yield "heat"
     for part in (obj, name):                    # id і назва — окремо: слова з різних частин у сполуку не зливаються
         words = _words(part)
         if not words:
@@ -85,8 +89,12 @@ def group_of(entity_id: str, name: str = "") -> str | None:
         cancel = {k for w in words for k in _NOT.get(w, ())}
         for gid, _title, keys in GROUPS:
             if any(k not in cancel and _has(k, words) for k in keys):
-                return gid
-    return None
+                yield gid
+
+
+def group_of(entity_id: str, name: str = "") -> str | None:
+    """Група, в якій сутність показуємо (перша з тих, під які вона підпадає), або None."""
+    return next(_groups(entity_id, name), None)
 
 
 def covered(entity_id: str, patterns) -> bool:
@@ -107,24 +115,21 @@ def _named(s) -> tuple[str, str, dict] | None:
 def settings_of(states: list[dict], registry: dict | None = None) -> set[str]:
     """Сутності, які за назвою підпали б під підказку, але є налаштуванням пристрою чи перемикачем камери.
 
-    registry — реєстр із ha_tools._registry(): id → category, device_id, device. Без нього (HA не віддав) судимо лише
+    registry — реєстр із ha_tools._registry(): id → category, device. Без нього (HA не віддав) судимо лише
     за назвою: підказок тоді більше, а не менше."""
-    registry = registry or {}
-    cameras = {r.get("device_id") for eid, r in registry.items() if eid.startswith("camera.") and r.get("device_id")}
-    out = set()
+    registry, out = registry or {}, set()
     for eid, name, attrs in filter(None, map(_named, states or [])):
-        gid, domain = group_of(eid, name), eid.split(".", 1)[0]
-        if not gid or domain in _MADE:
+        groups = set(_groups(eid, name))
+        if not groups or eid.split(".", 1)[0] in _MADE:
             continue
-        reg, parts = registry.get(eid) or {}, [_words(eid.split(".", 1)[1]), _words(name)]
-        said = lambda keys: any(_has(k, words) for words in parts for k in keys)      # noqa: E731, B023
-        # Перемикач камери: те, що додано до назви пристрою («Гараж» + «Snapshots»). Названий, як сам пристрій, — його головна дія.
+        reg = registry.get(eid) or {}
+        # Слова з назви самого пристрою не рахуємо: «Motion gate» — це ще не датчик руху.
         device = _words(reg.get("device"))
-        own = [w for w in parts[1] if w not in device]
-        camera = reg.get("device_id") in cameras and own and not any(_has(k, own) for k in _ITSELF)
-        if (reg.get("category") in ("config", "diagnostic") or attrs.get("device_class") == "identify" or said(_SETTING)
-                or gid == "gate" and said(_MODE)
-                or gid in ("gate", "lock") and (camera or said(_CAMERA)) and not said(_ACTS)):
+        parts = [[w for w in _words(x) if w not in device] for x in (eid.split(".", 1)[1], name)]
+        said = lambda keys: any(_has(k, words) for words in parts for k in keys)      # noqa: E731, B023
+        near, what = groups <= _NEAR, attrs.get("device_class")
+        if (reg.get("category") in ("config", "diagnostic") or what == "identify" or said(_SETTING)
+                or near and (what == "restart" or said(_MODE) or said(_CAMERA) and not said(_ACTS))):
             out.add(eid)
     return out
 

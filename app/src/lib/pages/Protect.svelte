@@ -16,12 +16,13 @@
   let more = $state(""); // власний запис: id або шаблон
   let busy = $state(false);
   let open = $state(false);
+  let quiet = $state(false); // перелік налаштувань, яких не підказуємо
   let failed = $state(false); // ядро не відповіло на перший запит
   let again = $state(false); // згода почати список заново, коли старий файл не читається, або прийняти змінений не через Mozok
   const needAgain = $derived(!!info?.broken || !!info?.unsigned);
 
   const canAct = $derived(!isWeb || core.web.can_act);
-  const adds = $derived((info?.candidates ?? []).filter((c) => !c.protected && on[c.id]).map((c) => c.id));
+  const adds = $derived([...(info?.candidates ?? []).filter((c) => !c.protected), ...(info?.settings ?? [])].filter((c) => on[c.id]).map((c) => c.id));
   // Кандидата закриває або запис із його id, або шаблон: зняти можна лише запис із точним id.
   const exact = $derived(new Set((info?.candidates ?? []).filter((c) => c.protected && !c.by_pattern).map((c) => c.id)));
   const drops = $derived([...(info?.candidates ?? []).filter((c) => exact.has(c.id) && on[c.id] === false).map((c) => c.id), ...Object.keys(gone).filter((k) => gone[k])]);
@@ -33,7 +34,7 @@
 
   function take(next: ProtectInfo) {
     info = next;
-    on = Object.fromEntries(next.candidates.map((c) => [c.id, c.protected]));
+    on = Object.fromEntries([...next.candidates.map((c) => [c.id, c.protected]), ...(next.settings ?? []).map((s) => [s.id, false])]);
     gone = {};
     more = "";
     again = false;
@@ -112,7 +113,23 @@
         {/if}
       {/each}
       {#if info.hidden}<p class="muted">{t("Ще {n} кандидатів не вмістилось у перелік: додайте потрібні нижче за id або шаблоном.", { n: info.hidden })}</p>{/if}
-      {#if info.settings}<p class="muted">{t("Налаштувань пристроїв і камер не показано: {n}. Якщо якесь із них варте захисту, додайте його нижче за id.", { n: info.settings })}</p>{/if}
+      {#if info.settings?.length}
+        <div class="field">
+          <span class="muted">{t("Налаштувань пристроїв і камер серед підказок немає: {n}.", { n: info.settings.length })}</span>
+          <Button kind="ghost" expanded={quiet} onclick={() => (quiet = !quiet)}>{quiet ? t("Сховати") : t("Показати")}</Button>
+        </div>
+        {#if quiet}
+          <fieldset disabled={!canAct || busy}>
+            <legend>{t("Налаштування пристроїв")}</legend>
+            {#each info.settings as s (s.id)}
+              <label class="pick">
+                <input type="checkbox" bind:checked={on[s.id]} />
+                <span class="it"><span class="selectable">{s.name}</span><span class="muted id selectable">{s.id}</span></span>
+              </label>
+            {/each}
+          </fieldset>
+        {/if}
+      {/if}
       {#if !info.candidates.length && !info.error}<p class="muted">{t("За назвами нічого небезпечного не знайдено. Якщо таке є, додайте його нижче за id.")}</p>{/if}
       {#if info.extra.length}
         <fieldset disabled={!canAct || busy}>

@@ -1819,7 +1819,7 @@ export const EN: Record<string, string> = {
   "Дім": "Home",
   "Мережа й пристрої": "Network and devices",
   "Дозволи доручень": "Errand permissions",
-  "Налаштувань пристроїв і камер не показано: {n}. Якщо якесь із них варте захисту, додайте його нижче за id.": "Settings of devices and cameras not shown: {n}. If one of them is worth protecting, add it below by its id.",
+  "Налаштувань пристроїв і камер серед підказок немає: {n}.": "Settings of devices and cameras left out of the suggestions: {n}.",
   "Дозвіл доручення": "Errand permission",
   "Дозволи доручень не підтверджено": "Errand permissions not confirmed",
   "Дозволи розмов не підтверджено": "Conversation permissions not confirmed",
