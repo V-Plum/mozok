@@ -1,7 +1,7 @@
 """Put one installed release in the place of another, and back (AH-318).
 
 `/opt/mozok/recover` is a link to the old release for as long as an update lasts: mozok-recover.service starts from it
-after a power cut, and systemd starts the same service when the updater itself falls.
+after a power cut, mozok-rollback.service when the updater itself falls.
 """
 import os
 import pathlib
@@ -21,7 +21,7 @@ def forward(new: pathlib.Path) -> None:
     try:
         _use(new, old)
     except Exception as e:           # whatever went wrong, the old version comes back
-        why = str(e)[:600]
+        why = (str(e) or repr(e))[:600]
         back(why)
         raise Fail(why) from None
     record.tell("updated", old.name, new.name)
@@ -31,23 +31,22 @@ def forward(new: pathlib.Path) -> None:
             shutil.rmtree(p, ignore_errors=True)
 
 
-def back(why: str = "") -> bool:
-    """Bring back the version an unfinished update started from. why: the new one did not work; empty - the update was cut short. False: there is none."""
+def back(why: str = "", boot: bool = False) -> bool:
+    """Bring back the version an unfinished update started from. why: the new one did not work; empty - the update was cut short. boot: the system is
+    starting, and systemd will start Mozok itself after this. False: there is nothing to bring back."""
     r = record.unfinished()
     if not r:
         return False
     old, new = layout.RELEASES / r["from"], layout.RELEASES / r["to"]
     layout.release(old)
     record.tell("rolled" if why else "interrupted", old.name, new.name, why)      # first: the old core reads it when it starts
-    if r["boot"] != record.boot():   # the computer is starting: systemd starts the services itself, after this
-        _files(old)
-    else:
-        try:
-            _use(old, new)
-        except Exception as e:
+    try:
+        _files(old) if boot else _use(old, new)
+    except Fail as e:
+        if layout.CURRENT.resolve() == old:      # its files are in place and it still does not work: repeating the same would change nothing
             record.tell("broken", old.name, new.name, f"{why}\n{e}".strip()[:900])
-            record.done()            # its files are in place; repeating the same would change nothing
-            raise
+            record.done()
+        raise
     record.done()
     shutil.rmtree(new, ignore_errors=True)
     return True

@@ -11,7 +11,7 @@ from words import Fail, t
 
 HEALTH = "http://127.0.0.1:8787/health"
 MUST = ("mozok.socket", "mozok-owner.socket", "mozok-agent.socket")      # IPv6 may be missing on a computer
-ASKED = ("mozok-agent.service", "mozok-update.service")      # started by the core and by the command, not with the system
+ASKED = ("mozok-agent.service", "mozok-update.service", "mozok-rollback.service")      # started by the core, by the command and by its failure, not with the system
 SILENT = 300                         # s: a live core may take its time on a slow computer
 
 

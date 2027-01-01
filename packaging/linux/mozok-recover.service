@@ -1,4 +1,4 @@
-# An update that was cut short (power, a fallen updater): bring the old version back before Mozok starts (AH-318).
+# The power went out during an update: put the old version back before Mozok starts (AH-318).
 [Unit]
 Description=Mozok: bring back the version before an unfinished update
 ConditionPathExists=/var/lib/mozok-update/unfinished.json
@@ -11,7 +11,7 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
-ExecStart=/opt/mozok/recover/python/bin/python3 -I -B -X utf8 /opt/mozok/recover/setup/recover.py
+ExecStart=/opt/mozok/recover/python/bin/python3 -I -B -X utf8 /opt/mozok/recover/setup/recover.py --boot
 TimeoutStartSec=15min
 UMask=0022
 

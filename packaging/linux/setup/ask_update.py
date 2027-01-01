@@ -39,7 +39,7 @@ def ask(argv: list[str]) -> int:
     before = record.last().get("at")
     say(t("Оновлюю, це кілька хвилин. Термінал можна закрити.", "Updating, this takes a few minutes. The terminal may be closed."))
     layout.run("systemctl", "start", UNIT, ok=True)      # waits for the end
-    layout.run("systemctl", "start", "mozok-recover.service", ok=True)      # if it fell: the old version is being brought back, wait for that too
+    layout.run("systemctl", "start", "mozok-rollback.service", ok=True)      # if it fell: the old version is being brought back, wait for that too
     r = record.last()
     if r.get("at") == before:
         raise Fail(t("Оновлення не відбулось. Чому: ", "The update did not happen. Why: ") + f"sudo journalctl -u {UNIT} -n 50")

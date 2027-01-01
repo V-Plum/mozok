@@ -1,0 +1,12 @@
+# The updater fell halfway: bring the old version back while the system is running (AH-318). Apart from
+# mozok-recover.service: that one has to end before Mozok's sockets open, and this one opens them itself.
+[Unit]
+Description=Mozok: go back after an update that fell
+ConditionPathExists=/var/lib/mozok-update/unfinished.json
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/opt/mozok/recover/python/bin/python3 -I -B -X utf8 /opt/mozok/recover/setup/recover.py
+TimeoutStartSec=15min
+UMask=0022

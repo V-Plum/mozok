@@ -118,7 +118,7 @@ def same(name, first, want_last):
     left = [p.name for p in (OPT / "releases").iterdir() if p.name not in KEEP]
     check(name, until(lambda: version() == first, 30) and (OPT / "current").resolve().name == first and last["result"] == want_last and ports and not UNFINISHED.exists() and not left
           and not (UNITS / "mozok-extra.socket").exists() and "# changed" not in (UNITS / "mozok.socket").read_text(),
-          (version(), last, ports, left, sh("journalctl", "-u", "mozok-update", "-u", "mozok-recover", "-n", "60", "--no-pager").stdout, log()))
+          (version(), last, ports, left, sh("journalctl", "-u", "mozok-update", "-u", "mozok-recover", "-u", "mozok-rollback", "-n", "25", "--no-pager").stdout, log()))
 
 
 KEEP = set()
@@ -159,13 +159,11 @@ def cut_short(shop, first, reboot):
     new = until(lambda: UNFINISHED.exists() and (OPT / "current").resolve().name == "99.0.3" and active("mozok.service") == "active" and active("mozok-extra.socket") == "active", 240)
     time.sleep(3)
     pid = int(sh("systemctl", "show", "mozok-update", "-p", "MainPID", "--value").stdout)
-    if reboot:                       # вимкнення живлення: усе стоїть, запис — з іншого завантаження; далі systemd відкриває сокети
-        rec = json.loads(UNFINISHED.read_text())
-        UNFINISHED.write_text(json.dumps({**rec, "boot": "another"}))
-        sh("systemctl", "mask", "--runtime", "mozok-recover.service")
+    if reboot:                       # вимкнення живлення: усе стоїть; далі systemd відкриває сокети
+        sh("systemctl", "mask", "--runtime", "mozok-rollback.service")
         os.kill(pid, signal.SIGKILL)
-        sh("systemctl", "stop", *[u.name for u in UNITS.glob("mozok*") if u.name != "mozok-recover.service"])
-        sh("systemctl", "unmask", "--runtime", "mozok-recover.service")
+        sh("systemctl", "stop", *[u.name for u in UNITS.glob("mozok*") if u.name != "mozok-rollback.service"])
+        sh("systemctl", "unmask", "--runtime", "mozok-rollback.service")
         wants = sh("systemctl", "list-dependencies", "--plain", "sockets.target").stdout
         check("a start of the system begins with the recovery", "mozok-recover.service" in wants and "mozok.socket" in sh("systemctl", "show", "mozok-recover", "-p", "Before").stdout, wants)
         sh("systemctl", "start", "mozok-recover.service", "sockets.target", "mozok.socket", "mozok-owner.socket", "mozok-agent.socket", "mozok.service")

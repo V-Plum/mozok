@@ -5,7 +5,7 @@ Wants=network-online.target
 After=network-online.target
 StartLimitIntervalSec=0
 # the updater itself fell: the old version has to come back
-OnFailure=mozok-recover.service
+OnFailure=mozok-rollback.service
 
 [Service]
 Type=oneshot

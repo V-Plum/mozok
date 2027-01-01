@@ -1,6 +1,6 @@
 """What the updater remembers, in /var/lib/mozok-update (root writes, everybody may read).
 
-    unfinished.json   {from, to, boot}: an update has begun and has not ended; whoever finds it brings `from` back
+    unfinished.json   {from, to}: an update has begun and has not ended; whoever finds it brings `from` back
     last.json         {at, result, from, to, why}: how the last one ended; the command and the core show it
 """
 import fcntl
@@ -21,10 +21,6 @@ def alone():
     f = open("/run/mozok-update.lock", "w")
     fcntl.flock(f, fcntl.LOCK_EX)
     return f
-
-
-def boot() -> str:
-    return pathlib.Path("/proc/sys/kernel/random/boot_id").read_text().strip()
 
 
 def _flush(path: pathlib.Path) -> None:
@@ -53,7 +49,7 @@ def _write(path: pathlib.Path, what: dict) -> None:
 
 
 def begin(old: str, new: str) -> None:
-    _write(UNFINISHED, {"from": old, "to": new, "boot": boot()})
+    _write(UNFINISHED, {"from": old, "to": new})
 
 
 def unfinished() -> dict | None:
