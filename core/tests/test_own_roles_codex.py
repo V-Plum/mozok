@@ -37,14 +37,14 @@ for name, rid, shell, acts, web in (("дім", NONE, 0, 0, 0), ("файли", FI
 x, s = go(EDIT, "plan"); check("«план»: правок немає і для власної ролі", "plan mode" in s.of("thread/start")[0]["developerInstructions"] and CX.refusal(EDIT, CX.PATCH, True) and not CX.refusal(EDIT, CX.PATCH)); reg.close(x.meta["id"])
 ASKW = role("Питає й шукає", "files", "web", ask=True); x, s = go(ASKW); words = s.of("thread/start")[0]["developerInstructions"]
 check("про пошук Codex не питає, тож роль, яка питає про все, його не має", 'web_search="disabled"' in flags(s) and not CX.item_ok(ASKW, {"type": "webSearch"}) and CX.item_ok(WEB, {"type": "webSearch"})); reg.close(x.meta["id"])
-check("…і слова агентові не обіцяють того, чого в Codex немає", "nothing else" in words and "другий рядок" in words and "read files, search the web" in ro.get(ASKW)["prompt"] and CX.role_words("maker", "як є") == "як є")
+check("…і слова агентові не обіцяють того, чого в Codex немає", "nothing else" in words and "другий рядок" in words and "read files, search the web" in ro.get(ASKW)["prompt"] and [x["ask"] for x in ro.describe() if x["id"] in (ASKW, WEB)] == [False, True] and CX.role_words("maker", "як є") == "як є")
 def starts(rid, value):
     ways["cfg"] = {"web_search": value}; n = len(servers)
     try: go(rid)
     except ch.ChatError: pass
     finally: ways.clear(); [reg.close(k) for k in list(reg.chats)]
     return any(s.of("thread/start") for s in servers[n:])
-check("пошук увімкнено всупереч ролі — розмови немає", not starts(NONE, "live") and starts(NONE, "disabled") and starts(WEB, "live"))
+check("пошук увімкнено всупереч ролі — розмови немає", not starts(NONE, "live") and not starts(NONE, "cached") and starts(NONE, "disabled") and starts(WEB, "live"))
 
 # ---- події ----
 CMD = {"type": "commandExecution", "id": "e1", "command": "whoami", "cwd": str(work), "status": "inProgress"}
