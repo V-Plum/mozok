@@ -121,7 +121,7 @@ class Digest:
         chat = self.facade.chats.chats.get(x["chat"]) if self.facade.chats is not None else None
         if chat is None or self.errands._owner_spoke(chat):      # розмову закрито або власник уже в ній
             return {}
-        from .errands import BY
+        from .errand_run import BY
         got = outcome(chat, BY)
         return {} if got is None and not chat.busy and self.errands._now() - x["at"] > STALE else got
 

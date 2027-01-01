@@ -1,7 +1,7 @@
 """AH-203: доручення агентам за розкладом — розмова з підказкою у свій час, під бюджетом, без самовільних запусків."""
 import os, sys, json, time, pathlib, tempfile, logging, queue, threading
 import _env  # noqa: F401 — ізольована тека даних
-from aihome_cc import chats as ch, errands as er
+from aihome_cc import chats as ch, errands as er, errand_form as ef, errand_allow as ea, errand_run as ern
 
 ok = fail = 0
 def check(name, cond):
@@ -55,7 +55,7 @@ f = F()
 f.chats = ch.ChatRegistry(log, state=tmp, exe=lambda: "claude.exe", spawn=spawn, reaper=False, now=lambda: clock[0])
 f.chats.snapshot_fn = lambda: "<mozok-snapshot>\nтихо\n</mozok-snapshot>"
 e = er.Errands(f, log, path=tmp / "errands.json", now=lambda: clock[0])
-e._born -= er.START_GRACE                      # ядро «працює вже давно»
+e._born -= ern.START_GRACE                      # ядро «працює вже давно»
 def tick():
     """Крок розкладу; запуски йдуть окремими потоками — дочекатись їх."""
     n = e.tick()
@@ -63,13 +63,13 @@ def tick():
     return n
 
 def refused(raw):
-    try: er.clean(raw); return False
-    except er.ErrandError: return True
+    try: ef.clean(raw); return False
+    except ef.ErrandError: return True
 good = {"title": "  Ранковий   огляд ", "prompt": "Що сталося за ніч?", "daily": "7:05", "cwd": str(tmp)}
-c = er.clean(good)
-check("a description is normalised and gets a default budget", c["title"] == "Ранковий огляд" and c["daily"] == "07:05" and c["budget"] == er.DEFAULT_BUDGET
+c = ef.clean(good)
+check("a description is normalised and gets a default budget", c["title"] == "Ранковий огляд" and c["daily"] == "07:05" and c["budget"] == ef.DEFAULT_BUDGET
       and c["model"] == "" and "weekly" not in c)
-check("weekly schedule is normalised", er.clean({**good, "daily": None, "weekly": "Mon 9:00"})["weekly"] == "mon 09:00")
+check("weekly schedule is normalised", ef.clean({**good, "daily": None, "weekly": "Mon 9:00"})["weekly"] == "mon 09:00")
 check("wrong descriptions are refused", all(refused(x) for x in (
     None, {**good, "title": " "}, {**good, "prompt": ""}, {**good, "prompt": "x" * 4001}, {**good, "daily": "25:00"}, {**good, "daily": None},
     {**good, "daily": None, "weekly": "someday 09:00"}, {**good, "daily": "07:5"}, {**good, "daily": 705}, {**good, "budget": {"minutes": 121}}, {**good, "budget": {"steps": 501}}, {**good, "cwd": str(tmp / "nope")}, {**good, "budget": {"steps": -1}})))
@@ -84,7 +84,7 @@ clock[0] = nxt + 3
 check("at its time the errand opens a chat", tick() == 1 and len(f.chats.chats) == 1)
 chat = list(f.chats.chats.values())[0]
 p0 = procs[-1]
-check("the chat asks for permissions, has the budget and the errand's settings", chat.meta["mode"] == "manual" and chat.meta["budget"] == er.DEFAULT_BUDGET
+check("the chat asks for permissions, has the budget and the errand's settings", chat.meta["mode"] == "manual" and chat.meta["budget"] == ef.DEFAULT_BUDGET
       and chat.meta["cwd"] == str(tmp) and chat.meta["title"].startswith("Ранковий огляд · 05.01") and chat.meta["errand"] == eid)
 check("the agent gets the snapshot and the prompt", p0.sent[-1]["message"]["content"] == "<mozok-snapshot>\nтихо\n</mozok-snapshot>\n\nЩо сталося за ніч?")
 d = e.describe()["items"][0]
@@ -92,11 +92,11 @@ check("the errand shows as running, with its chat and the next run a day later",
       and d["last"]["ok"] is True and Journal.rows[-1][1] == "errand.run" and Journal.rows[-1][2] is True)
 check("the same tick does not run it twice", tick() == 0 and len(f.chats.chats) == 1)
 clock[0] = nxt + 86400 + 1
-keep_extra = er.WAIT_EXTRA; er.WAIT_EXTRA = 10 * 86400     # цей запуск «законно» довгий
+keep_extra = ern.WAIT_EXTRA; ern.WAIT_EXTRA = 10 * 86400     # цей запуск «законно» довгий
 check("while the previous run is still working there is no new one", tick() == 0 and len(f.chats.chats) == 1 and e.describe()["items"][0]["last"]["ok"] is None
       and e.describe()["items"][0]["last"]["chat"] == chat.meta["id"]
       and "ще працює" in e.describe()["items"][0]["last"]["note"] and e.problems() == [])
-er.WAIT_EXTRA = keep_extra
+ern.WAIT_EXTRA = keep_extra
 p0.stdout.put(fin()); settle(lambda: not chat.busy)
 check("the finished run is news in the inbox", any(i["kind"] == "done" for i in f.chats.inbox()))
 # три непрочитані підсумки — нового запуску немає; прочитані старі закриваються
@@ -120,7 +120,7 @@ Hold.on = True; clock[0] = nxt + 7 * 86400 + 1; n = len(procs)
 check("while Mozok is on hold nothing starts and the run is not made up later", tick() == 0 and len(procs) == n and "на паузі" in e.describe()["items"][0]["last"]["note"])
 Hold.on = False
 check("after the hold the errand waits for its next time", tick() == 0 and len(procs) == n)
-clock[0] = nxt + 9 * 86400 + er.LATE_OK + 60
+clock[0] = nxt + 9 * 86400 + ern.LATE_OK + 60
 check("a run missed by many hours is skipped", tick() == 0 and len(procs) == n and "не працював" in e.describe()["items"][0]["last"]["note"]
       and e.describe()["items"][0]["next"] > clock[0])
 # власна пауза, ручний запуск, помилки запуску
@@ -133,7 +133,7 @@ got = e.run_now(eid, "ui")
 check("run now opens a chat and returns it", got["chat"] in f.chats.chats and Journal.rows[-1][0] == "ui")
 before = (dict(e.describe()["items"][0]["last"]), len(Journal.rows))
 try: e.run_now(eid, "ui"); twice = False
-except er.ErrandError as x: twice = "ще працює" in str(x)
+except ef.ErrandError as x: twice = "ще працює" in str(x)
 check("run now while it is running is refused with the reason, and the record of the real last run stays", twice
       and (e.describe()["items"][0]["last"], len(Journal.rows)) == before)
 procs[-1].stdout.put(fin()); settle(lambda: not any(c.busy for c in f.chats.chats.values()))
@@ -151,7 +151,7 @@ def broken(argv, cwd):
     p = Proc(argv, cwd); p.write = lambda s: (_ for _ in ()).throw(OSError("pipe")); procs.append(p); return p
 f.chats.spawn = broken
 try: e.run_now(eid, "ui"); left = None
-except er.ErrandError: left = len(f.chats.chats)
+except ef.ErrandError: left = len(f.chats.chats)
 check("a chat whose first message did not go through is not left behind empty", left == 0)
 f.chats.spawn = spawn
 e.run_now(eid, "ui")
@@ -162,7 +162,7 @@ ids = [e.save({**good, "title": f"Разом {i}"}, "ui")["id"] for i in range(4
 e.set_paused(eid, True)
 clock[0] = max(x["next"] for x in e.describe()["items"] if x["id"] in ids) + 1
 n1 = tick()
-check("of several errands due at once only two run, the rest keep their time and wait", n1 == er.MAX_RUNNING and sum(c.busy for c in f.chats.chats.values()) == 2
+check("of several errands due at once only two run, the rest keep their time and wait", n1 == ern.MAX_RUNNING and sum(c.busy for c in f.chats.chats.values()) == 2
       and sum(1 for x in e.describe()["items"] if x["id"] in ids and x["next"] <= clock[0]) == 2)
 check("the waiting ones do not start while two are running", tick() == 0)
 for p in procs[-2:]: p.stdout.put(fin())
@@ -172,17 +172,17 @@ n2 = tick()
 check("when the first two finish the next two start", n2 == 2 and len(f.chats.chats) == 4)
 for p in procs[-2:]: p.stdout.put(fin())
 settle(lambda: not any(c.busy for c in f.chats.chats.values()))
-old_cap = er.MAX_ERRAND_CHATS; er.MAX_ERRAND_CHATS = 4
+old_cap = ern.MAX_ERRAND_CHATS; ern.MAX_ERRAND_CHATS = 4
 try: e.run_now(ids[0], "ui"); room = None
-except er.ErrandError as x: room = str(x)
+except ef.ErrandError as x: room = str(x)
 check("errand chats never take more than their share of chat slots, and that is a skip, not a failure", room and "Забагато відкритих розмов" in room
       and len(f.chats.chats) == 4 and e.problems() == [])
-er.MAX_ERRAND_CHATS = old_cap
+ern.MAX_ERRAND_CHATS = old_cap
 got = e.run_now(ids[0], "ui"); mid = f.chats.chats[got["chat"]]
 f.chats.shutdown()                              # ядро перезапускають посеред ходу
 e3 = er.Errands(f, log, path=tmp / "errands.json", now=lambda: clock[0])
 check("right after a core start nothing runs yet", e3.tick() == 0)
-e3._born -= er.START_GRACE; e3.tick(); settle(lambda: not e3._starting, 6)
+e3._born -= ern.START_GRACE; e3.tick(); settle(lambda: not e3._starting, 6)
 check("a run cut off by a restart leaves an error in its chat, so it reaches the inbox", mid.events[-1]["kind"] == "error" and "перезапуском" in mid.events[-1]["text"]
       and any(i["kind"] == "failed" and i["chat"] == mid.meta["id"] for i in f.chats.inbox()))
 n_ev = len(mid.events); e3._recovered = False; e3.tick()
@@ -194,7 +194,7 @@ e.set_paused(eid, False)
 import concurrent.futures as cf
 def one(_):
     try: return e.run_now(eid, "ui")["chat"]
-    except er.ErrandError: return None
+    except ef.ErrandError: return None
 with cf.ThreadPoolExecutor(6) as ex: outs = list(ex.map(one, range(6)))
 check("several run-now clicks at once open one chat", sum(1 for x in outs if x) == 1 and len(f.chats.chats) == 1)
 procs[-1].stdout.put(fin()); settle(lambda: not any(c.busy for c in f.chats.chats.values()))
@@ -209,11 +209,11 @@ row2 = e.save({**good, "id": eid, "title": "Огляд", "daily": None, "weekly"
 check("editing changes the schedule and recomputes the next run", row2["weekly"] == "sun 04:30" and "daily" not in row2 and time.localtime(row2["next"]).tm_wday == 6
       and row2["budget"] == {"minutes": 5} and len(e.describe()["items"]) == 1)
 try: e.save({**good, "id": "nope"}, "ui"); unknown = False
-except er.ErrandError: unknown = True
+except ef.ErrandError: unknown = True
 check("editing an unknown errand is refused", unknown)
 for i in range(er.MAX_ERRANDS - 1): e.save({**good, "title": f"Д{i}"}, "ui")
 try: e.save(good, "ui"); over = False
-except er.ErrandError: over = True
+except ef.ErrandError: over = True
 check("the number of errands is capped", over and len(e.describe()["items"]) == er.MAX_ERRANDS)
 e2 = er.Errands(f, log, path=tmp / "errands.json", now=lambda: clock[0])
 check("errands survive a restart", len(e2.describe()["items"]) == er.MAX_ERRANDS and e2.describe()["items"][0]["weekly"] == "sun 04:30")
@@ -223,19 +223,19 @@ check("a broken file means no errands, not a crash, and a copy is kept", er.Erra
       and [p.read_text(encoding="utf-8") for p in tmp.glob("bad.*.bad")] == ["{not json"])
 (tmp / "part.json").write_text(json.dumps([{"id": "a1", "prompt": "p"}, {"id": "a2", "title": "Без розкладу", "prompt": "p"}, "junk",
     {"id": "a3", "title": "Ціле", "prompt": "p", "daily": "08:00", "cwd": str(tmp / "gone"), "budget": {"steps": 5}, "chats": "x"}]), encoding="utf-8")
-e4 = er.Errands(f, log, path=tmp / "part.json", now=lambda: clock[0]); e4._born -= er.START_GRACE
+e4 = er.Errands(f, log, path=tmp / "part.json", now=lambda: clock[0]); e4._born -= ern.START_GRACE
 check("broken rows are dropped, good ones kept, and the schedule and state still work", [x["id"] for x in e4.describe()["items"]] == ["a3"] and e4.tick() == 0 and e4.problems() == []
       and len(list(tmp.glob("part.*.bad"))) == 1)
 (tmp / "odd.json").write_text(json.dumps([{"id": "m1", "title": "Стара модель", "prompt": "p", "daily": "08:00", "model": "gone", "effort": "ultra",
     "last": "x", "next": float("nan"), "paused": "yes"}, {"id": "m1", "title": "Двійник", "prompt": "p", "daily": "09:00"}]), encoding="utf-8")
-e5 = er.Errands(f, log, path=tmp / "odd.json", now=lambda: clock[0]); e5._born -= er.START_GRACE
+e5 = er.Errands(f, log, path=tmp / "odd.json", now=lambda: clock[0]); e5._born -= ern.START_GRACE
 d5 = e5.describe()["items"]
 check("an errand with a model that no longer exists stays, on defaults; odd fields and a duplicate id do not break the schedule",
       len(d5) == 1 and d5[0]["model"] == "" and d5[0]["effort"] == "" and d5[0]["last"] is None and e5.tick() == 0
       and e5.problems() == [] and isinstance(e5.describe()["items"][0]["next"], (int, float)))
 # запис на диск не вдався: доручення не лишається «зайнятим» назавжди
 for cid in list(f.chats.chats): f.chats.close(cid)
-e6 = er.Errands(f, log, path=tmp / "disk.json", now=lambda: clock[0]); e6._born -= er.START_GRACE
+e6 = er.Errands(f, log, path=tmp / "disk.json", now=lambda: clock[0]); e6._born -= ern.START_GRACE
 i6 = e6.save({**good, "title": "Диск"}, "ui")["id"]
 real_save = e6._save
 def broken(): raise OSError("диск повний")
@@ -247,7 +247,7 @@ e6._save = real_save
 procs[-1].stdout.put(fin()); settle(lambda: not any(c.busy for c in f.chats.chats.values()))
 # запуск, що висить довше за бюджет часу з запасом, зупиняється з записом у розмові
 got6 = e6.run_now(i6, "ui"); hung = f.chats.chats[got6["chat"]]
-clock[0] += er.DEFAULT_BUDGET["minutes"] * 60 + er.WAIT_EXTRA - 60; e6.tick()
+clock[0] += ef.DEFAULT_BUDGET["minutes"] * 60 + ern.WAIT_EXTRA - 60; e6.tick()
 check("a long run within the allowance is left alone", hung.busy)
 clock[0] += 120; e6.tick()
 check("a run hanging past its time budget plus the allowance is stopped and reported", not hung.busy and hung.events[-1]["kind"] == "error"
@@ -287,7 +287,7 @@ rr = post({"run": ids["Через вікно"]})
 check("route: run now opens the chat and names it", rr.status_code == 200 and rr.json()["opened"] in f.chats.chats and post({"run": ids["Через вікно"]}).status_code == 400)
 procs[-1].stdout.put(fin()); settle(lambda: not any(c.busy for c in f.chats.chats.values()))
 rm = post({"remove": ids["Через вікно"]})
-check("route: remove", rm.status_code == 200 and [x["title"] for x in rm.json()["items"]] == ["Щотижневе"] and api.get("/api/v1/errands", headers=H).json()["keep"] == er.KEEP_CHATS)
+check("route: remove", rm.status_code == 200 and [x["title"] for x in rm.json()["items"]] == ["Щотижневе"] and api.get("/api/v1/errands", headers=H).json()["keep"] == ern.KEEP_CHATS)
 
 # «Спитати агента про це» (AH-212): маршрут відкриває розмову з довідкою й одразу надсилає питання. Блок останній у файлі: підміняє стан і журнал.
 from aihome_cc import ask_about
@@ -359,7 +359,7 @@ class F7:
 f7 = F7()
 f7.chats = ch.ChatRegistry(log, state=tmp7, exe=lambda: "claude.exe", spawn=spawn, reaper=False, now=lambda: clock[0])
 f7.chats.snapshot_fn = lambda: ""
-e7 = er.Errands(f7, log, path=tmp7 / "errands.json", now=lambda: clock[0]); e7._born -= er.START_GRACE
+e7 = er.Errands(f7, log, path=tmp7 / "errands.json", now=lambda: clock[0]); e7._born -= ern.START_GRACE
 f7.chats.on_rule = e7.rule_changed
 def run7(eid):
     for old in list(f7.chats.chats.values()): old.mark_seen(old.seq)      # прочитано: місце для нового запуску
@@ -388,7 +388,7 @@ f7.chats.rule_changed(c2, "Bash: x", True); f7.chats.rule_changed(c2, "Edit", Tr
 title = e7.forget(a7, "Bash: x")
 check("removing it on the errand card removes it from the errand and from its live chats", title == "A" and row(a7)["allow"] == ["Edit"] and c2.meta.get("allow") == ["Edit"])
 try: e7.forget(a7, "Bash: x"); nope = False
-except er.ErrandError: nope = True
+except ef.ErrandError: nope = True
 check("…a permission that is not there cannot be removed", nope)
 same = e7.save({**good, "id": a7, "title": "A2", "cwd": str(tmp7), "daily": "08:00"}, "ui")
 check("renaming or rescheduling keeps the permissions", row(a7)["allow"] == ["Edit"] and "allow_reset" not in same)
@@ -399,7 +399,7 @@ c2.meta.pop("errand", None); f7.chats.rule_changed(c2, "Write", True)
 check("a chat detached from the errand no longer changes it", row(a7)["allow"] == [])
 # «лише в цьому запуску»
 try: e7.set_policy("anything"); badp = False
-except er.ErrandError: badp = True
+except ef.ErrandError: badp = True
 check("an unknown policy value is refused", badp)
 e7.set_policy("run")
 for cid in list(f7.chats.chats): f7.chats.close(cid)
@@ -445,8 +445,8 @@ real_save = e7._save
 def broken(): raise OSError("disk full")
 e7._save = broken; f7.chats.rule_changed(cq, "Bash: x", True); e7._save = real_save
 check("a permission that could not be saved is not promised", row(b7)["allow"] == [] and Journal.rows[-1][2] is False)
-for i in range(er.MAX_ALLOW + 5): f7.chats.rule_changed(cq, f"T{i:02}", True)
-check("the list is capped, and the journal says it is full", len(row(b7)["allow"]) == er.MAX_ALLOW and Journal.rows[-1][2] is False and "повний" in Journal.rows[-1][3])
+for i in range(ea.MAX_ALLOW + 5): f7.chats.rule_changed(cq, f"T{i:02}", True)
+check("the list is capped, and the journal says it is full", len(row(b7)["allow"]) == ea.MAX_ALLOW and Journal.rows[-1][2] is False and "повний" in Journal.rows[-1][3])
 done7()
 
 # печатка: дозвіл, дописаний у файл не через Mozok, не діє
@@ -472,7 +472,7 @@ edit_file(lambda r: r.update(prompt="зроби інше")); s5 = se()
 check("a swapped prompt loses the permission given to the old one", allow_of(s5) == [] and s5.notes)
 s5._get(sid)["allow"] = ["Bash: x"]; vault.down = True
 try: s5._save(); down = False
-except er.ErrandError: down = True
+except ef.ErrandError: down = True
 vault.down = False
 check("the password store gone in the middle: nothing is written", down and "Bash: x" not in sf.read_text(encoding="utf-8"))
 # сховище мовчить на старті: підкладене не отримає печатки, коли воно повернеться
@@ -482,7 +482,7 @@ check("a list nobody could check at start is checked before its first seal", all
 edit_file(lambda r: r.update(allow=["PowerShell"])); vault.down = True; sf2 = se(); vault.down = False
 sf2.path = tmp7 / "nodir2.json"; sf2.path.mkdir()
 try: sf2.set_paused(sid, False); lost = False
-except er.ErrandError: lost = True
+except ef.ErrandError: lost = True
 check("…and a failed write does not bring the dropped list back", lost and allow_of(sf2) == [])
 sf2.set_policy("run"); check("with nothing to drop, a broken disk does not keep the looser policy", sf2.policy() == "run"); sf2.set_policy("errand")
 sd._get(sid)["allow"] = ["Bash: x"]; sd._sealed = None; sd._save(); vault.down = True; sk = se(); vault.down = False; sk.set_paused(sid, False)
@@ -491,7 +491,7 @@ check("…and a genuine one stays", allow_of(sk) == ["Bash: x"] and allow_of(se(
 vault.down = True
 def fails(fn):
     try: fn(); return False
-    except er.ErrandError: return True
+    except ef.ErrandError: return True
 check("«this run only» that could not be saved changes nothing", fails(lambda: sk.set_policy("run")) and allow_of(sk) == ["Bash: x"] and sk.policy() == "errand")
 check("…neither does a new task or a removal", fails(lambda: sk.save({**good, "id": sid, "title": "S", "cwd": str(tmp7), "prompt": "X"}, "ui")) and fails(lambda: sk.remove(sid))
       and allow_of(sk) == ["Bash: x"] and sk._get(sid)["prompt"] != "X")
@@ -518,7 +518,7 @@ done7()
 edit_file(lambda r: r.update(allow="Bash: x")); s6 = se()
 check("a malformed list is no list", allow_of(s6) == [])
 from aihome_cc import i18n
-for uk in (er.ALLOW_CHANGED, "Доручення «A»: дозвіл на Bash не запам'ятався, наступний запуск спитає знову", "Доручення «A»: дозвіл на Bash знято, але не записано; після перезапуску Mozok перевірте його на картці доручення", "Доручення: дозвіл, даний у розмові, діє лише в цьому запуску; запам'ятані дозволи скинуто"):
+for uk in (ea.ALLOW_CHANGED, "Доручення «A»: дозвіл на Bash не запам'ятався, наступний запуск спитає знову", "Доручення «A»: дозвіл на Bash знято, але не записано; після перезапуску Mozok перевірте його на картці доручення", "Доручення: дозвіл, даний у розмові, діє лише в цьому запуску; запам'ятані дозволи скинуто"):
     check("English for: " + uk[:30], i18n.tr(uk, "en") != uk)
 
 print(f"{ok} ok, {fail} fail")

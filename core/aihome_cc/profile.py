@@ -385,7 +385,7 @@ def check(data: dict) -> dict:
     if (rows := _dig(conf, "backups.records")) is not None:
         conf["backups"]["records"] = _records(rows)
     _shapes(conf)
-    from .errands import POLICIES, errand_agent
+    from .errand_allow import POLICIES, errand_agent
     if _dig(conf, "agents.errand_allow") not in (None, *POLICIES) or _dig(conf, "agents.provider") not in (None, "", *errand_agent.PROVIDERS):
         raise ProfileError(BAD_CONF)
     known = set(_accounts(conf))

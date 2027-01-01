@@ -1,7 +1,7 @@
 """Ролі агентів (AH-235): кожен рубіж окремо — шлюз, список MCP, хук, файл налаштувань, місток дозволів, доручення."""
 import json, logging, pathlib, subprocess, sys, tempfile, threading, time, types
 import _env  # noqa: F401
-from aihome_cc import agent_guard as g, agent_gateway as gw, agent_roles as ro, agents, chats as ch, errands as er, mcp_http as mh, paths
+from aihome_cc import agent_guard as g, agent_gateway as gw, agent_roles as ro, agents, chats as ch, errands as er, errand_form as ef, errand_allow as ea, mcp_http as mh, paths
 
 ok = fail = 0
 def check(name, cond):
@@ -165,12 +165,12 @@ u = m.emit("user", text="Питання"); m.emit("text", text="Відповід
 
 # ---- доручення ----
 raw = {"title": "Ніч", "prompt": "Подивись", "daily": "07:00", "cwd": cwd}
-E = lambda **k: er.clean({**raw, **k})      # noqa: E731
+E = lambda **k: ef.clean({**raw, **k})      # noqa: E731
 def bad(**k):
     try: E(**k); return False
-    except er.ErrandError: return True
+    except ef.ErrandError: return True
 check("an errand: the role is kept, an unknown one is refused, none leaves no field", E(role="watcher")["role"] == "watcher" and bad(role="boss") and "role" not in E())
-check("a run under another role is another task", er._task(E(role="watcher")) != er._task(E()) and er._task(E()) == er._task({"prompt": "Подивись", "cwd": cwd}))
+check("a run under another role is another task", ea._task(E(role="watcher")) != ea._task(E()) and ea._task(E()) == ea._task({"prompt": "Подивись", "cwd": cwd}))
 e = er.Errands(types.SimpleNamespace(chats=reg, config=fac.config, journal=fac.journal), logging.getLogger("t"), path=pathlib.Path(tempfile.mkdtemp()) / "e.json")
 row = e.save(dict(raw, role="maker"), "ui"); e._items[0]["allow"] = ["Bash"]; with_role = e._allow_payload()
 check("the seal covers the role", b"maker" in with_role)
@@ -186,7 +186,7 @@ check("…say so and do not run", len([x for x in e2.problems() if "вибері
 n = len(reg.chats); ran_ok = []
 for r in e2._items[:4]:
     try: e2._run(r, "ui", manual=True)
-    except er.ErrandError as x: ran_ok.append("виберіть роль" in str(x))
+    except ef.ErrandError as x: ran_ok.append("виберіть роль" in str(x))
 check("…even by hand", ran_ok == [True] * 4 and len(reg.chats) == n)
 fixed = e2.save(dict(raw, id="e0", role="watcher"), "ui"); check("…until a role is picked", len(e2.problems()) >= 3 and fixed["role"] == "watcher" and not any(x["id"] == "errand:e0" and "виберіть роль" in x["detail"] for x in e2.problems()))
 from aihome_cc import profile

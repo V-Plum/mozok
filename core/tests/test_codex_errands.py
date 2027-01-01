@@ -2,7 +2,7 @@
 import base64, json, logging, os, pathlib, subprocess, sys, tempfile, threading, time, tomllib, types
 import _env  # noqa: F401 — ізольована тека даних
 from _codex_server import Server
-from aihome_cc import agent_choice as AC, chats as ch, codex_cli as C, codex_guard as CG, codex_roles as CX, chat_rules as RU, errand_agent as EA, errands as er, paths, voice_ask as VA
+from aihome_cc import agent_choice as AC, chats as ch, codex_cli as C, codex_guard as CG, codex_roles as CX, chat_rules as RU, errand_agent as EA, errands as er, errand_form as ef, errand_run as ern, paths, voice_ask as VA
 
 ok = fail = 0
 def check(name, cond):
@@ -49,7 +49,7 @@ on(False, True); x = reg.create("Без назви агента", str(work)); ch
 class Hold:
     def held(self): return False
 f = types.SimpleNamespace(journal=types.SimpleNamespace(add=lambda *a, **k: None), lifecycle=Hold(), chats=reg, config=conf)
-def book(): e = er.Errands(f, log, path=tmp / "errands.json"); e._born -= er.START_GRACE; return e
+def book(): e = er.Errands(f, log, path=tmp / "errands.json"); e._born -= ern.START_GRACE; return e
 e = book(); reg.on_rule = e.rule_changed
 base = {"title": "Огляд", "prompt": "Що за ніч?", "daily": "07:00", "cwd": str(work)}
 r = e.save(base, "ui"); eid = r["id"]
@@ -61,7 +61,7 @@ check("запис переживає перезапуск, коли Codex мов
 def go(eid=eid):
     cid = e.run_now(eid, "ui")["chat"]; x = reg.chats[cid]; settle(lambda: x._turn_id and not x.owed); return x, servers[-1]
 x, s = go(); st = s.of("thread/start")[0]; argv = " ".join(s.argv)
-check("запуск: розмова з Codex, питає про все, із бюджетом", x.PROVIDER == "codex" and x.is_errand() and x.meta["budget"] == er.DEFAULT_BUDGET and (st["sandbox"], st["approvalPolicy"], st["approvalsReviewer"], st["model"]) == ("read-only", "untrusted", "user", "m-big"))
+check("запуск: розмова з Codex, питає про все, із бюджетом", x.PROVIDER == "codex" and x.is_errand() and x.meta["budget"] == ef.DEFAULT_BUDGET and (st["sandbox"], st["approvalPolicy"], st["approvalsReviewer"], st["model"]) == ("read-only", "untrusted", "user", "m-big"))
 check("чужих серверів немає, Mozok знає розмову", st["config"]["mcp_servers.foreign.enabled"] is False and st["config"]["mcp_servers.mozok.env.MOZOK_CHAT_KEY"] == x.key and x.key not in argv and reg.by_key(x.meta["id"], x.key) is x)
 b64 = lambda p: base64.urlsafe_b64encode(str(p).encode()).decode()      # noqa: E731
 hook = tomllib.loads(s.argv[s.argv.index("-c") + 1])["hooks"]["PreToolUse"][0]["hooks"][0]

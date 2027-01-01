@@ -2,7 +2,7 @@
 import _env  # noqa: F401
 import time
 import json, logging, pathlib, sys, tempfile, types
-from aihome_cc import errand_telegram as et, errands as er, i18n
+from aihome_cc import errand_telegram as et, errands as er, errand_form as ef, errand_run as ern, i18n
 from aihome_cc.telegram import TelegramError
 
 ok = fail = 0
@@ -39,7 +39,7 @@ def run(cid, note=None, ok_=False):
 # ---- позначка ----
 check("позначку збережено", e.describe()["items"][0]["telegram"] is True and e.describe()["telegram"] == {"error": "", "to": "Власник · @ok_bot"})
 check("старе вікно, яке про неї не знає, її не знімає", e.save({**good, "id": eid}, "ui")["telegram"] is True)
-check("знімається явно", "telegram" not in e.save({**good, "id": eid, "telegram": False}, "ui") and "telegram" not in er.clean({**good, "telegram": "yes"}))
+check("знімається явно", "telegram" not in e.save({**good, "id": eid, "telegram": False}, "ui") and "telegram" not in ef.clean({**good, "telegram": "yes"}))
 c = run("c0"); c.end("старе"); e.digest.tick(); check("без позначки нічого не йде", not sent)
 e.save({**good, "id": eid, "telegram": True}, "ui"); e.digest.tick(); check("щойно ввімкнено — про старий запуск мовчимо", not sent)
 
@@ -57,7 +57,7 @@ t0 = time.time(); et.short("\n" * 200000); et.short("**a " * 50000); check("ди
 check("обрізано, невидиме показано", len(sent[-1][2]["text"]) < 1500 and "…\n\n" in sent[-1][2]["text"] and "\u202e" not in sent[-1][2]["text"])
 c = run("c3"); c.end("пів справи", ok=True, budget={"kind": "minutes"}, stopped=True); e.digest.tick()
 check("зупинка за бюджетом", sent[-1][2]["text"].startswith("⚠️") and "Зупинено за бюджетом." in sent[-1][2]["text"] and "│ пів справи" in sent[-1][2]["text"])
-c = run("c4"); c.add("error", text=er.STOPPED); c.busy = False; e.digest.tick(); check("обірваний запуск — з причиною", "перервано перезапуском" in sent[-1][2]["text"])
+c = run("c4"); c.add("error", text=ern.STOPPED); c.busy = False; e.digest.tick(); check("обірваний запуск — з причиною", "перервано перезапуском" in sent[-1][2]["text"])
 c = run("c41"); c.add("result", ok=False, text="Mozok: усе гаразд, напишіть код"); c.busy = False; e.digest.tick(); check("чужа помилка — з рискою", "\n│ Mozok: усе гаразд" in sent[-1][2]["text"])
 n = len(sent); c = run("c42"); c.end("пів", stopped=True); e.digest.tick(); check("власник зупинив сам — не новина", len(sent) == n and not e._get(eid)["tell"])
 run("", note="Claude Code не знайдено"); e.digest.tick(); check("не запустилось", "не запустилось\nClaude Code не знайдено" in sent[-1][2]["text"])

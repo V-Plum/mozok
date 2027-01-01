@@ -120,6 +120,7 @@ Codex), сповіщення. Спершу він замінює розсип с
 | Інструменти агентів (шлюз) | `agent_gateway.py` — виклик, план і виконання; `approvals.py` — запити на схвалення; `gateway_tools.py` — каталог інструментів; `standing_rules.py` — сталі дозволи; `gateway_parts.py` — який модуль відповідає за який інструмент | свій модуль із `MCP_TOOLS` і рядок у `PARTS` |
 | Друга думка про запити | `second_opinion.py` (запуск, межі, режим), `chat_opinion.py` (запити розмов), `tg_opinion.py` (кнопка й текст у Telegram), `lib/approvals/`, `lib/settings/OpinionMode.svelte` | у частину за темою |
 | Дошка доручень | `board.py` (задачі й стани), `board_mcp.py` (інструменти), `adapters/http_board.py`, `lib/board/` | у частину за темою |
+| Доручення за розкладом | `errands.py` (перелік, файл, дії власника), `errand_form` (перевірка опису), `errand_allow` (сталі дозволи), `errand_run` (запуск), `errand_agent`, `errand_telegram` | у частину за темою |
 | Майстер налаштування | `onboarding.py` (кроки й дії), `setup_preflight.py` (передстартова перевірка), `setup_mcp.py` (інструменти агента), `setup_linux`, `setup_agent` | у частину за темою |
 | Оновлення HA | `ha_ops.py` і `ha_ops_update`, `ha_ops_watch`, `ha_ops_settle`, `ha_compare`, `ha_ops_mcp` | у частину за темою |
 | Головна сторінка | `routes/+page.svelte`: шапка, вкладки, підтвердження дій, палітра команд; бічне меню, вимкнення сповіщень, трей, запуск — `lib/shell/` | розділ — `lib/pages/<Розділ>.svelte` |
