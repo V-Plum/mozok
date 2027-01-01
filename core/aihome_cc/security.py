@@ -248,7 +248,7 @@ class Security(Engine):
         mine = self._addresses()
         web = getattr(self.facade, "web", None)
         try:
-            lan_open = bool(web and web.enabled())
+            lan_open = bool(web and web.enabled)
         except Exception:                # noqa: BLE001
             lan_open = False
         outside = [a for a in mine if _public(a)]

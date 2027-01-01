@@ -32,7 +32,7 @@ class Home:
 T = [1_800_000_000.0]
 def make(web=True, addresses=("192.168.1.10",), cert=lambda h, p: (90.0, "")):
     d = pathlib.Path(tempfile.mkdtemp())
-    f = types.SimpleNamespace(journal=J(), network=Net(), home=Home(), web=types.SimpleNamespace(enabled=lambda: web), woke=[])
+    f = types.SimpleNamespace(journal=J(), network=Net(), home=Home(), web=types.SimpleNamespace(enabled=web), woke=[])
     f.run_engine_now = f.woke.append
     sec = s.Security(f, logging.getLogger("t"), state=d / "security.json", now=lambda: T[0], addresses=lambda: list(addresses), cert=cert,
                      resolve=lambda h: ["192.168.1.20"] if h == "ha.test" else [])
@@ -174,6 +174,8 @@ sec, f, d = make(addresses=("192.168.1.10", "8.8.4.4")); f.network.rows = [route
 check("an address seen from the internet with LAN access on is a problem", "sec:public" in ids(sec, "warn") and "sec:forwards:r1" in ids(sec, "ok"))
 keep(sec)
 sec, f, d = make(web=False, addresses=("192.168.1.10", "8.8.4.4")); f.network.rows = [router([], [])]; sec.tick()
+from aihome_cc.web_access import WebAccess  # noqa: E402
+check("the real object answers the way this check asks it", isinstance(WebAccess.enabled, property))
 check("…but not when access from the network is off", "sec:public" not in ids(sec))
 sec, f, d = make(); f.network.on = False; sec.tick()
 check("no router: said as a gap", any("Роутер не під'єднано" in g["title"] for g in sec.describe()["gaps"]) and ids(sec, "warn") == [])
