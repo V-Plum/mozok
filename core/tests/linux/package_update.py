@@ -126,6 +126,8 @@ def other_units(folder):
     s = folder / "units/mozok.socket"
     s.write_text(s.read_text() + "\n# changed\n")
     (folder / "units/mozok-extra.socket").write_text("[Socket]\nListenStream=/run/mozok-extra.sock\nService=mozok.service\n[Install]\nWantedBy=sockets.target\n")
+    core = folder / "units/mozok.service"
+    core.write_text(core.read_text().replace("mozok-owner.socket mozok-agent.socket", "mozok-owner.socket mozok-extra.socket mozok-agent.socket"))
     r = json.loads((folder / "release.json").read_text())
     (folder / "release.json").write_text(json.dumps({**r, "units": r["units"] + ["mozok-extra.socket"]}))
 
@@ -147,6 +149,7 @@ def same(name, first, want_last):
 
 
 KEEP = set()
+SOCKETS = ("mozok.socket", "mozok-ipv6.socket", "mozok-owner.socket", "mozok-agent.socket")
 
 
 class Ports:
@@ -320,7 +323,7 @@ def main(archive):
         r, last = update()
         check("while the ports are free, nothing of the agents runs", seen.end() and not seen.bad, (seen.free, seen.bad))
         check("a good version is installed", r.returncode == 0 and last["result"] == "updated" and version() == "99.0.4" and (OPT / "releases" / first).is_dir(), (r, last, log()))
-        check("its new unit works", active("mozok-extra.socket") == "active" and active("mozok.socket") == "active")
+        check("every socket is open, though somebody was knocking all the time", all(active(u) == "active" for u in SOCKETS + ("mozok-extra.socket",)), [active(u) for u in SOCKETS])
         check("the owner is still signed in", got and until(lambda: got[0]("/api/v1/web/me", headers=got[1])[0] == 200, 30))
         r, last = update()
         check("and then there is nothing newer", r.returncode == 0 and last["result"] == "none", (r, last))

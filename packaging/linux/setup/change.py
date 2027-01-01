@@ -89,14 +89,14 @@ def _replace(place: pathlib.Path, before: pathlib.Path) -> bool:
     if other:                        # systemd opens a socket anew only when its service is not running
         units.stop()
     _files(place)
-    if other:
-        units.open_sockets(place, agents)
     return agents
 
 
 def _start(place: pathlib.Path, agents: bool) -> None:
     """agents: they worked before, so they have to work now. If they did not, that is no reason to give a version up."""
     version = layout.release(place)["version"]
+    # The closed sockets open in the same step, through Wants= of the service: opened one by one, the first visitor would start
+    # the core, and systemd opens no more sockets for a service that is running.
     layout.run("systemctl", "restart", "mozok.service")
     units.wait(version)
     r = layout.run("systemctl", "restart", "mozok-agent.service", ok=not agents)      # after the core: until it has started, the ports are not all held

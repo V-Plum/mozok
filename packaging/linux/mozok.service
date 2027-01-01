@@ -1,6 +1,7 @@
 # The Mozok core. Never root, and never the user agents run under (AH-321). Put in place by setup/units.py.
 [Unit]
 Description=Mozok core
+# Every socket of Mozok has to be named in Wants= and After=: an update opens them through this unit (setup/change.py).
 Requires=mozok.socket
 Wants=network-online.target mozok-ipv6.socket mozok-owner.socket mozok-agent.socket
 After=network-online.target mozok.socket mozok-ipv6.socket mozok-owner.socket mozok-agent.socket

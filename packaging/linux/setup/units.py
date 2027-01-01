@@ -59,14 +59,6 @@ def stop() -> None:
             run("systemctl", "stop", *sorted(some))
 
 
-def open_sockets(place: pathlib.Path, agents: bool) -> None:
-    """agents: without them (the owner may have switched their service off) their socket does not open, and the core works all the same."""
-    for u in sorted(sockets(place), key=lambda u: u == "mozok-agent.socket"):      # the core's ports first
-        r = run("systemctl", "start", u, ok=True)
-        if r.returncode and u in MUST and (agents or u != "mozok-agent.socket"):
-            raise Fail(r.stderr.strip()[:600])
-
-
 def remove() -> None:
     names = sorted(p.name for p in UNITS.glob("mozok*.*") if p.suffix in (".service", ".socket"))
     if names:
