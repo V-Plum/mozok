@@ -6,10 +6,12 @@ Codex веде пам'ять інакше за Claude Code: типово вим�
 from __future__ import annotations
 import os
 import pathlib
+import threading
 import time
 
 from .codex_rpc import RpcError, Session
 
+WAIT = 3.0                       # с: записи Claude Code на цій сторінці не мають довго чекати на Codex
 KEEP = 60.0                      # с: сторінка перечитує пам'ять щоразу, як вікно дістає фокус
 
 
@@ -17,23 +19,27 @@ class CodexMemory:
     def __init__(self, cli, separate: bool = False, mono=time.monotonic):
         """separate — агенти мають власного користувача ОС: шлях у чужому профілі людині нічого не скаже."""
         self._cli, self._separate, self._mono = cli, separate, mono
-        self._at, self._have = -1e9, None
+        self._at, self._have, self._lock = -1e9, None, threading.Lock()
 
     def describe(self) -> dict | None:
         """{on, folder}; on=None — Codex не сказав. None — Codex на комп'ютері немає."""
         exe = self._cli.exe() if self._cli is not None else None
         if not exe:
             return None
+        with self._lock:      # кілька вікон разом — один запит
+            return dict(self._ask(exe))
+
+    def _ask(self, exe: str) -> dict:
         if self._have is None or self._mono() - self._at > KEEP:
             on = None
             try:
-                with Session(self._cli._spawn, exe, 15.0) as s:
+                with Session(self._cli._spawn, exe, WAIT) as s:
                     cfg = (s.call("config/read", {"cwd": None, "includeLayers": False}) or {}).get("config")
                 if isinstance(cfg, dict):
-                    features = cfg.get("features")
-                    on = isinstance(features, dict) and features.get("memories") is True
+                    features, how = cfg.get("features"), cfg.get("memories")
+                    on = isinstance(features, dict) and features.get("memories") is True and not (isinstance(how, dict) and how.get("generate_memories") is False)
             except (RpcError, OSError):
                 pass
             home = pathlib.Path(os.environ.get("CODEX_HOME") or pathlib.Path.home() / ".codex")
             self._have, self._at = {"on": on, "folder": "" if self._separate else str(home / "memories")}, self._mono()
-        return dict(self._have)
+        return self._have

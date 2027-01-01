@@ -13,7 +13,6 @@
 from __future__ import annotations
 import json
 import os
-import subprocess
 import tempfile
 import threading
 import time
@@ -120,9 +119,19 @@ class SecondOpinion:
     def _reviewer(self, sure: bool = False) -> tuple[str, str]:
         """(агент, його програма) для думки: той, хто відповідає типово. sure — може зачекати на CLI. Немає жодного — ("", "")."""
         choice, codex = getattr(getattr(self.facade, "chats", None), "choice", None), self._codex()
-        exes = {"claude": self._exe() or "", "codex": (codex.exe() if codex is not None else "") or ""}
+        def find(who: str) -> str:
+            if who == "claude":
+                return self._exe() or ""
+            if codex is None or not codex.exe():
+                return ""
+            known = codex.describe()      # без входу за підпискою Codex думки не дасть; ще не питали — не кажемо, що не може
+            return codex.exe() if (codex.signed_in() if sure else known["ready"] or not known["asked"]) else ""
         first = (choice.now() if sure else choice.shown()) if choice is not None else "claude"
-        return next(((p, exes[p]) for p in (first, *exes) if exes.get(p)), ("", ""))
+        for who in dict.fromkeys((first, "claude", "codex")):
+            exe = find(who)
+            if exe:
+                return who, exe
+        return "", ""
 
     def available(self) -> bool:
         return bool(getattr(self.facade, "agents_on", False)) and bool(self._reviewer()[0])
@@ -225,10 +234,14 @@ class SecondOpinion:
                 try:
                     by, exe = self._reviewer(sure=True)
                     model = opinion_agent.other_model(by, *asker, offer=self._codex().describe()["models"] if by == "codex" else ())
-                    args = opinion_agent.codex_argv(exe, model, PROMPT) if by == "codex" else argv(exe or "claude", model)
+                    if not by:
+                        raise ValueError("немає агента, який увійшов би за підпискою")
+                    args = opinion_agent.codex_argv(exe, model, PROMPT, opinion_agent.codex_login(self._codex()._spawn, exe)) if by == "codex" else argv(exe, model)
                     got = {"state": "done", **parse(self._run(args, self._data(rec, said)), by), "model": model or opinion_agent.NAMES[by], **({"by": by} if by == "codex" else {})}
                     got["may_leave"] = opinion_private.may_leave(self.facade, rec, said, got)      # чи можна текст у Telegram
-                except (OSError, ValueError, subprocess.SubprocessError) as e:
+                except KeyError:
+                    raise
+                except Exception as e:      # noqa: BLE001 — хоч би що сталось, власник бачить «не вийшла», а не вічне «перевіряю»
                     self.log.warning("друга думка для %s не вийшла: %s", rid, repr(e)[:300])
                     got = {"state": "failed"}
                 self._note(rid, got)

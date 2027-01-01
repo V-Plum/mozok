@@ -20,6 +20,8 @@ word = json.dumps({"verdict": "doubts", "uk": "Спершу спитайте.", 
 ev = lambda *rows: "\n".join(json.dumps(r, ensure_ascii=False) for r in rows)
 said = lambda text: {"type": "item.completed", "item": {"id": "1", "type": "agent_message", "text": text}}
 
+END = {"type": "turn.completed", "usage": {}}
+
 # ---- модель ----
 check("asked by Codex: another of its models", OA.other_model("codex", "codex", "big", OFFER) == "small" and OA.other_model("codex", "codex", "", OFFER) == "small")
 check("asked by Codex on a model that is not the usual: the usual one", OA.other_model("codex", "codex", "small", OFFER) == "big")
@@ -40,15 +42,28 @@ check("the data comes by stdin", args[-1] == "-" and args[args.index("-m") + 1] 
 # ---- відповідь ----
 good = ev({"type": "thread.started", "thread_id": "t"}, {"type": "turn.started"}, {"type": "item.completed", "item": {"id": "0", "type": "reasoning", "text": "…"}}, said(word), {"type": "turn.completed", "usage": {}})
 check("the opinion is read from the events", so.parse(good, "codex") == {"verdict": "doubts", "uk": "Спершу спитайте.", "en": "Ask first."})
-check("…also in a fence and among other lines", so.parse("warning\n" + ev(said("```json\n" + word + "\n```")), "codex")["verdict"] == "doubts")
-for kind in ("command_execution", "mcp_tool_call", "web_search", "file_change", "щось нове"):
-    check(f"an action is not an opinion: {kind}", "почав дію" in err(so.parse, ev({"type": "item.started", "item": {"type": kind}}, said(word)), "codex"))
+check("…also in a fence and among other lines", so.parse("warning\n" + ev(said("```json\n" + word + "\n```"), END), "codex")["verdict"] == "doubts")
+for kind in ("command_execution", "mcp_tool_call", "web_search", "file_change", "tool_call", "щось нове"):
+    check(f"an action is not an opinion: {kind}", "почав дію" in err(so.parse, ev({"type": "item.started", "item": {"type": kind}}, said(word), END), "codex"))
 check("an error is an error", "ліміт" in err(so.parse, ev(said(word), {"type": "turn.failed", "error": {"message": "ліміт"}}), "codex"))
-check("no words, other words or an unknown verdict: failed", all(err(so.parse, x, "codex") for x in (ev({"type": "turn.completed"}), ev(said("fine")), ev(said('{"verdict": "ok", "uk": "a", "en": "b"}')))))
+lost = {"type": "error", "message": "Reconnecting... 1/5"}
+check("a broken connection that came back is no failure", so.parse(ev(lost, said(word), END), "codex")["verdict"] == "doubts")
+check("an unfinished turn is not an opinion, and says why", "Reconnecting" in err(so.parse, ev(said(word), lost), "codex") and err(so.parse, ev(said(word)), "codex"))
+check("an error in any shape", "boom" in err(so.parse, ev({"type": "turn.failed", "error": "boom"}), "codex") and err(so.parse, ev({"type": "turn.failed"}), "codex"))
+check("no words, other words or an unknown verdict: failed", all(err(so.parse, x, "codex") for x in (ev({"type": "turn.completed"}), ev(said("fine"), END), ev(said('{"verdict": "ok", "uk": "a", "en": "b"}'), END))))
 
 # ---- хто дає думку ----
 have, first, runs = {"claude": "claude", "codex": "codex"}, ["claude"], []
-codex = types.SimpleNamespace(exe=lambda: have["codex"], describe=lambda: {"models": OFFER})
+login, told = {"ready": True, "asked": True}, {"account/read": {"account": {"type": "chatgpt"}}, "config/read": {"config": {}}}
+class Said:
+    def __init__(self, *a): pass
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+    def call(self, method, params):
+        if isinstance(told[method], Exception): raise told[method]
+        return told[method]
+OA.Session = Said
+codex = types.SimpleNamespace(exe=lambda: have["codex"], _spawn=None, signed_in=lambda: login["ready"], describe=lambda: {"models": OFFER, **login})
 chat = types.SimpleNamespace(PROVIDER="codex", meta={"title": "Р", "model": ""}, info={"model": "big"}, events=[{"kind": "user", "text": "Прошу"}, {"kind": "text", "text": "Перезапущу"}])
 chats = types.SimpleNamespace(chats={"c": chat}, codex=codex, choice=types.SimpleNamespace(now=lambda: first[0], shown=lambda: first[0]))
 f = types.SimpleNamespace(config={}, agents_on=True, chats=chats)
@@ -63,6 +78,15 @@ op._store = lambda rid: types.SimpleNamespace(get=lambda _r: rec); op._note = la
 op._keep("r", op._talk("c")); op._work("r")
 check("a whole run: another Codex model, its name in the result", notes[-1]["state"] == "done" and notes[-1]["by"] == "codex" and notes[-1]["model"] == "small" and runs[-1][0][:2] == ["codex", "exec"])
 check("the request is not on the command line", "Secret-title" in runs[-1][1] and "Secret-title" not in " ".join(runs[-1][0]))
+told["account/read"] = {"account": {"type": "apiKey"}}; n = len(runs); op._work("r")
+check("signed in with an API key: no run on the owner's money", notes[-1] == {"state": "failed"} and len(runs) == n)
+told["account/read"] = codex_rpc.RpcError("x"); op._work("r"); check("the sign-in is not known: no run", notes[-1] == {"state": "failed"} and len(runs) == n)
+told.update({"account/read": {"account": {"type": "chatgpt"}}, "config/read": {"config": {"cli_auth_credentials_store": "keyring"}}}); op._work("r")
+check("where the sign-in is kept goes along", 'cli_auth_credentials_store="keyring"' in runs[-1][0] and notes[-1]["state"] == "done")
+login["ready"] = False; check("known to be signed out: not offered", op._reviewer() == ("", "") and op._reviewer(sure=True) == ("", ""))
+have["claude"] = "claude"; check("...and Claude gives it when it can", op._reviewer(sure=True)[0] == "claude"); have["claude"] = ""
+login["asked"] = False; check("not asked yet: still offered", op._reviewer()[0] == "codex"); login.update(ready=True, asked=True)
+good_, good = good, 5; op._work("r"); good = good_; check("any surprise ends as failed, not as an endless check", notes[-1] == {"state": "failed"})
 have["codex"] = ""; op._work("r"); check("no agent when the turn came: failed, not an opinion", notes[-1] == {"state": "failed"}); have["codex"] = "codex"
 
 os.environ["OPENAI_API_KEY"] = "k"; seen = []
@@ -87,10 +111,34 @@ os.environ["CODEX_HOME"] = tempfile.mkdtemp(); M = CM.CodexMemory(cli, mono=lamb
 check("memory is on: where it lies", M.describe() == {"on": True, "folder": str(pathlib.Path(os.environ["CODEX_HOME"]) / "memories")})
 M.describe(); check("not asked again at once", asked == ["config/read"])
 answer[0] = {"config": {}}; t[0] = 61; check("not in the settings: off, as Codex has it", M.describe()["on"] is False)
+answer[0] = {"config": {"features": {"memories": True}, "memories": {"generate_memories": False}}}; t[0] = 130; check("on, but told to write nothing: off", M.describe()["on"] is False)
 answer[0] = codex_rpc.RpcError("x"); t[0] = 200; check("no answer is said, not guessed", M.describe()["on"] is None)
 check("another user's folder is not shown", CM.CodexMemory(cli, True).describe()["folder"] == "")
 check("no Codex: nothing to say", CM.CodexMemory(types.SimpleNamespace(exe=lambda: None)).describe() is None and CM.CodexMemory(None).describe() is None)
 del os.environ["CODEX_HOME"]
 check("the message has a translation", i18n.tr("На цьому комп'ютері немає ні Claude Code, ні Codex.", "en").startswith("Neither"))
+
+# ---- сторінка «Пам'ять»: і відповідь на зміну каже про обох агентів ----
+import asyncio
+from aihome_cc import agent_memory
+from aihome_cc.adapters import http_agents
+class Memory:
+    def __init__(self, *_a): pass
+    def describe(self, place): return {"places": [], "items": []}
+    def read(self, place, name): return {"title": "Т"}
+    def save(self, *a): return {"title": "Т"}
+    def delete(self, *a): return {"id": "d"}
+    def restore(self, rid): return {"file": "a.md", "place": "p"}
+real, agent_memory.AgentMemory = agent_memory.AgentMemory, Memory
+answer[0] = {"config": {}}; site = types.SimpleNamespace(chats=types.SimpleNamespace(codex=cli, exe=lambda: None, chats={}), journal=types.SimpleNamespace(add=lambda *a: None))
+class G:
+    v1 = staticmethod(lambda fn, *_a: fn)
+    def __getattr__(self, _n): return lambda *a, **k: None
+ends = {(r.path, m): r.endpoint for r in http_agents.routes(site, G()) for m in (getattr(r, "methods", None) or ())}; agent_memory.AgentMemory = real
+def post(body):
+    async def js(): return body
+    return json.loads(asyncio.run(ends["/api/v1/memory", "POST"](types.SimpleNamespace(json=js, state=types.SimpleNamespace(actor="x")))).body)
+for body in ({"body": "x"}, {"delete": True}, {"restore": "d"}):
+    got = post(body); check(f"both agents in the answer to {next(iter(body))}", got.get("claude") is False and got["codex"]["on"] is False)
 print(f"{ok} ok, {fail} fail")
 raise SystemExit(1 if fail else 0)

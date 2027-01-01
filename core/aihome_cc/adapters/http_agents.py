@@ -215,16 +215,16 @@ def routes(facade: ServiceFacade, g) -> list:
             if isinstance(body.get("body"), str):
                 out = await run_in_threadpool(memory.save, place, name, sha, body["body"], text("description"), text("title"), text("hook"))
                 facade.journal.add(who, "memory.edit", True, f"Пам'ять агента: виправлено запис «{out['title']}»")
-                return JSONResponse(dict(await run_in_threadpool(memory.describe, place), saved=out))
+                return JSONResponse(dict(await run_in_threadpool(_memory_all, place), saved=out))
             if body.get("delete") is True:
                 title = (await run_in_threadpool(memory.read, place, name))["title"]
                 gone = await run_in_threadpool(memory.delete, place, name, sha)
                 facade.journal.add(who, "memory.delete", True, f"Пам'ять агента: видалено запис «{title}»")
-                return JSONResponse(dict(await run_in_threadpool(memory.describe, place), deleted=gone["id"]))
+                return JSONResponse(dict(await run_in_threadpool(_memory_all, place), deleted=gone["id"]))
             if isinstance(body.get("restore"), str):
                 back = await run_in_threadpool(memory.restore, body["restore"])
                 facade.journal.add(who, "memory.restore", True, f"Пам'ять агента: повернуто запис {back['file']}")
-                return JSONResponse(await run_in_threadpool(memory.describe, back["place"]))
+                return JSONResponse(await run_in_threadpool(_memory_all, back["place"]))
         except agent_memory.Changed as e:
             return _Json({"error": str(e), "changed": True}, status_code=409)
         except agent_memory.MemoryError_ as e:
