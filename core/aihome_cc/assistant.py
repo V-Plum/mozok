@@ -223,7 +223,7 @@ class Assistant:
                 return {"state": "done", "detail": "Помічника зупинено", **out}      # налаштовано; зупинила його людина
             if lack or self.talk.error:
                 return {"state": "error", "detail": self.talk.error or "Жоден агент не ввійшов за підпискою", **out}
-            return {"state": "done" if self.talk.on else "todo", "detail": f"{name} працює" if self.talk.on else "Помічник запускається", **out}
+            return {"state": "done" if self.talk.on else "todo", "detail": f"{name} працює" if self.talk.on else "Починає слухати бота", **out}
         if not self.alive():
             return {"state": "error", "detail": "Сесія помічника не запущена", **out}
         if not self.connected():                 # перший запуск: Claude Code питає в терміналі, чи довіряти теці

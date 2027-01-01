@@ -589,7 +589,7 @@ EN = {
     "Відповідає вам у Telegram. Бачить дім і просить змін, як звичайний агент, але не має ні команд, ні файлів.":
         "Answers you in Telegram. Sees the home and asks for changes like any agent, but has neither commands nor files.",
     "Помічника зупинено": "The assistant is stopped",
-    "Помічник запускається": "The assistant is starting",
+    "Починає слухати бота": "Starting to listen to the bot",
     "Жоден агент не ввійшов за підпискою": "No agent is signed in with a subscription",
     "Для помічника бракує агента: встановіть Claude Code або Codex.": "The assistant needs an agent: install Claude Code or Codex.",
     "Вітаю, я {name}. Питайте про дім або просіть щось змінити. /new — почати розмову спочатку, /stop — зупинити відповідь.":
