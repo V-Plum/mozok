@@ -1,5 +1,5 @@
 //! Linux: пакет із новою версією вікна ставить `mozok update` (AH-322), а відкрите вікно далі працює зі старою
-//! програмою. Щойно його сховали, воно мовчки переходить на нову: у треї лишається той самий Mozok.
+//! програмою. Щойно його сховали чи згорнули, воно мовчки переходить на нову: у треї лишається той самий Mozok.
 
 use tauri::AppHandle;
 
@@ -18,7 +18,7 @@ pub fn when_hidden(app: &AppHandle) {
     use tauri::Manager;
     let Ok(link) = std::fs::read_link("/proc/self/exe") else { return };
     let Some(path) = link.to_str().and_then(replaced).map(std::path::PathBuf::from) else { return };
-    if !path.is_file() || app.get_webview_window("main").is_none_or(|w| w.is_visible().unwrap_or(true)) {
+    if !path.is_file() || app.get_webview_window("main").is_none_or(|w| w.is_visible().unwrap_or(true) && !w.is_minimized().unwrap_or(false)) {
         return;
     }
     // Спершу дочекатись, доки пакет стане на місце цілком, а не лише його програма.

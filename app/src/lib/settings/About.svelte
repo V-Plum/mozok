@@ -38,6 +38,9 @@
   <p class="muted selectable">{shell.mode?.here?.service
     ? t("Службу й це вікно оновлює одна команда в терміналі: sudo mozok update. Підпис нової версії вона перевіряє сама.")
     : t("Нову версію вікна беруть зі сторінки випусків: github.com/V-Plum/mozok/releases, файл mozok-desktop_amd64.deb.")}</p>
+  {#if shell.mode?.here?.service && upd.version && shell.mode.here.service !== upd.version}
+    <p class="muted">{t("Зараз версії різні: служба {s}, вікно {v}. Команда їх зрівняє.", { s: shell.mode.here.service, v: upd.version })}</p>
+  {/if}
   {:else}
   <div class="field"><span>{t("Встановлювати оновлення самостійно")}</span>
     <Seg bind:value={prefs.autoUpdate} label={t("Автооновлення")} options={[[true, t("Так")], [false, t("Ні")]]} />

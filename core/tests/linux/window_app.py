@@ -202,10 +202,15 @@ def main():
     check("still one device", len(owners()["owners"]) == 1)
     shot("6-again")
 
+    check("the model of the wake word came with the package", "слова-активатора" not in (shots / "mozok-desktop.log").read_text(errors="replace"))
+    home = pathlib.Path(env()["HOME"]) / ".local/share"
+    private = {str(d): oct(d.stat().st_mode & 0o777) for d in (home / "mozok-desktop", home / "app.mozok.desktop")}
+    check("what opens the service is the person's alone", set(private.values()) == {"0o700"}, private)
+
     window_update.update(check, sys.argv[1])
     check("the open window goes on with the new service", live(150) and app.poll() is None)
     before = os.stat("/proc/%d/exe" % app.pid).st_ino
-    person("xdotool", "key", "--clearmodifiers", "alt+F4")       # сховати: у цю мить нікому не заважаючи, воно переходить на нову програму
+    person("xdotool", "key", "--clearmodifiers", "alt+F4")       # тут трея немає, тож воно згортається: у цю мить нікому не заважаючи, воно переходить на нову програму
     check("once it is out of sight, the window starts its new version in the same place", until(lambda: app.poll() is None and os.stat("/proc/%d/exe" % app.pid).st_ino != before, 90) and live(90))
 
 

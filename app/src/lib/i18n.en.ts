@@ -2223,4 +2223,7 @@ export const EN: Record<string, string> = {
   "Вікно не відкривається, лише значок у треї. Разом із системою Mozok завжди стартує згорнутим.": "The window does not open, only the tray icon. Started with the system, Mozok is always minimized.",
   "Дім веде служба на цьому ж комп'ютері; тут лише її вікно. Закрите вікно її не зупиняє.": "The service on this same computer looks after the home; this is only its window. Closing it does not stop the service.",
   "Команда в терміналі: sudo mozok update.": "The command in a terminal: sudo mozok update.",
+  "У сеансі Wayland програма не чує клавіш, натиснутих в інших вікнах. Працює сеанс Xorg (вибирають на екрані входу) або слово-активатор.": "In a Wayland session a program does not hear keys pressed in other windows. An Xorg session (chosen on the sign-in screen) works, and so does the wake word.",
+  "Зараз версії різні: служба {s}, вікно {v}. Команда їх зрівняє.": "The versions differ now: the service {s}, the window {v}. The command brings them together.",
+  "Застосунок працює далі в обох випадках; вийти можна з меню значка в треї. Якщо трея немає, вікно згортається.": "Either way the app keeps running; quit from the tray icon's menu. Where there is no tray, the window is minimized.",
 };
