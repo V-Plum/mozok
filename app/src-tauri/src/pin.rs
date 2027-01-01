@@ -50,11 +50,18 @@ pub fn short(ca: &[u8]) -> String {
     hex.chunks(2).map(|p| p.concat()).collect::<Vec<_>>().join(" ")
 }
 
+/// Сертифікати, з якими відповів сервер.
+#[derive(Debug, Clone)]
+pub struct Seen {
+    pub ca: Vec<u8>,
+    pub leaf: Vec<u8>,
+}
+
 #[derive(Debug)]
 struct Verifier {
     /// Корінь, якому вже довіряємо; None — знайомство: беремо той, що надіслав сервер.
     ca: Option<Vec<u8>>,
-    seen: Mutex<Result<Vec<u8>, Bad>>,
+    seen: Mutex<Result<Seen, Bad>>,
     provider: Arc<CryptoProvider>,
 }
 
@@ -69,7 +76,7 @@ impl ServerCertVerifier for Verifier {
     ) -> Result<ServerCertVerified, Error> {
         let sent = chain.last().map(|c| c.as_ref().to_vec());
         let got = match self.ca.clone().or(sent) {
-            Some(ca) => check(leaf, &ca, now).map(|_| ca),
+            Some(ca) => check(leaf, &ca, now).map(|_| Seen { ca, leaf: leaf.as_ref().to_vec() }),
             None => Err(Bad::Key),
         };
         let ok = got.is_ok();
@@ -122,8 +129,9 @@ pub fn plain(addr: &SocketAddr, request: &str) -> std::io::Result<Vec<u8>> {
     talk(dial(addr)?, request)
 }
 
-/// Запит шифрованим каналом: (відповідь, корінь сервера). Із заданим ca приймається лише він.
-pub fn secure(addr: &SocketAddr, request: &str, ca: Option<Vec<u8>>) -> Result<(Vec<u8>, Vec<u8>), Fail> {
+/// Запит шифрованим каналом: (відповідь, сертифікати сервера). Із заданим ca приймається лише він. host — як сервер
+/// названо в адресі вікна: за іменем і за адресою він відповідає різними сертифікатами, а вікну потрібен саме свій.
+pub fn secure(addr: &SocketAddr, host: &str, request: &str, ca: Option<Vec<u8>>) -> Result<(Vec<u8>, Seen), Fail> {
     let mut tcp = dial(addr).map_err(|_| Fail::Gone)?;
     // rustls радить інший набір заради квантовостійких ключів; Python у ядрі їх однаково ще не вміє, а той набір тягне збірку на C.
     #[allow(deprecated)]
@@ -136,7 +144,7 @@ pub fn secure(addr: &SocketAddr, request: &str, ca: Option<Vec<u8>>) -> Result<(
         .with_custom_certificate_verifier(verifier.clone())
         .with_no_client_auth();
     let ip: IpAddr = addr.ip();
-    let mut tls = ClientConnection::new(Arc::new(config), ServerName::from(ip)).map_err(|_| Fail::Gone)?;
+    let mut tls = ClientConnection::new(Arc::new(config), ServerName::try_from(host.to_string()).unwrap_or(ServerName::from(ip))).map_err(|_| Fail::Gone)?;
     while tls.is_handshaking() {
         if let Err(e) = tls.complete_io(&mut tcp) {
             return Err(match e.get_ref().and_then(|e| e.downcast_ref::<Error>()) {
@@ -148,8 +156,8 @@ pub fn secure(addr: &SocketAddr, request: &str, ca: Option<Vec<u8>>) -> Result<(
         }
     }
     let raw = talk(StreamOwned::new(tls, tcp), request).map_err(|_| Fail::Gone)?;
-    let ca = verifier.seen.lock().unwrap().clone().map_err(Fail::Cert)?;
-    Ok((raw, ca))
+    let seen = verifier.seen.lock().unwrap().clone().map_err(Fail::Cert)?;
+    Ok((raw, seen))
 }
 
 /// Перший сертифікат із тексту PEM (так його віддає WebView2).
@@ -157,6 +165,14 @@ pub fn from_pem(pem: &str) -> Option<Vec<u8>> {
     use base64::Engine;
     let body = pem.split_once("-----BEGIN CERTIFICATE-----")?.1.split_once("-----END CERTIFICATE-----")?.0;
     base64::engine::general_purpose::STANDARD.decode(body.split_whitespace().collect::<String>()).ok()
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub fn to_pem(der: &[u8]) -> String {
+    use base64::Engine;
+    let text = base64::engine::general_purpose::STANDARD.encode(der);
+    let lines: Vec<&str> = text.as_bytes().chunks(64).map(|l| std::str::from_utf8(l).unwrap_or_default()).collect();
+    format!("-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n", lines.join("\n"))
 }
 
 #[cfg(test)]
@@ -200,6 +216,8 @@ mod tests {
         assert_eq!(s, include_str!("../testdata/ca.key.txt").trim());
         assert_eq!(s.len(), 24);
         assert!(from_pem("nothing here").is_none());
+        let ca = from_pem(CA).unwrap();
+        assert_eq!(from_pem(&to_pem(&ca)), Some(ca));
     }
 
     #[test]
@@ -214,7 +232,7 @@ mod tests {
                 let _ = s.write_all(b"HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\n\r\n");
             }
         });
-        assert!(matches!(secure(&addr, "x", None), Err(Fail::NotTls)));
+        assert!(matches!(secure(&addr, "home-pc", "x", None), Err(Fail::NotTls)));
         assert!(plain(&addr, "GET / HTTP/1.1\r\n\r\n").unwrap().starts_with(b"HTTP/1.1 400"));
     }
 }
