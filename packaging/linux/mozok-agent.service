@@ -11,12 +11,13 @@ StartLimitIntervalSec=0
 [Service]
 User=mozok-agent
 Group=mozok-agent
-WorkingDirectory=/opt/mozok/core
-ExecStart=/opt/mozok/venv/bin/python -X utf8 -m aihome_cc.agent_place.service
+WorkingDirectory=/opt/mozok/current/core
+ExecStart=/opt/mozok/current/python/bin/python3 -X utf8 -m aihome_cc.agent_place.service
 Environment=MOZOK_CORE_USER=mozok
 Environment=MOZOK_DATA=/var/lib/mozok-agent/mozok
 Restart=on-failure
 RestartSec=2
+TimeoutStopSec=20
 # A runaway agent must not take the computer and the core with it.
 MemoryMax=75%
 TasksMax=4096

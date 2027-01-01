@@ -1,4 +1,4 @@
-# The Mozok core. Never root, and never the user agents run under (AH-321). Installation and updates: AH-318.
+# The Mozok core. Never root, and never the user agents run under (AH-321). Put in place by setup/units.py.
 [Unit]
 Description=Mozok core
 Requires=mozok.socket
@@ -11,8 +11,8 @@ StartLimitIntervalSec=0
 Sockets=mozok.socket mozok-ipv6.socket mozok-owner.socket
 User=mozok
 Group=mozok
-WorkingDirectory=/opt/mozok/core
-ExecStart=/opt/mozok/venv/bin/python -X utf8 -m aihome_cc
+WorkingDirectory=/opt/mozok/current/core
+ExecStart=/opt/mozok/current/python/bin/python3 -X utf8 -m aihome_cc
 Environment=MOZOK_DATA=/var/lib/mozok
 Environment=MOZOK_AGENT_SOCKET=/run/mozok-agent/launch.sock
 Environment=MOZOK_AGENT_HOME=/var/lib/mozok-agent
@@ -24,6 +24,8 @@ Restart=on-failure
 RestartForceExitStatus=5
 SuccessExitStatus=5
 RestartSec=2
+# a page left open must not hold the stop for long
+TimeoutStopSec=45
 
 StateDirectory=mozok
 StateDirectoryMode=0700

@@ -59,15 +59,20 @@ def python_dir() -> None:
     print("python: зібрано")
 
 
-def core_dir() -> None:
-    dst = OUT / "core"
-    shutil.rmtree(dst, ignore_errors=True)
+def copy_core(dst: pathlib.Path) -> None:
+    """Ядро й сторінка — те, що однакове для обох систем."""
     skip = shutil.ignore_patterns("__pycache__", "*.pyc", "*.bak*", "tests", "state", "logs", "*.lock", "requirements.txt")
     shutil.copytree(CORE, dst, ignore=skip)
     web = ROOT / "app" / "build"
     if not (web / "index.html").is_file():
         sys.exit("Спершу збірка сторінок: bun run build")
     shutil.copytree(web, dst / "web")
+
+
+def core_dir() -> None:
+    dst = OUT / "core"
+    shutil.rmtree(dst, ignore_errors=True)
+    copy_core(dst)
     # Скомпільоване — одразу в інсталятор: інакше Python допише __pycache__ під час роботи, деінсталятор про ці
     # файли не знатиме, і після видалення програми лишиться тека. Саме checked-hash: після повернення на
     # попередню версію її .py не збіжаться з новішим .pyc, і Python візьме .py. -s — без шляху машини збірки.

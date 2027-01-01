@@ -1,0 +1,76 @@
+name: Linux package
+# Builds the archive for a Linux server the way a release does, then installs it on clean systems, goes through the
+# first setup and removes it. Publishes nothing and uses no secrets.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/linux.yml
+      - stage.py
+      - stage_linux.py
+      - packaging/linux/**
+      - core/requirements-linux.lock
+      - core/aihome_cc/agent_place/**
+      - core/tests/linux/**
+permissions:
+  contents: read
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Interface
+        working-directory: app
+        run: bun install --frozen-lockfile && bun run build
+      - name: Archive
+        run: python -X utf8 stage_linux.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mozok-linux
+          path: target/linux/*.tar.gz
+          compression-level: 0
+          retention-days: 7
+  ubuntu:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download ${{ github.run_id }} -n mozok-linux -D target/linux
+      - name: Install, set up, remove
+        run: sudo GITHUB_ACTIONS=true /usr/bin/python3 -X utf8 core/tests/linux/package.py target/linux/mozok-linux-x86_64.tar.gz
+  debian:
+    # Debian has no runner of its own: a container with systemd as its first process
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["12", "13"]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download ${{ github.run_id }} -n mozok-linux -D target/linux
+      - name: Debian with systemd
+        run: |
+          printf 'FROM debian:%s\nRUN apt-get update -q && apt-get install -y -q systemd systemd-sysv dbus ca-certificates python3 iproute2\nCMD ["/lib/systemd/systemd"]\n' ${{ matrix.version }} | docker build -q -t box -
+          docker run -d --name box --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup --tmpfs /run --tmpfs /run/lock -v "$PWD:/repo:ro" box
+          for i in $(seq 30); do docker exec box systemctl is-system-running 2>/dev/null | grep -q "running\|degraded" && break; sleep 1; done
+          docker exec box systemctl --version | head -1
+      - name: Install, set up, remove
+        run: docker exec -e GITHUB_ACTIONS=true -e LANG=C.UTF-8 box python3 -X utf8 /repo/core/tests/linux/package.py /repo/target/linux/mozok-linux-x86_64.tar.gz

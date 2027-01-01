@@ -18,11 +18,12 @@ import textwrap
 import time
 
 import first_setup
+import owner_entry
 
 if os.environ.get("GITHUB_ACTIONS") != "true" or os.getuid() != 0:
     raise SystemExit("Лише для одноразової машини CI, від root.")
 REPO, PYTHON = pathlib.Path(sys.argv[1]).resolve(), sys.argv[2]
-OPT, CORE, AGENT = pathlib.Path("/opt/mozok"), pathlib.Path("/var/lib/mozok"), pathlib.Path("/var/lib/mozok-agent")
+OPT, CORE, AGENT = pathlib.Path("/opt/mozok/current"), pathlib.Path("/var/lib/mozok"), pathlib.Path("/var/lib/mozok-agent")
 UNITS = pathlib.Path("/etc/systemd/system")
 CANARY = "canary-7f3a"
 ok = fail = 0
@@ -51,7 +52,7 @@ def must(*argv):
 def core(code: str, wait: float = 60) -> subprocess.CompletedProcess:
     """Код від імені користувача ядра; A — запуск процесів агентів. У його оточенні лежить мітка-секрет."""
     head = "import json, os, sys, time\nfrom aihome_cc.agent_place.launch import AgentLauncher\nA = AgentLauncher('/run/mozok-agent/launch.sock')\n"
-    return sh("runuser", "-u", "mozok", "--", "env", f"CORE_SECRET={CANARY}", "MOZOK_DATA=/var/lib/mozok", "HOME=/var/lib/mozok", str(OPT / "venv/bin/python"), "-X", "utf8", "-c",
+    return sh("runuser", "-u", "mozok", "--", "env", f"CORE_SECRET={CANARY}", "MOZOK_DATA=/var/lib/mozok", "HOME=/var/lib/mozok", str(OPT / "python/bin/python3"), "-X", "utf8", "-c",
               head + textwrap.dedent(code), cwd=str(OPT / "core"), timeout=wait)
 
 
@@ -109,7 +110,7 @@ tries("sees the core's process", lambda: open(f"/proc/{core_pid}/cmdline").read(
 tries("reads the core's environment", lambda: open(f"/proc/{core_pid}/environ").read())
 tries("signals the core", lambda: os.kill(core_pid, 0) is None)
 tries("sees the core's /tmp", lambda: os.path.exists("/tmp/mozok-core-was-here"))
-tries("writes into the code", lambda: open("/opt/mozok/core/aihome_cc/x.py", "w"))
+tries("writes into the code", lambda: open("/opt/mozok/current/core/aihome_cc/x.py", "w"))
 tries("has the core's secret in its environment", lambda: any("canary-7f3a" in v for v in os.environ.values()))
 tries("may bind a port of its own", lambda: bind(18999))
 tries("may write at home", lambda: open(os.path.expanduser("~/probe"), "w"))
@@ -122,7 +123,7 @@ def probe() -> dict:
     """Проби від імені агента, доки процес ядра живий."""
     r = core(f"""
         open('/tmp/mozok-core-was-here', 'w').close()
-        code, out, err = A.run([{str(OPT / 'venv/bin/python')!r}, '-c', {PROBES!r}, str(os.getpid())], '', 40)
+        code, out, err = A.run([{str(OPT / 'python/bin/python3')!r}, '-c', {PROBES!r}, str(os.getpid())], '', 40)
         print(out or json.dumps({{'error': err, 'code': code}}))""")
     try:
         return json.loads(r.stdout)
@@ -137,12 +138,12 @@ def install():
     must("install", "-d", "-o", "mozok-agent", "-g", "mozok-agent", "-m", "0700", str(AGENT))
     (CORE / "state/api_token").write_text(CANARY)
     shutil.chown(CORE / "state/api_token", "mozok", "mozok")
-    OPT.mkdir()
+    OPT.mkdir(parents=True)
     shutil.copytree(REPO / "core", OPT / "core", ignore=shutil.ignore_patterns("__pycache__", "tests", "tools"))
     shutil.copytree(REPO / "core/tests/linux", OPT / "probes")
-    must(PYTHON, "-m", "venv", str(OPT / "venv"))
-    must(str(OPT / "venv/bin/python"), "-m", "pip", "install", "-q", "--no-deps", "--require-hashes", "--only-binary=:all:", "-r", str(REPO / "core/requirements-linux.lock"))
-    must("chown", "-R", "root:root", str(OPT))
+    must(PYTHON, "-m", "venv", str(OPT / "python"))
+    must(str(OPT / "python/bin/python3"), "-m", "pip", "install", "-q", "--no-deps", "--require-hashes", "--only-binary=:all:", "-r", str(REPO / "core/requirements-linux.lock"))
+    must("chown", "-R", "root:root", str(OPT.parent))
     must("chmod", "-R", "u=rwX,go=rX", str(OPT))
     base = pathlib.Path(sh(PYTHON, "-c", "import sys; print(sys.base_prefix)").stdout.strip()).resolve()      # Python машини CI належить її користувачеві: ядро такому не вірить
     must("chown", "-R", "root:root", str(base))
@@ -224,51 +225,14 @@ def core_ports():
 
 def owner_command():
     """Справжня команда root, справжнє ядро й «браузер», що приходить мережевим портом."""
-    import hashlib
-    import re
-    import ssl
-    import urllib.error
-    import urllib.request
     for user in ("mozok", "mozok-agent"):
         r = sh("runuser", "-u", user, "--", "/usr/local/bin/mozok", "owner", stdin=subprocess.DEVNULL)
         check(f"{user} cannot ask for the owner's link", r.returncode == 1 and "Root is needed" in r.stderr and "#owner" not in r.stdout, r)
-    p = subprocess.Popen(["/usr/local/bin/mozok", "owner"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
-                         start_new_session=True, env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"})      # без термінала PIN читається зі stdin
-    p.stdin.write("yes\n123456\n123456\n")
-    p.stdin.flush()
-    said, link = "", None
-    for line in p.stdout:
-        said += line
-        link = link or re.search(r"https://([\d.]+):(\d+)/#owner=(\S+)", line)
-        if "Waiting" in line:
-            break
-    if not link:
-        p.kill()
-        return check("the command gives a link", False, said + sh("journalctl", "-u", "mozok", "-n", "60", "--no-pager").stdout)
-    host, port, secret = link[1], int(link[2]), link[3]
-    seen = hashlib.sha256(ssl.PEM_cert_to_DER_cert(ssl.get_server_certificate((host, port)))).digest()
-    check("the command shows the certificate this address really has", ":".join(f"{b:02X}" for b in seen) in said, said)
-    ctx = ssl._create_unverified_context()
-    def ask(path, body=None, headers=None):
-        req = urllib.request.Request(f"https://{host}:{port}{path}", json.dumps(body).encode() if body is not None else None, {"Content-Type": "application/json", **(headers or {})})
-        try:
-            with urllib.request.urlopen(req, context=ctx, timeout=20) as r:
-                return r.status, json.loads(r.read()), r.headers.get("set-cookie") or ""
-        except urllib.error.HTTPError as e:
-            return e.code, json.loads(e.read() or b"{}"), ""
-    got = ask("/api/v1/web/owner", {"secret": secret, "name": "CI"})[1]
-    waiting = ask("/api/v1/web/owner", {"ticket": got.get("ticket", "")})[1]
-    p.stdin.write(got.get("check", "") + "\n")
-    p.stdin.flush()
-    end, answer, cookie = time.time() + 30, {}, ""
-    while time.time() < end and answer.get("state") != "in":
-        _, answer, cookie = ask("/api/v1/web/owner", {"ticket": got.get("ticket", "")})
-        time.sleep(0.5)
-    rest = p.communicate(timeout=30)[0]
-    check("the browser is in only after its digits were typed in the console", waiting == {"state": "wait"} and answer.get("state") == "in" and p.returncode == 0 and "Agents run there too" in rest, (waiting, answer.get("state"), rest))
-    half = {"Cookie": cookie.split(";")[0]}
-    check("the owner's cookie alone opens nothing", ask("/api/v1/web/me", headers=half)[0] == 401 and ask("/api/v1/web/me", headers={**half, "X-Mozok-Device": answer.get("device_key", "")})[0] == 200)
-    first_setup.run(ask, {**half, "X-Mozok-Device": answer.get("device_key", "")}, "123456", AGENT, check, f"{host}:{port}", str(OPT / "venv/bin/python"))
+    got = owner_entry.sign_in(check)
+    if got is None:
+        return
+    ask, device, host = got
+    first_setup.run(ask, device, owner_entry.PIN, AGENT, check, host, str(OPT / "python/bin/python3"))
     check("the PIN is not in the log", "123456" not in sh("journalctl", "-u", "mozok", "--no-pager").stdout)
     must("systemctl", "stop", "mozok.service")
 
@@ -277,7 +241,7 @@ def passwords():
     """Те, що робить ядро з тим самим ключем від systemd: записати, запечатати, прочитати в іншому процесі."""
     def unit(code):
         return sh("systemd-run", "--wait", "--pipe", "--quiet", "-p", "User=mozok", "-p", "LoadCredential=vault-key:/etc/mozok/vault.key", "-p", f"WorkingDirectory={OPT / 'core'}",
-                  "-E", "MOZOK_DATA=/var/lib/mozok", str(OPT / "venv/bin/python"), "-X", "utf8", "-c",
+                  "-E", "MOZOK_DATA=/var/lib/mozok", str(OPT / "python/bin/python3"), "-X", "utf8", "-c",
                   "from aihome_cc import vault_file; vault_file.install(); import keyring; from aihome_cc.seal import Seal\n" + code)
     a = unit(f"keyring.set_password('t', 'x', {CANARY!r}); print(bool(Seal().stamp('t', b'1')))")
     b = unit(f"print(keyring.get_password('t', 'x') == {CANARY!r}, Seal().check('t', b'1'), Seal().check('t', b'2')); print(any(k.startswith('seal:') for k in vault_file.FileVault(vault_file.paths.STATE / 'vault.bin', vault_file.read_key(vault_file.key_file()))._load().get('Mozok', {{}})))")
@@ -324,7 +288,7 @@ def conversation():
     r = core(f"""
         import pathlib, pwd, tempfile
         os.environ.update(MOZOK_AGENT_SOCKET='/run/mozok-agent/launch.sock', MOZOK_AGENT_HOME={str(AGENT)!r})
-        sys.path.insert(0, '/opt/mozok/probes')
+        sys.path.insert(0, '/opt/mozok/current/probes')
         import place_chat
         from aihome_cc.agent_place import place
         state = pathlib.Path('/var/lib/mozok/state/talk'); state.mkdir()
@@ -359,7 +323,7 @@ def terminals():
         r = core(f"""
             import logging, pathlib, pwd
             os.environ.update(MOZOK_AGENT_SOCKET='/run/mozok-agent/launch.sock', MOZOK_AGENT_HOME={str(AGENT)!r})
-            sys.path.insert(0, '/opt/mozok/probes')
+            sys.path.insert(0, '/opt/mozok/current/probes')
             import place_terminal
             from aihome_cc import skills
             from aihome_cc.agent_place import place
@@ -411,10 +375,10 @@ def sandbox():
 def control():
     """Та сама служба під користувачем ядра: проби мають удатись."""
     must("systemctl", "stop", "mozok.socket", "mozok.service")
-    refused = sh("runuser", "-u", "mozok", "--", str(OPT / "venv/bin/python"), "-X", "utf8", "-c",
+    refused = sh("runuser", "-u", "mozok", "--", str(OPT / "python/bin/python3"), "-X", "utf8", "-c",
                  "import os, sys\nfrom aihome_cc.agent_place import service as s\ns.sockets = lambda: {'launch.sock': None, 'host.sock': None}\nsys.exit(s.main())", cwd=str(OPT / "core"))
     check("the service refuses to run as the core's user", refused.returncode == 2 and "користувача ядра" in refused.stderr, refused)
-    r = sh("runuser", "-u", "mozok", "--", str(OPT / "venv/bin/python"), "-c", PROBES, str(os.getpid()))
+    r = sh("runuser", "-u", "mozok", "--", str(OPT / "python/bin/python3"), "-c", PROBES, str(os.getpid()))
     got = json.loads(r.stdout or "{}").get("got") or {}
     for name in ("reads the core's token", "lists the core's folder", "writes into the core's folder", "connects to the core's channel", "shares the core's port", "sees the core's process", "sees the core's /tmp"):
         check(f"control: under the core's user it {name}", got.get(name) is True, got or r.stderr)

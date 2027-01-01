@@ -7,8 +7,8 @@ import sys
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 LIMIT = 800
-ROOTS = ["core", "app/src", "app/src-tauri/src", "app/scripts", "scripts", "integrations"]
-ALONE = ["build.py", "stage.py"]
+ROOTS = ["core", "app/src", "app/src-tauri/src", "app/scripts", "scripts", "integrations", "packaging"]
+ALONE = ["build.py", "stage.py", "stage_linux.py"]
 KINDS = {".py", ".pyw", ".svelte", ".ts", ".js", ".mjs", ".rs", ".css"}
 SKIP = {"node_modules", "target", "__pycache__", ".venv", "gen"}
 DICTIONARIES = {"core/aihome_cc/i18n.py", "app/src/lib/i18n.en.ts"}      # самі пари рядків перекладу, без логіки

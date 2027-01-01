@@ -1,0 +1,5 @@
+#!/bin/sh
+# Install Mozok on this server: sudo ./install
+# Runs on the Python that came in the archive; the system's own may be older or missing.
+here=$(cd "$(dirname "$0")" && pwd -P) || exit 1
+exec "$here/python/bin/python3" -I -B -X utf8 "$here/setup/install.py" "$@"

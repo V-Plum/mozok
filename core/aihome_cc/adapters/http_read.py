@@ -3,6 +3,7 @@ from __future__ import annotations
 from starlette.concurrency import run_in_threadpool
 from starlette.routing import Route
 
+from .. import __version__
 from ..facade import ServiceFacade
 from .http_base import _Json, _num
 
@@ -11,7 +12,7 @@ def health_routes(facade: ServiceFacade, g) -> list:
     v0 = g.v0
 
     async def health(_r):
-        return _Json({"status": "ok", "app": "mozok"})      # за «app» оболонка й друге ядро відрізняють Mozok від чужої програми на порту (AH-261)
+        return _Json({"status": "ok", "app": "mozok", "version": __version__})      # за «app» оболонка й друге ядро відрізняють Mozok від чужої програми на порту (AH-261), за версією оновлення Linux знає, що запустилось нове (AH-318)
 
     async def status(_r):
         return _Json(facade.status())
