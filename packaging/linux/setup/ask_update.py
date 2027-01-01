@@ -44,6 +44,10 @@ def ask(argv: list[str]) -> int:
     if r.get("at") == before:
         raise Fail(t("Оновлення не відбулось. Чому: ", "The update did not happen. Why: ") + f"sudo journalctl -u {UNIT} -n 50")
     print(told(r), file=sys.stdout if r["result"] in ("none", "updated") else sys.stderr)
+    if r.get("window_why"):
+        print(t(f"Вікно Mozok лишилось версії {r['window']}: {r['window_why']}", f"Mozok's window is still version {r['window']}: {r['window_why']}"), file=sys.stderr)
+    elif r.get("window"):
+        print(t("Вікно Mozok теж оновлено.", "Mozok's window has been updated as well."))
     return 0 if r["result"] in ("none", "updated") else 1
 
 

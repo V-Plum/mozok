@@ -2217,4 +2217,10 @@ export const EN: Record<string, string> = {
   "Служба Mozok на цьому комп'ютері не працює або ще запускається. Її стан: systemctl status mozok. Пробую знову кожні кілька секунд.": "The Mozok service on this computer is not running or is still starting. Its state: systemctl status mozok. Trying again every few seconds.",
   "Увійти за паролем адміністратора": "Sign in with an administrator's password",
   "Скопійовано": "Copied",
+  "Службу й це вікно оновлює одна команда в терміналі: sudo mozok update. Підпис нової версії вона перевіряє сама.": "One command in a terminal updates the service and this window: sudo mozok update. It checks the signature of the new version itself.",
+  "Нову версію вікна беруть зі сторінки випусків: github.com/V-Plum/mozok/releases, файл mozok-desktop_amd64.deb.": "A new version of the window is on the releases page: github.com/V-Plum/mozok/releases, the file mozok-desktop_amd64.deb.",
+  "Запускати разом із системою": "Start with the system",
+  "Вікно не відкривається, лише значок у треї. Разом із системою Mozok завжди стартує згорнутим.": "The window does not open, only the tray icon. Started with the system, Mozok is always minimized.",
+  "Дім веде служба на цьому ж комп'ютері; тут лише її вікно. Закрите вікно її не зупиняє.": "The service on this same computer looks after the home; this is only its window. Closing it does not stop the service.",
+  "Команда в терміналі: sudo mozok update.": "The command in a terminal: sudo mozok update.",
 };

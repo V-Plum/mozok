@@ -6,6 +6,7 @@ import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+import desktop                       # noqa: E402
 import layout                        # noqa: E402
 import record                        # noqa: E402
 import units                         # noqa: E402
@@ -42,6 +43,8 @@ def uninstall(argv: list[str]) -> int:
     layout.COMMAND.unlink(missing_ok=True)
     say(t("Mozok видалено.", "Mozok has been removed.") if argv else
         t(f"Mozok видалено. Дані лишились у {layout.CORE} і {layout.AGENT}, ключ — у {layout.ETC}.", f"Mozok has been removed. The data are still in {layout.CORE} and {layout.AGENT}, the key in {layout.ETC}."))
+    if desktop.installed():
+        say(t("Вікно Mozok — окремий пакет, він лишився: sudo apt remove mozok-desktop", "Mozok's window is a package of its own, and it is still here: sudo apt remove mozok-desktop"))
     return 0
 
 

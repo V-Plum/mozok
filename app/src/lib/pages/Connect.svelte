@@ -251,7 +251,8 @@
         <h2>{newer ? t("Сервер новіший за цей застосунок") : refused === "key" ? t("Ключ сервера {name} змінився", { name: mode.name }) : refused === "plain" ? t("Сервер {name} більше не шифрує з'єднання", { name: mode.name }) : refused ? t("Сервер {name} не пройшов перевірку", { name: mode.name }) : down ? t("Сервер {name} не відповідає", { name: mode.name }) : t("З'єднуюсь із {name}…", { name: mode.name })}</h2>
       </div>
       {#if newer}
-        <p class="muted">{t("Оновіть Mozok на цьому комп'ютері, щоб відкрити сервер {name}.", { name: mode.name })}</p>
+        <p class="muted">{t("Оновіть Mozok на цьому комп'ютері, щоб відкрити сервер {name}.", { name: mode.name })}
+          {#if mode.here}{isHere ? t("Команда в терміналі: sudo mozok update.") : t("Нову версію вікна беруть зі сторінки випусків: github.com/V-Plum/mozok/releases, файл mozok-desktop_amd64.deb.")}{/if}</p>
       {:else if refused === "key"}
         <p class="muted">{t("Mozok не відкриває його: на цій адресі може бути інший комп'ютер. Якщо Mozok на сервері перевстановили або створили новий сертифікат, виберіть сервер заново й звірте ключ.")}</p>
       {:else if refused === "plain"}

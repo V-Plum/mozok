@@ -8,6 +8,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import change                        # noqa: E402
+import desktop                       # noqa: E402
 import fetch                         # noqa: E402
 import layout                        # noqa: E402
 import record                        # noqa: E402
@@ -33,6 +34,7 @@ def update(argv: list[str]) -> int:
         if not found:
             say(t(f"Новішої версії немає: працює {now}.", f"There is no newer version: {now} is running."))
             record.tell("none", now)
+            desktop.follow(now, WORK)
             return 0
         new, sig = found
         say(f"{now} → {new}")
@@ -48,6 +50,10 @@ def update(argv: list[str]) -> int:
         shutil.rmtree(WORK, ignore_errors=True)
     change.forward(place)
     say(t(f"Mozok оновлено до {new}.", f"Mozok has been updated to {new}."))
+    try:
+        desktop.follow(new, WORK)
+    finally:
+        shutil.rmtree(WORK, ignore_errors=True)
     return 0
 
 

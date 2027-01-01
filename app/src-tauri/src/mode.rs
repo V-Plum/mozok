@@ -54,6 +54,7 @@ const REMOTE: &[&str] = &[
     "autostart:allow-enable",
     "autostart:allow-disable",
     "autostart:allow-is-enabled",
+    #[cfg(not(target_os = "linux"))]      // там вікно оновлює `mozok update` (renew.rs)
     "updater:default",
     "process:allow-restart",
 ];
@@ -349,6 +350,7 @@ pub fn watch(app: AppHandle) {
             if mode.epoch.load(Ordering::Relaxed) != epoch {
                 return;
             }
+            crate::renew::when_hidden(&app);
             let beat = mode.beat.load(Ordering::Relaxed);
             // Комп'ютер спав — тиша сторінки нічого не означає, рахуємо заново.
             if last.elapsed() > Duration::from_secs(15) && beat != 0 {
