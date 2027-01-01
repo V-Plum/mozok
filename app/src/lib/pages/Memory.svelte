@@ -122,30 +122,22 @@
     <h3>{t("Пам'ять агента")}</h3>
     {#if info?.claude === false && !info.items.length}<p class="muted">{t("Записи, які можна переглянути й виправити, веде лише Claude Code, а його на цьому комп'ютері немає.")}</p>{:else}
     <p class="muted">{t("Що Claude Code сам записав про дім і ваші вподобання. На початку кожної розмови він читає перелік назв, а потрібний запис — коли до нього дійде справа. Тут можна виправити неточне й прибрати зайве.")}</p>{/if}
-    <div class="row">
-      <input type="search" bind:value={q} placeholder={t("Знайти в пам'яті")} aria-label={t("Знайти в пам'яті")} spellcheck="false" />
-      {#if (info?.places.length ?? 0) > 1}
-        <select aria-label={t("Робоча тека")} value={info?.place} disabled={dirty} onchange={(e) => { open = null; editing = false; load(e.currentTarget.value); }}>
-          {#each info?.places ?? [] as p (p.id)}<option value={p.id}>{p.cwd} · {p.count}</option>{/each}
-        </select>
-      {/if}
-      {#if info?.items.length}<span class="muted num">{q.trim() ? t("{n} із {all}", { n: shown.length, all: info.items.length }) : t("записів: {n}", { n: info.items.length })}</span>{/if}
-    </div>
+    {#if info?.claude !== false || info.items.length || info.places.length > 1}
+      <div class="row">
+        <input type="search" bind:value={q} placeholder={t("Знайти в пам'яті")} aria-label={t("Знайти в пам'яті")} spellcheck="false" />
+        {#if (info?.places.length ?? 0) > 1}
+          <select aria-label={t("Робоча тека")} value={info?.place} disabled={dirty} onchange={(e) => { open = null; editing = false; load(e.currentTarget.value); }}>
+            {#each info?.places ?? [] as p (p.id)}<option value={p.id}>{p.cwd} · {p.count}</option>{/each}
+          </select>
+        {/if}
+        {#if info?.items.length}<span class="muted num">{q.trim() ? t("{n} із {all}", { n: shown.length, all: info.items.length }) : t("записів: {n}", { n: info.items.length })}</span>{/if}
+      </div>
+    {/if}
     {#if info?.moved}<p class="warn">{t("У налаштуваннях Claude Code пам'ять перенесено в іншу теку (autoMemoryDirectory). Нових записів звідти Mozok не показує.")}</p>{/if}
     {#if info?.long}<p class="warn">{t("Перелік задовгий: на початку розмови агент читає лише перші 200 рядків або 25 КБ. Скоротіть рядки або видаліть зайві записи.")}</p>{/if}
     {#if info?.skipped}<p class="muted">{t("Файлів у підтеках, яких тут не видно: {n}", { n: info.skipped })}</p>{/if}
     {#if dirty}<p class="muted">{t("Є незбережена правка: інші записи відкриються, коли ви її збережете чи скасуєте.")}</p>{/if}
   </article>
-
-  {#if info?.codex}
-    <article class="card glass-2 rise">
-      <h3>{t("Пам'ять Codex")}</h3>
-      <p class="muted">{info.codex.on ? t("Увімкнена. Codex сам складає зведення з минулих розмов і сам його переписує, тож виправити запис звідси не можна: правка не втрималась би.")
-        : info.codex.on === false ? t("Вимкнена: між розмовами Codex нічого не запам'ятовує. Вмикають її в самому Codex.") : t("Codex не сказав, чи веде він пам'ять.")}
-        {t("Сталі побажання для Codex записують у файл AGENTS.md робочої теки: його він читає на початку кожної розмови.")}</p>
-      {#if info.codex.on && info.codex.folder}<p class="muted path selectable">{info.codex.folder}</p>{/if}
-    </article>
-  {/if}
 
   {#if kept && orphan}
     <article class="card glass-2 rise" role="status">
@@ -226,6 +218,16 @@
         <div class="row gone"><span>{x.title}</span><span class="muted num">{stamp(x.at)}</span>
           <Button kind="ghost" disabled={!!busy} onclick={() => act({ restore: x.id }, t("Запис повернуто."))}>{t("Повернути")}</Button></div>
       {/each}
+    </article>
+  {/if}
+
+  {#if info?.codex}
+    <article class="card glass-2 rise">
+      <h3>{t("Пам'ять Codex")}</h3>
+      <p class="muted">{info.codex.on ? t("Увімкнена. Codex сам складає зведення з минулих розмов і сам його переписує, тож виправити запис звідси не можна: правка не втрималась би.")
+        : info.codex.on === false ? t("Вимкнена: між розмовами Codex нічого не запам'ятовує. Вмикають її в самому Codex.") : t("Codex не сказав, чи веде він пам'ять.")}
+        {t("Сталі побажання для Codex записують у файл AGENTS.md робочої теки: його він читає на початку кожної розмови.")}</p>
+      {#if info.codex.on && info.codex.folder}<p class="muted path selectable">{info.codex.folder}</p>{/if}
     </article>
   {/if}
 </div>
