@@ -78,7 +78,10 @@ core9 = f"""import sys, logging, pathlib, os, json, time; sys.path[:0] = {[str(_
 import _env; from aihome_cc import jobs as j; p = pathlib.Path({str(tmp)!r})
 r = j.JobRegistry(logging.getLogger('t'), p / 'd9.yaml', p / 's9.json', p / 'l9'); r.start('long')
 end = time.time() + 20
-while time.time() < end and not (list((p / 'l9').glob('*.out')) and 'child' in json.loads((p / 's9.json').read_text(encoding='utf-8'))['long']): time.sleep(0.02)
+def noted():
+    try: return 'child' in json.loads((p / 's9.json').read_text(encoding='utf-8'))['long']
+    except PermissionError: return False      # файл саме замінюють: Windows його тоді не відкриває
+while time.time() < end and not (list((p / 'l9').glob('*.out')) and noted()): time.sleep(0.02)
 os._exit(0)"""
 subprocess.run([sys.executable, "-X", "utf8", "-c", core9], timeout=60, check=True)
 r9 = j.JobRegistry(logging.getLogger("t"), d9, tmp / "s9.json", l9); row = r9.list()[0]
