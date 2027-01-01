@@ -383,6 +383,9 @@ pub fn run() {
             memory::start(app.handle().clone());
             // Голос (AH-196): мікрофон відкривається лише на час репліки.
             let kws = app.path().resource_dir().ok().map(|d| d.join("kws"));
+            if !kws.as_deref().is_some_and(wake::available) {
+                eprintln!("voice: моделі слова-активатора поруч немає");
+            }
             app.manage(voice::Voice::start(app.handle().clone(), kws));
             voice::apply_hotkey(app.handle());
             app.manage(Shell {
@@ -450,7 +453,13 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                let to_tray = window.state::<Shell>().close_to_tray.load(Ordering::Relaxed) && desktop::tray();
+                let to_tray = window.state::<Shell>().close_to_tray.load(Ordering::Relaxed);
+                if to_tray && !desktop::tray() {
+                    // Сховане нізвідки було б дістати, а вийти — нічим. Дім веде служба, їй вікно не потрібне.
+                    supervisor::write_marker();
+                    window.app_handle().exit(0);
+                    return;
+                }
                 let _ = if to_tray { window.hide() } else { window.minimize() };
             }
         })

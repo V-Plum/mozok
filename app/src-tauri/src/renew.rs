@@ -18,11 +18,15 @@ pub fn when_hidden(app: &AppHandle) {
     use tauri::Manager;
     let Ok(link) = std::fs::read_link("/proc/self/exe") else { return };
     let Some(path) = link.to_str().and_then(replaced).map(std::path::PathBuf::from) else { return };
-    if !path.is_file() || app.get_webview_window("main").is_none_or(|w| w.is_visible().unwrap_or(true) && !w.is_minimized().unwrap_or(false)) {
+    let seen = || app.get_webview_window("main").is_none_or(|w| w.is_visible().unwrap_or(true) && !w.is_minimized().unwrap_or(false));
+    if !path.is_file() || seen() {
         return;
     }
     // Спершу дочекатись, доки пакет стане на місце цілком, а не лише його програма.
     std::thread::sleep(std::time::Duration::from_secs(5));
+    if seen() {
+        return; // людина саме відкрила вікно
+    }
     app.cleanup_before_exit();
     let e = std::process::Command::new(&path).arg("--hidden").exec();
     eprintln!("renew: {}: {e}", path.display());

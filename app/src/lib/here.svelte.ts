@@ -2,6 +2,7 @@
 // Розмову з помічником веде оболонка (src-tauri/src/here.rs); сюди вона передає його рядки подією `here`.
 import { invoke } from "@tauri-apps/api/core";
 import { lang, t } from "./i18n.svelte";
+import { loadMode } from "./shell.svelte";
 
 /** password — система питає пароль адміністратора; work — помічник працює; pin, old (ключ відновлення), key (новий ключ) — чекаємо людину. */
 type Step = "" | "password" | "work" | "pin" | "old" | "key";
@@ -10,16 +11,20 @@ interface Said { say?: string; key?: string; ask?: "key"; wrong?: boolean; pin?:
 export const here = $state({ step: "" as Step, text: "", key: "", wrong: false, error: "" });
 
 let pin: boolean | null = null; // чи є вже PIN: помічник чекає відповіді, а людина ще зберігає ключ
+let later = ""; // помилка, що прийшла, доки на екрані ключ відновлення: другого разу його не покажуть
 let heard = false; // помічник сказав хоч щось: далі збій — не про пароль
 let off: (() => void) | null = null;
 
-export async function hereStart(install: boolean): Promise<void> {
+/** Встановити службу, а якщо вона вже є — лише ввійти. */
+export async function hereStart(): Promise<void> {
   Object.assign(here, { step: "password", text: "", key: "", wrong: false, error: "" });
   pin = null;
+  later = "";
   heard = false;
   try {
     const { listen } = await import("@tauri-apps/api/event");
     off ??= await listen<Said>("here", (e) => take(e.payload));
+    const install = !(await loadMode()).here?.service; // щойно: попередня спроба могла встановити її й обірватись далі
     await invoke("here_start", { install, uk: lang() === "uk" });
   } catch (e) {
     fail(String(e) === "busy" ? t("Попередній запит ще триває. Закрийте вікно з паролем і спробуйте знову.") : String(e));
@@ -27,8 +32,13 @@ export async function hereStart(install: boolean): Promise<void> {
 }
 
 function fail(text: string): void {
+  if (here.step === "key") {
+    later ||= text;
+    return;
+  }
   here.error = text;
   here.step = "";
+  void loadMode().catch(() => {}); // що тут тепер встановлено: від цього залежить підпис кнопки
 }
 
 function take(m: Said): void {
@@ -58,7 +68,9 @@ function next(): void {
 
 export function keySaved(): void {
   here.key = "";
-  next();
+  here.step = "work";
+  if (later) fail(later);
+  else next();
 }
 
 export async function answer(what: { pin: string | null } | { key: string }): Promise<void> {
@@ -69,14 +81,13 @@ export async function answer(what: { pin: string | null } | { key: string }): Pr
 export function hereStop(): void {
   void invoke("here_stop").catch(() => {});
   here.step = here.error = "";
+  void loadMode().catch(() => {});
 }
 
 function ended(code: number, why: string): void {
   if (here.error || here.step === "" || code === 0) return;
-  if (here.step === "key") here.text = ""; // ключ лишається на екрані, доки його не збережуть
-  else if (!heard && code === 126) fail(t("Пароль адміністратора не введено."));
+  if (!heard && code === 126) fail(t("Пароль адміністратора не введено."));
   else if (!heard && code === 127) fail(t("Система не дала цих прав або не має чим запитати пароль. Можна інакше: команда sudo mozok owner у терміналі дасть посилання для браузера."));
   else if (!heard && code === 2) fail(t("Служба Mozok тут старіша за це вікно. Оновіть її командою sudo mozok update."));
   else fail(t("Не вийшло.") + (why ? " " + why : ""));
-  pin = null;
 }

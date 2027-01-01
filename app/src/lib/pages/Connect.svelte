@@ -199,7 +199,7 @@
       <Here />
     {:else if view === "role" && mode.here}
       <p class="muted">{t("Де працює Mozok?")}</p>
-      <button class="pick" disabled={busy || (!mode.here.service && !mode.here.package)} onclick={() => hereStart(!mode.here!.service)}>
+      <button class="pick" disabled={busy || (!mode.here.service && !mode.here.package)} onclick={hereStart}>
         <b>{t("На цьому комп'ютері")}</b>
         <span class="muted">{mode.here.service ? t("Mozok {version} уже встановлено. Увійти як власник за паролем адміністратора.", { version: mode.here.service })
           : mode.here.package ? t("Встановити його тут: він вестиме дім у фоні, навіть коли вікно закрите. Потрібен пароль адміністратора.")

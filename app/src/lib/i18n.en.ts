@@ -2278,5 +2278,5 @@ export const EN: Record<string, string> = {
   "Команда в терміналі: sudo mozok update.": "The command in a terminal: sudo mozok update.",
   "У сеансі Wayland програма не чує клавіш, натиснутих в інших вікнах. Працює сеанс Xorg (вибирають на екрані входу) або слово-активатор.": "In a Wayland session a program does not hear keys pressed in other windows. An Xorg session (chosen on the sign-in screen) works, and so does the wake word.",
   "Зараз версії різні: служба {s}, вікно {v}. Команда їх зрівняє.": "The versions differ now: the service {s}, the window {v}. The command brings them together.",
-  "Застосунок працює далі в обох випадках; вийти можна з меню значка в треї. Якщо трея немає, вікно згортається.": "Either way the app keeps running; quit from the tray icon's menu. Where there is no tray, the window is minimized.",
+  "Застосунок працює далі в обох випадках; вийти можна з меню значка в треї. Якщо трея немає, закрите вікно завершує застосунок, а служба працює далі.": "Either way the app keeps running; quit from the tray icon's menu. Where there is no tray, closing the window quits the app, and the service works on.",
 };
