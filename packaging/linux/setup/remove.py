@@ -38,7 +38,8 @@ def uninstall(argv: list[str]) -> int:
             if r.returncode not in (0, 6):      # 6: there is no such user
                 say(t(f"Користувача {user} не видалено: ", f"The user {user} was not removed: ") + r.stderr.strip()[:300])
     shutil.rmtree(record.DIR, ignore_errors=True)
-    shutil.rmtree(layout.OPT)        # last: this very program lies there
+    shutil.rmtree(layout.OPT)        # almost the last: this very program lies there
+    layout.COMMAND.unlink(missing_ok=True)
     say(t("Mozok видалено.", "Mozok has been removed.") if argv else
         t(f"Mozok видалено. Дані лишились у {layout.CORE} і {layout.AGENT}, ключ — у {layout.ETC}.", f"Mozok has been removed. The data are still in {layout.CORE} and {layout.AGENT}, the key in {layout.ETC}."))
     return 0

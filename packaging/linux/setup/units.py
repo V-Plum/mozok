@@ -72,7 +72,6 @@ def remove() -> None:
         run("systemctl", "disable", "--now", *names)      # in one go: a socket left alone would start its service again
         for n in names:
             (UNITS / n).unlink()
-    COMMAND.unlink(missing_ok=True)
     run("systemctl", "daemon-reload")
     for n in names:
         run("systemctl", "reset-failed", n, ok=True)
@@ -91,14 +90,13 @@ def _answers() -> str | None:
         return None
 
 
-def steady(version: str) -> None:
+def steady(version: str, services: tuple) -> None:
     """An answer is not enough: a version that falls a few seconds later must not count as a good one."""
-    both = ("mozok.service", "mozok-agent.service")
-    first = [_state(u) for u in both]
+    first = [_state(u) for u in services]
     end = time.monotonic() + WATCH
     while time.monotonic() < end:
         time.sleep(1)
-        for u, was in zip(both, first):
+        for u, was in zip(services, first):
             now = _state(u)
             if now.get("ActiveState") != "active" or now.get("NRestarts") != was.get("NRestarts"):
                 raise Fail(t(f"Служба {u} падає. Чому: ", f"The service {u} keeps falling. Why: ") + f"sudo journalctl -u {u} -n 50")

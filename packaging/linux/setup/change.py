@@ -24,8 +24,7 @@ def forward(new: pathlib.Path) -> None:
     """After `begin`. Returns when the new version works; otherwise the old one is back and Fail says why."""
     old = layout.CURRENT.resolve(strict=True)
     try:
-        _replace(new, old)
-        _start(new)
+        _start(new, _replace(new, old))
     except Exception as e:           # whatever went wrong, the old version comes back
         why = (str(e) or repr(e))[:600]
         back(why)
@@ -54,9 +53,9 @@ def back(why: str = "", boot: bool = False) -> bool:
     if boot:
         _files(old)
     else:
-        _replace(old, new)
+        agents = _replace(old, new)
         try:
-            _start(old)
+            _start(old, agents)
         except Fail as e:            # it was tried, and trying once more would change nothing
             _tell("broken", old, new, f"{why}\n{e}".strip()[:900])
             record.done()
@@ -80,8 +79,9 @@ def _files(place: pathlib.Path) -> None:
     os.sync()
 
 
-def _replace(place: pathlib.Path, before: pathlib.Path) -> None:
-    """Everything up to the start of the core."""
+def _replace(place: pathlib.Path, before: pathlib.Path) -> bool:
+    """Everything up to the start of the core; → did the agents' service work before this."""
+    agents = units.active("mozok-agent.service")
     try:
         other = units.sockets(place) != units.sockets(before)
     except (OSError, Fail):          # the other release is damaged: take it that they differ
@@ -91,14 +91,18 @@ def _replace(place: pathlib.Path, before: pathlib.Path) -> None:
     _files(place)
     if other:
         units.open_sockets(place)
+    return agents
 
 
-def _start(place: pathlib.Path) -> None:
+def _start(place: pathlib.Path, agents: bool) -> None:
+    """agents: they worked before, so they have to work now. If they did not, that is no reason to give a version up."""
     version = layout.release(place)["version"]
     layout.run("systemctl", "restart", "mozok.service")
     units.wait(version)
-    layout.run("systemctl", "restart", "mozok-agent.service")      # after the core: until it has started, the ports are not all held
-    units.steady(version)
-    closed = [u for u in units.MUST if not units.active(u)]
+    r = layout.run("systemctl", "restart", "mozok-agent.service", ok=not agents)      # after the core: until it has started, the ports are not all held
+    if r.returncode:
+        print("mozok-agent.service:", r.stderr.strip()[:600], flush=True)
+    units.steady(version, ("mozok.service", "mozok-agent.service") if agents else ("mozok.service",))
+    closed = [u for u in units.MUST if not units.active(u) and (agents or u != "mozok-agent.socket")]
     if closed:
         raise Fail(t("Не відкрито: ", "Not open: ") + ", ".join(closed))

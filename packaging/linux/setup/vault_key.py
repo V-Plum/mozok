@@ -12,7 +12,10 @@ KEY = ETC / "vault.key"
 MIN = 32                             # as in vault_file.py
 OPEN = """
 from aihome_cc import paths, vault_file as v
-v.FileVault(paths.STATE / "vault.bin", v.read_key(v.key_file())).get_password("-", "-")
+try:
+    v.FileVault(paths.STATE / "vault.bin", v.read_key(v.key_file())).get_password("-", "-")
+except v.VaultError:
+    raise SystemExit(3)
 """
 
 
@@ -31,9 +34,12 @@ def _new(key: str) -> pathlib.Path:
 
 def _opens(key: pathlib.Path, place: pathlib.Path) -> bool:
     """Does this key open the passwords that are here? Tried as the core would: under its user, by its own code."""
-    return run("systemd-run", "--wait", "--pipe", "--quiet", "--collect", "-p", "User=mozok", "-p", "StateDirectory=mozok", "-p", "StateDirectoryMode=0700",
+    r = run("systemd-run", "--wait", "--pipe", "--quiet", "--collect", "-p", "User=mozok", "-p", "StateDirectory=mozok", "-p", "StateDirectoryMode=0700",
                "-p", f"LoadCredential=vault-key:{key}", "-p", f"WorkingDirectory={place / 'core'}", "-E", f"MOZOK_DATA={CORE}",
-               str(place / "python/bin/python3"), "-B", "-X", "utf8", "-c", OPEN, ok=True).returncode == 0
+               str(place / "python/bin/python3"), "-B", "-X", "utf8", "-c", OPEN, ok=True)
+    if r.returncode not in (0, 3):   # not about the key at all: asking for it again would never end
+        raise Fail(t("Не вдалося перевірити ключ паролів: ", "The key to the passwords could not be tried: ") + (r.stderr or r.stdout).strip()[-600:])
+    return r.returncode == 0
 
 
 def ensure(place: pathlib.Path, tty: bool) -> None:
@@ -63,7 +69,7 @@ def ensure(place: pathlib.Path, tty: bool) -> None:
 
 
 def _old(place: pathlib.Path, tty: bool) -> None:
-    say(t("Тут уже є файл паролів Mozok, а ключа до нього немає.", "There is a Mozok password file here already, but not the key to it."))
+    say(t("Тут уже є файл паролів Mozok, а ключа, який його відкриває, немає.", "There is a Mozok password file here already, but no key that opens it."))
     if not tty:
         raise Fail(t("Запустіть установник у терміналі й введіть ключ відновлення.", "Run the installer in a terminal and enter the recovery key."))
     while True:                      # Ctrl+C ends it; nothing has been put in place

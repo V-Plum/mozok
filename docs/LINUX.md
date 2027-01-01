@@ -40,6 +40,7 @@ That browser is now the owner's device, and the wizard takes it from there. For 
 `sudo mozok owner`. To revoke every owner's device and choose a new PIN: `sudo mozok owner --reset`.
 
 If the installation was cut short, run `sudo ./install` again: it clears away what was left and starts over.
+If it says that Mozok is installed already, but Mozok does not work, run `sudo mozok uninstall` first: the data stay.
 
 ## Agents
 

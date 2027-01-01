@@ -38,6 +38,7 @@ def install(argv: list[str]) -> int:
     layout.link(layout.RECOVER, place)
     units.put(place)
     units.enable(place)
+    os.sync()
     layout.switch(place)             # the last one: from here on Mozok counts as installed
     run = layout.run("systemctl", "start", "mozok.service", ok=True)
     if run.returncode:

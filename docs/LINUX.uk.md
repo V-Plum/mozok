@@ -40,6 +40,7 @@ minisign -Vm mozok-linux-x86_64.tar.gz -P RWQrzjUyt4I8X5pnOQe1V5JGmPB04jMdnvEL12
 `sudo mozok owner`. Відкликати всі пристрої власника й задати новий PIN: `sudo mozok owner --reset`.
 
 Якщо встановлення обірвалось, запустіть `sudo ./install` ще раз: він прибере рештки й почне спочатку.
+Якщо він каже, що Mozok уже встановлено, а той не працює, спершу виконайте `sudo mozok uninstall`: дані залишаться.
 
 ## Агенти
 
