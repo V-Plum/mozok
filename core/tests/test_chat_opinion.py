@@ -127,7 +127,8 @@ def act(i, params, uk, **k):
     reply[0] = good(uk=uk); acts[i] = {"id": i, "state": "pending", "title": "Дія", "target": "сад", "summary": "Полити", "tool": "action_run", "args": {"params": params}, "actor": "mcp:x", "effects": [], **k}
     op.ask(i); settle(lambda: (acts[i].get("opinion") or {}).get("state") == "done" and not op._busy); return e.opinion.add(acts[i], "тіло", "uk")
 check("parameters of an action, which the message does not show, do not come through the opinion", "прочитайте її" in act("p1", {"password": "Kalyna77secret"}, "Поставить Kalyna77secret.") and "прочитайте її" in act("p2", {"text": "Kalyna77secret"}, "Поставить Kalyna77secret."))
-check("ordinary parameters do not hide it", "│ Полив на годину" in act("p3", {"minutes": 60}, "Полив на годину."))
+check("nor one glued to another word or on a line of its own", all("прочитайте її" in act(f"g{i}", {"text": x}, "Поставить Kalyna77secret.") for i, x in enumerate(["admin:Kalyna77secret", "admin/Kalyna77secret", "перший\nKalyna77secret"])))
+check("ordinary parameters, and the second agent's own words, do not hide it", "│ Візьміть protocol2 краще" in act("p5", {"minutes": 60}, "Візьміть protocol2 краще.") and "│ Полив на годину" in act("p3", {"minutes": 60}, "Полив на годину."))
 op._keep("p4", ({"owner": "пароль: " + "pass" + "word=Kalyna77secret"}, "sonnet")); act("p4", {}, "Пароль Kalyna77secret."); op._words.clear()
 check("what was decided about the words outlives a restart", "прочитайте її" in ta.TgApprove(f, log, state=tmp / "t2.json", opened=tmp / "o2.json", api=None, kr=lambda: None, now=lambda: now[0]).opinion.add(json.loads(json.dumps(acts["p4"])), "тіло", "uk")); acts.clear()
 def bare(tool, data):

@@ -28,8 +28,10 @@ def may_leave(facade, rec: dict, said: dict, opinion: dict) -> bool:
         if holds_secret(rec.get("args"), known) or any(knows(x, known) or holds_secret({"text": x}, known, x) for x in (*heard, *texts)):
             return False
         args = json.dumps(rec.get("args"), ensure_ascii=False, default=str)
+        read = " ".join((*heard, args.replace("\\n", " ")))
         # Запит розмови показано з даними, запит дії Mozok — без параметрів: лише назва, ціль, пояснення й наслідки.
         shown = " ".join(str(x) for x in (rec.get("title"), rec.get("target"), rec.get("summary"), *(e.get("note") for e in rec.get("effects") or []), args if rec["id"].startswith(PREFIX) else ""))
-        return not any(code in text and code not in shown for code in _codes(" ".join((*heard, args))) for text in texts)
+        # В обидва боки: пароль міг стояти впритул до іншого слова («admin:…»), у прочитаному чи в самій думці.
+        return not any(code not in shown for text in texts for code in (*(c for c in _codes(read) if c in text), *(c for c in _codes(text) if c in read)))
     except Exception:                 # noqa: BLE001
         return False
