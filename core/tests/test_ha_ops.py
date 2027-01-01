@@ -260,7 +260,11 @@ ops.start(ops.plan_restart("addon", "z2m"), "ui")
 check("second run refused while one runs", refused(ops.start, ops.plan_restart("core"), "ui", part="Інший прогін"))
 check("describe shows the current run", ops.describe()["current"]["state"] == "running")
 raw = read_runs(x.tmp)
-gate.set(); time.sleep(0.1)
+gate.set()
+for _ in range(1000):                        # доки прогін не дописав файл, підміняти його зарано
+    if ops.describe()["current"] is None: break
+    time.sleep(0.01)
+done_(ops)
 (x.tmp / "runs.json").write_text(json.dumps(raw), encoding="utf-8")          # файл, яким його застав би збій ядра
 ops2 = o.HaOps(types.SimpleNamespace(), logging.getLogger("t"), ha, x.tmp, watch=False)
 check("interrupted run → failed with an explanation", ops2.runs[-1]["state"] == "failed" and "Ядро перезапустилось" in ops2.runs[-1]["result"] and ops2.describe()["current"] is None)

@@ -76,8 +76,9 @@ check("nothing is left open", settle(lambda: len(os.listdir("/proc/self/fd")) <=
 
 # ---- служба, що замовкла: канали відкриті, на прохання не зважає (SIGSTOP, ворожий код) ----
 launch.GRACE = 1.0
+HELD = []                                    # без цього з'єднання закриває збирач сміття, і процес «закінчується» рівно на межі часу
 def silent(first=b"", drip=False):
-    where = str(tmp / f"s{time.time_ns()}.sock"); s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.bind(where); s.listen(1); kept = []
+    where = str(tmp / f"s{time.time_ns()}.sock"); s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.bind(where); s.listen(1); kept = []; HELD.append((s, kept))
     def one():
         c, _ = s.accept(); wire.receive(c); kept.append(c)
         if drip:

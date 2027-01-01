@@ -15,6 +15,13 @@ def settle(cond, t=8.0):
     while time.time() < end and not cond(): time.sleep(0.01)
     return bool(cond())
 
+def text_of(p):
+    for _ in range(100):                      # файл саме замінюють — Windows на мить не дає його читати
+        try: return p.read_text(encoding="utf-8", errors="replace")
+        except FileNotFoundError: return ""
+        except PermissionError: time.sleep(0.02)
+    raise AssertionError(f"{p.name} не читається")
+
 log = logging.getLogger("t"); log.setLevel(logging.CRITICAL)
 tmp = pathlib.Path(tempfile.mkdtemp())
 TOK, OWNER = "123456:AAsecret", "55555"
@@ -111,7 +118,7 @@ for name, codex in (("Codex", True), ("Claude Code", False)):
     t.put("А ворота?"); settle(lambda: len(p.words()) > 1); h.finish("Зачинені."); check(f"{name}: та сама розмова й далі", settle(lambda: "Зачинені." in t.said) and len(h.procs) == 1 and h.chat is c, t.said)
     settle(lambda: not h.talk._jobs); t.put("Ще раз"); settle(lambda: len(p.words()) > 2); h.finish("І зараз теж."); check(f"{name}: після перерви", settle(lambda: "І зараз теж." in t.said), t.said)
     t.put("Зламайся"); settle(lambda: len(p.words()) > 3); h.finish("usage limit reached", False); check(f"{name}: збій названо словами", settle(lambda: any("usage limit" in x for x in t.said)), t.said)
-    everything = " ".join(map(str, p.argv)) + json.dumps(c.events, ensure_ascii=False) + "".join(x.read_text(encoding="utf-8", errors="replace") for x in h.file.parent.rglob("*") if x.is_file()) + json.dumps(h.conf)
+    everything = " ".join(map(str, p.argv)) + json.dumps(c.events, ensure_ascii=False) + "".join(text_of(x) for x in h.file.parent.rglob("*") if x.is_file()) + json.dumps(h.conf)
     check(f"{name}: токена бота агент не бачить", "AAsecret" not in everything and "AAsecret" not in json.dumps(p.sent))
     settle(lambda: not c.busy); t.put("Довго думай"); settle(lambda: len(p.words()) > 4 and c.busy); n = len(t.said); t.put("/stop")
     if not codex: settle(lambda: any(m.get("type") == "control_request" for m in p.sent)); p.done("", False)
@@ -136,7 +143,7 @@ check("на що відповідають, агент знає", any("[In reply 
 
 # ---- черга, пауза, обрив ----
 h = House(True); t = h.tele; h.talk.start(TOK, OWNER); saw = []; real = T.TgTalk._take
-def spy(self, halts, rows): saw.append(json.loads(h.file.read_text(encoding="utf-8"))["offset"]); raise RuntimeError("впало")
+def spy(self, halts, rows): saw.append(json.loads(text_of(h.file))["offset"]); raise RuntimeError("впало")
 T.TgTalk._take = spy; t.put("раз"); settle(lambda: saw and max(t.offsets(), default=0) > t.uid); T.TgTalk._take = real
 check("місце в черзі записано до виконання: двічі не зробимо", saw == [t.uid + 1] and not h.procs, [saw, t.uid])
 check("після збою слухаємо далі", h.talk.on and h.talk.error == "")
