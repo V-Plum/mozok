@@ -61,25 +61,27 @@ fn read(line: &str) -> Option<Line> {
     }
 }
 
-fn tell(app: &AppHandle, what: Value) {
+/// talk — номер розмови, який дала сторінка: кінець попередньої не має потрапити в нову.
+fn tell(app: &AppHandle, talk: u64, mut what: Value) {
+    what["talk"] = talk.into();
     let _ = app.emit_to("main", "here", what);
 }
 
 /// Запустити помічника: встановити службу й увійти або лише увійти. Далі сторінка слухає подію `here`.
 #[tauri::command]
-pub fn here_start(app: AppHandle, here: State<Here>, install: bool, uk: bool) -> Result<(), String> {
+pub fn here_start(app: AppHandle, here: State<Here>, install: bool, uk: bool, talk: u64) -> Result<(), String> {
     if info().is_none() {
         return Err("system".into());
     }
-    let mut talk = here.0.lock().unwrap();
-    if talk.busy {
+    let mut now = here.0.lock().unwrap();
+    if now.busy {
         return Err("busy".into());
     }
     let mut cmd = Command::new("/usr/bin/pkexec");
     cmd.arg(format!("{PARTS}/{}", if install { "install" } else { "owner" })).args(uk.then_some("--uk"));
     let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("pkexec: {e}"))?;
-    *talk = Talk { busy: true, to: child.stdin.take() };
-    drop(talk);
+    *now = Talk { busy: true, to: child.stdin.take() };
+    drop(now);
     let (out, mut err) = (child.stdout.take(), child.stderr.take());
     std::thread::spawn(move || {
         let why = std::thread::spawn(move || {
@@ -92,10 +94,10 @@ pub fn here_start(app: AppHandle, here: State<Here>, install: bool, uk: bool) ->
         });
         for line in out.into_iter().flat_map(|o| BufReader::new(o).lines()).map_while(Result::ok) {
             match read(&line) {
-                Some(Line::Page(v)) => tell(&app, v),
+                Some(Line::Page(v)) => tell(&app, talk, v),
                 Some(Line::Link { url, secret, ca }) => {
                     if let Err(e) = crate::mode::enter(&app, &url, &ca, &secret) {
-                        tell(&app, json!({ "refused": e }));
+                        tell(&app, talk, json!({ "refused": e }));
                         hush(&app);
                     }
                 }
@@ -104,7 +106,7 @@ pub fn here_start(app: AppHandle, here: State<Here>, install: bool, uk: bool) ->
         }
         let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
         // Спершу сказати, потім звільнити місце: інакше нова розмова прийняла б цей кінець за свій.
-        tell(&app, json!({ "exit": code, "why": why.join().unwrap_or_default() }));
+        tell(&app, talk, json!({ "exit": code, "why": why.join().unwrap_or_default() }));
         *app.state::<Here>().0.lock().unwrap() = Talk::default();
     });
     Ok(())

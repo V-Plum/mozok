@@ -6,12 +6,13 @@ import { loadMode } from "./shell.svelte";
 
 /** password — система питає пароль адміністратора; work — помічник працює; pin, old (ключ відновлення), key (новий ключ) — чекаємо людину. */
 type Step = "" | "password" | "work" | "pin" | "old" | "key";
-interface Said { say?: string; key?: string; ask?: "key"; wrong?: boolean; pin?: boolean; error?: string; refused?: string; exit?: number; why?: string; state?: string }
+interface Said { say?: string; key?: string; ask?: "key"; wrong?: boolean; pin?: boolean; error?: string; refused?: string; exit?: number; why?: string; state?: string; talk?: number }
 
 export const here = $state({ step: "" as Step, text: "", key: "", wrong: false, error: "" });
 
 let pin: boolean | null = null; // чи є вже PIN: помічник чекає відповіді, а людина ще зберігає ключ
 let later = ""; // помилка, що прийшла, доки на екрані ключ відновлення: другого разу його не покажуть
+let talk = 0; // номер розмови: рядки попередньої ще можуть прийти, коли людина вже почала нову
 let heard = false; // помічник сказав хоч щось: далі збій — не про пароль
 let off: (() => void) | null = null;
 
@@ -21,11 +22,12 @@ export async function hereStart(): Promise<void> {
   pin = null;
   later = "";
   heard = false;
+  talk = Date.now();
   try {
     const { listen } = await import("@tauri-apps/api/event");
     off ??= await listen<Said>("here", (e) => take(e.payload));
     const install = !(await loadMode()).here?.service; // щойно: попередня спроба могла встановити її й обірватись далі
-    await invoke("here_start", { install, uk: lang() === "uk" });
+    await invoke("here_start", { install, uk: lang() === "uk", talk });
   } catch (e) {
     fail(String(e) === "busy" ? t("Попередній запит ще триває. Закрийте вікно з паролем і спробуйте знову.") : String(e));
   }
@@ -42,7 +44,7 @@ function fail(text: string): void {
 }
 
 function take(m: Said): void {
-  if (here.step === "") return; // людина скасувала або про збій уже сказано: решта слів помічника ні до чого
+  if (here.step === "" || m.talk !== talk) return; // людина скасувала або про збій уже сказано: решта слів помічника ні до чого
   if (m.exit !== undefined) return ended(m.exit, m.why ?? "");
   heard = true;
   if (m.error) return fail(m.error);
