@@ -2,10 +2,11 @@
   // Дані (AH-160): модель будинку, колектор поведінки і його база. Читання, перевірка моделі, пауза колектора.
   import { onMount } from "svelte";
   import { slide } from "svelte/transition";
+  import { core, isWeb, runAction, why } from "$lib/core.svelte";
   import {
-    core, dataCollector, dataCollectorPause, dataEntities, dataModel, dataModelCheck, dataModelRegenerate, dataPatterns,
-    dataSlice, dataHeat, dataStore, isWeb, why, dataZone, dataSettings, dataSettingsTry, dataSettingsApply, dataVerify, dataExport, runAction,
-  } from "$lib/core.svelte";
+    dataCollector, dataCollectorPause, dataEntities, dataExport, dataHeat, dataModel, dataModelCheck, dataModelRegenerate, dataPatterns,
+    dataSettings, dataSettingsApply, dataSettingsTry, dataSlice, dataStore, dataVerify, dataZone,
+  } from "$lib/data";
   import { locale, t } from "$lib/i18n.svelte";
   import { prefs } from "$lib/prefs.svelte";
   import type {
