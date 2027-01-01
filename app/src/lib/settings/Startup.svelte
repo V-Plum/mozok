@@ -3,10 +3,13 @@
   import { core } from "$lib/core.svelte";
   import { t } from "$lib/i18n.svelte";
   import { prefs } from "$lib/prefs.svelte";
-  import { inShell, isClient, openSetup } from "$lib/shell.svelte";
+  import { inShell, isClient, loadMode, openSetup, shell } from "$lib/shell.svelte";
   import Button from "$lib/ui/Button.svelte";
   import Seg from "$lib/ui/Seg.svelte";
   import { autostart, setAutostart } from "./autostart.svelte";
+
+  const linux = $derived(!!shell.mode?.here);
+  if (isClient && !shell.mode) loadMode().catch(() => {});
 </script>
 
 <article class="card glass-2 rise form" style:--i={1}>
@@ -16,10 +19,10 @@
     {#if inShell}<Button onclick={openSetup}>{isClient ? t("Змінити сервер…") : t("Зробити клієнтом…")}</Button>{/if}
   </div>
   <p class="muted">{isClient
-    ? t("Дім веде сервер, тут лише його вікно. Вихід із меню значка закриває тільки цей застосунок.")
+    ? linux && location.hostname === "127.0.0.1" ? t("Дім веде служба на цьому ж комп'ютері; тут лише її вікно. Закрите вікно її не зупиняє.") : t("Дім веде сервер, тут лише його вікно. Вихід із меню значка закриває тільки цей застосунок.")
     : t("Тут працюють ядро, вартовий, завдання й агенти. Клієнт — це вікно до Mozok на іншому комп'ютері вашої мережі.")}</p>
   {#if autostart.on !== null}
-    <div class="field"><span>{t("Запускати разом із Windows")}</span>
+    <div class="field"><span>{linux ? t("Запускати разом із системою") : t("Запускати разом із Windows")}</span>
       <Seg value={autostart.on} label={t("Автозапуск")} options={[[true, t("Так")], [false, t("Ні")]]}
            onchange={(v: boolean) => setAutostart(v)} />
     </div>
@@ -27,7 +30,7 @@
   <div class="field"><span>{t("Запускати згорнутим")}</span>
     <Seg bind:value={prefs.startHidden} label={t("Запускати згорнутим")} options={[[true, t("Так")], [false, t("Ні")]]} />
   </div>
-  <p class="muted">{t("Вікно не відкривається, лише значок у треї. Разом із Windows Mozok завжди стартує згорнутим.")}</p>
+  <p class="muted">{linux ? t("Вікно не відкривається, лише значок у треї. Разом із системою Mozok завжди стартує згорнутим.") : t("Вікно не відкривається, лише значок у треї. Разом із Windows Mozok завжди стартує згорнутим.")}</p>
   <div class="field"><span>{t("Коли закриваю вікно")}</span>
     <Seg bind:value={prefs.closeToTray} label={t("Закриття вікна")}
          options={[[true, t("Сховати в трей")], [false, t("Згорнути на панель задач")]]} />

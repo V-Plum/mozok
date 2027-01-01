@@ -36,25 +36,51 @@ def _open(url: str):
 
 def newer(now: str) -> tuple | None:
     """(version, signature) of a release newer than this one; None - there is none, or it has no file for Linux."""
+    got = _signature(NAME, "latest/download")
+    return got if got and number(got[0]) > number(now) else None
+
+
+def _signature(name: str, place: str) -> tuple | None:
+    """(version, signature) of a file of a release; None - it is not there."""
     src = json.loads(SOURCE.read_text(encoding="utf-8"))
-    got = _open(f"{src['url']}/latest/download/{NAME}.sig")
+    got = _open(f"{src['url']}/{place}/{name}.sig")
     if not got:
         return None
     with got:
         sig = got.read(4096).strip()
     said = signature.comment(sig, src["key"])
-    if said["file"] != NAME:
+    if said["file"] != name:
         raise Fail(t("Підписано інший файл: ", "Another file was signed: ") + said["file"][:80])
-    return (said["version"], sig) if number(said["version"]) > number(now) else None
+    return said["version"], sig
+
+
+def signed(name: str, version: str) -> bytes:
+    """The signature of a file of exactly this release."""
+    got = _signature(name, f"download/v{version}")
+    if not got or got[0] != version:
+        raise Fail(t(f"У випуску {version} немає файла {name}.", f"Release {version} has no file {name}."))
+    return got[1]
 
 
 def get(version: str, sig: bytes, work: pathlib.Path) -> pathlib.Path:
     """Download into an empty folder of root's own, check, unpack; → the folder of the release."""
+    archive = file(NAME, version, sig, work)
+    with tarfile.open(archive) as z:
+        z.extractall(work, filter="data")
+    archive.unlink()
+    place = work / f"mozok-{version}"
+    if layout.release(place)["version"] != version:
+        raise Fail(t("Усередині випуску — інша версія.", "There is another version inside the release."))
+    return place
+
+
+def file(name: str, version: str, sig: bytes, work: pathlib.Path) -> pathlib.Path:
+    """One file of a release, downloaded into a folder of root's own and checked there."""
     src = json.loads(SOURCE.read_text(encoding="utf-8"))
-    file = work / NAME
-    got = _open(f"{src['url']}/download/v{version}/{NAME}")
+    file = work / name
+    got = _open(f"{src['url']}/download/v{version}/{name}")
     if not got:
-        raise Fail(t(f"У випуску {version} немає файла для Linux.", f"Release {version} has no file for Linux."))
+        raise Fail(t(f"У випуску {version} немає файла {name}.", f"Release {version} has no file {name}."))
     try:
         with got, open(file, "wb") as f:
             size = 0
@@ -66,13 +92,7 @@ def get(version: str, sig: bytes, work: pathlib.Path) -> pathlib.Path:
     except OSError as e:
         raise Fail(t("Завантаження перервалось: ", "The download was cut short: ") + str(e)) from None
     signature.check(file, sig, src["key"])
-    with tarfile.open(file) as z:
-        z.extractall(work, filter="data")
-    file.unlink()
-    place = work / f"mozok-{version}"
-    if layout.release(place)["version"] != version:
-        raise Fail(t("Усередині випуску — інша версія.", "There is another version inside the release."))
-    return place
+    return file
 
 
 def try_out(place: pathlib.Path) -> None:

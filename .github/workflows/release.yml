@@ -106,19 +106,25 @@ jobs:
       - name: Tauri's signing command
         working-directory: app
         run: bun install --frozen-lockfile --ignore-scripts
-      - name: The archive that was built and tried
+      - name: The archive and the package that were built and tried
         env:
           GH_TOKEN: ${{ github.token }}
           BUILT: ${{ needs.linux.outputs.sha256 }}
+          DESKTOP: ${{ needs.linux.outputs.desktop_sha256 }}
         run: |
           gh run download "$GITHUB_RUN_ID" -n mozok-linux -D linux
           echo "$BUILT  linux/mozok-linux-x86_64.tar.gz" | sha256sum -c
+          gh run download "$GITHUB_RUN_ID" -n mozok-desktop -D linux
+          echo "$DESKTOP  linux/mozok-desktop_amd64.deb" | sha256sum -c
       - name: Sign
         working-directory: app
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: bun run tauri signer sign --app-version "${GITHUB_REF_NAME#v}" ../linux/mozok-linux-x86_64.tar.gz > /dev/null
+        run: |
+          for f in mozok-linux-x86_64.tar.gz mozok-desktop_amd64.deb; do
+            bun run tauri signer sign --app-version "${GITHUB_REF_NAME#v}" "../linux/$f" > /dev/null
+          done
       - name: The signature is one that an installed Mozok takes
         run: |
           mkdir try && tar -xzf linux/mozok-linux-x86_64.tar.gz -C try --strip-components=1
@@ -126,20 +132,21 @@ jobs:
           import json, pathlib, sys
           sys.path.insert(0, "try/setup")
           import signature
-          file = pathlib.Path("linux/mozok-linux-x86_64.tar.gz")
-          sig, key = pathlib.Path(f"{file}.sig").read_bytes().strip(), json.load(open("try/setup/source.json"))["key"]
-          signature.check(file, sig, key)
-          assert signature.comment(sig, key)["file"] == file.name and signature.comment(sig, key)["version"] == sys.argv[1] == json.load(open("try/release.json"))["version"]
+          for file in map(pathlib.Path, ("linux/mozok-linux-x86_64.tar.gz", "linux/mozok-desktop_amd64.deb")):
+              sig, key = pathlib.Path(f"{file}.sig").read_bytes().strip(), json.load(open("try/setup/source.json"))["key"]
+              signature.check(file, sig, key)
+              assert signature.comment(sig, key)["file"] == file.name and signature.comment(sig, key)["version"] == sys.argv[1] == json.load(open("try/release.json"))["version"]
           PY
-          # the same signature as the minisign command reads it
-          base64 -d linux/mozok-linux-x86_64.tar.gz.sig > linux/mozok-linux-x86_64.tar.gz.minisig
+          test "$(dpkg-deb -f linux/mozok-desktop_amd64.deb Package Version | tr '\n' ' ')" = "Package: mozok-desktop Version: ${GITHUB_REF_NAME#v} "
+          # the same signatures as the minisign command reads them
+          for f in linux/mozok-linux-x86_64.tar.gz linux/mozok-desktop_amd64.deb; do base64 -d "$f.sig" > "$f.minisig"; done
       - name: Add it to the draft
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           # Here as well: this job can be run again by itself after the release has gone out
           sh scripts/not_published.sh
-          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" linux/mozok-linux-x86_64.tar.gz* --clobber
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" linux/mozok-linux-x86_64.tar.gz* linux/mozok-desktop_amd64.deb* --clobber
       - name: The draft is whole
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -152,7 +159,7 @@ jobs:
           latest = json.load(open("draft/latest.json"))
           win = latest["platforms"]["windows-x86_64"]
           assert latest["version"].lstrip("v") == v and win["signature"] and win["url"], latest
-          need = {f"Mozok_{v}_x64-setup.exe", "latest.json", *("mozok-linux-x86_64.tar.gz" + x for x in ("", ".sig", ".minisig"))}
+          need = {f"Mozok_{v}_x64-setup.exe", "latest.json", *(f + x for f in ("mozok-linux-x86_64.tar.gz", "mozok-desktop_amd64.deb") for x in ("", ".sig", ".minisig"))}
           assert need <= names, need - names
           PY
       - name: Publish

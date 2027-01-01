@@ -1,6 +1,7 @@
 <script lang="ts">
   // Про застосунок: версія, оновлення самого Mozok.
   import { t } from "$lib/i18n.svelte";
+  import { shell } from "$lib/shell.svelte";
   import { prefs } from "$lib/prefs.svelte";
   import Button from "$lib/ui/Button.svelte";
   import Mark from "$lib/ui/Mark.svelte";
@@ -26,17 +27,23 @@
       <Button kind="accent" onclick={installUpdate}>{t("Оновити й перезапустити")}</Button>
     {:else if upd.status === "skipped"}
       <Button onclick={retrySkipped}>{t("Спробувати її ще раз")}</Button>
-    {:else if upd.status !== "installing"}
+    {:else if upd.status !== "installing" && upd.status !== "command"}
       <Button busy={upd.status === "checking"} onclick={checkUpdate}>{t("Перевірити оновлення")}</Button>
     {/if}
   </div>
   {#if upd.status === "available" && upd.notes}
     <p class="muted notes selectable">{upd.notes}</p>
   {/if}
+  {#if upd.status === "command"}
+  <p class="muted selectable">{shell.mode?.here?.service
+    ? t("Службу й це вікно оновлює одна команда в терміналі: sudo mozok update. Підпис нової версії вона перевіряє сама.")
+    : t("Нову версію вікна беруть зі сторінки випусків: github.com/V-Plum/mozok/releases, файл mozok-desktop_amd64.deb.")}</p>
+  {:else}
   <div class="field"><span>{t("Встановлювати оновлення самостійно")}</span>
     <Seg bind:value={prefs.autoUpdate} label={t("Автооновлення")} options={[[true, t("Так")], [false, t("Ні")]]} />
   </div>
   <p class="muted">{t("Оновлення підписані; застосунок перевіряє підпис перед встановленням. Ядро оновлюється окремо.")}</p>
+  {/if}
   <p class="muted selectable">{t("© 2026 Vadym Slyva (Plum). Усі права захищено.")}</p>
 </article>
 

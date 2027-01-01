@@ -15,6 +15,8 @@ import subprocess
 import sys
 import time
 
+import window_update
+
 if os.environ.get("GITHUB_ACTIONS") != "true" or os.getuid() != 0:
     raise SystemExit("Лише для одноразової машини CI, від root.")
 WHO, PIN = "person", "123456"
@@ -199,6 +201,12 @@ def main():
     check("a second start gives way to the window that is open", until(lambda: again.poll() is not None, 20) and app.poll() is None)
     check("still one device", len(owners()["owners"]) == 1)
     shot("6-again")
+
+    window_update.update(check, sys.argv[1])
+    check("the open window goes on with the new service", live(150) and app.poll() is None)
+    before = os.stat("/proc/%d/exe" % app.pid).st_ino
+    person("xdotool", "key", "--clearmodifiers", "alt+F4")       # сховати: у цю мить нікому не заважаючи, воно переходить на нову програму
+    check("once it is out of sight, the window starts its new version in the same place", until(lambda: app.poll() is None and os.stat("/proc/%d/exe" % app.pid).st_ino != before, 90) and live(90))
 
 
 try:

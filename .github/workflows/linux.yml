@@ -7,6 +7,9 @@ on:
       sha256:
         description: the archive that was built and tried
         value: ${{ jobs.build.outputs.sha256 }}
+      desktop_sha256:
+        description: the package with the window that was built and tried
+        value: ${{ jobs.package.outputs.sha256 }}
   workflow_dispatch:
   pull_request:
     paths:
@@ -81,6 +84,8 @@ jobs:
     # The window for a desktop, with the same archive of the service inside. Built on the oldest system it is for.
     needs: build
     runs-on: ubuntu-22.04
+    outputs:
+      sha256: ${{ steps.package.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Archive
@@ -95,6 +100,7 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -y -q libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libasound2-dev
       # As with the installer for Windows: no build cache, a release is built from the sources alone
       - name: Package
+        id: package
         working-directory: app
         run: |
           chmod 755 ../packaging/linux/window/owner ../packaging/linux/window/install
@@ -103,6 +109,7 @@ jobs:
           mv src-tauri/target/release/bundle/deb/*.deb ../target/linux/mozok-desktop_amd64.deb
           dpkg-deb -I ../target/linux/mozok-desktop_amd64.deb
           dpkg-deb -c ../target/linux/mozok-desktop_amd64.deb
+          echo "sha256=$(sha256sum ../target/linux/mozok-desktop_amd64.deb | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mozok-desktop
