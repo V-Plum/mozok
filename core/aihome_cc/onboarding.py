@@ -30,7 +30,7 @@ from .extensions import ext
 from .home import HomeError, link
 from .os_process import NO_WINDOW
 from .telegram import TelegramError
-from .tg_pair import Pairing
+from .tg_pair import Pairing, same_bot
 from .vmware import VmError, Vmware
 
 STATE = paths.STATE / "setup.json"
@@ -438,8 +438,8 @@ class Onboarding:
             return {"state": "done" if up else "error", "detail": f"{ext.helper.name} працює" if up else f"{ext.helper.name} не запущений", "missing": []}
         if self._no_agents():
             return {"state": "na", "detail": "Агентів вимкнено", "missing": []}
-        claude = self._login()["signed_in"]
-        return self.facade.assistant.step(claude, claude or self._codex()["signed_in"])
+        claude, codex = self._login(), self._codex()      # CLI ще не відповів — це не «вийшли»
+        return self.facade.assistant.step(bool(claude["signed_in"] or claude.get("silent")), bool(codex["signed_in"] or codex.get("checking")))
 
     def describe(self) -> dict:
         skipped, rows = self.saved.get("skipped") or [], []
@@ -677,18 +677,33 @@ class Onboarding:
     def telegram(self, body: dict, actor: str) -> dict:
         if body.get("cancel"):
             self.pair.cancel()
+            self.facade.run_engine_now("assistant")      # бот знову його
+        elif body.get("rename"):
+            name = self.facade.assistant.rename(body.get("name"))
+            self.facade.journal.add(actor, "setup.assistant", True, f"Помічника перейменовано на «{name}»")
+        elif body.get("to_chat"):
+            self.facade.assistant.to_chat()
+            self.facade.run_engine_now("assistant")
+            self.facade.journal.add(actor, "setup.assistant", True, "Помічника в Telegram тепер веде розмова Mozok")
         elif isinstance(body.get("token"), str):
             if body.get("purpose") == "assistant" and self._no_agents():
                 raise SetupError("Агентів вимкнено")
             if body.get("purpose") == "assistant" and self.facade.assistant is not None:
                 self.facade.assistant.refuse(body["token"])
+            a = self.facade.assistant
+            shared = a is not None and same_bot(body["token"], a.token())
+            if shared:                           # код має прочитати майстер, а не помічник
+                a.talk.stop()
             self.pair.begin(body["token"], private=body.get("purpose") == "assistant")
+            if shared:                           # доки починали, його міг підняти наглядач
+                a.talk.stop()
         elif body.get("save"):
             name = body.get("name")
             pub = self.pair.public() or {}
             if pub.get("private"):
                 from .assistant import clean_name
                 clean_name(name)                 # хибне ім'я не має з'їсти вже отриманий код
+                self._assistant()                # хто з агентів увійшов саме зараз: від цього залежить, хто вестиме помічника
                 c = self.pair.take()
                 self.facade.assistant.save(name, c["token"], c["chat"]["id"], c["offset"])
                 self.facade.run_engine_now("assistant")

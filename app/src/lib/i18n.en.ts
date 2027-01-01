@@ -2179,7 +2179,11 @@ export const EN: Record<string, string> = {
   "Помічник не читає й не виконує повідомлень, доки ви його не ввімкнете.": "The assistant does not read or act on messages until you turn it on.",
   "Напишіть боту в Telegram. Розмову видно й у розділі «Агенти».": "Write to the bot in Telegram. The conversation is also shown in the Agents section.",
   "Інший бот або ім'я": "Another bot or name",
-  "Спершу ввійдіть у Claude Code або Codex: це перший крок майстра.": "First sign in to Claude Code or Codex: it is the first step of the wizard.",
+  "Спершу ввійдіть в агента, який відповідатиме: це перший крок майстра.": "First sign in to the agent that will answer: it is the first step of the wizard.",
+  "Розмову видно й у розділі «Агенти».": "The conversation is also shown in the Agents section.",
+  "Лише змінити ім'я": "Change only the name",
+  "Помічник працює в терміналі Claude Code з плагіном Telegram. Mozok може слухати цього бота й сам: тоді відповідає агент, якого вибрано в налаштуваннях, зокрема Codex.": "The assistant works in a Claude Code terminal with the Telegram plugin. Mozok can also listen to this bot itself: then the agent chosen in Settings answers, Codex included.",
+  "Перейти на розмову Mozok": "Switch to a Mozok conversation",
   "Запитання": "Questions",
   "Для Home Assistant: стан Mozok для сенсорів і запитання до агента. Агент відповідає в окремій розмові: бачить дім, але не має ні команд, ні файлів, і про кожну дію питає у вікні Mozok. Сторінок Mozok такий пристрій не відкриває.":
     "For Home Assistant: the state of Mozok for sensors, and questions to the agent. The agent answers in a separate conversation: it sees the home, but has no commands and no files, and asks about every action in the Mozok window. Such a device cannot open the pages of Mozok.",

@@ -174,7 +174,7 @@ cx.told = False; check("Codex ще не відповів — «не ввійшл
 cx.problem = NO_LOGIN; check("просто не ввійшли: кнопка каже все сама", st("agent")["codex"]["note"] == "")
 cx.problem = "Codex увійшов не через ChatGPT. Mozok працює з Codex лише під підпискою, без ключів API."; note_en = i18n.localize(st("agent"), "en")["codex"]["note"]
 check("інша причина — мовою людини", note_en.startswith("Codex is not signed in through ChatGPT")); cx.problem = ""; cx.ready = True
-check("помічник у Telegram потребує саме Claude Code — і крок це каже", st("assistant")["missing"][0] == "login")
+check("помічникові в Telegram досить Codex", st("assistant")["missing"] == [] and st("assistant")["via"] == "chat")
 check("кого просять, той і мусить бути готовий", refused(do, "chat", provider="claude", part="увійдіть") and refused(do, "chat", provider="x"))
 do("chat"); check("розмову веде Codex", f.chats.chats["c1"].meta["provider"] == "codex"); f.chats.chats.clear()
 ha_runs["login"] = {"loggedIn": True}; s._memo.clear(); check("готові обидва", st("agent")["ready"] == ["claude", "codex"] and cx.asked[-1] < 60)

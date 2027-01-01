@@ -17,10 +17,11 @@ import json
 import re
 import shutil
 import subprocess
+import time
 import os
 import pathlib
 
-from . import os_process, paths
+from . import agent_choice, os_process, paths
 from .agents import AgentError, _claude_exe
 from .assistant_chat import TgTalk
 from .engines.base import Engine
@@ -65,9 +66,13 @@ def plugin_installed(config_dir: str | None = None) -> bool:
         return False
 
 
+LEFT = 600                                    # с: стільки без claude — і його справді прибрали, а не оновлюють
+
+
 class Assistant:
     def __init__(self, facade, log, keyring_fn=_keyring):
         self.facade, self.log, self._kr, self.talk = facade, log, keyring_fn, TgTalk(facade, log)
+        self._in, self._seen = (False, False), None      # хто ввійшов: Claude Code, Codex (каже майстер); коли востаннє бачили claude
 
     def conf(self) -> dict:
         return self.facade.config.get("assistant", {}) or {}
@@ -88,13 +93,32 @@ class Assistant:
 
     def via(self, fresh: bool = False) -> str:
         """Як говорити з Telegram: session чи chat. fresh — як під'єднали б зараз, без огляду на те, що було."""
-        if getattr(self.facade.chats, "place", None) is not None or not _claude_exe():      # сесію вести нема кому
+        c = self.conf()
+        if getattr(self.facade.chats, "place", None) is not None:      # термінала з плагіном у чужого користувача немає
             return "chat"
-        c = {} if fresh else self.conf()
-        if c.get("enabled"):
-            return "chat" if c.get("via") == "chat" else "session"
-        choice = getattr(self.facade.chats, "choice", None)
-        return "chat" if choice is not None and self._codex() and choice.shown() == "codex" else "session"
+        if c.get("enabled") and not fresh:
+            return "chat" if c.get("via") == "chat" or self._claude_left() and self._codex() else "session"
+        if not _claude_exe():
+            return "chat"
+        return "session" if self._pick() == "claude" else "chat"
+
+    def _claude_left(self) -> bool:
+        """Claude Code справді прибрали. Під час власного оновлення він зникає на хвилину-другу: сесію через це не міняємо."""
+        t = time.monotonic()
+        if _claude_exe() or self._seen is None:
+            self._seen = t
+        return t - self._seen > LEFT
+
+    def _pick(self) -> str:
+        reg, choice = self.facade.chats, getattr(self.facade.chats, "choice", None)
+        return agent_choice.pick(choice.wanted() if choice is not None else "", {"installed": bool(getattr(reg, "exe", lambda: None)()), "signed_in": self._in[0]},
+                                 {"installed": self._codex(), "signed_in": self._in[1]})
+
+    def _answers(self) -> str:
+        """Хто відповість на наступне повідомлення: агент розмови, що вже є, або той, кого взяла б нова."""
+        reg, chat = self.facade.chats, self.talk._known()
+        same = chat is not None and not agent_choice.passed(reg, chat) and agent_choice.installed(reg, chat.PROVIDER)
+        return chat.PROVIDER if same else self._pick()
 
     def missing(self) -> list[str]:
         """Чого бракує для запуску: agent — жодного агента; для сесії — claude, bun, plugin."""
@@ -181,7 +205,10 @@ class Assistant:
         if not self.ready() or self.facade.agents.jarvis_paused():
             self.talk.halt()
             return False
-        if self.via() == "chat":
+        if self._pairing():                        # людина саме надсилає цьому боту код: прочитати його має майстер
+            self.talk.stop()
+            return True
+        if self.via() == "chat" and (self.conf().get("via") == "chat" or not self.alive()):      # живу сесію на розмову не міняємо
             return self._ensure_talk()
         self.talk.stop()                           # двох слухачів Telegram не терпить
         if self.alive():
@@ -194,35 +221,48 @@ class Assistant:
         return True
 
 
+    def _pairing(self) -> bool:
+        pair = getattr(getattr(self.facade, "setup", None), "pair", None)
+        return pair is not None and pair.holds(self.token())
+
+    def rename(self, name: str) -> str:
+        self.facade.config.set("assistant.name", clean_name(name))
+        return self.conf()["name"]
+
+    def to_chat(self) -> None:
+        """Сесію з плагіном — на розмову Mozok: бот і власник ті самі."""
+        if not self.ready():
+            raise AssistantError("Помічника ще не налаштовано.")
+        self.facade.config.set("assistant.via", "chat")
+
     def _ensure_talk(self) -> bool:
         if self.alive():                           # лишилась сесія з плагіном: два слухачі забирали б повідомлення одне в одного
             self.facade.agents.stop_jarvis()
-        lack = self.missing()
-        if lack:
-            self.talk.stop()
+        if self.missing():                         # уже слухаємо — слухаємо далі: на повідомлення відповість текст помилки
             raise AssistantError("Для помічника бракує агента: встановіть Claude Code або Codex.")
         self.talk.start(self.token() or "", str(self.conf()["owner"]))
         if self.talk.error:
             raise AssistantError(self.talk.error)
         return True
 
-    def step(self, claude_in: bool, any_in: bool) -> dict:
-        """Крок майстра. claude_in — у Claude Code ввійшли; any_in — ввійшли хоч в одного агента."""
+    def step(self, claude_in: bool, codex_in: bool) -> dict:
+        """Крок майстра. claude_in, codex_in — у кого ввійшли."""
+        self._in = (claude_in, codex_in)
         via, lack = self.via(), self.missing()
         if via == "chat":
-            lack = [] if any_in else ["agent"]
+            lack = [] if (claude_in if self._answers() == "claude" else codex_in) else ["agent"]
         elif "claude" not in lack and not claude_in:
             lack = ["login", *lack]
         out = {"via": via, "missing": lack, "paused": self.facade.agents.jarvis_paused()}
         if not self.ready():
             return {"state": "todo", "detail": "Ще не налаштовано", **out}
         name = self.conf()["name"]
-        out.update(name=name, ready=True)
+        out.update(name=name, ready=True, can_chat=via == "session" and (claude_in or codex_in))
         if via == "chat":
             if out["paused"]:
                 return {"state": "done", "detail": "Помічника зупинено", **out}      # налаштовано; зупинила його людина
             if lack or self.talk.error:
-                return {"state": "error", "detail": self.talk.error or "Жоден агент не ввійшов за підпискою", **out}
+                return {"state": "error", "detail": self.talk.error or "Агент, який відповідає, не ввійшов за підпискою", **out}
             return {"state": "done" if self.talk.on else "todo", "detail": f"{name} працює" if self.talk.on else "Починає слухати бота", **out}
         if not self.alive():
             return {"state": "error", "detail": "Сесія помічника не запущена", **out}

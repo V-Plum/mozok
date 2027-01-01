@@ -83,5 +83,10 @@ class Pairing:
             self._cur = None
             return c
 
+    def holds(self, token: str | None) -> bool:
+        """Чи чекаємо код саме від цього бота: іншого слухача тоді бути не має."""
+        with self._lock:
+            return self._cur is not None and self._now() <= self._cur["until"] and same_bot(self._cur["token"], token)
+
     def cancel(self) -> None:
         self._cur = None

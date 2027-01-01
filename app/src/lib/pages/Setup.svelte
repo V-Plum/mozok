@@ -281,9 +281,13 @@
   {:else if s.id === "alerts"}
     {#if s.state !== "done"}{@render botForm("alerts")}{/if}
   {:else if s.id === "assistant"}
+    {#if s.can_chat}
+      <p class="muted">{t("Помічник працює в терміналі Claude Code з плагіном Telegram. Mozok може слухати цього бота й сам: тоді відповідає агент, якого вибрано в налаштуваннях, зокрема Codex.")}</p>
+      <div class="row"><Button busy={busy === "to_chat"} onclick={() => act("assistant", "to_chat", () => setupTelegram({ to_chat: true }), true)}>{t("Перейти на розмову Mozok")}</Button></div>
+    {/if}
     {#if s.via === "chat"}
       {#if s.ready}
-        <p class="muted">{s.paused ? t("Помічник не читає й не виконує повідомлень, доки ви його не ввімкнете.") : t("Напишіть боту в Telegram. Розмову видно й у розділі «Агенти».")}</p>
+        <p class="muted">{s.paused ? t("Помічник не читає й не виконує повідомлень, доки ви його не ввімкнете.") : s.state === "done" ? t("Напишіть боту в Telegram. Розмову видно й у розділі «Агенти».") : t("Розмову видно й у розділі «Агенти».")}</p>
         <div class="row">
           <Button kind={s.paused ? "accent" : "plain"} busy={busy === "hold"} onclick={() => holdHelper(!s.paused)}>{s.paused ? t("Увімкнути") : t("Зупинити")}</Button>
           {#if !rebind}<Button kind="ghost" onclick={() => { name = s.name ?? ""; rebind = true; }}>{t("Інший бот або ім'я")}</Button>{/if}
@@ -292,11 +296,14 @@
         <p class="muted">{t("Бере інформацію про дім і просить змін так само, як агент у вікні: змінює щось лише після вашого схвалення. Потрібен окремий бот, не той, що надсилає сповіщення.")}</p>
       {/if}
       {#if s.missing?.includes("agent")}
-        <p>{t("Спершу ввійдіть у Claude Code або Codex: це перший крок майстра.")}</p>
+        <p>{t("Спершу ввійдіть в агента, який відповідатиме: це перший крок майстра.")}</p>
         <div class="row"><Button kind="accent" onclick={() => (opened = "agent")}>{t("Відкрити крок")}</Button></div>
       {:else if !s.ready || rebind}
         <label class="field"><span>{t("Ім'я помічника")}</span>
           <input type="text" bind:value={name} maxlength="24" autocomplete="off" spellcheck="false" placeholder={t("Домовик")} /></label>
+        {#if s.ready && name.trim() && name.trim() !== s.name}
+          <div class="row"><Button busy={busy === "rename"} onclick={async () => { if (await act("assistant", "rename", () => setupTelegram({ rename: true, name: name.trim() }), true)) rebind = false; }}>{t("Лише змінити ім'я")}</Button></div>
+        {/if}
         {@render botForm("assistant")}
       {/if}
     {:else if s.ready && s.state !== "done"}

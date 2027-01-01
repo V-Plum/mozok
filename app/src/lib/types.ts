@@ -520,7 +520,7 @@ export interface SetupStep {
   vms?: SetupVm[]; chosen?: string; found?: boolean; job?: { state: "running" | "done" | "failed"; detail: string; pct: number } | null; // машина
   options?: string[];                                                           // серцебиття: служби notify.*
   by_link?: boolean;                                                            // CLI стоїть на сервері без браузера
-  missing?: string[]; name?: string; via?: "session" | "chat"; paused?: boolean;                                            // помічник
+  missing?: string[]; name?: string; via?: "session" | "chat"; paused?: boolean; can_chat?: boolean;                                            // помічник
 }
 export interface PreflightItem {
   id: "machine" | "sandbox" | "agent" | "ports" | "home" | "disk" | "antivirus"; title: string; state: "ok" | "info" | "warn" | "bad"; detail: string; note?: string;
