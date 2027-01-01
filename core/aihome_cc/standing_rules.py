@@ -9,7 +9,7 @@ import threading
 import time
 
 from . import paths
-from .file_seal import FileSeal
+from .file_seal import REDO, FileSeal
 from .gateway_error import GatewayError
 
 _RULES = paths.STATE / "approval_rules.json"
@@ -29,6 +29,7 @@ class Rules:
         self._lock = threading.RLock()
         self.seal = FileSeal(seal, SEAL_RULES)      # seal.Seal або None (тести без печатки)
         self.changed = False                # файл змінено чи стерто не через Mozok: жоден дозвіл із нього не діє (AH-287)
+        self._just = False                  # це з'ясувалось щойно, посеред зміни: та сама зміна позначки не знімає
         self.notes: list[tuple[str, bool, str]] = []      # рядки журналу; забирає AgentGateway
         self.tell = None                    # журнал, коли ядро вже працює: (дія, ок, текст)
         raw, there = None, True
@@ -40,7 +41,7 @@ class Rules:
             pass
         listed = raw if isinstance(raw, list) else []
         # Запис із незрозумілим терміном не стає сталим дозволом — він просто не діє.
-        self._items: list[dict] = [r for r in listed if isinstance(r, dict) and r.get("key") and ("until" not in r or self._timed(r["until"]))]
+        self._items: list[dict] = [r for r in listed if isinstance(r, dict) and r.get("key") and isinstance(r["key"], str) and ("until" not in r or self._timed(r["until"]))]
         self._file = {r["key"] for r in self._items}      # що прийшло з файла, а не від власника за цей запуск
         self._was = self._payload(listed)
         self._disk: bytes | None = None     # вміст, який лежить на диску й відомий сховищу; None — змінено не через Mozok або печатки немає
@@ -81,19 +82,24 @@ class Rules:
 
     def _verify(self, force: bool = False) -> None:
         """Сховище мовчало на старті (AH-332): щойно воно відповість, звірити прочитане. Force — перед кожною зміною дозволів."""
+        if force:
+            self._just = False
         st = self.seal.again(force)
         if st is None:
             return
+        if st == "bad":                     # спершу забрати дозволи й сказати, а вже тоді писати на диск: він може й відмовити
+            self._items = [r for r in self._items if r["key"] not in self._file]
+            self.changed = self._just = True
+            self._say("mcp.rules.unsigned", False, RULES_CHANGED)
         try:
             if st == "bad":
-                self._items = [r for r in self._items if r["key"] not in self._file]
                 if self._items:             # дозволи, які власник дав уже за цей запуск, лишаються
-                    self._save()
-                self.changed = True
-                self._say("mcp.rules.unsigned", False, RULES_CHANGED)
+                    self._save(False)
+            elif st == REDO:
+                self._save(False)
             elif st == "new":
                 if self.path.exists():
-                    self._save()
+                    self._save(False)
                 elif self.seal.stamp(self._was):
                     self._disk = self._was
                 if self._file:
@@ -101,16 +107,16 @@ class Rules:
             elif self._payload(self._items) == self._was:
                 self._disk = self._was
             else:                           # поки сховище мовчало, дозволи змінювали: на диску вже нове, без печатки
-                self._save()
-        except OSError:                     # сховище чи диск знову підвели: запечатається з наступною зміною
-            self.changed = self.changed or st == "bad"
+                self._save(False)
+        except OSError:                     # сховище чи диск знову підвели
+            self.seal.owe()
 
     @staticmethod
     def _payload(items) -> bytes:
         return json.dumps(items, ensure_ascii=False, sort_keys=True).encode("utf-8")
 
-    def _save(self) -> None:
-        """Відбиток у сховище, потім файл. Сховище щойно зникло (SealDown, це OSError) — нічого не записано. Файл не
+    def _save(self, owner: bool = True) -> None:
+        """owner — дозволи змінив власник, а не саме ядро. Відбиток у сховище, потім файл. Сховище щойно зникло (SealDown, це OSError) — нічого не записано. Файл не
         записався — сховищу повертаємо відбиток того, що Mozok записав востаннє, а не того, що зараз лежить на диску:
         інакше підмінений файл, який не дає себе переписати, отримав би печатку від самого ядра."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -128,7 +134,8 @@ class Rules:
                     pass
             raise
         self._disk = payload if mac else None
-        self.changed = False                # власник щойно сам змінив дозволи: файл знову з печаткою
+        if owner and not self._just:
+            self.changed = False            # власник щойно сам змінив дозволи: файл знову з печаткою
 
     def accept(self) -> None:
         """Власник прочитав «змінено не через Mozok» і лишає те, що діє зараз (зі зміненого файла не взято нічого)."""
@@ -148,7 +155,7 @@ class Rules:
         if len(live) != len(self._items):
             self._items = live
             try:
-                self._save()
+                self._save(False)
             except OSError:               # у пам'яті вже вужче, ніж на диску; запишеться з наступною зміною
                 pass
 

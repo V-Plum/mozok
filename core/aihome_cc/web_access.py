@@ -37,7 +37,7 @@ import threading
 import time
 
 from . import paths
-from .file_seal import FileSeal, SealDown
+from .file_seal import REDO, Background, FileSeal, SealDown
 
 SEAL_SESSIONS, SEAL_SETTINGS = "web_sessions", "web_access"
 SESSIONS_CHANGED = ("Перелік під'єднаних пристроїв змінено не через Mozok: жоден пристрій із нього не має доступу. "
@@ -161,6 +161,12 @@ def _settings_payload(data) -> bytes:
     return json.dumps({k: d.get(k) for k in ("enabled", "port", "default_level")}, ensure_ascii=False, sort_keys=True).encode("utf-8")
 
 
+def _sound(s) -> bool:
+    """Чи схожий запис на сеанс: один зіпсований рядок не має зірвати старт ядра чи вхід решти пристроїв."""
+    return isinstance(s, dict) and all(isinstance(s.get(k), str) and s[k] for k in ("id", "hash")) \
+        and all(isinstance(s.get(k, 0), (int, float)) for k in ("seen", "created"))
+
+
 def _save(path: pathlib.Path, data) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
@@ -184,6 +190,8 @@ class WebAccess:
         self.seal = seal                          # seal.Seal або None (тести без печатки)
         self._seals = {n: FileSeal(seal, n) for n in (SEAL_SETTINGS, SEAL_SESSIONS)}
         self.tell = None                          # журнал, коли ядро вже працює: (дія, ок, текст)
+        self._later = Background()                # звірка для циклу подій: сам він на сховище не чекає
+        self._just: set[str] = set()              # щойно виявлене посеред зміни: та сама зміна позначки не знімає
         self.changed: list[str] = []              # що з файлів змінено не через Mozok: "sessions", "settings" — для вікна
         self.notes: list[tuple[str, bool, str]] = []      # рядки журналу; ядро забирає їх, щойно журнал готовий
         # Що лежить на диску й відоме сховищу (назва печатки → вміст під печаткою). None — файл змінено не через Mozok
@@ -208,7 +216,7 @@ class WebAccess:
         if st_ss == "bad":
             self._unsigned("sessions")
             raw = []
-        self._sessions: list[dict] = [x for x in raw if isinstance(x, dict) and x.get("hash")] \
+        self._sessions: list[dict] = [x for x in raw if _sound(x)] \
             if isinstance(raw, list) else []
         for x in self._sessions:                  # запис, зроблений проміжною версією: «дії» не мають бути «can_act» для старішого ядра
             if x.get("level") in ("view", "act") and x.get("can_act") is True:
@@ -260,8 +268,11 @@ class WebAccess:
     def _say(self, *row) -> None:
         if self.tell is None:
             self.notes.append(row)
-        else:
+            return
+        try:
             self.tell(*row)
+        except Exception as e:                    # noqa: BLE001 — журнал зайнятий: те, що вже вирішено про файл, від нього не залежить
+            self.log.warning("доступ із мережі: рядок журналу не записано: %r", e)
 
     def _unsigned(self, part: str) -> None:
         if part not in self.changed:
@@ -270,9 +281,14 @@ class WebAccess:
                        else "доступ із мережі: файл сеансів змінено не через Mozok — жоден пристрій із нього не має доступу")
         self._say("web.unsigned", False, SETTINGS_CHANGED if part == "settings" else SESSIONS_CHANGED)
 
+    def _soon(self) -> None:
+        """Звірити у фоні, не частіше, ніж раз на file_seal.EVERY: сюди ходить цикл подій, а сховище може мовчати довго."""
+        self._later.nudge(list(self._seals.values()), self._verify)
+
     def _verify(self, force: bool = False) -> None:
-        """Сховище мовчало на старті (AH-332): щойно воно відповість, звірити прочитане — раніше, ніж пристрій із файла увійде
-        ще раз (не частіше, ніж раз на file_seal.EVERY) і ніж щось запишеться (force)."""
+        """Сховище мовчало на старті (AH-332): щойно воно відповість, звірити прочитане. force — перед кожною зміною, під замком."""
+        if force:
+            self._just.clear()
         if not any(x.waiting for x in self._seals.values()):
             return
         with self._lock:
@@ -286,17 +302,21 @@ class WebAccess:
                     self._judge(name, part, st)
                 except (OSError, WebAccessError) as e:      # сховище чи диск знову підвели: запечатається з наступним записом
                     self.log.error("доступ із мережі: файл не запечатано (%r)", e)
+                    self._seals[name].owe()
 
     def _judge(self, name: str, part: str, st: str) -> None:
         save = self._save_settings if part == "settings" else lambda: self._commit(self._sessions, "")
-        if st == "bad":
-            self._unsigned(part)
+        if st == "bad":                           # спершу забрати доступ, потім казати й писати
+            self._just.add(part)
             if part == "settings":                # як і на старті: зі зміненого файла не беремо ні порту, ні рівня
                 self._enabled, self._port, self._default, self._code = False, DEFAULT_PORT, "view", None
-                return
-            self._sessions = [s for s in self._sessions if s.get("id") not in self._from_file]
-            if self._sessions:                    # пристрої, які власник під'єднав уже за цей запуск, лишаються
+            else:
+                self._sessions = [s for s in self._sessions if s.get("id") not in self._from_file]
+            self._unsigned(part)
+            if part == "sessions" and self._sessions:                    # пристрої, які власник під'єднав уже за цей запуск, лишаються
                 save()
+        elif st == REDO:
+            save()
         elif st == "new":
             if (self._sp if part == "settings" else self._ssp).exists():
                 save()
@@ -352,13 +372,13 @@ class WebAccess:
 
     def _settled(self, part: str) -> None:
         """Власник щойно сам змінив цю частину у вікні — позначка «змінено не через Mozok» своє відслужила."""
-        if part in self.changed:
+        if part in self.changed and part not in self._just:
             self.changed.remove(part)
 
     # ---- налаштування ----
     @property
     def enabled(self) -> bool:
-        self._verify()                            # це питає й цикл, що тримає порт: підкинуте «увімкнено» має закритись саме
+        self._soon()                              # це питає й цикл, що тримає порт: підкинуте «увімкнено» має закритись саме
         return self._enabled
 
     @property
@@ -462,6 +482,8 @@ class WebAccess:
                instead: str | None = None) -> tuple[str, dict]:
         """Новий сеанс, уже на диску. Під замком."""
         self._verify(True)
+        if not self._enabled:                     # щойно з'ясувалось, що «увімкнено» підкинули у файл: і код, виданий за ним, не діє
+            raise WebAccessError("Спершу ввімкніть доступ із мережі.")
         now, live, gone = self._now(), [s for s in self._pruned() if s["id"] != instead], None
         if len(live) >= MAX_SESSIONS:
             gone = min(live, key=lambda s: s.get("seen", 0))
@@ -537,7 +559,7 @@ class WebAccess:
 
     def auth(self, token: str, ip: str = "", secure: bool | None = None) -> dict | None:
         """Сеанс за ключем або None. Оновлює «останній раз бачили»."""
-        self._verify()
+        self._soon()
         if not token or not self._enabled or (self.need_key and ":" not in token):
             return None
         h = _hash(token)
@@ -574,6 +596,7 @@ class WebAccess:
     def revoke_token(self, token: str) -> None:
         h = _hash(token)
         with self._lock:
+            self._verify(True)
             gone = self._find(h)
             self._commit([s for s in self._sessions if s is not gone], "")
 
@@ -612,9 +635,9 @@ class WebAccess:
             return None if s is None else level_of(s) if self._enabled else ""
 
     def describe(self) -> dict:
+        self._soon()
         bases, tls, pushed = self.bases(), self.tls.describe() if self.tls is not None else None, self.push_ids()
         with self._lock:
-            self._verify()
             self._prune()
             code = self._code if self._code and self._now() <= self._code["until"] else None
             return {

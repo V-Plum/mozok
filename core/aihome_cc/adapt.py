@@ -144,6 +144,9 @@ class Adapt:
     def _save(self, d: dict) -> None:
         if self.changed == "off":                # добрий шар лежить на диску, просто не перевірений: не затираємо
             raise AdaptError(NO_VAULT)
+        if self._unsure and self.seal.missing(SEAL):      # сховище ожило: файл стерли не через Mozok, і власник має це побачити до першого запису
+            self._unsure, self.changed = False, "bad"
+            raise AdaptError(CHANGED)
         tmp = self._file.with_suffix(".tmp")
         try:
             self._file.parent.mkdir(parents=True, exist_ok=True)

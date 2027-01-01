@@ -106,6 +106,7 @@ class TgApprove(Engine):
         st = self.seal.check(SEAL, self._payload(raw)) if self.seal is not None else "ok"
         if st != "ok" and (raw or st == "bad"):
             return {}, NO_VAULT if st == "off" else CHANGED
+        self._unsure = st == "off"           # порожнє замість налаштувань: так само спитаємо згодом
         return raw, ""
 
     def _wait_vault(self) -> None:

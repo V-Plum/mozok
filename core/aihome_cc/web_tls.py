@@ -34,7 +34,7 @@ import time
 from asyncio import sslproto
 
 from . import paths
-from .file_seal import FileSeal, SealDown
+from .file_seal import REDO, Background, FileSeal, SealDown
 
 SEAL = "web_tls"
 SERVICE = "Mozok"
@@ -193,7 +193,8 @@ class Tls:
         self.context: ssl.SSLContext | None = None
         self.error = ""
         self.notes: list[tuple[str, bool, str]] = []
-        self.changed = False
+        self.changed = self._just = False         # _just — з'ясувалось щойно, посеред зміни: та сама зміна позначки не знімає
+        self._later = Background()                # звірка для циклу подій: сам він на сховище не чекає
         self._ca = self._leaf = self._named = None
         self._sig = None                          # для яких імен і адрес випущено чинний сертифікат
         self._tried = 0.0
@@ -215,20 +216,23 @@ class Tls:
 
     def _verify(self, force: bool = False) -> None:
         """Сховище мовчало на старті: щойно воно відповість, звірити прочитане."""
+        if force:
+            self._just = False
         if not self.seal.waiting:
             return
         with self._lock:
             st = self.seal.again(force)
             if st == "bad":
+                self._plain, self._data, self._just = False, {**self._data, "plain": False}, True
                 self._unsigned()
-                self._plain, self._data = False, {**self._data, "plain": False}
             elif st == "ok" and _payload(self._data) == self._was:
                 self._disk = self._was
-            elif st == "ok" or st == "new" and self._path.exists():      # переписано без печатки або ще з версії без неї
+            elif st in ("ok", REDO) or st == "new" and self._path.exists():      # переписано без печатки або ще з версії без неї
                 try:
                     self._save(self._plain)
                 except (OSError, TlsError) as e:
                     self.log.error("доступ із мережі: файл шифрування не запечатано (%r)", e)
+                    self.seal.owe()
 
     @staticmethod
     def _keyring():
@@ -282,7 +286,7 @@ class Tls:
     # ---- дозвіл на HTTP ----
     @property
     def plain(self) -> bool:
-        self._verify()
+        self._later.nudge([self.seal], self._verify)      # питає цикл подій: чекати на сховище йому не можна
         return self._plain
 
     def set_plain(self, on: bool) -> None:
@@ -291,14 +295,14 @@ class Tls:
             if not on and self.context is None:
                 raise TlsError("Шифрування ще не працює: без нього вимкнути звичайні з'єднання не можна.")
             self._save(bool(on))
-            self.changed = False
+            self.changed = self._just
 
     def accept(self) -> None:
         """Власник прочитав «змінено не через Mozok»: запечатати те, що діє зараз."""
         with self._lock:
             self._verify(True)
             self._save(self._plain)
-            self.changed = False
+            self.changed = self._just
 
     # ---- сертифікати ----
     def _keys(self, fresh: bool):

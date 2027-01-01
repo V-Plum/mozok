@@ -33,7 +33,7 @@ import time
 
 from . import paths
 from . import seal as sl
-from .file_seal import FileSeal
+from .file_seal import REDO, FileSeal
 from .snapshot import _line
 
 FILE = paths.STATE / "ha_protected.json"
@@ -264,11 +264,14 @@ class Protect:
         st = self._fs.again(force)
         if st is None:
             return
-        self._judge(st)
-        if st == sl.OK and self._loose:                      # поки сховище мовчало, список змінювали: на диску він без печатки
+        if st != REDO:
+            self._judge(st)
+        if st == REDO or st == sl.OK and self._loose:        # поки сховище мовчало, список змінювали: на диску він без печатки
             try:
                 self._write(self._data)
             except OSError as e:
+                self.unsealed = True
+                self._fs.owe()
                 self.log.error("захист від агентів: список не запечатано (%r)", e)
 
     def _judge(self, st: str) -> None:
@@ -281,6 +284,7 @@ class Protect:
                 if not self.unsealed:
                     self._say("protect.seal", True, "Список захищеного від агентів запечатано: зміни не через Mozok тепер буде видно")
             except OSError as e:
+                self._fs.owe()
                 self.log.error("захист від агентів: список не запечатано (%r)", e)
         elif self.unsigned and not was:
             self.log.error("захист від агентів: файл списку змінено не через Mozok — агентам закрито всі домени, де служба щось робить")

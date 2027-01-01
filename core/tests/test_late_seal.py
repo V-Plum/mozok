@@ -1,5 +1,5 @@
 """Сховище паролів мовчало на старті, а потім ожило (AH-332): підкинуте у файл не діє й не дістає печатки, своє — лишається."""
-import json, logging, pathlib, tempfile, types
+import json, logging, pathlib, tempfile, threading, time, types
 import _env  # noqa: F401 — ізольована тека даних
 from aihome_cc import adapt, file_seal, seal as sl, standing_rules as sr, web_access as wa, web_tls as wt
 from aihome_cc import plugins as pl, protect as pr, tg_approve as tg
@@ -57,6 +57,11 @@ except sl.SealDown: said = True
 check("the store woke up for somebody else: what nobody checked gets no seal, and no file without one", said and h.seal().check("x", b"2") == "ok")
 h.ring.down = True; check("a missing file and a silent store: not known, not «never existed»", h.seal().missing("x") is None)
 h.ring.down = False; check("…and known when it answers", h.seal().missing("x") is True and h.seal().missing("y") is False)
+h = Home("unit2"); h.seal().stamp("x", b"1"); h.ring.down = True; t[0] = 0.0
+f = file_seal.FileSeal(h.seal(), "x", clock=lambda: t[0]); f.check(b"1"); h.ring.down = False; f.owe(); f._ask = None
+check("a write that failed is asked for again, once, not at once", f.waiting and f.again() is None and (t.__setitem__(0, 99.0) or f.again()) == file_seal.REDO and f.again(True) is None)
+real_run = file_seal.Background._run
+file_seal.Background._run = lambda _s, work: work()      # фонова звірка — тут-таки; справжній потік перевірено окремо нижче
 file_seal.EVERY = 0                        # далі кожне читання питає сховище
 
 # ---- сталі дозволи агентів ----
@@ -89,6 +94,21 @@ try: r.remove(EVIL["key"]); gone = False
 except KeyError: gone = True
 check("rules: revoking the planted one finds nothing left to revoke", gone and r.list() == [])
 
+h = rules_home("r8"); r = h.start(); h.ring.down = False; r.add(OWN, "ui")
+check("rules: the change that uncovered it does not hide the warning", r.changed and not (r.add({"key": "action:z", "title": "", "target": ""}, "ui") and r.changed))
+h = rules_home("r9", tamper=False); put(h.f, rows(h.f) + [{"key": ["x"], "title": "x"}, {"key": {}, "until": 5}])
+check("rules: a row that makes no sense stops nobody from starting", h.start().list() and h.ring.__setattr__("down", False) is None and h.start().changed)
+def deaf(p, n=1):
+    """n наступних записів цього файла не вдаються."""
+    real, left = pathlib.Path.replace, [n]
+    def replace(s, to):
+        if pathlib.Path(to) == p and left[0] > 0: left[0] -= 1; raise PermissionError("busy")
+        return real(s, to)
+    pathlib.Path.replace = replace
+    return lambda: setattr(pathlib.Path, "replace", real)
+h = rules_home("r10"); r = h.start(); r.add(OWN, "ui"); h.ring.down = False; back = deaf(h.f); r.has("x"); said = [x[0] for x in r.notes]; r.has("x"); back()
+check("rules: the file was busy when the answer came: said at once, written at the next reading", said == ["mcp.rules.unsigned"] and not (n := h.start()).changed and [x["key"] for x in n.list()] == ["action:own"] and r.changed)
+
 # ---- доступ із мережі ----
 now = [1_800_000_000.0]
 def web_home(name):
@@ -118,6 +138,30 @@ except wa.WebAccessError: wrote = False
 h.ring.down = False
 check("web: the store blinked for others only: the change is refused rather than written without a seal", not wrote and w.port != 8800 and h.start().changed == [])
 
+def busy(*_a): raise PermissionError("the journal is held")
+h = web_home("w7"); plant(h); h.ring.down = True; w = h.start(); w.tell = busy; h.ring.down = False
+check("web: a journal that cannot be written does not keep the planted device in", w.auth("evil") is None and w.changed == ["sessions"] and w.pair(w.new_code("view")["code"], "Ще", "192.168.1.9") and h.start().auth("evil") is None)
+h = web_home("w8"); w = h.start(); w.configure(enabled=False); put(h.s, rows(h.s) | {"enabled": True}); h.ring.down = True; w = h.start(); w.tell = busy; h.ring.down = False
+check("web: nor the planted «switched on»", not w.enabled and w.configure(port=8799) is None and not h.start().enabled)
+h = web_home("w9"); w = h.start(); w.configure(enabled=False); put(h.s, rows(h.s) | {"enabled": True, "default_level": "full"}); h.ring.down = True; w = h.start(); c = w.new_code()["code"]; h.ring.down = False
+try: w.pair(c, "Чужий", "192.168.1.9"); entered = True
+except wa.WebAccessError: entered = False
+check("web: a code given out under a planted setting lets nobody in", not entered and rows(h.ss)[0]["name"] == "Свій" and len(rows(h.ss)) == 1)
+h = web_home("w10"); put(h.s, rows(h.s) | {"default_level": "full"}); h.ring.down = True; w = h.start(); h.ring.down = False; w.configure(port=8799)
+check("web: the change that uncovered it does not hide the warning", w.changed == ["settings"] and w.port == 8799 and (w.configure(port=8800) or w.changed == []))
+h = web_home("w11"); put(h.ss, rows(h.ss) + [{"id": ["x"], "hash": "h"}, {"id": "a", "hash": 5}, {"id": "b", "hash": "h", "seen": "x"}, 7])
+ok_up = h.start().changed == ["sessions"]; h.ring.down = True; w = h.start()
+check("web: rows that make no sense stop nobody from starting or coming in", ok_up and w.auth(h.tok) is not None and len(w.describe()["sessions"]) == 1)
+h = web_home("w12"); h.ring.down = True; w = h.start(); h.ring.down = False; w.seal.macs(); w.revoke_token(h.tok)
+check("web: leaving works at the moment the store wakes up", w.auth(h.tok) is None and h.start().describe()["sessions"] == [] and w.changed == [])
+h = web_home("w13"); h.ring.down = True; w = h.start(); w.configure(port=8799); h.ring.down = False; back = deaf(h.s); w.enabled; w.enabled; back()
+check("web: an honest file that could not be written is written later", (n := h.start()).changed == [] and n.port == 8799)
+h = web_home("w14"); plant(h); h.ring.down = True; w = h.start(); gate, real_get = threading.Event(), h.ring.get_password; h.ring.down = False
+h.ring.get_password = lambda a, b: (gate.wait(5), real_get(a, b))[1]; file_seal.Background._run = real_run
+t0 = time.monotonic(); first = w.auth(h.tok), w.enabled, w.describe(), w.auth("evil"); took = time.monotonic() - t0; gate.set(); w._later._thread.join(5)
+check("web: a store that only keeps silent holds no request up; the answer counts when it comes", took < 1 and all(first) and w.auth("evil") is None and w.changed == ["sessions"])
+h.ring.get_password = real_get; file_seal.Background._run = lambda _s, work: work()
+
 # ---- дозвіл на з'єднання без шифрування ----
 def tls(h): return wt.Tls(log, False, path=h.dir / "t.json", seal=h.seal(), vault=lambda: h.ring, clock=lambda: now[0], host=lambda: ("pc", "pc.lan"), addresses=lambda: ["192.168.1.2"])
 h = Home("t1"); x = tls(h); x.ensure(); put(h.dir / "t.json", rows(h.dir / "t.json") | {"plain": True}); h.ring.down = True; x = tls(h); was = x.plain; h.ring.down = False
@@ -126,6 +170,9 @@ h = Home("t2"); x = tls(h); x.ensure(); put(h.dir / "t.json", rows(h.dir / "t.js
 check("tls: preparing a certificate does not seal that permission either", x.ensure() and not x.plain and x.changed and not tls(h).plain)
 h = Home("t3"); x = tls(h); x.ensure(); x.set_plain(True); h.ring.down = True; x = tls(h); h.ring.down = False
 check("tls: the owner's own permission stays", x.plain and not x.changed and x.ensure() and not tls(h).changed and tls(h).plain)
+
+h = Home("t4"); x = tls(h); x.ensure(); put(h.dir / "t.json", rows(h.dir / "t.json") | {"plain": True}); h.ring.down = True; x = tls(h); h.ring.down = False; x.set_plain(True)
+check("tls: the change that uncovered it does not hide the warning", x.changed and x.plain and (x.set_plain(True) or not x.changed))
 
 # ---- список захищеного ----
 def prot(h): f = facade(); return f, pr.Protect(f, log, h.dir / "p.json", states=lambda: [], seal=h.seal())
@@ -143,6 +190,9 @@ h = prot_home("p4"); h.ring.down = True; f, p = prot(h); p.save(["switch.other"]
 check("protect: an honest list changed meanwhile gets its seal", not p.unsigned and p.describe()["sealed"] and not (n := prot(h)[1]).unsigned and len(n.patterns()) == 3)
 h = prot_home("p5"); put(h.dir / "p.json", rows(h.dir / "p.json") | {"patterns": ["switch.lamp"]}); f, p = prot(h); h.ring.down = True; p._heal(force=True)
 check("protect: a change already noticed is not forgiven when the store goes silent", p.unsigned and "switch.*" in p.patterns() and not f.journal.said("protect.unsigned", True))
+
+h = prot_home("p6"); h.ring.down = True; f, p = prot(h); p.save(["switch.other"], [], "ui"); h.ring.down = False; back = deaf(h.dir / "p.json", 2); p.patterns(); bare = p.describe()["sealed"]; back()
+check("protect: a list that could not be written is not called sealed, and is written later", not bare and (p.patterns(), p.describe()["sealed"])[1] and not prot(h)[1].unsigned and not f.journal.said("protect.restored"))
 
 # ---- плагіни ----
 CODE = "class Plugin:\n    def __init__(self, api): pass\n"
@@ -169,6 +219,9 @@ check("plugins: a deleted list is noticed when the store is back", not was and p
 h = plug_home("g4"); h.ring.down = True; f, p = plug(h); p.set_enabled("evil", True, "ui"); h.ring.down = False
 check("plugins: an honest list changed meanwhile gets its seal", p.describe()["sealed"] and not p.unsigned and set(plug(h)[1].loaded) == {"good", "evil"})
 
+h = plug_home("g5"); h.ring.down = True; f, p = plug(h); p.set_enabled("evil", True, "ui"); h.ring.down = False; back = deaf(h.dir / "pl.json"); p.broken(); p.broken(); back()
+check("plugins: a list that could not be written is written later", p.describe()["sealed"] and set(plug(h)[1].loaded) == {"good", "evil"})
+
 # ---- стерті файли, про які раніше мовчали ----
 h = Home("a1"); s = h.seal(); s.stamp(tg.SEAL, b"{}"); s.stamp(adapt.SEAL, b"{}"); h.ring.down = True; clock = [0.0]; f = facade()
 b = tg.TgApprove(f, log, seal=h.seal(), state=h.dir / "tg.json", opened=h.dir / "o.json", kr=lambda: h.ring, now=lambda: clock[0], spawn=lambda *a: None)
@@ -177,5 +230,12 @@ b.tick(); check("erased files and a silent store: nothing to say yet", b.changed
 h.ring.down = False; clock[0] += tg.AGAIN + 1; b.tick()
 check("telegram: the erased settings are noticed when the store is back", b.changed == tg.CHANGED)
 check("adaptation: so is the erased layer", a.run() == [(adapt.LAYER, adapt.CHANGED)])
+h = Home("a2"); s = h.seal(); s.stamp(tg.SEAL, b'{"chat": "1"}'); s.stamp(adapt.SEAL, b"{}"); put(h.dir / "tg.json", {}); h.ring.down = True; clock = [0.0]
+b = tg.TgApprove(f, log, seal=h.seal(), state=h.dir / "tg.json", opened=h.dir / "o.json", kr=lambda: h.ring, now=lambda: clock[0], spawn=lambda *a: None)
+a = adapt.Adapt(f, log, seal=h.seal(), state=h.dir / "a.json", boot=h.dir / "b.json", timer=False); h.ring.down = False; clock[0] += tg.AGAIN + 1; b.tick()
+check("telegram: emptied settings are the same as erased ones", b.changed == tg.CHANGED)
+try: a._save(a._empty()); wrote = True
+except adapt.AdaptError as e: wrote = str(e) != adapt.CHANGED
+check("adaptation: a change does not cover the erased layer before the owner is told", not wrote and a.changed == "bad" and (a._save(a._empty()) or a.changed == ""))
 print(f"{ok} ok, {fail} fail")
 raise SystemExit(bool(fail))
