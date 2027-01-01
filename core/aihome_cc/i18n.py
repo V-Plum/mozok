@@ -160,7 +160,6 @@ EN = {
     # решта можливостей агентів на Linux (AH-329)
     "Служба агентів зайнята. Спробуйте ще раз за хвилину.": "The agents' service is busy. Try again in a minute.",
     "Служба агентів не договорила: зміна могла відбутись лише частково. Оновіть сторінку й перевірте запис.": "The agents' service broke off: the change may have been made only in part. Refresh the page and check the record.",
-    "Служба агентів не змогла прочитати чи записати пам'ять.": "The agents' service could not read or write the memory.",
     "Служба агентів не договорила: зміна могла відбутись. Оновіть перелік і перевірте сервер.": "The agents' service broke off: the change may have been made. Refresh the list and check the server.",
     "Claude Code працює під окремим користувачем: увійти на сервер звідси не можна. Додайте ключ сервера заголовком.": "Claude Code runs under its own user: you cannot sign in to a server from here. Add the server's key as a header.",
     "Вкажіть повний шлях до команди, без ~ і змінних.": "Give the full path to the command, without ~ or variables.",
@@ -1456,6 +1455,7 @@ _FIELD_EN = {"Назва": "Name", "Пояснення": "Note", "Вказівк
 _PATTERNS = [
     (re.compile(r"^Агенти відповіли: «(.*)»$", re.S), "The agents answered: “{0}”", ()),      # AH-329
     (re.compile(r"^Переліку правок не отримано: (.+)$", re.S), "The list of edits did not come: {0}", (0,)),
+    (re.compile(r"^Зміну не почато: (.+)$", re.S), "The change was not started: {0}", ()),
     (re.compile(r"^Правок не скасовано: (.+)$", re.S), "The edits were not undone: {0}", (0,)),
     (re.compile(r"^Скасування правок обірвалось: служба агентів не договорила\. Частину файлів могло бути вже повернуто; версії до скасування — у (.+)\.$", re.S),
      "Undoing the edits broke off: the agents' service did not finish. Some files may already be restored; the versions from before it are in {0}.", ()),

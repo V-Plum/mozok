@@ -5,7 +5,8 @@ import time
 
 from . import agent_roles, own_roles, snapshot, turn_undo
 from .agent_place import undo as place_undo
-from .agent_place.place import CutShort
+from .agent_place.launch import AgentsDown
+from .agent_place.place import CutShort, PlaceError
 from .chat_base import (BRANCH_CHARS, BRANCH_CLOSE, BRANCH_HEAD, BRANCH_MSG, BRANCH_OPEN, ChatError, IMAGE_EXT, IMAGE_TYPES, MAX_FILES,
                         MAX_FILE_BYTES, MAX_IMAGE_BYTES, SHELL_TOOLS, _quote)
 
@@ -217,13 +218,13 @@ class ChatSend:
                                    self.reg.undo_root / "undone", self.meta["id"][:8]) if place is None else place_undo.apply(place, self.meta["id"], ev["t"] - 0.2, confirm)
         except turn_undo.Drift:
             raise ChatError("Відколи ви дивились перелік, файли змінились. Перегляньте його ще раз.") from None
-        except CutShort as e:             # файли могли повернутись, а могли й ні: агент має знати, що його уявлення про них застаріло
+        except (CutShort, PlaceError) as e:      # файли могли повернутись, а могли й ні: агент має знати, що його уявлення про них застаріло
             self.emit("error", text=f"Скасування правок обірвалось: служба агентів не договорила. Частину файлів могло бути вже повернуто; версії до скасування — у {self._undone()}.")
             with self.lock:
                 self.meta["undo_note"] = self.UNSURE
             self.reg.save()
             raise ChatError("Скасування обірвалось: частину файлів могло бути вже повернуто. Відкрийте перелік ще раз — він покаже, що лишилось.") from e
-        except OSError as e:
+        except AgentsDown as e:           # служби немає: нічого й не починалось
             raise ChatError(f"Правок не скасовано: {e}") from e
         except Exception as e:            # noqa: BLE001 — несподіване: кажемо прямо, а не «ядро не відповіло»
             self.reg.log.exception("розмова %s: скасування правок зірвалось", self.meta["id"])

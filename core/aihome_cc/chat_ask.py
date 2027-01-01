@@ -107,7 +107,7 @@ class ChatAsk:
             self.pending.pop(req, None)
         files, place = self._touches(tool, data) if p["allow"] else [], self.reg.place      # поки картка чекала, файл могла змінити людина: скасування поверне її версію
         if place is not None and files:
-            place.aside.yes("keep", chat=self.meta["id"], files=files, cwd=self.meta.get("cwd") or DEFAULT_CWD)      # не відповіли — слід у журналі, правці це не заважає
+            place.yes("keep", chat=self.meta["id"], files=files, cwd=self.meta.get("cwd") or DEFAULT_CWD)      # не відповіли — слід у журналі, правці це не заважає
         elif files:
             for one in files:
                 agent_guard.keep_before(str(self.undo_dir), "Edit", {"file_path": one}, self.meta.get("cwd") or DEFAULT_CWD)

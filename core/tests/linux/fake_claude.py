@@ -31,6 +31,8 @@ if sys.argv[1:2] == ["mcp"]:                                                # с
         name, d = rest[2], json.loads(sys.stdin.read())
         if d.get("command") == "/refuse-me" or name in have:
             raise SystemExit("claude: no")
+        if d.get("command") == "/hang-here":
+            __import__("time").sleep(60)
         have[name] = d
     elif act == "remove":
         del have[rest[0]]

@@ -2,9 +2,6 @@
 from __future__ import annotations
 from typing import Callable
 
-from .. import i18n
-from .place import _words
-
 ODD = "Служба агентів відповіла не те."
 Shape = dict[str, Callable]
 
@@ -13,8 +10,18 @@ def text(n: int):
     return lambda v: v[:n] if isinstance(v, str) else ""
 
 
+def _seen(c: str) -> bool:
+    return c.isprintable() or c in "\u200d\u00a0"      # з'єднувач емодзі й нерозривний пробіл
+
+
 def line(n: int):
-    return lambda v: " ".join("".join(c if c.isprintable() else " " for c in v[:n]).split()) if isinstance(v, str) else ""
+    """Один рядок для показу: без керівних знаків і знаків напрямку тексту."""
+    return lambda v: "".join(c if _seen(c) else " " for c in v[:n]).strip() if isinstance(v, str) else ""
+
+
+def exact(n: int):
+    """Назва, за якою потім питатимуть: або дослівно, або ніяк."""
+    return lambda v: v if isinstance(v, str) and len(v) <= n and all(map(_seen, v)) else ""
 
 
 def lines(n: int, wide: int):
@@ -43,13 +50,3 @@ def row(v, shape: Shape) -> dict | None:
 
 def rows(v, shape: Shape, most: int) -> list[dict]:
     return [r for x in v[:most] if (r := row(x, shape)) is not None] if isinstance(v, list) else []
-
-
-def known(said) -> str:
-    """Пояснення, яке дав той бік: своїми словами Mozok говорить лише те, що він справді вміє сказати."""
-    return said if isinstance(said, str) and said in i18n.EN else ""
-
-
-def quoted(said) -> str:
-    """Те саме, але чужі слова теж показуємо — як чужі."""
-    return known(said) or (f"Агенти відповіли: «{w}»" if (w := _words(said)) else ODD)

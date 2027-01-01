@@ -1,18 +1,18 @@
 """Сервери MCP для Claude Code, коли агенти живуть окремим користувачем (AH-329).
 
-Той самий McpRegistry працює на їхньому боці: там `claude`, там файли налаштувань, там і зміна — уся за одне прохання, тож обірваний
-зв'язок не лишає її посередині. Ядро дістає те, що й так показує сторінка: назви змінних і заголовків без значень. Тут — лише
+Той самий McpRegistry працює на їхньому боці: там `claude`, там файли налаштувань, там і зміна — уся за одне прохання. Обірвалась
+посередині — прибране визначення повертає наступне прохання (mcp_careful.py). Ядро дістає те, що й так показує сторінка: назви змінних і заголовків без значень. Тут — лише
 пам'ять про останнє читання.
 """
 from __future__ import annotations
 
 from ..mcp_servers import _STATES, TRANSPORTS, McpError, McpRegistry
 from . import shape as s
-from .place import CutShort, Place
+from .place import CutShort, Place, quoted
 
 LIST, CHANGE, LOOK = 150.0, 330.0, 20.0
 ROWS, WIDE = 300, 1000
-SERVER = {"name": s.line(WIDE), "state": s.one_of(*{x for _, x in _STATES}, "unknown"), "status": s.line(300), "transport": s.one_of(*TRANSPORTS, "ws"), "target": s.line(WIDE),
+SERVER = {"name": s.exact(WIDE), "state": s.one_of(*{x for _, x in _STATES}, "unknown"), "status": s.line(300), "transport": s.one_of(*TRANSPORTS, "ws"), "target": s.line(WIDE),
           "scope": s.maybe(s.one_of("user", "local", "project", "plugin")), "editable": s.flag, "removable": s.flag, "env": s.lines(200, 200), "headers": s.lines(200, 200),
           "command": s.line(WIDE), "args": s.lines(500, WIDE), "url": s.line(4 * WIDE), "args_hidden": s.flag, "url_hidden": s.flag}
 
@@ -36,7 +36,7 @@ class PlaceMcp(McpRegistry):
         except OSError as e:
             raise McpError(str(e)) from e
         if not isinstance(got, dict) or not isinstance(got.get("got"), dict):
-            raise McpError(s.quoted(got.get("refused") if isinstance(got, dict) else None))
+            raise McpError(quoted(got.get("refused") if isinstance(got, dict) else None))
         return got["got"]
 
     def _servers(self, act: str, wait: float) -> list[dict]:
@@ -56,15 +56,26 @@ class PlaceMcp(McpRegistry):
         return {n: (r["scope"], {"type": r["transport"]}) for n, r in self._known.items()}
 
     def _rows(self) -> list[dict]:
+        gen = self._gen
         rows = self._servers("list", LIST)
         with self._lock:
-            self._keep(rows)
+            if gen == self._gen:             # доки сервери відповідали, щось змінили: новіше вже прочитав _fresh
+                self._keep(rows)
         return rows
 
     def _public(self, row: dict, defs: dict) -> dict:
         have = self._known.get(row["name"]) or row
         out = {k: have[k] for k in SERVER if k in have}
         return dict(out, state=row["state"] or "unknown", status=row["status"], can_login=False)
+
+    def quick(self) -> dict:
+        """Доки триває зміна, сторінка не чекає на неї: їй — останнє відоме."""
+        if not self._lock.acquire(timeout=1.0):
+            return self._answer(list(self._last), None)
+        try:
+            return super().quick()
+        finally:
+            self._lock.release()
 
     # ---- зміни ----
     def _change(self, act: str, name: str, *args) -> dict:
