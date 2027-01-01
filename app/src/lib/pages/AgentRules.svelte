@@ -13,16 +13,20 @@
   let busy = $state<string | null>(null);
   const canAct = $derived(!isWeb || core.web.level === "full"); // розмови й термінал агентів — лише повний рівень (AH-257)
 
+  let failed = $state(false);
   async function load() {
     try {
       const got = await approvalRulesInfo();
+      failed = false;
       rules = got.rules;
       changed = !!got.rules_changed;
     } catch {
       rules = null;
+      failed = true;
     }
   }
   onMount(load);
+  $effect(() => { if (core.online && failed) load(); });      // ядро повернулось, а перелік так і не прочитано
   async function seen() {
     busy = "seen";
     try {

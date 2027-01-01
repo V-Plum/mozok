@@ -39,14 +39,17 @@
     more = "";
     again = false;
   }
-  onMount(async () => {
+  async function first() {
     try {
       take(await load());
+      failed = false;
       open = bare; // у налаштуваннях — завжди згорнуто (AH-357): що не так, кажуть підсумок і попередження
     } catch {
       failed = true; // ядро старіше за цю сторінку або мовчить
     }
-  });
+  }
+  onMount(first);
+  $effect(() => { if (core.online && failed) first(); });      // ядро повернулось, а списку ще немає
   async function save() {
     busy = true;
     try {
