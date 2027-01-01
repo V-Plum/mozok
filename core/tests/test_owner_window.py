@@ -117,6 +117,13 @@ def hello(host):
 lan = next(iter(wa.lan_addresses()), None)
 check("access off: the port serves this computer", until(lambda: w.near_up and hello("127.0.0.1")) and not w.listening)
 check("...nothing answers in the network, and discovery is silent", not found and (lan is None or not hello(lan)), (found, lan))
+w.need_key = True; f.owner = mine = oa.OwnerAccess(w, log, lambda: ring); mine.set_pin("123456")
+t = mine.claim(mine.invite(window=True), "Desk", "127.0.0.1", ""); tok = mine.take(t["ticket"], K)[0]
+def me(key):
+    with socket.create_connection(("127.0.0.1", PORT), timeout=3) as raw, ssl._create_unverified_context().wrap_socket(raw) as s:
+        s.sendall(f"GET /api/v1/web/me HTTP/1.1\r\nHost: 127.0.0.1:{PORT}\r\nCookie: __Host-mozok_session={tok}\r\nX-Mozok-Device: {key}\r\nConnection: close\r\n\r\n".encode())
+        return s.recv(20)
+check("...and the owner's window is in, with both halves of its key", b"200" in me(K) and b"401" in me("x" * 43), (me(K), me("x")))
 w.configure(enabled=True); check("access on: the network comes in too", until(lambda: w.listening and hello("127.0.0.1")) and found == [PORT] and (lan is None or hello(lan)))
 w.configure(enabled=False); check("off again: only this computer", until(lambda: w.near_up and not w.listening and hello("127.0.0.1")) and until(lambda: "closed" in found) and (lan is None or not hello(lan)))
 loop.call_soon_threadsafe(stop.set); th.join(15); check("it stops", not th.is_alive())
