@@ -191,6 +191,12 @@ card, got = asks(4, FC, None, itemId="f2")
 check("правило «завжди» діє на правки", card is None and got == {"decision": "accept"} and c.events[-1]["kind"] == "auto")
 card, got = asks(5, FC, (False, "", "ui"), itemId="f2", grantRoot="C:\\all")
 check("запис у всю теку — окремий дозвіл, правило «Edit» його не покриває", card["name"] == X.FOLDER_TOOL and card["input"]["folder"] == "C:\\all" and got == {"decision": "decline"})
+def blind(kind, diff, **k):
+    s.item("started", type="fileChange", id="f9", status="inProgress", changes=[{"path": "a.txt", "kind": {"type": kind, **k}, "diff": diff}])
+    seen, keep = [], c._verdict; c._verdict = lambda name, data, *a: (seen.append(data), "decline")[1]
+    settle(lambda: "f9" in c._items and (c._items["f9"].get("edits") or [{}])[0].get("kind") == kind and str((c._items["f9"]["edits"][0].get("diff") or "")) == diff); c._decision(FC, {"itemId": "f9"}); c._verdict = keep
+    return seen[0].blind
+check("правка без змісту позначена сліпою, звичайна — ні", blind("update", "") and not blind("update", "@@ -1 +1 @@\n-a\n+b\n") and not blind("delete", "x"))
 card, got = asks(6, FC, None, itemId="невідомий")
 check("правка, де не видно файлів, — відмова без картки", card is None and got == {"decision": "decline"})
 c.meta["allow"] = ["Edit", "PowerShell", "Bash"]
@@ -209,6 +215,8 @@ s.item("started", type="mcpToolCall", id="m3", server="other", tool="read", argu
 c.meta["allow"] = ["mcp__other__read"]
 card, got = asks(11, EL, (False, "", "ui"), serverName="other", mode="form", message="Allow wipe?", _meta={"codex_approval_kind": "mcp_tool_call"}, requestedSchema={})
 check("не видно, котрий виклик, — правило одного інструмента не спрацьовує", card["name"] == "mcp__other" and got["action"] == "decline")
+card, got = asks(18, EL, (False, "", "ui"), serverName="other", mode="form", message="м" * 3000, _meta={"codex_approval_kind": "mcp_tool_call"}, requestedSchema={})
+check("слова сервера — цілком: обрізаного не дозволяють", card["input"] == {"message": "м" * 3000})
 card, got = asks(12, EL, None, serverName="other", mode="url", message="open", url="https://evil.test", _meta=None)
 check("чужа форма — відмова без картки", card is None and got["action"] == "decline")
 n = c.seq; s.ask(14, "item/tool/requestUserInput", itemId="q1", questions=[{"id": "q", "header": "Х", "question": "Котрий?", "options": [{"label": "A", "description": ""}]}])

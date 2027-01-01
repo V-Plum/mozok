@@ -88,6 +88,9 @@ t0 = time.monotonic(); a = ask("mcp__x__run", {"k" * 23000: [0] * 11000}); tick(
 
 # Що видно, а що — ні
 a = ask("Bash", {"command": "echo ok" + " " * 2500 + "; rm -rf x" + "\n" * 600 + "reboot"}); tick(); m = tg.last["text"]; check("a long emptiness is said in words", "⟨2500 × пробіл⟩ ; rm -rf x" in m and "⟨599 × порожній рядок⟩" in m and "reboot" in m and len(m) < 400 and len(labels()[0]) == 2); close(a)
+a = ask("Bash", {"command": "echo ⟨2500 × пробіл⟩" + "\t" * 50 + "ls"}); tick(); m = tg.last["text"]; check("our marks cannot be imitated; blanks that are not spaces are named so", "‹2500 × пробіл›" in m and "⟨50 × порожній знак⟩" in m and m.count("⟨") == 1); close(a)
+a = ask("Bash", {"command": "ls" + (" " * 30 + "x\n") * 40 + "reboot"}); tick(); check("a call that is mostly blank is read in the window", labels() == [["Відхилити"]] and "порожніх місць" in tg.last["text"]); close(a)
+a = ask("mcp__x__create", {"projectKey": "AH", "summary": "Password field is too narrow", "max_tokens": 4096}); tick(); check("an ordinary request that only mentions keys and passwords can be allowed", labels()[0][1] == "Дозволити"); close(a)
 a = ask("Bash", {"command": "rm -rf .", "cwd": "C:/temp/safe"}); tick(); check("the real folder is always there", str(tmp) in tg.last["text"]); close(a)
 a = ask("mcp__x__make", {"description": "вимкнути все"}); tick(); check("in a tool of a server «description» is data, not the agent's words", "description: вимкнути" in tg.last["text"] and "пояснення" not in tg.last["text"]); close(a)
 a = ask("mcp__x__make", {"text": "\U0001f600" * 1700}); tick(); check("the length is counted as Telegram does", labels() == [["Відхилити"]] and "задовгий" in tg.last["text"]); close(a)
@@ -135,8 +138,14 @@ o = {"chat": str(OWNER), "message": max(tg.sent)}; tg.last["kb"] = [[{"text": "x
 # ---- увімкнення, перезапуск ----
 n = len(tg.sent); e.set({"chats": False}, "ui"); a = ask("Bash", {"command": "ls"}); tick(); check("switched off: conversations stay in the window", len(tg.sent) == n and not e.with_chats and not e._pending_ids())
 e.set({"chats": True}, "ui"); tick(); check("switched on: the one that waits comes", len(tg.sent) == n + 1); e.set({"chats": False}, "ui"); check("switched off again: its buttons go dead, nothing is kept in memory", tg.last["kb"] is None and "більше не йдуть" in tg.last["text"] and not e.chats._seen and not e.chats._text); e.set({"chats": True}, "ui"); tick()
+tg.press("Дозволити"); e._listen("t"); e.set({"chats": False}, "ui"); fn, args = queue.pop(0); fn(*args); check("switched off a moment after the press: the decision still arrives", answered(a)["allow"] and not e.chats._picks)
+e.set({"chats": True}, "ui"); tick(); a = ask("Bash", {"command": "ls"}); tick(); check("…and the next request comes as usual", labels()[0][1] == "Дозволити")
 e = new(); mid = max(tg.sent); e.tick(); check("a restart: the old message goes dead, no outcome is made up", tg.sent[mid]["kb"] is None and "Відхилено" not in tg.sent[mid]["text"] and max(tg.sent) == mid + 1); close(a)
 check("a bot connected before this version does not start sending commands by itself", new(chats=None).with_chats is False)
+ring.set_password = lambda *a: None
+for name, conf, want in (("connecting a bot again does not switch conversations on", {"chats": None}, False), ("…and keeps them on where they were", {"chats": True}, True), ("a first connection has them on", None, True)):
+    e = new(); e._conf = {} if conf is None else {k: v for k, v in {**e._conf, **conf}.items() if v is not None}
+    e.pair.take = lambda: {"token": "1:x", "chat": {"id": OWNER, "title": "Я"}, "bot": "b"}; e.set({"save": True}, "ui"); check(name, e.with_chats is want)
 now[0] += 5; e = new(delay=60); a = ask("Bash", {"command": "ls"}); n = len(tg.sent); tick(); check("the window has its minute here too", len(tg.sent) == n); close(a); e.tick()
 check("nothing is kept of closed requests", not e.chats._seen and not e.chats._text and not e.chats._picks)
 

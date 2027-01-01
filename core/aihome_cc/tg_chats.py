@@ -22,6 +22,7 @@ FIELDS = {"command": "команда", "description": "пояснення аге
 LONG = "Запит задовгий, щоб показати його тут повністю. Прочитайте й дозвольте його у вікні Mozok."
 SECRET = "Схоже, у запиті є пароль чи ключ: сюди його не надіслано. Прочитайте й вирішіть запит у вікні Mozok."
 BLIND = "Агент не показав, що саме зміниться у файлі. Перегляньте запит у вікні Mozok."
+BLANK = "Запит майже весь складається з порожніх місць: тут легко щось не помітити. Перегляньте його у вікні Mozok."
 WRITE = "Відповісти своїми словами можна у вікні Mozok."
 
 
@@ -32,13 +33,14 @@ class ChatAsks:
         self._text: dict[str, tuple] = {}        # запит → готовий текст: дані виклику не міняються
         self._picks: dict[str, dict[int, list[int]]] = {}      # запит → вибрані варіанти, доки відповідь не надіслано
 
-    def clear(self) -> None:
-        """Запити сюди більше не йдуть: команд і вмісту файлів у пам'яті не тримаємо."""
-        self._seen, self._text, self._picks = {}, {}, {}
+    def clear(self, keep=()) -> None:
+        """Запити сюди більше не йдуть: команд і вмісту файлів у пам'яті не тримаємо. keep — на ці вже натиснули, рішення ще в дорозі."""
+        self._seen, self._text, self._picks = ({k: v for k, v in memo.items() if k in keep} for memo in (self._seen, self._text, self._picks))
 
     def _lines(self, text: str) -> list[str]:
         """Рядки значення. Довга порожнеча — позначкою: небезпечний хвіст після неї на телефоні легко не помітити."""
-        text = re.sub(r"[^\S\r\n]{40,}", lambda m: f" ⟨{len(m.group(0))} × {self._tr('пробіл')}⟩ ", text.replace("\r\n", "\n"))
+        text = text.replace("\r\n", "\n").replace("⟨", "‹").replace("⟩", "›")      # ці дужки лишаємо собі: позначку підробити не можна
+        text = re.sub(r"[^\S\r\n]{40,}", lambda m: f" ⟨{len(m.group(0))} × {self._tr('пробіл' if not m.group(0).strip(' ') else 'порожній знак')}⟩ ", text)
         text = re.sub(r"\n(?:[^\S\n]*\n){5,}", lambda m: f"\n⟨{m.group(0).count(chr(10)) - 1} × {self._tr('порожній рядок')}⟩\n", text)
         return text.replace("\t", "⇥ ").split("\n")
 
@@ -137,7 +139,7 @@ class ChatAsks:
             leaves(what)                          # розмір — до того, як щось будувати
             diff = getattr(data, "diff", None) or {}
             body = self._question(p) if p.get("question") else self._call(rec)
-            if holds_secret(what, known, body, "\n".join(diff.get("lines") or [])):
+            if holds_secret(what, known, "\n".join(diff.get("lines") or [])):
                 return bare + self._tr(SECRET), False
         except TooBig:
             return bare + self._tr(LONG), False
@@ -145,6 +147,9 @@ class ChatAsks:
             return bare + self._tr(SECRET), False
         if getattr(data, "blind", False):
             return bare + self._tr(BLIND), False
+        blank = sum(map(str.isspace, body))
+        if blank > 200 and blank > len(body) * 0.6:      # суцільна порожнеча: те, що між нею, на телефоні легко проґавити
+            return bare + self._tr(BLANK), False
         text = visible(head + "\n\n" + body).strip()
         if units(text) <= MAX_TEXT:
             return text, True

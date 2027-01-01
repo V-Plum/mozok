@@ -87,7 +87,7 @@
           <div class="field"><span>{t("Також дозволи й питання з розмов")}</span>
             <Seg value={info.chats} label={t("Також дозволи й питання з розмов")} disabled={!!busy} onchange={(v: boolean) => act("chats", { chats: v })}
                  options={[[true, t("Так")], [false, t("Ні")]]} /></div>
-          <p class="muted">{t("Команда чи правка файлу надходить цілком. Задовге або з паролем чи ключем усередині дозволяється лише тут, у Mozok.")}</p>
+          <p class="muted">{t("Команда чи правка файлу надходить цілком. Задовге або схоже на таке, що містить пароль чи ключ, дозволяється лише тут, у Mozok.")}</p>
         {/if}
       {/if}
       <div class="field"><span></span><span class="acts">

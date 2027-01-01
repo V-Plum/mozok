@@ -348,6 +348,7 @@ class TgApprove(Engine):
 
     def _strip(self, token: str | None, note: str) -> None:
         """Погасити все відкрите. Перша ж невдача спиняє: решту погасить наступний прохід, а вікно не чекає хвилинами."""
+        keep = {rid for rid, o in self._open.items() if o.get("pressed")}
         for rid, o in list(self._open.items()):
             try:
                 if token:
@@ -358,7 +359,7 @@ class TgApprove(Engine):
                 self._open.clear()
                 break
             self._open.pop(rid, None)
-        self.chats.clear()
+        self.chats.clear(keep)
         self._save_open()
 
     def _where(self, rec: dict) -> str:
