@@ -18,7 +18,7 @@ MAX_TITLE, MAX_NOTE, MAX_TEXT = 40, 200, 4000
 
 # Розділи Mozok: (назва, пояснення, інструменти — повні назви або початок із «_» у кінці). Інструмент без розділу власна роль не має.
 AREAS: dict[str, tuple[str, str, tuple[str, ...]]] = {
-    "home": ("Дім", "Пристрої, історія, автоматизації, модель дому; кадри камер і дашбордів — щоразу за вашою згодою", ("ha_", "data_", "camera_look", "dashboard_look", "checks_list")),
+    "home": ("Дім", "Пристрої, історія, автоматизації, модель дому; кадри камер і дашбордів — за вашою згодою", ("ha_", "data_", "camera_look", "dashboard_look", "checks_list")),
     "updates": ("Оновлення й перезапуски", "Оновлення та перезапуски Home Assistant", ("updates_list", "update_install", "update_review", "restart", "restart_targets", "ops_status")),
     "network": ("Мережа", "Роутер, точки доступу, пристрої в мережі", ("net_",)),
     "mozok": ("Mozok", "Огляд і журнал усього Mozok, зокрема дому й мережі; завдання, дії, перевірки, сповіщення, налаштування. Зі змінами — ще й повідомлення іншим агентам, які цієї ролі не мають", ("state", "journal", "actions_list", "action_run", "check_set", "job_", "jobs_list", "agents_list", "agent_send",

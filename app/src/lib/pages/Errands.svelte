@@ -7,6 +7,7 @@
   import { ruleName, toolName } from "$lib/tool";
   import { cli, effortName, MODEL } from "$lib/chat/names";
   import { budgetText } from "$lib/budget";
+  import { codexHints } from "$lib/roles/codex";
   import type { ActionDef, Errand, ErrandsInfo } from "$lib/types";
   import Button from "$lib/ui/Button.svelte";
   import Dialog from "$lib/ui/Dialog.svelte";
@@ -121,11 +122,12 @@
           <label><span class="muted">{t("Зусилля")}</span>
             <select bind:value={form.effort}><option value="">{t("типове")}</option>{#if form.effort && !efforts.includes(form.effort)}<option value={form.effort}>{effortName(form.effort)}</option>{/if}{#each efforts as x (x)}<option value={x}>{effortName(x)}</option>{/each}</select></label>
         </div>
-        {#if form.provider === "codex"}<p class="muted hint">{t("Codex читає файли командами, тож про кожне читання теж питає дозволу, а пошук в інтернеті має лише з роллю, у якій його ввімкнено. Дім через Mozok він бачить без запитів.")}</p>{/if}
+        {#if form.provider === "codex" && !form.role}<p class="muted hint">{t("Codex читає файли командами, тож про кожне читання теж питає дозволу, а пошук в інтернеті має лише з роллю, у якій його ввімкнено. Дім через Mozok він бачить без запитів.")}</p>{/if}
         {#if info.roles?.length}
           <label><span class="muted">{t("Роль")}</span>
             <select bind:value={form.role}>{#if form.role && !info.roles.some((r) => r.id === form.role)}<option value={form.role} disabled>{t("невідома: виберіть іншу")}</option>{/if}<option value="">{t("звичайний агент")}</option>{#each info.roles.filter((r) => !r.hidden || r.id === form.role) as r (r.id)}<option value={r.id}>{r.title}</option>{/each}</select></label>
           {#if form.role}<p class="muted hint">{info.roles.find((r) => r.id === form.role)?.note ?? ""}</p>{/if}
+          {#if form.provider === "codex"}{#each codexHints(info.roles.find((r) => r.id === form.role)) as hint (hint)}<p class="muted hint">{hint}</p>{/each}{/if}
         {/if}
         <label><span class="muted">{t("Робоча тека")}</span><input bind:value={form.cwd} spellcheck="false" placeholder={info.default_cwd} /></label>
         <div class="row">

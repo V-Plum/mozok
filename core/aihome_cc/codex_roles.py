@@ -3,7 +3,8 @@
 Інструменти в Codex інші, ніж у Claude Code: файли він читає командами оболонки, тож «лише читати файли» тут немає —
 наглядач бачить дім через mozok_*, а файлів на комп'ютері не відкриває. Перелік нижче — те, що роль має; усе інше,
 зокрема невідоме, — відмова. Власна роль (own_roles.py), що має команди чи правки, у Codex завжди питає про кожну, як «Майстер»:
-сам він питає не про все. Модуль без сторонніх залежностей: його читає й хук (codex_guard.py), що стартує на кожен виклик.
+сам він питає не про все. Про пошук в інтернеті Codex не питає ніколи, тож роль, яка питає про кожну зміну, його тут не має.
+Модуль без сторонніх залежностей: його читає й хук (codex_guard.py), що стартує на кожен виклик.
 """
 from __future__ import annotations
 import os
@@ -55,12 +56,27 @@ FIRST = ("Mozok: команду, що починається з param, using ч�
 _NEW = ("request_permissions_tool", "config_tools", "multi_agent_v2", "host_skills_read", "multi_env_copy_file")
 
 
+def _has(r: dict) -> list[str]:
+    """Можливості власної ролі, які вона справді має в Codex."""
+    return [c for c in r["cli"] if c in _OWN and not (c == "web" and r["ask"])]
+
+
+def role_words(role: str, words: str) -> str:
+    """Слова ролі без обіцянок того, чого в Codex немає."""
+    r = None if role in TOOLS else own_roles.find(role)
+    return words if r is None else own_roles.words({**r, "cli": _has(r)})
+
+
+def search(role: str) -> str:
+    return "live" if SEARCH in (tools(role) or ()) else "disabled"
+
+
 def tools(role: str) -> frozenset | None:
     """Інструменти ролі: вбудованої чи власної; None — такої ролі розмова з Codex не має."""
     if role in TOOLS:
         return TOOLS[role]
     r = own_roles.find(role) if role else None
-    return None if r is None else _CALM | {_OWN[c] for c in r["cli"] if c in _OWN}
+    return None if r is None else _CALM | {_OWN[c] for c in _has(r)}
 
 
 def _acts(role: str) -> bool:
@@ -108,7 +124,7 @@ def asks(role: str, tool: str) -> bool:
 def flags(role: str) -> list[str]:
     have = tools(role) or frozenset()
     off = [*_OFF, *(() if SHELL in have else ("shell_tool",))]
-    return [x for f in off for x in ("-c", f"features.{f}=false")] + ["-c", NO_TYPING, "-c", f'web_search="{"live" if SEARCH in have else "disabled"}"'] + [x for c in _BARE if role in BARE for x in ("-c", c)]
+    return [x for f in off for x in ("-c", f"features.{f}=false")] + ["-c", NO_TYPING, "-c", f'web_search="{search(role)}"'] + [x for c in _BARE if role in BARE for x in ("-c", c)]
 
 
 def config(servers) -> dict:

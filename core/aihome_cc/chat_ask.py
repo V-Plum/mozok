@@ -43,7 +43,8 @@ class ChatAsk:
             self.emit("note", text=f"Роль «{agent_roles.title(role)}» не має інструмента {tool[:80]}: відмовлено.")
             return {"allow": False, "message": why}
         self.reg.verify_rules()
-        once = agent_roles.asks_always(role) or chat_rules.only_once(tool, data)                 # правила «завжди» й «на час» на таку розмову не діють
+        plan_role = bool(role) and self.meta.get("provider") == "codex" and self.meta.get("mode") == "plan"      # у «плані» Codex команди лишаються: кожна — за згодою
+        once = agent_roles.asks_always(role) or plan_role or chat_rules.only_once(tool, data)    # правила «завжди» й «на час» на таку розмову не діють
         touched = self._touches(tool, data) or [None] if tool in FILE_TOOLS else self._touches(tool, data)      # у Codex одна правка буває на кілька файлів
         for path in touched if self.is_errand() else []:      # доручення править файли лише у своїй теці (AH-244); перший рубіж — хук
             root = self.meta.get("cwd") or DEFAULT_CWD

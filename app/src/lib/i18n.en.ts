@@ -2206,6 +2206,7 @@ export const EN: Record<string, string> = {
   "Для входу термінал покаже посилання: натисніть або скопіюйте його й увійдіть у своєму браузері. Claude Code дасть код, який треба вставити в термінал; Codex — код, який треба ввести на сторінці.": "To sign in, the terminal shows a link: click or copy it and sign in with your own browser. Claude Code gives a code to paste into the terminal; Codex gives a code to type on the page.",
   "Codex читає файли лише командами, а команд ця роль не має: файлів на комп'ютері він не побачить.": "Codex reads files only with commands, and this role has none: it will not see the files on the computer.",
   "У Codex роль питає про кожну команду й правку, на яку ви не дали сталого дозволу, навіть якщо в ній вибрано не питати.": "In Codex the role asks about every command and edit without a standing permission, even if it is set not to ask.",
+  "Codex шукає в інтернеті без запиту, тож роль, яка питає про кожну зміну, пошуку в ньому не має.": "Codex searches the web without asking, so a role that asks about every change has no search there.",
   "Роль агентів збережено": "Agent role saved",
   "Роль агентів вилучено": "Agent role removed",
   "Ролі агентів змінено не через Mozok": "Agent roles were changed outside Mozok",

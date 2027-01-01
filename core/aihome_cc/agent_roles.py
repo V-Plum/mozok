@@ -53,6 +53,8 @@ ROLES: dict[str, dict] = {
 _GROUPS = {"files": _READ, "edit": _READ | frozenset(_EDIT), "web": frozenset({"WebFetch", "WebSearch"}),
            "shell": frozenset({"Bash", "PowerShell", "Monitor", "BashOutput", "KillShell", "TaskOutput", "TaskStop"})}
 _WATCH = frozenset({"BashOutput", "TaskOutput", "KillShell", "TaskStop"})      # вивід і зупинка вже дозволеної команди: питати нема про що
+# Запити дозволу Codex, названі самим Mozok: до якого інструмента ролі вони належать. Ширші права й теки роль не отримує.
+_CODEX = {"CodexRemove": "Edit", "CodexNetwork": "Bash"}
 NETWORK_TOPICS = ("network", "safety")
 # Перелік того, що роль «голос» має, а не чого не має: новий інструмент сам до неї не потрапить. Немає журналу, сесій агентів,
 # дошки й огляду (state): там назви й слова інших розмов.
@@ -114,7 +116,7 @@ def known(role: str) -> bool:
 
 
 def describe() -> list[dict]:
-    own = [{"id": r["id"], "title": r["title"], "note": r["note"], "own": True, "cli": r["cli"], "snapshot": "home" in r["areas"]} for r in own_roles.listed()]
+    own = [{"id": r["id"], "title": r["title"], "note": r["note"], "own": True, "cli": r["cli"], "ask": r["ask"], "snapshot": "home" in r["areas"]} for r in own_roles.listed()]
     return [{"id": k, "title": r["title"], "note": r["note"], "snapshot": r["snapshot"], **({"hidden": True} if r.get("hidden") else {})} for k, r in ROLES.items()] + own
 
 
@@ -158,7 +160,7 @@ def cli_refusal(role: str, tool: str, own_skill: bool = False) -> str | None:
     if r is None:
         return "Mozok: роль цієї розмови невідома, усі дії заборонено."
     cli = r["cli"]
-    if cli is None or tool in cli or tool == "Skill" and own_skill:
+    if cli is None or _CODEX.get(tool, tool) in cli or tool == "Skill" and own_skill:
         return None
     return f"Mozok: роль «{r['title']}» не має інструмента {tool[:80]}. Виклик не виконано, власника не питали; якщо це потрібно, скажіть йому у відповіді."
 

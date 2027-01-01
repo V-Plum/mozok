@@ -90,7 +90,10 @@ class CodexRole:
             raise ChatError("У налаштуваннях Codex задано власні інструкції (model_instructions_file), а запитання з пристрою їх бачити не має. " + self._way_out("Приберіть їх із config.toml"))
         if not isinstance(have, dict) or any(not _NAME.fullmatch(str(n)) for n in have):      # назву, яку не вписати в налаштування, не вимкнути
             raise ChatError("Не вдалося вимкнути чужі сервери MCP для розмови з роллю; розмову не почато.")
-        return {"config": {**codex_roles.config(have), "mcp_servers.mozok.env.MOZOK_CHAT_KEY": self.key}, "developerInstructions": codex_roles.prompt(role, codex_roles.ERRAND_WORDS if role == codex_roles.ERRAND else agent_roles.get(role)["prompt"], self._role_mode() == "plan")}
+        if codex_roles.search(role) == "disabled" and cfg.get("web_search") not in (None, "disabled"):      # про пошук Codex не питає: або його немає, або немає розмови
+            raise ChatError("Налаштування Codex вмикають пошук в інтернеті, якого роль цієї розмови не має; розмову не почато.")
+        words = codex_roles.ERRAND_WORDS if role == codex_roles.ERRAND else codex_roles.role_words(role, agent_roles.get(role)["prompt"])
+        return {"config": {**codex_roles.config(have), "mcp_servers.mozok.env.MOZOK_CHAT_KEY": self.key}, "developerInstructions": codex_roles.prompt(role, words, self._role_mode() == "plan")}
 
     def _role_sources(self, got: dict) -> None:
         """Запитання голосу надсилає пристрій, який міг потрапити в чужі руки, а файл інструкцій користувача (~/.codex/AGENTS.md) Codex

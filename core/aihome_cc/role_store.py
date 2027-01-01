@@ -217,7 +217,7 @@ class RoleStore:
     def _revoke(self, rid: str) -> None:
         """Сталі дозволи розмов і доручень із цією роллю. До запису ролі: не вдалося — роль лишається, якою була."""
         try:
-            for part in (getattr(self.facade, "chats", None), getattr(self.facade, "errands", None)):
+            for part in (getattr(self.facade, "errands", None), getattr(self.facade, "chats", None)):      # спершу ті, чий запис на диск може не вдатися
                 if part is not None:
                     part.role_changed(rid)
         except (AgentError, OSError) as e:

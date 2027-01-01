@@ -15,8 +15,8 @@ def settle(cond, t=4.0):
     return bool(cond())
 
 log = logging.getLogger("t"); log.addHandler(logging.NullHandler()); log.propagate = False
-tmp = pathlib.Path(tempfile.mkdtemp()); work = tmp / "work"; work.mkdir(); servers = []
-def spawn(argv, cwd): servers.append(Server(argv, cwd)); return servers[-1]
+tmp = pathlib.Path(tempfile.mkdtemp()); work = tmp / "work"; work.mkdir(); servers, ways = [], {}
+def spawn(argv, cwd): servers.append(Server(argv, cwd, **ways)); return servers[-1]
 reg = ch.ChatRegistry(log, state=paths.STATE, exe=lambda: None, spawn=spawn, ask_wait=3, reaper=False, codex=C.CodexCli(log, exe=lambda: "codex.exe", spawn=lambda argv: Server(argv), background=False))
 f = types.SimpleNamespace(journal=types.SimpleNamespace(add=lambda *a, **k: None), chats=reg, errands=None); S = rs.RoleStore(f, log, path=tmp / "r.json")
 def role(title, *cli, **k): return S.save({"title": title, "note": "", "text": f"Слова «{title}»\nдругий рядок", "areas": {"home": "read"}, "cli": list(cli), "ask": False, **k})["id"]
@@ -35,6 +35,16 @@ for name, rid, shell, acts, web in (("дім", NONE, 0, 0, 0), ("файли", FI
     check(f"{name}: слова людини й межі", "другий рядок" in words and "only for reading: home" in words and ("apply_patch" in words) == (rid == EDIT) and ("shell command in its own call" in words) == bool(shell))
     check(f"{name}: хук отримує визначення, а не id", f"--role {ro.wire(rid)} --ask " in tomllib.loads(fl[0])["hooks"]["PreToolUse"][0]["hooks"][0]["command"]); reg.close(x.meta["id"])
 x, s = go(EDIT, "plan"); check("«план»: правок немає і для власної ролі", "plan mode" in s.of("thread/start")[0]["developerInstructions"] and CX.refusal(EDIT, CX.PATCH, True) and not CX.refusal(EDIT, CX.PATCH)); reg.close(x.meta["id"])
+ASKW = role("Питає й шукає", "files", "web", ask=True); x, s = go(ASKW); words = s.of("thread/start")[0]["developerInstructions"]
+check("про пошук Codex не питає, тож роль, яка питає про все, його не має", 'web_search="disabled"' in flags(s) and not CX.item_ok(ASKW, {"type": "webSearch"}) and CX.item_ok(WEB, {"type": "webSearch"})); reg.close(x.meta["id"])
+check("…і слова агентові не обіцяють того, чого в Codex немає", "nothing else" in words and "другий рядок" in words and "read files, search the web" in ro.get(ASKW)["prompt"] and CX.role_words("maker", "як є") == "як є")
+def starts(rid, value):
+    ways["cfg"] = {"web_search": value}; n = len(servers)
+    try: go(rid)
+    except ch.ChatError: pass
+    finally: ways.clear(); [reg.close(k) for k in list(reg.chats)]
+    return any(s.of("thread/start") for s in servers[n:])
+check("пошук увімкнено всупереч ролі — розмови немає", not starts(NONE, "live") and starts(NONE, "disabled") and starts(WEB, "live"))
 
 # ---- події ----
 CMD = {"type": "commandExecution", "id": "e1", "command": "whoami", "cwd": str(work), "status": "inProgress"}
@@ -51,6 +61,19 @@ def ask(rid, **meta):
     if c: x.answer(c["req"], False, "", "ui")
     t.join(5); reg.close(x.meta["id"]); return c
 check("сталий дозвіл діє лише там, де роль дозволяє не питати", ask(role("Питає", "shell", ask=True), allow=["Bash: whoami"]) is not None and ask(SHELL) is not None and ask(SHELL, allow=["Bash: whoami"]) is None)
+check("«план»: сталі й тимчасові дозволи не діють", ask(SHELL, allow=["Bash: whoami"], mode="plan") is not None)
+def verdict(rid, kind, **more):
+    """Чи дійшов запит Codex до людини: роль, що цього не має, відмовляє сама."""
+    x, s = go(rid); n = x.seq; out = []
+    if kind == "net": req = ("item/commandExecution/requestApproval", {"itemId": "n1", "command": "whoami", "cwd": str(work), "networkApprovalContext": {"host": "example.com", "protocol": "https"}})
+    else: s.item("started", type="fileChange", id="n1", changes=[{"path": str(work / "a.txt"), "kind": {"type": "delete"}, "diff": "a"}]); settle(lambda: (x._items.get("n1") or {}).get("edits")); req = ("item/fileChange/requestApproval", {"itemId": "n1"})
+    t = threading.Thread(target=lambda: out.append(x._decision(*req)[0])); t.start()
+    card = lambda: next((e for e in x.events if e["kind"] == "ask" and e["seq"] > n), None); settle(lambda: card() or out, 2); c = card()
+    if c: x.answer(c["req"], True, "", "ui")
+    t.join(5); reg.close(x.meta["id"]); return c["name"] if c else None, (out or [{}])[0].get("decision")
+check("вилучити файл може роль, що править; мережа для команди — роль, що має команди", verdict(EDIT, "remove") == ("CodexRemove", "accept") and verdict(SHELL, "net") == ("CodexNetwork", "accept"))
+check("…а решта — ні, і ширших прав не отримує жодна", ro.cli_refusal(SHELL, "CodexRemove") and ro.cli_refusal(EDIT, "CodexNetwork") and ro.cli_refusal("watcher", "CodexRemove") and all(ro.cli_refusal(r, t) for r in (SHELL, EDIT) for t in ("CodexPermissions", "CodexFolderWrite", "CodexInput")))
+check("…і в переліку інструментів Claude Code цих назв немає", not any("Codex" in a for r in (SHELL, EDIT) for a in ro.tools_arg(r)))
 
 # ---- хук окремим процесом ----
 state = tmp / "state"; state.mkdir(); conf = tmp / "ask.json"; conf.write_text("{}", encoding="utf-8")

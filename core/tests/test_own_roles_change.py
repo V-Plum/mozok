@@ -61,7 +61,7 @@ check("…on the disk as well", "git pull" not in reg.file.read_text(encoding="u
 give(); keep = e._save
 def broken(*a, **k): raise OSError("диск")
 e._save = broken; said = refused(S.save, {**LESS, "id": R}, part="не знято"); e._save = keep
-check("they could not be removed: the role stays as it was", said and own.find(R)["cli"] == BASE["cli"])
+check("they could not be removed: the role stays as it was", said and own.find(R)["cli"] == BASE["cli"] and have()[:2] == [True] * 2)
 
 # ---- знімок дому ----
 reg.snapshot_fn = lambda: "СТАН ДОМУ"; n = reg.create("Знімок", cwd, role=R, snapshot=True); S.save({**LESS, "id": R}); n.send("що вдома", "ui")

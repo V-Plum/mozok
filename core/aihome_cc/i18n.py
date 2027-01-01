@@ -16,7 +16,7 @@ LANGS = ("uk", "en")
 
 EN = {
     "Дім": "Home",
-    "Пристрої, історія, автоматизації, модель дому; кадри камер і дашбордів — щоразу за вашою згодою": "Devices, history, automations, the home model; pictures from cameras and dashboards — each with your consent",
+    "Пристрої, історія, автоматизації, модель дому; кадри камер і дашбордів — за вашою згодою": "Devices, history, automations, the home model; pictures from cameras and dashboards — with your consent",
     "Оновлення та перезапуски Home Assistant": "Home Assistant updates and restarts",
     "Роутер, точки доступу, пристрої в мережі": "Router, access points, devices on the network",
     "Огляд і журнал усього Mozok, зокрема дому й мережі; завдання, дії, перевірки, сповіщення, налаштування. Зі змінами — ще й повідомлення іншим агентам, які цієї ролі не мають": "Overview and journal of all of Mozok, the home and the network included; jobs, actions, checks, notifications, setup. With changes — also messages to other agents, which do not have this role",
