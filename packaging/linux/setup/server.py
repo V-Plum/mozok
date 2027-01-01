@@ -7,10 +7,12 @@ import grp
 import re
 import shutil
 import socket
+import stat
 
 from layout import AGENT, CORE, run
 from words import Fail, t
 
+ROOTS = "/etc/ssl/certs/ca-certificates.crt"
 NEED = 2 * 2 ** 30                   # free space for the program
 SYSTEMD = 249                        # Ubuntu 22.04; older ones were not tried
 PORTS = (("127.0.0.1", 8787, socket.SOCK_STREAM), ("0.0.0.0", 8788, socket.SOCK_STREAM), ("0.0.0.0", 8788, socket.SOCK_DGRAM))
@@ -27,9 +29,18 @@ def check() -> None:
     got = re.match(r"systemd (\d+)", run("systemctl", "--version").stdout)
     if not got or int(got[1]) < SYSTEMD:
         raise Fail(t(f"Потрібна systemd {SYSTEMD} або новіша (Ubuntu 22.04, Debian 12).", f"systemd {SYSTEMD} or newer is needed (Ubuntu 22.04, Debian 12)."))
-    if not os.path.exists("/etc/ssl/certs/ca-certificates.crt"):
+    if not os.path.exists(ROOTS):
         raise Fail(t("Немає кореневих сертифікатів. Встановіть їх: sudo apt install ca-certificates", "There are no root certificates. Install them: sudo apt install ca-certificates"))
-    for d in ("/opt", "/var/lib"):
+    space("/opt", "/var/lib")
+    for d in ("/", "/opt", "/etc", "/usr/local", "/var", "/var/lib"):      # who can write there can replace the program of root
+        st = os.stat(d) if os.path.isdir(d) else None
+        if st and (st.st_uid or st.st_mode & stat.S_IWOTH or st.st_mode & stat.S_IWGRP and st.st_gid and d != "/usr/local"):
+            raise Fail(t(f"У теку {d} може писати не лише root. Виправте: sudo chown root:root {d} && sudo chmod 755 {d}",
+                         f"Not only root can write to {d}. To fix it: sudo chown root:root {d} && sudo chmod 755 {d}"))
+
+
+def space(*places) -> None:
+    for d in places:
         if shutil.disk_usage(d if os.path.isdir(d) else "/").free < NEED:
             raise Fail(t(f"Замало місця в {d}: потрібно 2 ГБ.", f"Not enough space in {d}: 2 GB are needed."))
 

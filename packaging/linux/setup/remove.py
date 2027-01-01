@@ -7,6 +7,7 @@ import sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import layout                        # noqa: E402
+import record                        # noqa: E402
 import units                         # noqa: E402
 from words import Fail, ask, main, say, t, yes      # noqa: E402
 
@@ -26,9 +27,11 @@ def uninstall(argv: list[str]) -> int:
             return 1
     elif not yes(t("Видалити Mozok із цього сервера? Дані й ключ до паролів залишаться.", "Remove Mozok from this server? The data and the key to the passwords stay.")):
         return 1
+    if layout.run("systemctl", "is-active", "mozok-update.service", ok=True).stdout.strip() == "activating":
+        raise Fail(t("Триває оновлення. Дочекайтесь його кінця.", "An update is running. Wait for it to end."))
     units.remove()
     if argv:
-        for d in (layout.CORE, layout.AGENT, layout.ETC):
+        for d in (layout.CORE, layout.AGENT, layout.ETC, record.DIR):
             if os.path.lexists(d):
                 shutil.rmtree(d)     # does not follow links
         for user in ("mozok-agent", "mozok"):

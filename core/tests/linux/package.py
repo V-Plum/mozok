@@ -71,6 +71,13 @@ def refusals(top):
         check("a taken port is named before anything is changed", r.returncode == 1 and "8788" in r.stderr and not OPT.exists() and not KEY.exists(), r)
 
 
+def open_folder(top):
+    os.chmod("/opt", 0o777)          # так воно на машинах GitHub
+    r = sh(str(top / "install"))
+    check("a folder anyone can write to is refused", r.returncode == 1 and "chmod 755 /opt" in r.stderr and not OPT.exists() and not KEY.exists(), r)
+    os.chmod("/opt", 0o755)
+
+
 def places():
     bad = [p for p in [OPT, *OPT.rglob("*")] if os.lstat(p).st_uid or os.lstat(p).st_gid or not p.is_symlink() and os.lstat(p).st_mode & (stat.S_IWGRP | stat.S_IWOTH | stat.S_ISUID | stat.S_ISGID)]
     check("the program is root's and nobody else can change it", not bad, bad[:5])
@@ -88,6 +95,7 @@ def main(archive):
     with tempfile.TemporaryDirectory() as tmp:
         os.chmod(tmp, 0o755)
         top = unpack(archive, tmp)
+        open_folder(top)
         refusals(top)
         r = sh(str(top / "install"))
         check("it installs", r.returncode == 0 and "sudo mozok owner" in r.stdout, r.stdout + r.stderr + log())

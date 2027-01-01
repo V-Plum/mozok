@@ -10,6 +10,8 @@ from layout import COMMAND, UNITS, release, run
 from words import Fail, t
 
 HEALTH = "http://127.0.0.1:8787/health"
+MUST = ("mozok.socket", "mozok-owner.socket", "mozok-agent.socket")      # IPv6 may be missing on a computer
+ASKED = ("mozok-agent.service", "mozok-update.service")      # started by the core and by the command, not with the system
 SILENT = 300                         # s: a live core may take its time on a slow computer
 
 
@@ -36,7 +38,28 @@ def _place(src: pathlib.Path, dst: pathlib.Path, mode: int) -> None:
 
 
 def enable(place: pathlib.Path) -> None:
-    run("systemctl", "enable", *sorted(u for u in release(place)["units"] if u != "mozok-agent.service"))      # that one is started by the core
+    run("systemctl", "enable", *sorted(u for u in release(place)["units"] if u not in ASKED))
+
+
+def active(name: str) -> bool:
+    return run("systemctl", "is-active", name, ok=True).stdout.strip() == "active"
+
+
+def sockets(place: pathlib.Path) -> dict:
+    return {u: (place / "units" / u).read_bytes() for u in release(place)["units"] if u.endswith(".socket")}
+
+
+def stop(place: pathlib.Path) -> None:
+    """Close the sockets of a release. The agents go first: while the core's ports are free, nobody of theirs is there to take them."""
+    run("systemctl", "stop", "mozok-agent.socket", "mozok-agent.service")
+    run("systemctl", "stop", "mozok.service", *sockets(place))
+
+
+def open_sockets(place: pathlib.Path) -> None:
+    for u in sorted(sockets(place)):
+        r = run("systemctl", "start", u, ok=True)
+        if r.returncode and u in MUST:
+            raise Fail(r.stderr.strip()[:600])
 
 
 def remove() -> None:

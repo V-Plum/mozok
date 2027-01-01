@@ -52,6 +52,8 @@ jobs:
         run: gh run download ${{ github.run_id }} -n mozok-linux -D target/linux
       - name: Install, set up, remove
         run: sudo GITHUB_ACTIONS=true /usr/bin/python3 -X utf8 core/tests/linux/package.py target/linux/mozok-linux-x86_64.tar.gz
+      - name: Update, and back when the new version does not work
+        run: sudo GITHUB_ACTIONS=true /usr/bin/python3 -X utf8 core/tests/linux/package_update.py target/linux/mozok-linux-x86_64.tar.gz
   debian:
     # Debian has no runner of its own: a container with systemd as its first process
     needs: build
@@ -68,9 +70,12 @@ jobs:
         run: gh run download ${{ github.run_id }} -n mozok-linux -D target/linux
       - name: Debian with systemd
         run: |
-          printf 'FROM debian:%s\nRUN apt-get update -q && apt-get install -y -q systemd systemd-sysv dbus ca-certificates python3 iproute2\nCMD ["/lib/systemd/systemd"]\n' ${{ matrix.version }} | docker build -q -t box -
+          printf 'FROM debian:%s\nRUN apt-get update -q && apt-get install -y -q systemd systemd-sysv dbus ca-certificates python3 iproute2\nCMD ["/bin/sh", "-c", "mount --make-rshared / && exec /lib/systemd/systemd"]\n' ${{ matrix.version }} | docker build -q -t box -
           docker run -d --name box --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup --tmpfs /run --tmpfs /run/lock -v "$PWD:/repo:ro" box
           for i in $(seq 30); do docker exec box systemctl is-system-running 2>/dev/null | grep -q "running\|degraded" && break; sleep 1; done
           docker exec box systemctl --version | head -1
+      # rshared: on a real computer systemd does that itself, and without it services do not see their credentials
       - name: Install, set up, remove
         run: docker exec -e GITHUB_ACTIONS=true -e LANG=C.UTF-8 box python3 -X utf8 /repo/core/tests/linux/package.py /repo/target/linux/mozok-linux-x86_64.tar.gz
+      - name: Update, and back when the new version does not work
+        run: docker exec -e GITHUB_ACTIONS=true -e LANG=C.UTF-8 box python3 -X utf8 /repo/core/tests/linux/package_update.py /repo/target/linux/mozok-linux-x86_64.tar.gz

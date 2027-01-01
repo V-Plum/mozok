@@ -1,9 +1,9 @@
 """Архів Mozok для Linux: власний Python, ядро, сторінка, юніти systemd і установник (AH-318).
 
-    python3.13 stage_linux.py [версія]     # лише на Linux x86_64, після `bun run build`; → target/linux/mozok-linux-x86_64.tar.gz
+    python3.13 stage_linux.py     # лише на Linux x86_64, після `bun run build`; → target/linux/mozok-linux-x86_64.tar.gz
 
 Python — збірка python-build-standalone (потрібна лише glibc від 2.17), пакети — з core/requirements-linux.lock; і те, і те
-звіряється за SHA-256. Версія — з aihome_cc/__init__.py; інша потрібна лише перевіркам оновлення.
+звіряється за SHA-256. Версія — з aihome_cc/__init__.py.
 """
 import hashlib
 import json
@@ -59,14 +59,14 @@ def _compile(py: pathlib.Path, where: pathlib.Path, mode: str) -> None:
 
 def build(version: str) -> pathlib.Path:
     top = OUT / f"mozok-{version}"
+    updater = json.loads((ROOT / "app/src-tauri/tauri.conf.json").read_text(encoding="utf-8"))["plugins"]["updater"]      # той самий ключ підпису, що й у Windows
     shutil.rmtree(OUT, ignore_errors=True)
     top.mkdir(parents=True)
     python_dir(top / "python")
     copy_core(top / "core")
-    init = top / "core/aihome_cc/__init__.py"
-    init.write_text(re.sub(r'(?m)^__version__ = ".*"$', f'__version__ = "{version}"', init.read_text(encoding="utf-8")), encoding="utf-8")
     _compile(top / "python/bin/python3", top / "core", "unchecked-hash")
     shutil.copytree(PACK / "setup", top / "setup", ignore=shutil.ignore_patterns("__pycache__"))
+    (top / "setup/source.json").write_text(json.dumps({"url": "https://github.com/V-Plum/mozok/releases", "key": updater["pubkey"]}) + "\n", encoding="utf-8")
     (top / "units").mkdir()
     units = sorted(p.name for p in PACK.iterdir() if p.suffix in (".service", ".socket"))
     for u in units:
@@ -91,5 +91,4 @@ def build(version: str) -> pathlib.Path:
 if __name__ == "__main__":
     if sys.platform != "linux" or platform.machine() != "x86_64":
         sys.exit("Збирати треба на Linux x86_64.")
-    mine = re.search(r'(?m)^__version__ = "(.+)"$', (CORE / "aihome_cc/__init__.py").read_text(encoding="utf-8"))[1]
-    build(sys.argv[1] if len(sys.argv) > 1 else mine)
+    build(re.search(r'(?m)^__version__ = "(.+)"$', (CORE / "aihome_cc/__init__.py").read_text(encoding="utf-8"))[1])

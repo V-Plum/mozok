@@ -5,6 +5,7 @@
     /usr/local/lib/systemd/system     the units; /etc stays for the owner's own changes
     /etc/mozok/vault.key              the key to the password store
     /var/lib/mozok, /var/lib/mozok-agent    data of the core and of the agents
+    /var/lib/mozok-update             what the updater remembers (record.py)
 
 Root never reads or writes inside the two data folders: their owners could put a link there.
 """
@@ -20,7 +21,7 @@ import tempfile
 from words import Fail, t
 
 OPT = pathlib.Path("/opt/mozok")
-RELEASES, CURRENT = OPT / "releases", OPT / "current"
+RELEASES, CURRENT, RECOVER = OPT / "releases", OPT / "current", OPT / "recover"
 UNITS = pathlib.Path("/usr/local/lib/systemd/system")
 COMMAND = pathlib.Path("/usr/local/bin/mozok")
 ETC = pathlib.Path("/etc/mozok")
@@ -114,8 +115,12 @@ def put(src: pathlib.Path) -> pathlib.Path:
 
 def switch(place: pathlib.Path) -> None:
     """Make a release the one in use, in one step."""
-    tmp = OPT / ".current"
+    link(CURRENT, place)
+
+
+def link(name: pathlib.Path, place: pathlib.Path) -> None:
+    tmp = OPT / ("." + name.name)
     tmp.unlink(missing_ok=True)
     os.symlink(place.relative_to(OPT), tmp)
-    os.replace(tmp, CURRENT)
+    os.replace(tmp, name)
     _flush(OPT)

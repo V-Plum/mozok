@@ -1,0 +1,16 @@
+# `sudo mozok update` starts this; nothing starts it by itself (AH-318).
+[Unit]
+Description=Mozok: update to the newest release
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+# the updater itself fell: the old version has to come back
+OnFailure=mozok-recover.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/mozok/current/python/bin/python3 -I -B -X utf8 /opt/mozok/current/setup/update.py
+TimeoutStartSec=45min
+UMask=0022
+PrivateTmp=yes
+ProtectHome=yes

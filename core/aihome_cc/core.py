@@ -144,6 +144,8 @@ class AppCore:
         try:                                                                   # оболонка повернула попередню версію (AH-280): слід у журналі
             from . import shell_update
             shell_update.note(self.facade.journal, self.log)
+            from . import linux_update                                         # те саме на сервері (AH-318)
+            linux_update.note(self.facade.journal, self.log)
         except Exception as e:                                                 # noqa: BLE001 — нотатка не має зірвати старт
             self.log.warning("повернення версії: нотатку не записано: %r", e)
         from .standing_rules import Rules
