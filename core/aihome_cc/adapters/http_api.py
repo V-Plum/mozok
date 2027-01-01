@@ -46,6 +46,7 @@ from .. import ha_link, web_push, web_tls
 from . import (http_agents, http_approvals, http_backups, http_board, http_chats, http_data, http_home, http_network, http_overview, http_owner, http_read, http_setup, http_web)
 from .http_shared import shared
 from .http_agents import _FromChat
+from .http_stop import halt
 from .http_base import AGENT_SETUP, AGENT_WRITES, COOKIE, COOKIE_TLS, FULL_ONLY, NO_AGENTS, OPEN_READ_DAYS, ORIGINS, agent_path
 from .http_guard import _LanGuard, _LocalGuard, _PageHeaders, local_host_ok, page_csp
 
@@ -151,15 +152,14 @@ class HttpApi:
 
         async def close():
             nonlocal server, task, port, finder
+            web.listening = False              # одразу: доки старий сервер дозакривається, вікно не каже «увімкнено»
             if finder is not None:
                 finder.close()
                 finder = None
             if server is not None:
-                server.should_exit = True
-                await asyncio.gather(task, return_exceptions=True)
+                await halt(server, task, self.log)
                 self.log.info("доступ із мережі: порт %s закрито", port[0])
             server = task = port = None
-            web.listening = False
 
         try:
             while not stop.is_set():
@@ -259,7 +259,6 @@ class HttpApi:
             if task.done() and task.exception():
                 self.log.error("HTTP-адаптер упав: %r", task.exception())
         finally:
-            server.should_exit = True
             stopper.cancel()
-            await asyncio.gather(task, lan_task, return_exceptions=True)
+            await asyncio.gather(halt(server, task, self.log), lan_task, return_exceptions=True)
             self.log.info("HTTP-адаптер зупинено")

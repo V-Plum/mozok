@@ -175,6 +175,8 @@ async def no_finder(port, tls=lambda: False):
 http_api.discovery.start = no_finder
 srv = http_api.HttpApi.__new__(http_api.HttpApi)
 srv.facade, srv.log, srv.static_dir, srv.port = f, log, static, 8787
+servers, Server_ = [], http_api.uvicorn.Server
+http_api.uvicorn.Server = lambda c: servers.append(Server_(c)) or servers[-1]
 loop = asyncio.new_event_loop(); stop = asyncio.Event()
 def run():
     asyncio.set_event_loop(loop); loop.run_until_complete(srv._lan_loop(stop, "SHELL" * 8))
@@ -263,7 +265,11 @@ st, _, _ = get("/api/v1/web/pair", method="POST", body=json.dumps({"code": "0", 
 check("a large body over TLS", st in (403, 413))
 
 # ---- HTTP вимкнено ----
+class Ghost:      # з'єднання, якого давно немає, а сервер його ще чекає: так порт не відкрився власникові (AH-339)
+    def shutdown(s): pass
+servers[-1].server_state.connections.add(Ghost())
 live.set_plain(False); t0 = time.time()
+check("while the old server is closing the window does not say the port is open", until(lambda: not w.listening, 3))
 def closed(s):
     s.settimeout(0.2)
     try: return s.recv(4096) == b"" or None
