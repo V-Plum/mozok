@@ -721,6 +721,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)] // на Linux вікно ядра не запускає, а шляхи тут віндовські
     fn core_place() {
         let own = CorePlace::find(Some(r"D:\House\core".into()), Some(r"C:\App".into()));
         assert_eq!(own.dir, PathBuf::from(r"D:\House\core"));

@@ -176,8 +176,9 @@ def boundary():
 
 
 def core_ports():
-    """Ядро бере порти, які тримає systemd; мережевий без дозволу власника нікого не слухає."""
+    """Ядро бере порти, які тримає systemd; мережевий без дозволу власника слухає лише цей комп'ютер."""
     import socket
+    import ssl
     import urllib.error
     import urllib.request
     end, got = time.time() + 40, ""
@@ -204,13 +205,21 @@ def core_ports():
     check("the core answers over IPv6 as well", '"mozok"' in six, six)
     pid = sh("systemctl", "show", "-p", "MainPID", "--value", "mozok").stdout.strip()
     check("the core runs as its own user", pid not in ("", "0") and os.stat(f"/proc/{pid}").st_uid == pwd.getpwnam("mozok").pw_uid, pid)
-    with socket.create_connection(("127.0.0.1", 8788), timeout=5) as s:
+    own = sh("hostname", "-I").stdout.split()[0]      # адреса в мережі: звідси з'єднання приходить не з loopback
+    with socket.create_connection((own, 8788), timeout=5) as s:
         s.settimeout(8)
         try:
             answer = s.recv(10)
         except OSError as e:
             answer = repr(e)
         check("access from the network is off: a visitor is let go at once", answer == b"" or "reset" in str(answer), answer)
+    try:                                              # а вікно на цьому ж комп'ютері працює й без доступу з мережі (AH-322)
+        with socket.create_connection(("127.0.0.1", 8788), timeout=5) as raw, ssl._create_unverified_context().wrap_socket(raw) as s:
+            s.sendall(b"GET /health HTTP/1.1\r\nHost: 127.0.0.1:8788\r\nConnection: close\r\n\r\n")
+            near = s.recv(200)
+    except OSError as e:
+        near = repr(e).encode()
+    check("this computer is served over TLS all the same", near.startswith(b"HTTP/1.1 "), near)
     asked = post("/api/v1/shutdown")
     end = time.time() + 40
     while time.time() < end and sh("systemctl", "show", "-p", "MainPID", "--value", "mozok").stdout.strip() in ("0", pid):
