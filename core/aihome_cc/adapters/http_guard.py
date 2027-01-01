@@ -1,7 +1,6 @@
 """Проміжні шари портів: чужі назви хоста й походження, заголовки сторінки, пристрої не з домашньої мережі."""
 from __future__ import annotations
 import hashlib
-import ipaddress
 import pathlib
 import socket
 import time
@@ -9,7 +8,7 @@ import time
 from starlette.responses import PlainTextResponse
 
 from .. import web_tls
-from ..web_access import is_private
+from ..web_access import is_loopback, is_private
 from .http_base import _Json
 
 
@@ -50,14 +49,6 @@ def _host_name(host: str) -> str:
     return h.rsplit(":", 1)[0] if h.count(":") == 1 else h
 
 
-def _loopback(addr: str) -> bool:
-    try:
-        ip = ipaddress.ip_address(addr)
-    except ValueError:
-        return False
-    return ip.is_loopback or bool(getattr(ip, "ipv4_mapped", None) and ip.ipv4_mapped.is_loopback)
-
-
 def local_host_ok(host: str, client: str) -> bool:
     """Основний порт: Host — цей комп'ютер за петлевою адресою (захист від DNS rebinding: чужий сайт у
     браузері власника може навести своє ім'я на 127.0.0.1, але Host тоді буде його іменем).
@@ -66,7 +57,7 @@ def local_host_ok(host: str, client: str) -> bool:
     h = _host_name(host)
     if h in ("127.0.0.1", "localhost", "::1"):
         return True
-    if _loopback(client):
+    if is_loopback(client):
         return False
     return is_private(h) or _own_name(h)
 

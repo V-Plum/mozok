@@ -153,7 +153,7 @@ class HttpApi:
 
         async def close():
             nonlocal server, task, port, finder
-            web.listening = False              # одразу: доки старий сервер дозакривається, вікно не каже «увімкнено»
+            web.listening = web.near_up = False              # одразу: доки старий сервер дозакривається, вікно не каже «увімкнено»
             was, server, task, port, finder = (server, task, port, finder), None, None, None, None
             if was[3] is not None:
                 try:
@@ -168,7 +168,9 @@ class HttpApi:
             while not stop.is_set():
                 pause = 1.0
                 try:
-                    want = (web.port, web.plain_ok) if web.enabled else None      # заборонили HTTP — відкриті без шифрування канали теж закриваємо
+                    # Заборонили HTTP або вимкнули доступ — відкриті канали теж закриваємо.
+                    lan = web.enabled
+                    want = (web.port, web.plain_ok, lan) if lan or (web.near and web.tls is not None) else None
                     tls = web.tls
                     if want is not None and tls is not None:
                         # Окремий фоновий потік: сховище паролів може мовчати довго, а ні порт із дозволеним HTTP, ні зупинка ядра
@@ -218,11 +220,14 @@ class HttpApi:
                                 app = build_app(self.facade, token, lan=True, static_dir=self.static_dir)
                                 server = uvicorn.Server(uvicorn.Config(
                                     app, log_config=None, access_log=False, lifespan="off",
-                                    http=web_tls.doorman(tls) if tls is not None else "auto",
+                                    http=web_tls.doorman(tls, lets_in=web.lets_in) if tls is not None else "auto",
                                     ws="websockets-sansio", server_header=False, proxy_headers=False))
                                 task = asyncio.create_task(server.serve(sockets=socks))
                                 port = want
-                                web.listening = True
+                                web.listening, web.near_up = lan, True
+                                if not lan:
+                                    self.log.info("порт %s приймає лише цей комп'ютер: доступ із мережі вимкнено", want[0])
+                                    continue
                                 self.log.info("доступ із мережі: %s://<адреса цього ПК>:%s (інтерфейс: %s)",
                                               "https" if tls is not None and tls.context else "http", want[0], self.static_dir)
                                 try:
