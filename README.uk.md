@@ -59,7 +59,7 @@ Home Assistant і його панелі: він стоїть поруч і бе�
 
 ## Що потрібно
 
-Для Linux (сервер на Ubuntu чи Debian, робочий стіл на Ubuntu; випуски після 0.4.1) — [docs/LINUX.uk.md](docs/LINUX.uk.md). Для Windows:
+Для Linux (сервер на Ubuntu чи Debian, робочий стіл на Ubuntu; випуски від 0.5.0) — [docs/LINUX.uk.md](docs/LINUX.uk.md). Для Windows:
 
 - Windows 11 (або Windows 10 1809+), 64-розрядна. Права адміністратора й окремий Python не потрібні: інсталятор має
   свій. На Windows 10 інсталятор завантажить Microsoft WebView2, якщо його немає.
