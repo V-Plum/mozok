@@ -30,7 +30,7 @@ n = len(jr.tail(100))
 reg2 = a.ActionRegistry(jr, log, marks)
 rows = jr.tail(100)[:len(jr.tail(100)) - n]
 check("after a crash the action is journalled as unknown — not failed, not done — with who and what", len(rows) == 1 and rows[0]["ok"] is None and rows[0]["action"] == "x.work"
-      and rows[0]["actor"] == "mcp:Agent" and rows[0]["params"] == {"n": 2} and "невідомо" in rows[0]["result"])
+      and rows[0]["actor"] == "mcp:Agent" and rows[0]["params"] == {"args": {"n": 2}} and "невідомо" in rows[0]["result"])
 check("the row says when the action had started", "(розпочато о " in rows[0]["result"] and "(started at " in i18n.tr(rows[0]["result"], "en")
       and a.interrupted(None) == a.INTERRUPTED and a.interrupted("x") == a.INTERRUPTED and a.interrupted(True) == a.INTERRUPTED and a.interrupted(10 ** 30) == a.INTERRUPTED)
 check("the text has an English form", "unknown" in i18n.tr(rows[0]["result"], "en"))

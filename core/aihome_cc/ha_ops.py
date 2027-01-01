@@ -15,13 +15,13 @@ import threading
 import time
 import urllib.error
 
-from . import os_child, paths
+from . import ha_ops_update, os_child, paths
 from . import quiet as quiet_mod
 from . import updates as updates_mod
 from .home import HomeError, link
 from .ha_compare import diff, shrink, snapshot
 from .ha_ops_base import (AFTER, EXTERNAL_LOST, EXTERNAL_TITLE, INTERRUPTED_NOT_SENT, INTERRUPTED_PC, INTERRUPTED_UNKNOWN, PC_DONE, KEEP_RUNS,
-                          KEEP_TIMES, OUTAGE_TITLE, OpsError, OpsUnknown, QUIET, STEP_TITLES, WAIT)
+                          KEEP_TIMES, OUTAGE_TITLE, OpsError, OpsNotSent, OpsUnknown, QUIET, STEP_TITLES, WAIT)
 from .ha_ops_mcp import MCP_TOOLS, mcp_execute, mcp_plan, mcp_read
 from .ha_ops_settle import Settle
 from .ha_ops_watch import Watch
@@ -302,6 +302,18 @@ class HaOps(Watch, Settle):
         if self._quiet_left() < minutes * 60:
             self._quiet(minutes)
 
+    def _unhush(self, run: dict, minutes: int, until: float) -> None:
+        """Дію не надіслано: повернути вікно тиші таким, яким воно було до прогону (`until` — коли мало скінчитись).
+        Довше за наше — його тим часом поставив хтось інший: не чіпаємо."""
+        if self._quiet_left() > minutes * 60:
+            return
+        try:
+            self._quiet(max(0.0, until - self._now()) / 60)
+            self._step(run, "quiet", "done", "Дію не надіслано — вікно тиші повернуто, як було")
+        except Exception as e:           # noqa: BLE001 — відмова лишається відмовою, але мовчання людина має бачити
+            self.log.warning("прогін %s: вікно тиші не знялось: %r", run["id"], e)
+            self._step(run, "quiet", "failed", f"Вікно тиші зняти не вдалося: вартовий мовчатиме ще до {minutes} хв")
+
     def _alive(self) -> bool:
         try:
             return self.ha.get("/api/config", 8).get("state") == "RUNNING"
@@ -322,7 +334,7 @@ class HaOps(Watch, Settle):
             self._sleep(self.poll)
 
     def _run(self, run: dict, plan: dict) -> None:
-        kind, cur = plan["kind"], ["act"]
+        kind, cur, calm = plan["kind"], ["act"], None
         try:
             if kind == "pc":
                 self._step(run, "act", "running")
@@ -344,6 +356,9 @@ class HaOps(Watch, Settle):
             if QUIET[kind]:
                 cur[0] = "quiet"
                 self._step(run, cur[0], "running")
+                left = self._quiet_left()
+                if left < QUIET[kind] * 60:      # інакше _hush нічого не змінить, і повертати буде нічого
+                    calm = self._now() + left
                 self._hush(QUIET[kind])
                 self._step(run, cur[0], "done", f"Вартовий і Home Assistant мовчать про перезапуск {QUIET[kind]} хв")
             cur[0] = "act"
@@ -352,12 +367,15 @@ class HaOps(Watch, Settle):
             self._step(run, cur[0], "done", note)
             self._after(run, plan, before, "wait", cur)
         except Exception as e:           # noqa: BLE001 — будь-який збій має стати звітом, а не тишею
+            if isinstance(e, OpsNotSent) and calm is not None:
+                self._unhush(run, QUIET[kind], calm)
             self._fail(run, cur[0], e)
 
     def _fail(self, run: dict, step: str, e: Exception) -> None:
         text = str(e) if isinstance(e, OpsError) else f"Збій: {e!r}"
-        self._step(run, step, "failed", text)
-        self._finish(run, "failed", text)
+        state = "unknown" if isinstance(e, OpsUnknown) else "failed"      # команда пішла: «не вдалося» було б неправдою (AH-260)
+        self._step(run, step, state, text)
+        self._finish(run, state, text)
 
     def _after(self, run: dict, plan: dict, before: dict, start: str, cur: list, resumed: dict | None = None) -> None:
         """Друга половина прогону — усе після дії. `start` — з якого кроку (поновлення починає не з першого)."""
@@ -437,9 +455,6 @@ class HaOps(Watch, Settle):
                 self._step(run, "act", "done", "Команду надсилали саме тоді, коли ядро перезапустилось")
             self.log.info("прогін %s: продовжую після перезапуску ядра з кроку %s", run["id"], point)
             self._after(run, plan, before, point, cur, resumed)
-        except OpsUnknown as e:          # команда пішла ще до перезапуску ядра: «не вдалося» було б неправдою (AH-260)
-            self._step(run, cur[0], "unknown", str(e))
-            self._finish(run, "unknown", str(e))
         except Exception as e:           # noqa: BLE001
             self._fail(run, cur[0], e)
 
@@ -461,11 +476,9 @@ class HaOps(Watch, Settle):
 
     def _act(self, plan: dict) -> str:
         kind = plan["kind"]
+        body = ha_ops_update.body(self.ha, plan) if plan["op"] == "update" else None      # поза try: збій тут — «не надіслано»
         try:
-            if plan["op"] == "update":
-                body = {"entity_id": plan["entity"]}
-                if plan["backup"]:
-                    body["backup"] = True
+            if body:
                 self.ha.post("/api/services/update/install", body, timeout=WAIT[kind])
                 return f"{plan['from']} → {plan['to']}" + (", з бекапом перед оновленням" if plan["backup"] else "")
             if kind == "core":

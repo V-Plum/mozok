@@ -121,6 +121,18 @@ def masked(facade, params: dict) -> dict:
         return {HIDDEN: HIDDEN}
 
 
+def scrubbed(facade, params: dict, text: str) -> str:
+    """Підсумок чи помилка дії без значень, які в її параметрах приховано: дія часто цитує те, що їй дали."""
+    try:
+        known, found = chat_text.known_secrets(facade), _leaves(params)
+        for (_p, _o, _n, v), hide in zip(found, _secret(params, found, known)):
+            if hide and str(v):
+                text = text.replace(str(v), HIDDEN)
+        return chat_text.mask(text, known)
+    except Exception:                 # noqa: BLE001
+        return HIDDEN
+
+
 def _told(tool: str, args: dict) -> dict:
     """Що з прохання агента не сказано назвою, ціллю й описом: параметри дії й висновок про оновлення (його слова)."""
     if tool == "update_review":
@@ -178,14 +190,36 @@ def journal_rule(r: dict) -> tuple[str, dict | None]:
     return r["title"] + (f" — {target}" if target else ""), {"rule": r["target"]}
 
 
-def slim_row(row: dict) -> dict:
-    """Рядок журналу для агентів і пристроїв без повного рівня: без параметрів, які хтось дав дії (їх міг написати агент)."""
-    p = row.get("params")
-    return dict(row, params={k: v for k, v in p.items() if k not in ("args", "rule")}) if isinstance(p, dict) else row
+_OWN = ("title", "target", "kind", "id", "entity", "chars", "error", "chat", "approval")      # поля, які в журнал пише саме ядро
+
+
+def slim_row(row: dict, agent: bool = False) -> dict:
+    """Рядок журналу для агентів і пристроїв без повного рівня: без параметрів, які хтось дав дії (їх міг написати агент), також у рядках,
+    записаних до AH-340. Агентові — й без тексту чужої помилки: він цитує те, що просили."""
+    p, name = row.get("params"), str(row.get("action") or "")
+    if name == "mcp.rule" and not (isinstance(p, dict) and "rule" in p) and " = " in str(row.get("result")):
+        row = dict(row, result=str(row["result"]).split(" (", 1)[0])
+    if not isinstance(p, dict):
+        return row
+    row = dict(row, params={k: v for k, v in p.items() if k in _OWN and not (agent and k == "error")})
+    return dict(row, result=f"{p.get('title', '')} — {p.get('target', '')}") if agent and name.startswith("failed.") else row
+
+
+def forget(rec: dict) -> bool:
+    """Вирішений запит за 15 хвилин: виконувати вже нічого, тож слова й параметри агента з диска прибираємо. Лишаються дія, ціль, підсумок і
+    пояснення — без того, що схоже на пароль: з них складається перелік «що робили агенти»."""
+    gone = [k for k in ("args", "shown_params", "effects", "opinion") if k in rec] + (["rule"] if rec.get("rule") else [])
+    for k in gone:
+        rec.pop(k)
+    if gone and isinstance(rec.get("summary"), str):
+        rec["summary"] = chat_text.mask(rec["summary"])
+    return bool(gone)
 
 
 def unseen(rec: dict) -> bool:
     """Запит із часів, коли параметрів на картці не було: людина дозволила б те, чого не бачила."""
+    if rec.get("tool") == "update_install" and "to" not in (rec.get("args") or {}):      # версії в запиті немає: невідомо, яку дозволять (AH-340)
+        return True
     return rec.get("tool") == "action_run" and bool((rec.get("args") or {}).get("params")) and not rec.get("shown_params")
 
 

@@ -124,9 +124,8 @@ class Approvals:
             if r["state"] == "pending" and now > r["expires"]:
                 r.update(state="expired", decided_at=now)
                 changed = True
-            elif r["state"] not in ("pending", "approved") and "args" in r and not 0 <= now - (r.get("closed") or r.get("decided_at") or 0) <= KEEP_ARGS_SEC:
-                r.pop("args")               # виконувати вже нічого, а параметри й тексти агента відкрито лежали б на диску (AH-340)
-                changed = True
+            elif r["state"] not in ("pending", "approved") and not 0 <= now - (r.get("closed") or r.get("decided_at") or 0) <= KEEP_ARGS_SEC:
+                changed = approval_params.forget(r) or changed      # AH-340
         decided = [r for r in self._items if r["state"] != "pending"]
         if len(decided) > KEEP_DECIDED:
             drop = {r["id"] for r in decided[:-KEEP_DECIDED]}
@@ -435,7 +434,7 @@ class AgentGateway:
             return out
         except Exception as e:           # noqa: BLE001
             if not any(ok is False and not a.startswith("mcp.") for a, ok in (origin.get("rows") or [])[before:]):
-                self._failed(actor, tool, title, target, (str(e) or repr(e))[:MAX_FAIL], rid or origin.get("approval"))
+                self._failed(actor, tool, title, target, approval_params.scrubbed(self.facade, args, str(e) or repr(e))[:MAX_FAIL], rid or origin.get("approval"))
             raise
         finally:
             if token is not None:
@@ -531,7 +530,7 @@ class AgentGateway:
             limit = args.get("limit", 50)
             if isinstance(limit, bool) or not isinstance(limit, int):
                 raise GatewayError("Параметр «limit»: ціле число.")
-            return {"entries": [approval_params.slim_row(e) for e in f.journal.tail(max(1, min(limit, 200)))]}
+            return {"entries": [approval_params.slim_row(e, agent=True) for e in f.journal.tail(max(1, min(limit, 200)))]}
         if tool == "agents_list":
             out = []
             for s in f.agents.describe()["sessions"]:
@@ -541,7 +540,9 @@ class AgentGateway:
             return {"sessions": out}
         if tool == "approval_status":
             try:
-                return self._public(self.approvals.get(_str(args, "id")))
+                rec, chat = self.approvals.get(_str(args, "id")), (ORIGIN.get() or {}).get("chat") or ""
+                # Однаковий запит двох розмов — один, тож стан бачать обидві; підсумок — лише та, що просила.
+                return self._public(rec) if not rec.get("chat") or rec["chat"] == chat else {k: v for k, v in self._public(rec).items() if k != "result"}
             except KeyError:
                 raise GatewayError("Такого запиту немає (старі записи прибираються).") from None
         if tool == "guide":

@@ -3,8 +3,9 @@ from __future__ import annotations
 from collections import Counter
 import json
 
+from . import ha_ops_update
 from .ha_groups import group, key_of, owners, usual
-from .ha_ops_base import KEEP_TIMES, MAX_LEARNED, OpsError, QUIET, UNSURE, WAIT, _Stop, _mins
+from .ha_ops_base import KEEP_TIMES, MAX_LEARNED, OpsError, OpsUnknown, QUIET, UNSURE, WAIT, _Stop, _mins
 
 
 class Settle:
@@ -126,15 +127,7 @@ class Settle:
             def done():
                 if not self._alive():
                     return None
-                st = self.ha.get("/api/states/" + plan["entity"], 15)
-                a = st.get("attributes") or {}
-                if a.get("in_progress"):
-                    return None
-                if a.get("installed_version") == plan["to"]:
-                    return True
-                if self._now() - t0 > 180:      # HA живий, нічого не встановлюється, версія стара
-                    raise _Stop(f"Оновлення не встановилось: версія лишилась {a.get('installed_version')}.")
-                return None
+                return ha_ops_update.arrived(plan, self.ha.get("/api/states/" + plan["entity"], 15).get("attributes") or {}, self._now() - t0)
             self._until_stop(done, WAIT[kind], "нова версія")
             return f"Встановлено {plan['to']}" if resumed else f"Встановлено {plan['to']} за {int(self._now() - t0)} с"
         if kind in ("core", "host"):
@@ -168,6 +161,8 @@ class Settle:
                     return
             except _Stop as e:
                 raise OpsError(str(e)) from None
+            except OpsUnknown:
+                raise
             except Exception:            # noqa: BLE001
                 pass
             if self._now() >= end:

@@ -171,9 +171,9 @@ check("send to unknown refused", refused(gw.call, "agent_send", {"session": "zz"
 check("send too long refused", refused(gw.call, "agent_send", {"session": "jarvis", "text": "x" * 5000}, "mcp:a"))
 r = gw.call("agent_send", {"session": "jarvis", "text": "рядок 1\r\nрядок 2\x1b[2J\x03"}, "mcp:a")
 srec = ap.get(r["approval_id"])
-check("send: control chars stripped, full text shown", srec["args"]["text"] == "рядок 1  рядок 2 [2J" and srec["args"]["text"] in srec["summary"] and f.agents.sent == [])
+check("send: control chars stripped, full text shown", srec["args"]["text"] == "рядок 1 рядок 2 [2J" and srec["args"]["text"] in srec["summary"] and f.agents.sent == [])
 gw.decide(r["approval_id"], True, "ui")
-check("send executed after approval", f.agents.sent == [("/sessions/jarvis/input", {"data": "рядок 1  рядок 2 [2J"}), ("/sessions/jarvis/input", {"data": "\r"})])
+check("send executed after approval", f.agents.sent == [("/sessions/jarvis/input", {"data": "рядок 1 рядок 2 [2J"}), ("/sessions/jarvis/input", {"data": "\r"})])
 
 # виконання після дозволу впало → failed, текст агентові
 f.jobs.run_now = lambda jid: (_ for _ in ()).throw(RuntimeError("schtasks: відмовлено"))

@@ -78,7 +78,7 @@ def routes(facade: ServiceFacade, g) -> list:
     async def set_mute(r):
         body = await r.json()
         minutes = body.get("minutes")
-        if minutes is not None and (not isinstance(minutes, (int, float)) or not 0 <= minutes <= 10080):
+        if minutes is not None and (isinstance(minutes, bool) or not isinstance(minutes, (int, float)) or not 0 <= minutes <= 10080 or minutes != int(minutes)):
             return _Json({"error": "minutes: null, 0 або 1…10080"}, status_code=400)
         await run_in_threadpool(facade.set_mute, minutes)
         facade.journal.add(r.state.actor, "notifications.mute", True,

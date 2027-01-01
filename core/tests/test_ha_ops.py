@@ -38,6 +38,7 @@ class FakeHa:
         self.upd = {"state": "on", "installed": "2.14.4", "latest": "2.15.0", "in_progress": False}
         self.entry_state = "loaded"; self.addon_state = "started"
         self.check = {"result": "valid"}
+        self.becomes = None               # яка версія стає насправді (None — та, що просили)
         self.install_fails = None; self.install_noop = False; self.never_down = False; self.after_unavail = None
         self.core_state = "RUNNING"; self.gone = set()      # gone: сутності, яких у HA зараз просто немає
         self.late = {}                    # номер сутності → через скільки секунд після повернення HA вона оживає
@@ -55,7 +56,8 @@ class FakeHa:
                     {"entry_id": "e2", "domain": "upnp", "title": "Router", "state": "loaded", "supports_unload": False, "disabled_by": None},
                     {"entry_id": "e3", "domain": "zha", "title": "Off", "state": "not_loaded", "supports_unload": True, "disabled_by": "user"}]
         if path.startswith("/api/states/update."):
-            return {"state": self.upd["state"], "attributes": {"installed_version": self.upd["installed"], "in_progress": self.upd["in_progress"]}}
+            return {"state": self.upd["state"], "attributes": {"installed_version": self.version if path.endswith(o.CORE) else self.upd["installed"], "in_progress": self.upd["in_progress"],
+                    "latest_version": self.upd["latest"], "supported_features": self.upd.get("feats", 9)}}
         raise KeyError(path)
     def post(self, path, body=None, timeout=30):
         self._up(); self.calls.append((path, body))
@@ -63,7 +65,7 @@ class FakeHa:
         if path == "/api/services/update/install":
             if self.install_fails: raise o.OpsError(self.install_fails)
             if not self.install_noop:
-                self.upd.update(installed=self.upd["latest"], state="off")
+                self.upd.update(installed=self.becomes or body.get("version") or self.upd["latest"], state="off")
                 if body["entity_id"] == o.CORE:
                     self.down_until = self.t + 40; self.version = self.upd["latest"]; raise ConnectionError("reset")
         if path in ("/api/services/homeassistant/restart", "/api/services/hassio/host_reboot") and not self.never_down:
@@ -165,6 +167,45 @@ check("install refused → failed at act, later steps skipped", r["state"] == "f
 ops, ha, x = make(); ha.install_noop = True
 r = run(ops, ops.plan_update("update.zigbee2mqtt_update"))
 check("version did not change → failed at wait", r["state"] == "failed" and "лишилась 2.14.4" in r["result"] and steps(r)[3] == ("wait", "failed"))
+
+# ---- рівно погоджена версія (AH-340): між планом і командою вийшла новіша, або стан уже не той ----
+sent = lambda ha: [b for p_, b in ha.calls if p_.endswith("/update/install")]
+def between(change, feats=9, left=0.0, longer=False, mute_fails=False):
+    """Прогін, посеред якого (після вікна тиші, перед командою) світ змінився; вікно тиші — справжнє, з відліком."""
+    ops, ha, x = make(); ha.upd["feats"] = feats; until = [ha.t + left]
+    ops._quiet_left = lambda: max(0.0, until[0] - ha.t)
+    def quiet(m):
+        if mute_fails and len(x.quiet) == 1: raise o.OpsError("ні")
+        x.quiet.append(m); until[0] = ha.t + m * 60
+        if len(x.quiet) == 1:
+            ha.t += 5; change(ha)
+            if longer: until[0] = ha.t + 7200
+    ops._quiet = quiet
+    return run(ops, ops.plan_update("update.zigbee2mqtt_update")), ha, x, ops._quiet_left()
+newer = lambda ha: ha.upd.update(latest="2.16.0")
+r, ha, x, left = between(newer)
+check("a newer one came out, no choice of version: refused, both named, nothing sent, the quiet window is off", r["state"] == "failed" and "2.15.0" in r["result"] and "2.16.0" in r["result"] and sent(ha) == [] and left == 0 and steps(r)[1:3] == [("quiet", "done"), ("act", "failed")] and "sent_at" not in r)
+r, ha, x, left = between(newer, feats=11)
+check("…can be told the version: exactly the approved one", r["state"] == "done" and sent(ha) == [{"entity_id": "update.zigbee2mqtt_update", "version": "2.15.0", "backup": True}] and ha.upd["installed"] == "2.15.0" and left > 0)
+def deaf(ha):
+    get = ha.get; ha.get = lambda path, timeout=30: 1 / 0 if path.startswith("/api/states/update.") else get(path, timeout)
+for name, change in (("no answer", deaf), ("entity unavailable", lambda ha: ha.upd.update(state="unavailable")), ("no installed version", lambda ha: ha.upd.update(installed=None)), ("already being installed", lambda ha: ha.upd.update(in_progress=True)),
+                     ("another version installed meanwhile", lambda ha: ha.upd.update(installed="2.14.9")), ("no longer offered", lambda ha: ha.upd.update(state="off"))):
+    for feats in (9, 11):
+        r, ha, x, left = between(change, feats)
+        check(f"{name} (features {feats}): refused, nothing sent, no quiet window left", r["state"] == "failed" and r["result"].startswith("Оновлення не розпочато") and sent(ha) == [] and left == 0)
+r, ha, x, left = between(newer, left=300)
+check("a shorter window of the owner's is back as it was", 290 <= left <= 295 and sent(ha) == [])
+r, ha, x, left = between(newer, left=3600)
+check("a longer one was never touched", x.quiet == [] and left > 600 and len(sent(ha)) == 1)
+r, ha, x, left = between(newer, longer=True)
+check("one made longer meanwhile stays", left == 7200 and sent(ha) == [])
+r, ha, x, left = between(newer, mute_fails=True)
+check("could not take it off: said so", r["state"] == "failed" and "2.16.0" in r["result"] and ("quiet", "failed") in steps(r) and "зняти не вдалося" in r["steps"][1]["note"])
+for feats in (9, 11):
+    ops, ha, x = make(); ha.becomes = "2.16.0"; ha.upd["feats"] = feats
+    r = run(ops, ops.plan_update("update.zigbee2mqtt_update"))
+    check("another version got installed: neither done nor failed, both named", r["state"] == "unknown" and steps(r)[3] == ("wait", "unknown") and "2.15.0" in r["result"] and "2.16.0" in r["result"] and x.journal[-1][2] is None)
 
 # ---- перезапуск Core ----
 ops, ha, x = make()

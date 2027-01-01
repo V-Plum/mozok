@@ -28,6 +28,8 @@ def check_spec(spec) -> None:
 
 def problem(spec: dict | None, params: dict) -> str:
     """Чому дія цих параметрів не прийме; порожньо — прийме."""
+    if not isinstance(params, dict):
+        return "Параметри дії: потрібен об'єкт."
     if spec is None:
         return ""
     extra = [str(k)[:60] for k in params if k not in spec]

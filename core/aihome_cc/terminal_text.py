@@ -2,11 +2,20 @@
 from __future__ import annotations
 import unicodedata
 
-_JOINER = "\u200d"            # склеює емодзі; решта невидимих знаків — зайві
-_HIDDEN = {*range(0xFE00, 0xFE0E), *range(0xE0100, 0xE01F0)}      # варіанти накреслення, якими можна сховати текст
+from .tg_text import visible
+
+_JOINER, _STYLE = "\u200d", "\ufe0f"      # склеюють і розфарбовують емодзі; деінде ними можна записати прихований текст
+
+
+def _emoji(c: str) -> bool:
+    return bool(c) and (unicodedata.category(c) in ("So", "Sm") or "\U0001f3fb" <= c <= "\U0001f3ff")
 
 
 def one_line(text: str) -> str:
-    """Один рядок. Коди C0 і C1, перемикачі напряму письма, невидимі знаки й розриви рядків — пробілом."""
-    bad = ("Cc", "Cf", "Cs", "Co", "Zl", "Zp")
-    return "".join(" " if c != _JOINER and unicodedata.category(c) in bad or ord(c) in _HIDDEN else c for c in text).strip()
+    """Один рядок. Керівні коди, перемикачі напряму письма, невидимі знаки, розриви рядків і довгі пропуски — одним пробілом."""
+    out = []
+    for k, c in enumerate(text):
+        back = out[-2] if len(out) > 1 and out[-1] == _STYLE else out[-1] if out else ""
+        fine = _emoji(back) and (c == _STYLE and out[-1] != _STYLE or c == _JOINER and _emoji(text[k + 1:k + 2]))
+        out.append(c if fine or c not in (_JOINER, _STYLE) and visible(c) == c and unicodedata.category(c) != "Cn" else " ")
+    return " ".join("".join(out).split())

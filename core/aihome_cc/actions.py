@@ -18,6 +18,7 @@ import os
 import pathlib
 import threading
 import time
+import traceback
 
 from . import action_params, paths
 from typing import Callable
@@ -135,9 +136,9 @@ class Journal:
 
 
 class ActionRegistry:
-    def __init__(self, journal: Journal, log, intents: pathlib.Path | None = _INTENTS, mask: Callable[[dict], dict] = dict):
-        """mask — параметри дії такими, якими їх можна записати: схоже на секрет приховано (AH-340)."""
-        self.journal, self._mask = journal, mask
+    def __init__(self, journal: Journal, log, intents: pathlib.Path | None = _INTENTS, mask: Callable[[dict], dict] = dict, scrub: Callable[[dict, str], str] = lambda _p, text: text):
+        """mask — параметри дії такими, якими їх можна записати: схоже на секрет приховано (AH-340); scrub — те саме для тексту підсумку."""
+        self.journal, self._mask, self._scrub = journal, mask, scrub
         self.log = log
         self._actions: dict[str, Action] = {}
         self._running: set[str] = set()
@@ -166,6 +167,8 @@ class ActionRegistry:
             if not (isinstance(r, dict) and isinstance(r.get("id"), str)):
                 continue
             params = r.get("params") if isinstance(r.get("params"), dict) else None
+            if params and r["id"] != "mcp.call" and set(params) != {"args"}:      # позначка з версії до AH-340: параметри в ній відкриті
+                params = {"args": self._mask(params)}
             known = isinstance(r.get("result"), str)      # дія тоді завершилась, не записався лише рядок журналу
             ok = r.get("ok") if known and isinstance(r.get("ok"), bool) else None
             self.log.warning("дію %s (%s) застав перезапуск ядра: %s", r["id"], r.get("actor"),
@@ -314,11 +317,17 @@ class ActionRegistry:
         except ActionError as e:
             result, ok = str(e), False
         except Exception as e:
-            self.log.exception("дія '%s' впала", action_id)
-            result, ok = f"Помилка: {e!r}", False
+            if params:                             # текст помилки може нести значення параметра будь-яким шматком: лишаємо вид і місце
+                at = traceback.extract_tb(e.__traceback__)[-1]
+                self.log.error("дія '%s' впала: %s (%s:%s)", action_id, type(e).__name__, pathlib.Path(at.filename).name, at.lineno)
+                result, ok = f"Помилка: {type(e).__name__}", False
+            else:
+                self.log.exception("дія '%s' впала", action_id)
+                result, ok = f"Помилка: {e!r}", False
         finally:
             with self._lock:
                 self._running.discard(action_id)
+        result = self._scrub(params, result) if params and isinstance(result, str) else result
         self.log.info("дія %s (%s): %s — %s", action_id, actor, "ok" if ok else "відмова", result)
         try:
             rec = self.journal.add(actor, action_id, ok, result, told)

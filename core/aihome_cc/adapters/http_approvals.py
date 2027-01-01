@@ -18,7 +18,7 @@ def routes(facade: ServiceFacade, g) -> list:
         """Запити на схвалення для того, хто питає: без тексту агентів для пристрою без повного рівня (і у відповіді на рішення)."""
         out, lv = facade.gateway.describe(), level_of(r)
         if lv != "full":
-            out = dict(out, pending=state_mod.slim_approvals(out.get("pending"), lv), recent=state_mod.slim_approvals(out.get("recent"), lv), rules=approval_params.slim_rules(out.get("rules"), lv))
+            out = dict(out, pending=state_mod.slim_approvals(out.get("pending"), lv), recent=[{k: v for k, v in a.items() if k not in ("args", "shown_params", "rule")} for a in state_mod.slim_approvals(out.get("recent"), lv) or []], rules=approval_params.slim_rules(out.get("rules"), lv))
         if decided is not None:
             out = dict(out, decided=state_mod.slim_approvals([decided], lv)[0])
         return out

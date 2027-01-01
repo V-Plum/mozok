@@ -135,7 +135,8 @@ class AppCore:
         if brought:
             self.facade.journal.add("ядро", "profile.import", brought.startswith("Налаштування перенесено"), brought)
         jobs_state.tell(self.facade, self.log)       # AH-260, AH-311
-        self.facade.actions = ActionRegistry(self.facade.journal, self.log, mask=lambda p: approval_params.masked(self.facade, p))
+        self.facade.actions = ActionRegistry(self.facade.journal, self.log, mask=lambda p: approval_params.masked(self.facade, p),
+                                             scrub=lambda p, text: approval_params.scrubbed(self.facade, p, text))
         builtin_actions.register(self.facade)
         for action, ok, text in self.facade.web.notes:                         # що печатка сказала про файли доступу з мережі
             self.facade.journal.add("ядро", action, ok, text)
