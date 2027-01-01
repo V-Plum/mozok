@@ -54,7 +54,7 @@ class Server:
         elif me in ("thread/start", "thread/resume"):
             if w.get("broken"): return no("зайнято, спробуйте за мить")
             if w.get("lost") and me == "thread/resume": return no("no rollout found")
-            say({"thread": {"id": p.get("threadId") or "th1"}, "model": p.get("model") or "m-big", "modelProvider": w.get("provider", "openai"), "approvalPolicy": w.get("when", p["approvalPolicy"]), "approvalsReviewer": w.get("reviewer", p["approvalsReviewer"]),
+            say({"thread": {"id": p.get("threadId") or "th1"}, "model": p.get("model") or "m-big", "modelProvider": w.get("provider", "openai"), "instructionSources": w.get("sources", []), "approvalPolicy": w.get("when", p["approvalPolicy"]), "approvalsReviewer": w.get("reviewer", p["approvalsReviewer"]),
                  "sandbox": {"type": w.get("box") or {"read-only": "readOnly", "workspace-write": "workspaceWrite"}[p["sandbox"]], "networkAccess": False, "writableRoots": [], **w.get("limits", {})}})
         elif me == "turn/start":
             if w.get("no_start"): return no("usage limit reached")

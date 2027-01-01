@@ -11,7 +11,14 @@ import re
 OWN = ("mcp__mozok__",)                  # інструменти Mozok: їх обмежує шлюз, за роллю розмови
 SHELL, PATCH = "Bash", "apply_patch"     # так їх називає хукам сам Codex, на будь-якій системі
 _CALM = frozenset({"update_plan", "request_user_input", "clockcurr_time"})      # власні списки, питання людині, годинник
-TOOLS: dict[str, frozenset] = {"watcher": _CALM, "network": _CALM, "maker": _CALM | {SHELL, PATCH}}
+ERRAND = "errand"                        # доручення без ролі (AH-345): межі ті самі, що в «Майстра», але сталі дозволи доручення діють
+TOOLS: dict[str, frozenset] = {"watcher": _CALM, "network": _CALM, "maker": _CALM | {SHELL, PATCH}, ERRAND: _CALM | {SHELL, PATCH},
+                               "voice": _CALM - {"request_user_input"}}
+_ASKING = ("maker", ERRAND)              # про кожну команду питає сам хук
+BARE = ("voice",)                        # розмова з чужим пристроєм: ні AGENTS.md, ні вмінь користувача вона не бачить
+_BARE = ("project_doc_max_bytes=0", "skills.include_instructions=false")
+ERRAND_WORDS = ("You run a scheduled errand: the owner may be away, so a request can wait for a long time. Do what you can without requests first, "
+                "and finish with a short summary of what was done and what still waits for the owner. Files outside the working folder cannot be edited.")
 # Що буває у стрічці подій Codex без жодної дії назовні. Дії (команда, правка, інструмент MCP) перевіряються окремо.
 _TALK = frozenset({"userMessage", "agentMessage", "reasoning", "plan", "contextCompaction", "hookPrompt", "functionCallOutput"})
 _ACTS = {"commandExecution": SHELL, "fileChange": PATCH}
@@ -73,12 +80,12 @@ def prompt(role: str, words: str, plan: bool = False) -> str:
 def asks(role: str, tool: str) -> bool:
     """Чи питає сам хук. Codex виконує без запиту те, що вважає безпечним, і те, що людина колись дозволила у власному Codex;
     роль питає про кожну команду. Правку питає Codex: лише в його запиті видно зміни файлів, і правил «завжди» на неї немає."""
-    return role == "maker" and tool == SHELL
+    return role in _ASKING and tool == SHELL
 
 
 def flags(role: str) -> list[str]:
     off = [*_OFF, *(() if SHELL in TOOLS.get(role, ()) else ("shell_tool",))]
-    return [x for f in off for x in ("-c", f"features.{f}=false")] + ["-c", NO_TYPING, "-c", 'web_search="disabled"']
+    return [x for f in off for x in ("-c", f"features.{f}=false")] + ["-c", NO_TYPING, "-c", 'web_search="disabled"'] + [x for c in _BARE if role in BARE for x in ("-c", c)]
 
 
 def config(servers) -> dict:
@@ -89,7 +96,7 @@ def config(servers) -> dict:
 def rules(role: str) -> tuple[str, str, str]:
     """(пісочниця, коли питати, хто відповідає). Пісочниця завжди лише для читання, але дозволену людиною команду Codex виконує поза нею;
     питає лише той, хто має що виконувати, — і в режимі «план» теж."""
-    return "read-only", "untrusted" if role == "maker" else "never", "user"
+    return "read-only", "untrusted" if role in _ASKING else "never", "user"
 
 
 def item_ok(role: str, item: dict) -> bool:

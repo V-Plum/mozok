@@ -18,6 +18,10 @@
   let info = $state<AgentsInfo | null>(null);
   let active = $state<string | null>(null);
   let adding = $state(false);
+  $effect(() => { // немає Claude Code — пропонуємо того, хто є (AH-345)
+    const ps = info?.providers;
+    if (ps?.length && !ps.find((p) => p.id === form.provider)?.available) form.provider = ps.find((p) => p.available && p.id !== "custom")?.id ?? "custom";
+  });
   let mcp = $state(false); // показано сервери MCP замість термінала
   // У браузері керувати може лише пристрій із правом на дії; вікно застосунку — завжди.
   const canAct = $derived(!isWeb || core.web.level === "full"); // розмови й термінал агентів — лише повний рівень (AH-257)

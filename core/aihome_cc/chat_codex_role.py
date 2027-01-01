@@ -30,7 +30,7 @@ class CodexRole:
     """Частина CodexChat: усе, що робить роль. Без ролі жоден метод нічого не змінює."""
 
     def _role(self) -> str:
-        return agent_roles.role_of(self.meta)
+        return agent_roles.role_of(self.meta) or (codex_roles.ERRAND if self.is_errand() else "")
 
     def _role_start(self) -> None:
         role = self._role()
@@ -52,7 +52,8 @@ class CodexRole:
             return ""
         import base64
         path = base64.urlsafe_b64encode(str(self.reg.perm_config(self)).encode("utf-8")).decode("ascii")
-        return f" --role {role}{' --plan' if self._role_mode() == 'plan' else ''} --ask {path}"
+        errand = f" --errand {base64.urlsafe_b64encode(str(self.meta.get('cwd') or DEFAULT_CWD).encode('utf-8')).decode('ascii')}" if self.is_errand() else ""
+        return f" --role {role}{' --plan' if self._role_mode() == 'plan' else ''}{errand} --ask {path}"
 
     def _role_hooks(self, rows: list[dict]) -> dict:
         """Власні хуки користувача: один міг би переписати команду після згоди людини, інший — погодитись за неї. У розмові з роллю їх вимкнено."""
@@ -80,7 +81,18 @@ class CodexRole:
         have = ((got or {}).get("config") or {}).get("mcp_servers") or {}
         if not isinstance(have, dict) or any(not _NAME.fullmatch(str(n)) for n in have):      # назву, яку не вписати в налаштування, не вимкнути
             raise ChatError("Не вдалося вимкнути чужі сервери MCP для розмови з роллю; розмову не почато.")
-        return {"config": {**codex_roles.config(have), "mcp_servers.mozok.env.MOZOK_CHAT_KEY": self.key}, "developerInstructions": codex_roles.prompt(role, agent_roles.ROLES[role]["prompt"], self._role_mode() == "plan")}
+        return {"config": {**codex_roles.config(have), "mcp_servers.mozok.env.MOZOK_CHAT_KEY": self.key}, "developerInstructions": codex_roles.prompt(role, codex_roles.ERRAND_WORDS if role == codex_roles.ERRAND else agent_roles.ROLES[role]["prompt"], self._role_mode() == "plan")}
+
+    def _role_sources(self, got: dict) -> None:
+        """Запитання голосу надсилає пристрій, який міг потрапити в чужі руки, а файл інструкцій користувача (~/.codex/AGENTS.md) Codex
+        додає до кожної розмови, і вимкнути його не можна. Codex сам каже, що додав: є хоч щось або не сказав — розмови немає."""
+        if self._role() in codex_roles.BARE and got.get("instructionSources") != []:
+            raise ChatError("Codex додає до кожної розмови ваш файл інструкцій AGENTS.md, а запитання з пристрою його бачити не має. "
+                            "Приберіть файл AGENTS.md з теки .codex або виберіть для нових розмов Claude Code.")
+
+    def _role_said(self, text: str) -> str:
+        """«$назва» у тексті вмикає вміння користувача: у запитанні з пристрою це лише слова."""
+        return re.sub(r"\$(?=\S)", "$ ", text) if self._role() in codex_roles.BARE else text
 
     # ---- нагляд ----
     def _role_watch(self, it: dict, over: bool) -> bool:

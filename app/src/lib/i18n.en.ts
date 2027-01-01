@@ -2,6 +2,15 @@
 // Перевірка повноти: bun run i18n
 export const EN: Record<string, string> = {
   "Огляд": "Overview",
+  "{cli}: немає на комп'ютері": "{cli}: not on this computer",
+  "невідомий: виберіть іншого": "unknown: choose another one",
+  "невідомий агент": "unknown agent",
+  "Codex читає файли командами, тож про кожне читання теж питає дозволу, а пошуку в інтернеті в дорученні не має. Дім через Mozok він бачить без запитів.": "Codex reads files with commands, so it also asks permission for every read, and it has no web search in an errand. It sees the home through Mozok without asking.",
+  "Агент для нових розмов": "Agent for new chats",
+  "Вибирає Mozok": "Mozok chooses",
+  "Цей агент відповідає на «Спитати агента», розбирає оновлення, веде голосову розмову й пропонується в нових розмовах і дорученнях. Розмов і доручень, які вже є, вибір не змінює.": "This agent answers “Ask the agent”, reviews updates, runs the voice chat and is offered in new chats and errands. Existing chats and errands are not affected.",
+  "{cli} на цьому комп'ютері вже немає, тож відповідає {other}.": "{cli} is no longer on this computer, so {other} answers.",
+  "Зараз це {cli}.": "Right now it is {cli}.",
   "Завдання": "Jobs",
   "Бекапи": "Backups",
   "Оновлення": "Updates",

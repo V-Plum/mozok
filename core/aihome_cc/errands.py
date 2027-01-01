@@ -33,8 +33,8 @@ import threading
 import time
 import uuid
 
-from . import agent_roles, chat_rules, errand_telegram, paths
-from .agents import DEFAULT_CWD, EFFORTS, MODELS, AgentError, _pick
+from . import agent_roles, chat_rules, errand_agent, errand_telegram, paths
+from .agents import DEFAULT_CWD, EFFORTS, MODELS, AgentError
 from .chats import MAX_CHATS, ChatError, budget_of
 from .jobs import _DAYS, _DAYS_UK, _next_run, _weekly
 
@@ -67,8 +67,9 @@ def _hhmm(v) -> str:
     return f"{int(m[1]):02d}:{m[2]}"
 
 
-def clean(raw: dict, exists=os.path.isdir) -> dict:
-    """Опис доручення з того, що надіслало вікно: лише відомі поля, перевірені. Хибне — ErrandError."""
+def clean(raw: dict, exists=os.path.isdir, offer=None) -> dict:
+    """Опис доручення з того, що надіслало вікно: лише відомі поля, перевірені. Хибне — ErrandError.
+    offer(provider) → (моделі, зусилля); None — моделі Codex не звіряються (спитати його можна не завжди)."""
     if not isinstance(raw, dict):
         raise ErrandError("Доручення: очікується опис із назвою, підказкою й розкладом.")
     title = " ".join(str(raw.get("title") or "").split())[:60]
@@ -99,7 +100,7 @@ def clean(raw: dict, exists=os.path.isdir) -> dict:
         raise ErrandError("Такої ролі немає.")
     if role:
         out["role"] = role
-    out["model"], out["effort"] = _pick(str(raw.get("model") or ""), MODELS), _pick(str(raw.get("effort") or ""), EFFORTS)
+    out.update(errand_agent.clean(raw, offer))
     try:
         budget = budget_of(raw.get("budget")) if raw.get("budget") is not None else dict(DEFAULT_BUDGET)
     except ChatError as e:
@@ -132,7 +133,7 @@ def _allow_of(v) -> list[str]:
 def _task(r: dict) -> str:
     """Відбиток завдання й теки: дозвіл із розмови, що виконувала вже змінене завдання, до нового не потрапляє."""
     cwd = os.path.normcase(os.path.normpath(str(r.get("cwd") or "")))
-    return hashlib.sha256((f"{r.get('prompt')}\n{cwd}" + (f"\n{r['role']}" if "role" in r else "")).encode("utf-8")).hexdigest()[:16]
+    return hashlib.sha256((f"{r.get('prompt')}\n{cwd}" + (f"\n{r['role']}" if "role" in r else "") + errand_agent.mark(r)).encode("utf-8")).hexdigest()[:16]
 
 
 def _same_dir(a, b) -> bool:
@@ -181,7 +182,7 @@ class Errands:
             try:                               # тека могла тимчасово зникнути — це не привід губити доручення
                 if not isinstance(r, dict):
                     raise ErrandError("не опис")
-                plain = {k: v for k, v in r.items() if k != "role"}      # роль лишається, як записана: невідома не запускається (role_of), але й не губить доручення
+                plain = {k: v for k, v in r.items() if k != "role" and (k != "provider" or v in errand_agent.PROVIDERS)}      # роль лишається, як записана: невідома не запускається (role_of), але й не губить доручення
                 try:
                     new = clean(plain, exists=lambda p: True)
                 except ErrandError:
@@ -214,7 +215,7 @@ class Errands:
 
     def _allow_payload(self) -> bytes:
         """Що саме запечатано: дозвіл разом із завданням і текою, яким його дали, — підміна підказки теж рахується."""
-        return json.dumps(sorted([r["id"], r.get("prompt"), r.get("cwd"), r["allow"], *([r["role"]] if "role" in r else [])] for r in self._items if r.get("allow")),
+        return json.dumps(sorted([r["id"], r.get("prompt"), r.get("cwd"), r["allow"], *([r["role"]] if "role" in r else []), *([errand_agent.mark(r)] if errand_agent.mark(r) else [])] for r in self._items if r.get("allow")),
                           ensure_ascii=False).encode("utf-8")
 
     def _check_seal(self) -> None:
@@ -451,10 +452,10 @@ class Errands:
                 live = self._chats(r)
                 rows.append({**{k: r.get(k) for k in ("id", "title", "prompt", "daily", "weekly", "cwd", "model", "effort", "budget", "next", "last", "by")},
                              "telegram": r.get("telegram") is True, "telegram_last": {"error": self.digest.errors.get(r["id"], "") if r.get("telegram") is True else ""},
-                             "paused": bool(r.get("paused")), "role": agent_roles.role_of(r), "allow": list(r.get("allow") or []),
+                             "paused": bool(r.get("paused")), "role": agent_roles.role_of(r), "provider": r.get("provider") or "claude", "allow": list(r.get("allow") or []),
                              "running": r["id"] in self._starting or any(c.busy for c in live),
                              "chat": live[-1].meta["id"] if live else None})
-        return {"items": rows, "max": MAX_ERRANDS, "models": list(MODELS), "efforts": list(EFFORTS), "default_cwd": DEFAULT_CWD,
+        return {"items": rows, "max": MAX_ERRANDS, "models": list(MODELS), "efforts": list(EFFORTS), **errand_agent.offers(getattr(self.facade, "chats", None)), "default_cwd": DEFAULT_CWD,
                 "budget_max": dict(ERRAND_BUDGET), "default_budget": dict(DEFAULT_BUDGET), "max_prompt": MAX_PROMPT, "keep": KEEP_CHATS,
                 "allow_policy": self.policy(), "roles": agent_roles.describe(),
                 "telegram": self.digest.describe()}
@@ -475,11 +476,12 @@ class Errands:
             with self._lock:
                 role = agent_roles.role_of(self._get(str(raw["id"])))
             raw = {**raw, "role": role} if role else raw
+        raw = errand_agent.named(raw, self, getattr(self.facade, "chats", None))
         if isinstance(raw, dict) and raw.get("id") and "telegram" not in raw:
             with self._lock:
                 raw = {**raw, "telegram": self._get(str(raw["id"])).get("telegram") is True}
         chats = getattr(self.facade, "chats", None)
-        new = clean(raw, exists=chats.is_folder if getattr(chats, "place", None) is not None else os.path.isdir)      # теку агентів, що живуть окремо, бачать лише вони
+        new = clean(raw, exists=chats.is_folder if getattr(chats, "place", None) is not None else os.path.isdir, offer=getattr(chats, "_offer", None))      # теку агентів, що живуть окремо, бачать лише вони
         with self._change():
             eid = str(raw.get("id") or "") if isinstance(raw, dict) else ""
             if eid:
@@ -487,10 +489,10 @@ class Errands:
                 if (r.get("daily"), r.get("weekly")) != (new.get("daily"), new.get("weekly")):
                     r.pop("next", None)
                 # Дозвіл давали цій задачі в цій теці: інша підказка чи тека — інша задача, і дозволи починаються заново.
-                reset = bool(r.get("allow")) and (r.get("prompt") != new.get("prompt") or not _same_dir(r.get("cwd"), new.get("cwd")) or agent_roles.role_of(r) != (new.get("role") or ""))
+                reset = bool(r.get("allow")) and (errand_agent.mark(r) != errand_agent.mark(new) or r.get("prompt") != new.get("prompt") or not _same_dir(r.get("cwd"), new.get("cwd")) or agent_roles.role_of(r) != (new.get("role") or ""))
                 if reset:
                     r.pop("allow", None)
-                r.pop("daily", None); r.pop("weekly", None); r.pop("role", None)
+                r.pop("daily", None); r.pop("weekly", None); r.pop("role", None); r.pop("provider", None)
                 if not r.pop("telegram", None) and new.get("telegram"):
                     self.digest.seen(r)
                 r.update(new, edited_by=by)
@@ -698,7 +700,7 @@ class Errands:
                 else:
                     reserved = True
                     chat = reg.create(f"{r['title']} · {time.strftime('%d.%m %H:%M', time.localtime(self._now()))}"[:60], r.get("cwd") or "",
-                                      r.get("model") or "", r.get("effort") or "", "manual", r.get("budget"), True, **({"role": role} if role else {}))
+                                      *errand_agent.still(r, reg), "manual", r.get("budget"), True, provider=r.get("provider") or "claude", **({"role": role} if role else {}))
                     chat.meta["errand"], chat.meta["errand_task"] = eid, _task(r)
                     with self._lock:           # розмову записано до першого повідомлення: перезапуск посередині її не загубить
                         if r in self._items:

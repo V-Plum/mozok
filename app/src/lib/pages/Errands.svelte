@@ -5,6 +5,7 @@
   import { core, errandsGet, errandsPost, isWeb, why } from "$lib/core.svelte";
   import { locale, t } from "$lib/i18n.svelte";
   import { ruleName, toolName } from "$lib/tool";
+  import { cli, effortName, MODEL } from "$lib/chat/names";
   import { budgetText } from "$lib/budget";
   import type { ActionDef, Errand, ErrandsInfo } from "$lib/types";
   import Button from "$lib/ui/Button.svelte";
@@ -15,15 +16,19 @@
 
   const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
   const dayName = (d: string) => (({ mon: t("понеділок"), tue: t("вівторок"), wed: t("середа"), thu: t("четвер"), fri: t("п'ятниця"), sat: t("субота"), sun: t("неділя") } as Record<string, string>)[d] ?? d);
-  const MODEL: Record<string, string> = { fable: "Fable", opus: "Opus", sonnet: "Sonnet", haiku: "Haiku" };
 
   let info = $state<ErrandsInfo | null>(null);
   let busy = $state<string | null>(null);
   let ask = $state<{ def: ActionDef; run: () => void } | null>(null);
   let editing = $state<string | null>(null);      // id доручення у формі; "new" — нове
-  const blank = () => ({ title: "", prompt: "", every: "daily" as "daily" | (typeof DAYS)[number], at: "07:00", cwd: "", model: "", effort: "", role: "", minutes: "20" as string | number | null, steps: "60" as string | number | null, telegram: false, limit: "" as string | number | null });
+  const blank = () => ({ title: "", prompt: "", every: "daily" as "daily" | (typeof DAYS)[number], at: "07:00", cwd: "", provider: "claude", model: "", effort: "", role: "", minutes: "20" as string | number | null, steps: "60" as string | number | null, telegram: false, limit: "" as string | number | null });
   let form = $state(blank());
   const canAct = $derived(!isWeb || core.web.level === "full"); // розмови й термінал агентів — лише повний рівень (AH-257)
+  // Хто виконує доручення (AH-345): моделі й зусилля — того агента, якого вибрано. Ядро старіше — лише Claude Code.
+  const agents = $derived(info?.agents ?? (info ? [{ id: "claude", models: info.models.map((m) => ({ id: m, title: m, efforts: undefined as string[] | undefined })), efforts: info.efforts }] : []));
+  const agent = $derived(agents.find((a) => a.id === form.provider));
+  const efforts = $derived(agent?.models.find((m) => m.id === form.model)?.efforts ?? agent?.efforts ?? []);
+  const modelName = (id: string, provider?: string) => MODEL[id] ?? agents.find((a) => a.id === (provider ?? "claude"))?.models.find((m) => m.id === id)?.title ?? id;
 
   async function load() {
     try { info = await errandsGet(); } catch { /* ядро перезапускається: наступне опитування підхопить */ }
@@ -41,9 +46,9 @@
   }) || !(num(form.minutes) || num(form.steps)) || !form.title.trim() || !form.prompt.trim() || !/^\d{1,2}:\d{2}$/.test(form.at));
 
   function edit(e?: Errand) {
-    if (!e) { form = blank(); form.minutes = String(info?.default_budget.minutes ?? 20); form.steps = String(info?.default_budget.steps ?? 60); editing = "new"; return; }
+    if (!e) { form = blank(); form.provider = info?.agent ?? "claude"; form.minutes = String(info?.default_budget.minutes ?? 20); form.steps = String(info?.default_budget.steps ?? 60); editing = "new"; return; }
     const [day, at] = e.weekly ? e.weekly.split(" ") : ["daily", e.daily ?? "07:00"];
-    form = { title: e.title, prompt: e.prompt, every: day as typeof form.every, at, cwd: e.cwd, model: e.model, effort: e.effort ?? "", role: e.role ?? "", telegram: e.telegram === true,
+    form = { title: e.title, prompt: e.prompt, every: day as typeof form.every, at, cwd: e.cwd, provider: e.provider ?? "claude", model: e.model, effort: e.effort ?? "", role: e.role ?? "", telegram: e.telegram === true,
              minutes: String(e.budget.minutes ?? ""), steps: String(e.budget.steps ?? ""), limit: String(e.budget.limit ?? "") };
     editing = e.id;
   }
@@ -62,7 +67,7 @@
   }
   async function save() {
     const schedule = form.every === "daily" ? { daily: form.at } : { weekly: form.every + " " + form.at };
-    const r = await act("save", { save: { ...(editing !== "new" ? { id: editing } : {}), title: form.title, prompt: form.prompt, ...schedule, cwd: form.cwd, model: form.model, effort: form.effort, role: form.role, telegram: form.telegram,
+    const r = await act("save", { save: { ...(editing !== "new" ? { id: editing } : {}), title: form.title, prompt: form.prompt, ...schedule, cwd: form.cwd, provider: form.provider, model: form.model, effort: form.effort, role: form.role, telegram: form.telegram,
                                          budget: { minutes: num(form.minutes), steps: num(form.steps), limit: num(form.limit) } } }, t("Доручення збережено."));
     if (r) editing = null;
   }
@@ -102,11 +107,21 @@
           <label><span class="muted">{t("Коли")}</span>
             <select bind:value={form.every}><option value="daily">{t("щодня")}</option>{#each DAYS as d (d)}<option value={d}>{t("щотижня, {day}", { day: dayName(d) })}</option>{/each}</select></label>
           <label><span class="muted">{t("Час")}</span><input type="time" bind:value={form.at} /></label>
-          <label><span class="muted">{t("Модель")}</span>
-            <select bind:value={form.model}><option value="">{t("типова")}</option>{#each info.models as m (m)}<option value={m}>{MODEL[m] ?? m}</option>{/each}</select></label>
-          <label><span class="muted">{t("Зусилля")}</span>
-            <select bind:value={form.effort}><option value="">{t("типове")}</option>{#each info.efforts as x (x)}<option value={x}>{x}</option>{/each}</select></label>
         </div>
+        <div class="row">
+          {#if agents.length > 1 || !agent}
+            <label><span class="muted">{t("Агент")}</span>
+              <select value={form.provider} onchange={(e) => { form.provider = e.currentTarget.value; form.model = form.effort = ""; }}>
+                {#if !agent}<option value={form.provider} disabled>{["claude", "codex"].includes(form.provider) ? t("{cli}: немає на комп'ютері", { cli: cli(form.provider) }) : t("невідомий: виберіть іншого")}</option>{/if}
+                {#each agents as a (a.id)}<option value={a.id}>{cli(a.id)}</option>{/each}</select></label>
+          {/if}
+          <label><span class="muted">{t("Модель")}</span>
+            <select value={form.model} onchange={(e) => { form.model = e.currentTarget.value; if (form.effort && !efforts.includes(form.effort)) form.effort = ""; }}><option value="">{t("типова")}</option>
+              {#if form.model && !agent?.models.some((m) => m.id === form.model)}<option value={form.model}>{modelName(form.model, form.provider)}</option>{/if}{#each agent?.models ?? [] as m (m.id)}<option value={m.id}>{MODEL[m.id] ?? m.title}</option>{/each}</select></label>
+          <label><span class="muted">{t("Зусилля")}</span>
+            <select bind:value={form.effort}><option value="">{t("типове")}</option>{#if form.effort && !efforts.includes(form.effort)}<option value={form.effort}>{effortName(form.effort)}</option>{/if}{#each efforts as x (x)}<option value={x}>{effortName(x)}</option>{/each}</select></label>
+        </div>
+        {#if form.provider === "codex"}<p class="muted hint">{t("Codex читає файли командами, тож про кожне читання теж питає дозволу, а пошуку в інтернеті в дорученні не має. Дім через Mozok він бачить без запитів.")}</p>{/if}
         {#if info.roles?.length}
           <label><span class="muted">{t("Роль")}</span>
             <select bind:value={form.role}>{#if form.role && !info.roles.some((r) => r.id === form.role)}<option value={form.role} disabled>{t("невідома: виберіть іншу")}</option>{/if}<option value="">{t("звичайний агент")}</option>{#each info.roles.filter((r) => !r.hidden || r.id === form.role) as r (r.id)}<option value={r.id}>{r.title}</option>{/each}</select></label>
@@ -145,7 +160,7 @@
         </div>
         <p class="prompt selectable">{e.prompt}</p>
         <p class="muted meta num">
-          {#if !e.paused && e.next}{t("наступний запуск: {t}", { t: stamp(e.next) })} · {/if}{t("останній: {t}", { t: last(e) })} · {t("бюджет: {b}", { b: budgetText(e.budget) })}{e.model ? " · " + (MODEL[e.model] ?? e.model) : ""}{e.role ? " · " + (info.roles?.find((r) => r.id === e.role)?.title ?? t("невідома")) : ""}{e.by ? " · " + t("створив: {who}", { who: e.by }) : ""}
+          {#if !e.paused && e.next}{t("наступний запуск: {t}", { t: stamp(e.next) })} · {/if}{t("останній: {t}", { t: last(e) })} · {t("бюджет: {b}", { b: budgetText(e.budget) })}{agents.length > 1 || (e.provider ?? "claude") !== agents[0]?.id ? " · " + (["claude", "codex"].includes(e.provider ?? "claude") ? cli(e.provider) : t("невідомий агент")) : ""}{e.model ? " · " + modelName(e.model, e.provider) : ""}{e.role ? " · " + (info.roles?.find((r) => r.id === e.role)?.title ?? t("невідома")) : ""}{e.by ? " · " + t("створив: {who}", { who: e.by }) : ""}
         </p>
         {#if e.telegram}<p class={["muted", "meta", { warn: !!e.telegram_last?.error }]}>{e.telegram_last?.error ? t("Підсумок не дійшов у Telegram: {why}", { why: e.telegram_last.error }) : t("Підсумок — ще й у Telegram")}</p>{/if}
         {#if e.allow?.length}

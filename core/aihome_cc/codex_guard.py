@@ -16,7 +16,7 @@ Codex кличе хук «після» й тоді, коли дію відхил
 чекає на відповідь. Codex питає не про все: «безпечні» команди й ті, що людина колись дозволила у власному Codex, він
 виконує мовчки, — а хук кличе щоразу.
 
-Запуск: python codex_guard.py <тека стану> [--undo <тека в base64> | --undo-after <тека в base64>] [--role <роль> [--plan] --ask <файл містка в base64>]
+Запуск: python codex_guard.py <тека стану> [--undo <тека в base64> | --undo-after <тека в base64>] [--role <роль> [--plan] [--errand <тека в base64>] --ask <файл містка в base64>]
 """
 from __future__ import annotations
 import json
@@ -167,6 +167,12 @@ def main(argv=None) -> int:
     state = argv[0] if argv else ""
     if any(guard.blocked({"file_path": p}, state, cwd, "Edit") or _own(p, cwd) for p in paths or []):
         return _say(guard.REASON)
+    root = guard._b64_arg(argv, "--errand")      # доручення править лише у своїй теці й не чіпає налаштувань (AH-345)
+    for path in paths or [] if root is not None else []:
+        if why := guard.errand_refusal("Edit", {"file_path": os.path.join(cwd or root, path)}, root):
+            return _say(why)
+    if role and not edits and any(guard._DOORS.search(text) for text in _texts(data)):      # ядро — лише інструментами mozok_*: там діють межі розмови
+        return _say(guard.ERRAND_DOOR)
     if not edits:                        # латку вже перевірено за її шляхами; решта тексту в ній — вміст файлів
         look = guard.wild.Look(state, guard.ANY_FILES)
         where = [cwd, *(str(data[k]) for k in ("workdir", "cwd") if isinstance(data, dict) and isinstance(data.get(k), str) and data[k])]

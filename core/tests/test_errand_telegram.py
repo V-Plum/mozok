@@ -25,7 +25,7 @@ def api(token, method, params):
     sent.append((token, method, params))
 vault = ["222:y"]
 approve = types.SimpleNamespace(_conf={"chat": "42", "lang": "uk", "name": "Власник", "bot": "@ok_bot"}, token=lambda: vault[0], _api=api)
-f = types.SimpleNamespace(chats=types.SimpleNamespace(chats={}), journal=types.SimpleNamespace(add=lambda *a: rows.append(a)), telegram=types.SimpleNamespace(creds=lambda: ("111:x", "777", "legacy")), tg_approve=approve,
+f = types.SimpleNamespace(chats=types.SimpleNamespace(chats={}, exe=lambda: "claude.exe", codex=None), journal=types.SimpleNamespace(add=lambda *a: rows.append(a)), telegram=types.SimpleNamespace(creds=lambda: ("111:x", "777", "legacy")), tg_approve=approve,
                           mute_until=lambda: mute[0], config=types.SimpleNamespace(get=lambda *a: None))
 def make():
     e = er.Errands(f, log, path=tmp / "errands.json", now=lambda: clock[0]); e.digest._spawn = lambda fn: fn(); return e

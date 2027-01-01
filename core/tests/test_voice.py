@@ -62,6 +62,7 @@ class Agents:
         if body["data"] == "\r" and self.answer is not None:      # сесія відповіла: Claude Code викликає хук Stop
             threading.Timer(0.05, lambda: agent_status.voice_reply("jarvis", {"hook_event_name": "Stop", "last_assistant_message": self.answer}, time.time())).start()
 class Chat:
+    PROVIDER = "claude"
     def __init__(self): self.lock = threading.Condition(); self.seq = 0; self.busy = False; self.events = []; self.sent = []; self.meta = {"id": "c1"}; self.script = None; self.pending = []; self.replays = True; self.rev = 0; self.owed = []; self.proc = 1
     def add(self, *rows):                                      # події, як їх пише chats.py
         with self.lock:
@@ -77,7 +78,9 @@ class Chat:
             if self.rev == rev: self.lock.wait(min(timeout, 0.1))
         return {"rev": self.rev, "events": [e for e in self.events if e["seq"] > after], "pending": self.pending}
 class Chats:
+    codex = None
     def __init__(self): self.chats = {}; self.made = []
+    def exe(self): return "claude.exe"
     def save(self): pass
     def create(self, title, role="", cwd="", budget=None):
         c = Chat(); c.meta = {"id": "c1" if not role else f"q{len(self.made)}", **({"role": role, "cwd": cwd, "title": title} if role else {})}; self.chats[c.meta["id"]] = c; self.made.append(title); return c

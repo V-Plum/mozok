@@ -7,7 +7,7 @@ import sys
 import threading
 import time
 
-from . import approval_params, jobs_state, owner, paths, startup, systemd_sockets
+from . import agent_choice, approval_params, jobs_state, owner, paths, startup, systemd_sockets
 from . import APP_NAME, OWNER_KEY, __version__
 from .config import Config
 from .logging_setup import setup as setup_log
@@ -196,6 +196,7 @@ class AppCore:
         self.facade.assistant = Assistant(self.facade, self.log)
         self.facade.mqtt_connected = lambda: False
         self.facade.setup = Onboarding(self.facade, self.log)
+        self.facade.chats.choice = agent_choice.Choice(self.config, self.facade.chats, self.facade.setup._login)      # AH-345
         self.facade.profile = profile.Profile(self.facade, self.seal)
         load_agent_token()                    # файл має існувати до першого виклику MCP-проксі
         # Інциденти (AH-202): сплеск пов'язаних збоїв — одна подія й одне сповіщення; одинокі проблеми йдуть, як ішли.

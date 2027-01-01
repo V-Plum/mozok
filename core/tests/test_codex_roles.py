@@ -33,8 +33,8 @@ def flags(s): return [a for k, a in enumerate(s.argv) if s.argv[k - 1] == "-c"]
 def said(x, *k): return [e.get("text") for e in x.events if e["kind"] in k]
 
 # ---- ролі й запуск ----
-check("кожна роль, яку пропонують, є в обох перекладах", {k for k, r in R.ROLES.items() if not r.get("hidden")} == set(CX.TOOLS))
-check("прихованої ролі Codex не дає", raises(lambda: new("voice"), "не має") and raises(lambda: new("watcher", "acceptEdits")) and raises(lambda: new("watcher", "auto")))
+check("кожна роль є в обох перекладах", set(R.ROLES) | {CX.ERRAND} == set(CX.TOOLS))
+check("зайвого режиму роль не дістає, а доручення — не роль, яку можна попросити", raises(lambda: new(CX.ERRAND)) and raises(lambda: new("watcher", "acceptEdits")) and raises(lambda: new("watcher", "auto")))
 for role, when in (("watcher", "never"), ("network", "never"), ("maker", "untrusted")):
     x = new(role); s = go(x); f, st = flags(s), s.of("thread/start")[0]
     check(f"{role}: лише читання, запити й слова ролі", (st["sandbox"], st["approvalPolicy"], st["approvalsReviewer"]) == ("read-only", when, "user") and st["developerInstructions"].startswith(R.ROLES[role]["prompt"]) and ("apply_patch" in st["developerInstructions"]) == (role == "maker"))
@@ -57,7 +57,7 @@ def dies(role, method="started", **it):
 CMD = {"type": "commandExecution", "id": "e1", "command": "whoami", "cwd": str(work), "status": "inProgress"}
 for role in ("watcher", "network"):
     check(f"{role}: команда чи правка — стоп", dies(role, **CMD) and dies(role, type="fileChange", id="f1", changes=[]))
-for role in CX.TOOLS:
+for role in R.ROLES:
     check(f"{role}: чужий сервер, пошук, картинка, підагент, невідоме — стоп", all(dies(role, "completed", **i) for i in ({"type": "mcpToolCall", "id": "m", "server": "foreign", "tool": "x"}, {"type": "webSearch", "id": "w"}, {"type": "imageView", "id": "i"}, {"type": "collabAgentToolCall", "id": "c"}, {"type": "щось", "id": "z"})))
 check("майстер: команда без згоди — стоп", dies("maker", **CMD))
 x = new("watcher"); s = go(x); s.item("started", type="mcpToolCall", id="m1", server="mozok", tool="mozok_state", arguments={}); s.item("completed", type="reasoning", id="r", summary=[]); s.item("completed", type="agentMessage", id="a", text="ок")

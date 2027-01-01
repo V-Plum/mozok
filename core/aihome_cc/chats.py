@@ -212,6 +212,7 @@ class ChatRegistry:
                  spawn=None, now=time.time, ask_wait: float = 3600.0, reaper: bool = True, codex=None, place=None, seal=None):
         self.place = place                               # AH-321: служба агентів, коли вони живуть під власним користувачем; None — разом з ядром
         self.codex = codex                               # AH-237: CodexCli — де codex, які моделі й ліміти; None — розмов із Codex немає
+        self.choice = None                               # AH-345: agent_choice.Choice — з ким розмова, коли агента не названо; ставить ядро
         self.kit = None                                  # AH-184: скіли й сервер MCP; ставить ядро
         self.perms = ChatSeal(log, seal)                 # AH-326: печатка на дозволах розмов
         self.on_ask = None                               # AH-305: з'явився запит дозволу чи питання
@@ -440,7 +441,7 @@ class ChatRegistry:
         budget = budget_of(budget)
         if len(self.chats) >= MAX_CHATS - max(0, spare):
             raise ChatError(f"Розмов уже {MAX_CHATS}; закрийте зайву.")
-        provider = provider or "claude"
+        provider = provider or (self.choice.now(model) if self.choice is not None else "claude")
         if provider not in ("claude", "codex"):
             raise ChatError("Невідомий провайдер.")
         if not agent_roles.known(role):
@@ -531,7 +532,7 @@ class ChatRegistry:
                 "models": list(MODELS), "efforts": list(EFFORTS), "modes": list(MODES), "roles": agent_roles.describe(), "max": MAX_CHATS, "budget_max": dict(BUDGET),
                 "available": bool(self.exe()), "default_cwd": DEFAULT_CWD, "rate_limit": self.rate_limit,
                 "limits": self._limits(), "max_chat_bytes": MAX_CHAT_BYTES,
-                **({"codex": self.codex.describe()} if self.codex is not None else {})}
+                **({"codex": self.codex.describe()} if self.codex is not None else {}), **({"choice": self.choice.describe()} if self.choice is not None else {})}
 
     def _limits(self):
         try:

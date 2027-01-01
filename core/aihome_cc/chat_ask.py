@@ -44,15 +44,15 @@ class ChatAsk:
             return {"allow": False, "message": why}
         self.reg.verify_rules()
         once = agent_roles.asks_always(role)                 # правила «завжди» й «на час» на таку розмову не діють
-        if self.is_errand() and tool in FILE_TOOLS:      # доручення править файли лише у своїй теці (AH-244); перший рубіж — хук
+        touched = self._touches(tool, data) or [None] if tool in FILE_TOOLS else self._touches(tool, data)      # у Codex одна правка буває на кілька файлів
+        for path in touched if self.is_errand() else []:      # доручення править файли лише у своїй теці (AH-244); перший рубіж — хук
             root = self.meta.get("cwd") or DEFAULT_CWD
-            path = (data.get("file_path") or data.get("notebook_path")) if isinstance(data, dict) else None
             if not isinstance(path, str) or not (inside if self.reg.place is None else self.reg.place.inside)(path, root):
                 self.emit("note", text=f"Доручення хотіло правити файл поза своєю текою ({str(path)[:300]}): відмовлено.")
                 return {"allow": False, "message": f"Доручення править файли лише у своїй теці ({root}). Цю правку не виконано й власника про неї не питали: "
                                                    "якщо вона потрібна, напишіть про це у відповіді."}
             from . import agent_guard as _guard
-            why = (_guard.errand_refusal if self.reg.place is None else self.reg.place.refusal)(tool, data, root)       # те саме, що в хуку: налаштування агента, редактора й git (AH-276)
+            why = (_guard.errand_refusal if self.reg.place is None else self.reg.place.refusal)("Edit", {"file_path": path}, root)       # те саме, що в хуку: налаштування агента, редактора й git (AH-276)
             if why:
                 self.emit("note", text=f"Доручення хотіло правити файл налаштувань у своїй теці ({str(path)[:300]}): відмовлено.")
                 return {"allow": False, "message": why}

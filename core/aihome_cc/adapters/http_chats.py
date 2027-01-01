@@ -251,12 +251,31 @@ def routes(facade: ServiceFacade, g) -> list:
             body = {}
         return _Json(await _in_chat_pool(chat.ask_from_cli, str(body.get("tool") or ""), body.get("input"), body.get("tool_id")))
 
+    async def chats_provider(r):
+        """Хто відповідає, коли агента не названо (AH-345): {"provider": "" | "claude" | "codex"}; порожньо — вибирає Mozok."""
+        from ..agents import AgentError
+        from ..setup_agent import NAMES
+        try:
+            body = await r.json()
+        except ValueError:
+            body = {}
+        value = body.get("provider") if isinstance(body, dict) else None
+        if not isinstance(value, str):
+            return _Json({"error": "Невідомий провайдер."}, status_code=400)
+        try:
+            await run_in_threadpool(facade.chats.choice.set, value)
+        except AgentError as e:
+            return _chat_err(e)
+        facade.journal.add(r.state.actor, "chats.provider", True, "Хто відповідає в нових розмовах: " + NAMES.get(value, "вибирає Mozok"))
+        return _Json(await run_in_threadpool(facade.chats.describe))
+
     return [
         Route("/api/v1/errands", v1(errands_get, "agents-read"), methods=["GET"]),
         Route("/api/v1/errands", v1(errands_post, "agents"), methods=["POST"]),
         Route("/api/v1/chats", v1(chats_get, "agents-read"), methods=["GET"]),
         Route("/api/v1/mentions", v1(mentions_get, "agents"), methods=["GET"]),      # підказка потрібна лише тому, хто може писати агентові
         Route("/api/v1/chats", v1(chats_new, "agents"), methods=["POST"]),
+        Route("/api/v1/chats/provider", v1(chats_provider, "agents"), methods=["POST"]),
         Route("/api/v1/chats/about", v1(chats_about, "agents"), methods=["POST"]),
         Route("/api/v1/chats/search", v1(chats_search, "agents-read"), methods=["GET"]),
         Route("/api/v1/chats/{chat_id}/export", v1(chat_export, "agents-read"), methods=["GET"]),

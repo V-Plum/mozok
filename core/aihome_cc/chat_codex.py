@@ -124,8 +124,6 @@ class CodexChat(CodexRole, Chat):
         with self._start_lock:                  # друге одночасне повідомлення чекає на кінець рукостискання
             if self.alive() and self._ready is self.proc:
                 return
-            if self.meta.get("errand"):
-                raise ChatError("Доручення виконує лише Claude Code.")
             if self.alive():
                 self.stop()
             with self.lock:
@@ -189,6 +187,7 @@ class CodexChat(CodexRole, Chat):
                 or box not in ("readOnly", {"workspace-write": "workspaceWrite"}.get(sandbox)) or got.get("approvalPolicy") != when or got.get("approvalsReviewer") != who \
                 or got.get("modelProvider") != "openai":
             raise ChatError("Codex не прийняв режим дозволів Mozok (його змінюють власні налаштування Codex); розмову не почато.")
+        self._role_sources(got)
         with self.lock:
             self._thread = thread
             self.info.update(model=got.get("model"), mode=self.meta.get("mode"), commands=[], mcp=self.info.get("mcp") or [])
@@ -269,7 +268,7 @@ class CodexChat(CodexRole, Chat):
         return (self.reg.codex.limits() if self.reg.codex is not None else None) or {}
 
     def _deliver(self, seq: int, said: str, blocks: list[dict], shown: list[dict]):
-        rows = ([{"type": "text", "text": said, "text_elements": []}] if said else []) \
+        rows = ([{"type": "text", "text": self._role_said(said), "text_elements": []}] if said else []) \
             + [{"type": "localImage", "path": f["path"]} for f in shown if f.get("image")]
         with self.lock:
             self._said[seq] = {"input": rows, "turn": None, "opened": False}      # turn — кому віддано; opened — ним хід і почався
@@ -682,6 +681,9 @@ class CodexChat(CodexRole, Chat):
             rows.sort(key=lambda e: e["kind"] != "delete" and not e["to"])      # вилучення й перейменування — першими на картці
             data = _Edits(_edit_input(rows[0]) if len(rows) == 1 else {"files": [_edit_input(e) for e in rows]}, **why)
             root = p.get("grantRoot")
+            if root and self.is_errand():       # доручення не отримує цілої теки: перевірка «лише своя тека, не налаштування» йде за кожним файлом
+                self.emit("note", text="Доручення просило права писати в усю теку: відмовлено.")
+                return {"decision": "decline"}, ""
             if root:                            # просять більше за саму правку: писати в усю теку до кінця сесії
                 data["folder"] = str(root)
             data.paths = tuple(f for e in rows for f in (e["path"], e["to"]) if f)
@@ -699,7 +701,7 @@ class CodexChat(CodexRole, Chat):
             return {"decision": said}, ""
         if method == "item/permissions/requestApproval":
             asked = p.get("permissions") if isinstance(p.get("permissions"), dict) else {}
-            ok = self._verdict(RIGHTS_TOOL, {**why, "permissions": asked}, tid, p) == "accept"
+            ok = not self.is_errand() and self._verdict(RIGHTS_TOOL, {**why, "permissions": asked}, tid, p) == "accept"
             return {"permissions": {k: v for k, v in asked.items() if v is not None} if ok else {}, "scope": "turn"}, ""
         if method == "mcpServer/elicitation/request":
             return self._elicit(p), ""

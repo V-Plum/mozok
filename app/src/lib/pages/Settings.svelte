@@ -6,6 +6,7 @@
   import Advanced from "$lib/settings/Advanced.svelte";
   import Alerts from "$lib/settings/Alerts.svelte";
   import ErrandPolicy from "$lib/settings/ErrandPolicy.svelte";
+  import AgentChoice from "$lib/settings/AgentChoice.svelte";
   import OpinionMode from "$lib/settings/OpinionMode.svelte";
   import Guide from "$lib/settings/Guide.svelte";
   import Look from "$lib/settings/Look.svelte";
@@ -44,6 +45,7 @@
 <Skills {toast} />
 {#if !remote()}<AgentLinks {toast} />{/if}
 <Plugins {toast} />
+<AgentChoice {toast} />
 <ErrandPolicy {toast} />
 <OpinionMode {toast} />
 {#if !remote()}<TgApprove {toast} /><AdaptCard {toast} />{/if}

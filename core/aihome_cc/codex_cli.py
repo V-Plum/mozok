@@ -189,6 +189,10 @@ class CodexCli:
         with self._lock:
             return dict(self._state)
 
+    def signed_in(self) -> bool:
+        """Чи виконано вхід; ще не питали — спитати й дочекатись."""
+        return bool(self.exe()) and bool(self._sure()["ready"])
+
     def models(self) -> tuple:
         return tuple(m["id"] for m in self._sure()["models"])
 

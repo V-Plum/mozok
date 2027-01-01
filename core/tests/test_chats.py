@@ -550,7 +550,7 @@ regT = ch.ChatRegistry(log, state=tdir, exe=lambda: "claude.exe", spawn=spawn, a
 w = regT.create(cwd=str(tmp))
 def ask_bg(tool, tid):
     th = threading.Thread(target=lambda: w.ask(tool, {"command": "ls"}, tid)); th.start()
-    settle(lambda: w.public()["waiting"] == 1)
+    settle(lambda: w.public()["waiting"] == 1 and any(e["kind"] == "ask" and e.get("tool_id") == tid for e in w.events))
     return th, [e for e in w.events if e["kind"] == "ask"][-1]["req"]
 th, rq = ask_bg("Bash", "h1")
 check("minutes with allow make a temporary rule", w.answer(rq, True, "", "ui", False, None, 60) == "Bash" and w.public()["allow"] == []

@@ -58,8 +58,8 @@ HOME_TOKEN, HOME_LOGIN, TELEGRAM = "home-assistant-token", "home-assistant-login
 
 # Розділи config.yaml, які переносяться. Решта — про цей комп'ютер (http, house, agents.host_port) або вирішується наново.
 CONFIG = ("ha", "mqtt", "network", "voice", "backups.records", "backups.exclude", "plugins.settings", "vitals", "incidents",
-          "engines.watchdog", "agents.enabled", "agents.errand_allow")
-ERRAND = ("id", "title", "prompt", "weekly", "daily", "cwd", "model", "effort", "budget", "created", "role")      # невідома роль лишається: таке доручення не запускається, доки її не виберуть
+          "engines.watchdog", "agents.enabled", "agents.errand_allow", "agents.provider")
+ERRAND = ("id", "title", "prompt", "weekly", "daily", "cwd", "model", "effort", "budget", "created", "role", "provider")      # невідома роль лишається: таке доручення не запускається, доки її не виберуть
 _PLUGIN = re.compile(r"^[a-z][a-z0-9_]{1,39}$")
 _PART = re.compile(r'^[^<>:"/\\|?*\x00-\x1f]{1,120}$')
 _JOB = re.compile(r"[^{}\x00-\x1f]{1,120}")
@@ -375,7 +375,7 @@ def check(data: dict) -> dict:
     raw, conf = data.get("config") if isinstance(data.get("config"), dict) else {}, {}
     for key in CONFIG:
         v = _dig(raw, key)
-        want = list if key in ("backups.records", "backups.exclude") else bool if key == "agents.enabled" else str if key == "agents.errand_allow" else dict
+        want = list if key in ("backups.records", "backups.exclude") else bool if key == "agents.enabled" else str if key in ("agents.errand_allow", "agents.provider") else dict
         if isinstance(v, want):
             _put(conf, key, v)
     from .config import DEFAULTS
@@ -385,8 +385,8 @@ def check(data: dict) -> dict:
     if (rows := _dig(conf, "backups.records")) is not None:
         conf["backups"]["records"] = _records(rows)
     _shapes(conf)
-    from .errands import POLICIES
-    if _dig(conf, "agents.errand_allow") not in (None, *POLICIES):
+    from .errands import POLICIES, errand_agent
+    if _dig(conf, "agents.errand_allow") not in (None, *POLICIES) or _dig(conf, "agents.provider") not in (None, "", *errand_agent.PROVIDERS):
         raise ProfileError(BAD_CONF)
     known = set(_accounts(conf))
     jobs = _jobs(data.get("jobs"))

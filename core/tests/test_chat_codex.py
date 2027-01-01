@@ -215,7 +215,7 @@ check("CLI, що не підтверджує повідомлень, не лиш
 ways.clear(); c.stop(); two = [threading.Thread(target=c.send, args=(f"разом {k}", "ui")) for k in range(2)]; n = len(servers)
 [t.start() for t in two]; [t.join(5) for t in two]
 check("два одночасні повідомлення — один процес", len(servers) == n + 1 and settle(lambda: len(servers[-1].of("turn/start")) + len(servers[-1].of("turn/steer")) == 2 and len(servers[-1].of("turn/start")) == 1))
-c.meta["errand"] = "x"; c.stop(); check("доручень Codex не виконує", raises(lambda: c.send("ну", "ui"), "лише Claude Code")); c.meta.pop("errand")
+c.stop()                                        # доручення в Codex — test_codex_errands.py
 
 # ---- гонки кінця ходу: розмова ніколи не лишається зайнятою без роботи ----
 def new(**w):
@@ -313,7 +313,7 @@ def go(x):
 def kinds(x, *k): return [e["kind"] for e in x.events if e["kind"] in k]
 from aihome_cc import turn_undo
 def turn_undo_rows(x): return turn_undo.rows(x.undo_dir)
-for role in ("voice", "вигадана", ""):             # ролі для розмов із Codex — test_codex_roles.py; решта не починається, звідки б не взялась
+for role in ("errand", "вигадана", ""):             # ролі для розмов із Codex — test_codex_roles.py; решта не починається, звідки б не взялась
     live = len(servers); x = new("acceptEdits"); x.meta["role"] = role
     check(f"роль «{role}» Codex не має", raises(lambda: x.send("прав", "ui"), "ол") and len(servers) == live and not x.busy); reg.close(x.meta["id"])
 

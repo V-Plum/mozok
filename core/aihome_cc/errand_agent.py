@@ -1,0 +1,66 @@
+"""Хто виконує доручення: Claude Code чи Codex, і з якою моделлю (AH-345).
+
+У записі доручення поле provider є лише тоді, коли це Codex: записи, зроблені до AH-345, його не мають і лишаються за
+Claude Code. Інший агент — інша робота, тож сталі дозволи доручення з агентом не переходять (`mark`)."""
+from __future__ import annotations
+import re
+
+from .agents import EFFORTS, MODELS, AgentError, _pick
+
+PROVIDERS = ("claude", "codex")
+_NAME = re.compile(r"[\w.:/-]{1,80}")
+
+
+def clean(raw: dict, offer=None) -> dict:
+    """{provider?, model, effort} з перевіреного опису. Моделі Codex знає лише він сам: без offer приймаємо будь-яку назву,
+    а чи вона ще є, видно під час запуску (`still`)."""
+    provider = raw.get("provider") or "claude"
+    if provider not in PROVIDERS:
+        raise AgentError("Невідомий провайдер.")
+    model, effort = str(raw.get("model") or ""), str(raw.get("effort") or "")
+    if provider == "codex" and offer is None:
+        if any(x and not _NAME.fullmatch(x) for x in (model, effort)):
+            raise AgentError("Невідома модель чи зусилля.")
+    elif model or effort:
+        models, efforts = offer(provider) if offer is not None else (MODELS, EFFORTS)
+        model, effort = _pick(model, models), _pick(effort, efforts)
+    return {**({"provider": provider} if provider != "claude" else {}), "model": model, "effort": effort}
+
+
+def mark(r: dict) -> str:
+    """Чим запис Codex відрізняється у відбитках і печатках; для Claude Code — нічим, тож давні дозволи лишаються чинними."""
+    return f"\nagent:{r['provider']}" if r.get("provider") not in (None, "claude") else ""
+
+
+def named(raw, errands, chats):
+    """Вікно не назвало агента: у наявного доручення він лишається, нове дістає того, хто відповідає типово."""
+    if not isinstance(raw, dict) or "provider" in raw:
+        return raw
+    if raw.get("id"):
+        with errands._lock:
+            provider = errands._get(str(raw["id"])).get("provider")
+    else:
+        choice = getattr(chats, "choice", None)
+        provider = choice.now(str(raw.get("model") or "")) if choice is not None else None
+    return {**raw, "provider": provider} if provider else raw
+
+
+def still(r: dict, reg) -> tuple[str, str]:
+    """Модель і зусилля для запуску. Тих, яких у Codex уже немає, не просимо: доручення йде з типовими."""
+    model, effort = r.get("model") or "", r.get("effort") or ""
+    if r.get("provider") != "codex" or not (model or effort) or reg.codex is None:
+        return model, effort
+    models, efforts = reg._offer("codex")
+    return model if not models or model in models else "", effort if not efforts or effort in efforts else ""
+
+
+def offers(chats) -> dict:
+    """Для вікна: {agents: [{id, models, efforts}], agent — кого пропонувати новому дорученню}."""
+    if chats is None:
+        return {}
+    rows = [{"id": "claude", "models": [{"id": m, "title": m} for m in MODELS], "efforts": list(EFFORTS)}] if chats.exe() else []
+    codex = chats.codex.describe() if chats.codex is not None else {}
+    if codex.get("available"):
+        rows.append({"id": "codex", "models": [{"id": m["id"], "title": m["title"], "efforts": m["efforts"]} for m in codex["models"]], "efforts": codex["efforts"]})
+    choice = getattr(chats, "choice", None)
+    return {"agents": rows, "agent": choice.shown() if choice is not None else "claude"}

@@ -60,7 +60,7 @@
   // Провайдер розмови (AH-237): моделі, зусилля й ліміти — від тієї підписки, під якою вона працює.
   const isCodex = $derived(current?.provider === "codex");
   const usable = $derived(!!info && (info.available || !!info.codex?.available));
-  const fresh = $derived(form.provider || (info?.available ? "claude" : "codex"));   // з ким буде нова розмова
+  const fresh = $derived(form.provider || (info?.choice?.now ?? (info?.available ? "claude" : "codex")));   // з ким буде нова розмова
   const quota = $derived(isCodex ? info?.codex?.limits : info?.limits);
   const planTitle = $derived(isCodex ? t("Ліміти підписки ChatGPT, як їх востаннє повідомив Codex") : t("Ліміти підписки Claude, як їх востаннє повідомила сесія в терміналі"));
   function offer(provider: string | undefined, model: string): { models: { id: string; title: string }[]; efforts: string[] } {
