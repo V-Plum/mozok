@@ -118,11 +118,12 @@ def net(host, answer=None, rid=[200]):
     rid[0] += 1; n = x.seq
     s.ask(rid[0], "item/commandExecution/requestApproval", itemId=f"n{rid[0]}", command="curl", cwd=str(work), networkApprovalContext={"host": host, "protocol": "https"})
     settle(lambda: s.reply(rid[0]) or any(a["kind"] == "ask" and a["seq"] > n for a in x.events)); card = next((a for a in x.events if a["kind"] == "ask" and a["seq"] > n), None)
-    if card: x.answer(card["req"], *((False, "", "ui", False) if answer is None else (answer[0], "", "ui", answer[1])))
+    if card: x.answer(card["req"], *((False, "", "ui") if answer is None else (answer[0], "", "ui", answer[1])), **({"minutes": 60} if answer and answer[1] is False else {}))
     settle(lambda: s.reply(rid[0])); return card is not None, s.reply(rid[0])["result"]["decision"]
 on(False, True); ways.clear(); e = book(); reg.on_rule = e.rule_changed; r = e.save({**base, "title": "Мережа", "model": "m-big"}, "ui"); nid = r["id"]
 x, s = go(nid); check("«завжди» на мережу — лише до цієї адреси", net("a.example", (True, True)) == (True, "accept") and net("a.example") == (False, "accept") and net("evil.example") == (True, "decline"))
 check("…і в дорученні записано саме її", next(i for i in e.describe()["items"] if i["id"] == nid)["allow"] == ["CodexNetwork: https://a.example"])
+check("«на годину» — теж лише до цієї адреси", net("b.example", (True, False)) == (True, "accept") and net("b.example") == (False, "accept") and net("evil.example") == (True, "decline") and list(x._temp()) == ["CodexNetwork: https://b.example"])
 n = x.seq; s.ask(300, "item/commandExecution/requestApproval", itemId="r", command="", cwd=str(work)); settle(lambda: s.reply(300)); check("ширші права без команди — відмова без картки", s.reply(300)["result"]["decision"] == "decline" and not any(a["kind"] == "ask" and a["seq"] > n for a in x.events))
 check("загальні дозволи, дані раніше, більше не діють", RU.narrow(["CodexNetwork", "CodexPermissions", "CodexFolderWrite", "CodexInput", "Edit", "CodexNetwork: https://a.example"]) == ["Edit", "CodexNetwork: https://a.example"]
       and RU.rule_of("CodexPermissions", {"kind": "x"}) is None and RU.rule_of("CodexFolderWrite", {"folder": "x"}) is None and RU.rule_of("CodexNetwork", {"host": "a b", "protocol": ""}) is None)
@@ -147,9 +148,22 @@ for k in ("model_instructions_file", "instructions"):
 ways.clear(); ways["sources"] = ["AGENTS.md"]
 check("порада вибрати Claude Code — лише коли він є", raises(lambda: q.send("ще", "voice:HA"), "з теки .codex.")); on(True, True)
 check("…і вона помагає", raises(lambda: q.send("ще", "voice:HA"), "виберіть у налаштуваннях") and choice.set("claude") and VA.conversation(f, "s3", "HA", tmp / "voice").PROVIDER == "claude"); ways.clear(); choice.set("")
-check("без вибору людини розмова лишається", not AC.other(reg, q)); on(True, False)
+check("без вибору людини розмова лишається", AC.holder(reg, [q]) is q); on(True, False)
 back = []; check("Codex зник на мить — розмова та сама", not AC.gone(reg, "codex", 5, lambda s: (back.append(s), have.update(codex="codex.exe"))) and back); on(True, False)
-check("зник зовсім — відповідає інший", AC.gone(reg, "codex", 0))
+check("зник зовсім — відповідає інший", AC.gone(reg, "codex", 0) and AC.holder(reg, [q], 0) is None)
+t0 = time.monotonic(); check("і чекати на зниклого вже не доводиться", all(VA.conversation(f, "s3", "HA", tmp / "voice").PROVIDER == "claude" for _ in range(3)) and time.monotonic() - t0 < 1)
+on(True, True); check("вибирає Mozok — відповідає найновіша розмова", VA.conversation(f, "s3", "HA", tmp / "voice").PROVIDER == "claude")
+# Ширші права в звичайній розмові: лише на один раз, і картка нічого іншого не обіцяє.
+on(False, True); o = reg.create("Звичайна", str(work), provider="codex"); o.send("x", "ui"); settle(lambda: o._turn_id and not o.owed); s = servers[-1]
+for rid_ in (401, 402):
+    n = o.seq; s.ask(rid_, "item/permissions/requestApproval", itemId=f"w{rid_}", permissions={"network": {"enabled": True}}); settle(lambda: any(a["kind"] == "ask" and a["seq"] > n for a in o.events))
+    card = next((a for a in o.events if a["kind"] == "ask" and a["seq"] > n), {}); card and o.answer(card["req"], True, "", "ui", rid_ == 401, minutes=60); settle(lambda: s.reply(rid_))
+    check(f"ширші права — щоразу запит ({rid_})", card.get("once") is True and not o.meta.get("allow") and not o._temp())
+s.done(); settle(lambda: not o.busy); o.stop()
+# ---- перелік моделей зник на мить ----
+e._get(nid).update(provider="codex", model="m-small", effort="low"); reg.codex = C.CodexCli(log, exe=lambda: "codex.exe", spawn=lambda argv: (_ for _ in ()).throw(OSError("зайнято")), background=False)
+check("Codex змовчав — модель не підміняємо", EA.still(e._get(nid), reg) == ("m-small", "low")); reg.codex = kept
+e._get(nid)["model"] = "m-gone"; x, s = go(nid); check("моделі вже немає — про це сказано в розмові", any(a["kind"] == "note" and "m-gone" in a["text"] for a in x.events)); s.done(); settle(lambda: not x.busy); x.stop()
 
 # ---- хук окремим процесом ----
 def guard(tool, data, root=work, role="errand", cwd=work):

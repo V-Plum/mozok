@@ -42,11 +42,17 @@ def gone(reg, provider: str, wait: float = 3.0, sleep=time.sleep) -> bool:
     return False
 
 
-def other(reg, chat) -> bool:
-    """Чи відповідати вже не цій розмові: її агента прибрали або людина вибрала іншого."""
+def passed(reg, chat) -> bool:
+    """Чи людина вибрала іншого агента, ніж у цієї розмови."""
     choice = getattr(reg, "choice", None)
     wanted = choice.wanted() if choice is not None else ""
-    return bool(wanted and wanted != chat.PROVIDER and installed(reg, wanted)) or gone(reg, chat.PROVIDER)
+    return bool(wanted and wanted != chat.PROVIDER and installed(reg, wanted))
+
+
+def holder(reg, chats, wait: float = 3.0):
+    """Розмова, яка далі відповідає (chats — від найновішої), або None — потрібна нова. Чекаємо на агента, що зник, лише коли іншої розмови немає."""
+    fit = [c for c in chats if not passed(reg, c)]
+    return next((c for c in fit if installed(reg, c.PROVIDER)), None) or (fit[0] if fit and not gone(reg, fit[0].PROVIDER, wait) else None)
 
 
 class Choice:

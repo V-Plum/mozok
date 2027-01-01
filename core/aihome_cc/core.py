@@ -197,7 +197,7 @@ class AppCore:
         self.facade.mqtt_connected = lambda: False
         self.facade.setup = Onboarding(self.facade, self.log)
         self.facade.chats.choice = agent_choice.Choice(self.config, self.facade.chats, self.facade.setup._login)      # AH-345
-        self.facade.chats.choice.shown()                                             # звірка входу йде у фоні: сторінки дістануть уже відому відповідь
+        self.facade.agents_on and self.facade.chats.choice.shown()                                             # звірка входу йде у фоні: сторінки дістануть уже відому відповідь
         self.facade.profile = profile.Profile(self.facade, self.seal)
         load_agent_token()                    # файл має існувати до першого виклику MCP-проксі
         # Інциденти (AH-202): сплеск пов'язаних збоїв — одна подія й одне сповіщення; одинокі проблеми йдуть, як ішли.

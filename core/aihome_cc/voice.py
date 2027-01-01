@@ -396,7 +396,7 @@ class Voice:
         """Розмова «Голос» власника."""
         cid = (self.facade.config.get("voice", {}) or {}).get("chat")
         chat = self.facade.chats.chats.get(cid) if cid else None
-        if chat is None or agent_choice.other(self.facade.chats, chat):
+        if chat is None or agent_choice.holder(self.facade.chats, [chat]) is None:
             chat = self.facade.chats.create(CHAT_TITLE)
             self.facade.config.set("voice.chat", chat.meta["id"])
         return chat

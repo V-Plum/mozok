@@ -1088,8 +1088,19 @@ EN = {
     "Хто відповідає в нових розмовах: вибирає Mozok": "Who answers in new chats: Mozok chooses",
     "Хто відповідає в нових розмовах: Claude Code": "Who answers in new chats: Claude Code",
     "Хто відповідає в нових розмовах: Codex": "Who answers in new chats: Codex",
-    "Codex додає до кожної розмови ваш файл інструкцій AGENTS.md, а запитання з пристрою його бачити не має. Приберіть файл AGENTS.md з теки .codex або виберіть для нових розмов Claude Code.":
-        "Codex adds your instructions file AGENTS.md to every chat, and a question from a device must not see it. Remove AGENTS.md from the .codex folder or choose Claude Code for new chats.",
+    "Codex додає до кожної розмови ваш файл інструкцій AGENTS.md, а запитання з пристрою його бачити не має. Приберіть файл AGENTS.md з теки .codex або виберіть у налаштуваннях, що відповідає Claude Code.":
+        "Codex adds your instructions file AGENTS.md to every chat, and a question from a device must not see it. Remove AGENTS.md from the .codex folder or choose in the settings that Claude Code answers.",
+    "Codex додає до кожної розмови ваш файл інструкцій AGENTS.md, а запитання з пристрою його бачити не має. Приберіть файл AGENTS.md з теки .codex.":
+        "Codex adds your instructions file AGENTS.md to every chat, and a question from a device must not see it. Remove AGENTS.md from the .codex folder.",
+    "У налаштуваннях Codex задано власні інструкції (model_instructions_file), а запитання з пристрою їх бачити не має. Приберіть їх із config.toml або виберіть у налаштуваннях, що відповідає Claude Code.":
+        "Codex's settings have their own instructions (model_instructions_file), and a question from a device must not see them. Remove them from config.toml or choose in the settings that Claude Code answers.",
+    "У налаштуваннях Codex задано власні інструкції (model_instructions_file), а запитання з пристрою їх бачити не має. Приберіть їх із config.toml.":
+        "Codex's settings have their own instructions (model_instructions_file), and a question from a device must not see them. Remove them from config.toml.",
+    "У Codex є хук організації, який міг би додати своє в розмову з пристроєм, і вимкнути його не можна; розмову не почато.":
+        "Codex has an organization hook that could add its own text to a device's conversation, and it cannot be switched off; the conversation was not started.",
+    "Codex не відповів. Спробуйте ще раз за хвилину.": "Codex did not answer. Try again in a minute.",
+    "Доручення просило ширших прав, не назвавши команди: відмовлено.": "The errand asked for wider rights without naming a command: refused.",
+    "Mozok не знає агента, якому його доручено. Відкрийте доручення й виберіть агента.": "Mozok does not know the agent this errand is given to. Open the errand and choose an agent.",
     "між правками агента файл, схоже, змінив хтось іще (ви, інша розмова, команда чи форматувальник): повернення могло б стерти й ту зміну": "someone else (you, another conversation, a command or a formatter) seems to have changed the file between the agent's edits: undoing could wipe that change too",
     "Файл стану завдань зник або був зіпсований: узято його останню копію, паузи на місці.": "The jobs state file was missing or damaged: its latest copy was used, the pauses are in place.",
     "стан завдань було зіпсовано: якщо зняти паузу, це завдання вестиме Планувальник Windows": "the state of the jobs was damaged: if you resume this job, Windows Task Scheduler will run it",
@@ -1417,6 +1428,8 @@ _PATTERNS = [
     (re.compile('^Доручення «(.+)»: дозвіл на (.+) знято, але не записано; після перезапуску Mozok перевірте його на картці доручення$', re.S), 'Errand “{0}”: the permission for {1} was removed but not written; check it on the errand card after Mozok restarts', ()),
     (re.compile('^Доручення «(.+)»: без запиту в усіх наступних запусках дозволено (.+)$', re.S), 'Errand “{0}”: allowed without asking in every later run: {1}', ()),
     (re.compile('^Доручення «(.+)»: перелік дозволів повний \\((\\d+)\\), нового не додано — зніміть зайві на картці доручення$', re.S), 'Errand “{0}”: the list of permissions is full ({1}), nothing was added — remove some on the errand card', ()),
+    (re.compile('^Доручення «(.+)»: загальний дозвіл Codex на мережу чи ширші права більше не діє — агент спитає про кожну адресу окремо$', re.S), 'Errand “{0}”: the general Codex permission for the network or wider rights no longer applies: the agent will ask about each address', ()),
+    (re.compile('^У Codex уже немає вибраного в дорученні \\((.+)\\): запуск іде з типовим\\. Виберіть інше в дорученні\\.$', re.S), 'Codex no longer has what the errand names ({0}): this run uses the default. Choose another in the errand.', ()),
     (re.compile('^Доручення «(.+)»: дозвіл на будь-яку команду більше не діє — агент спитає про кожну нову команду окремо$', re.S), 'Errand “{0}”: the permission for any command no longer holds — the agent will ask about each new command', ()),
     (re.compile("^Доручення «(.+)»: дозвіл на (.+) не запам'ятався, наступний запуск спитає знову$", re.S), 'Errand “{0}”: the permission for {1} was not remembered, the next run will ask again', ()),
     (re.compile('^Доручення «(.+)»: дозвіл на (.+) без запиту знято$', re.S), 'Errand “{0}”: the permission for {1} without asking was removed', ()),

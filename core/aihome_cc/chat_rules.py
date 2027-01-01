@@ -11,7 +11,8 @@ import re
 COMMAND_TOOLS = ("Bash", "PowerShell", "Monitor", "CodexInput")
 # Права, яких Codex просить окремо від команди. Мережа запам'ятовується разом з адресою, а ширші права й запис у теку — ніколи:
 # з назви самого інструмента не видно, на що саме людина погодилась (AH-345).
-NETWORK, NEVER = "CodexNetwork", ("CodexPermissions", "CodexFolderWrite", "CodexInput")
+NETWORK, RIGHTS = "CodexNetwork", ("CodexPermissions", "CodexFolderWrite")
+NEVER = (*RIGHTS, "CodexInput")
 MAX_RULE = 4000               # довшу команду щоразу питаємо: у переліку дозволів її однаково не прочитати
 # Поля, від яких зміст команди не залежить. Решта (тека Codex, запуск без пісочниці CLI) — частина дозволу.
 _ASIDE = {"command", "description", "reason", "timeout", "timeout_ms", "run_in_background", "persistent"}
@@ -37,6 +38,16 @@ def rule_of(tool: str, data) -> str | None:
     except UnicodeEncodeError:    # такий рядок не записався б у файл разом з усіма іншими
         return None
     return rule if len(rule) <= MAX_RULE else None
+
+
+def hour_of(tool: str, data) -> str | None:
+    """Ключ дозволу на час: інструмент цілком, а для мережі — лише ця адреса."""
+    return rule_of(tool, data) if tool == NETWORK else tool or None
+
+
+def only_once(tool: str, data) -> bool:
+    """Ширші права й запис у теку дозволяють лише на один раз, як і мережу, адреси якої не розібрати: ні «завжди», ні «на годину»."""
+    return tool in RIGHTS or tool == NETWORK and rule_of(tool, data) is None
 
 
 def narrow(rules) -> list[str]:

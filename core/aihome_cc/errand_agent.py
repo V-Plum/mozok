@@ -48,13 +48,22 @@ def named(raw, errands, chats):
 
 
 def still(r: dict, reg) -> tuple[str, str]:
-    """Модель і зусилля для запуску. Тих, яких у Codex уже немає, не просимо: доручення йде з типовими."""
+    """Модель і зусилля для запуску. Тих, яких у Codex уже немає, не просимо: доручення йде з типовими (`told`).
+    Переліку немає — нічого не міняємо: створення розмови само скаже, що з Codex."""
     model, effort = r.get("model") or "", r.get("effort") or ""
     if r.get("provider") != "codex" or not (model or effort) or reg.codex is None:
         return model, effort
     models, _all = reg._offer("codex")
+    if not models:
+        return model, effort
     model = model if model in models else ""
     return model, effort if effort in reg._offer("codex", model)[1] else ""
+
+
+def told(r: dict, used: tuple[str, str]) -> str:
+    """Слова для стрічки, коли доручення пішло не з тим, що вибрала людина; порожньо — з тим самим."""
+    lost = [x for x, now in zip((r.get("model") or "", r.get("effort") or ""), used) if x and not now]
+    return f"У Codex уже немає вибраного в дорученні ({', '.join(lost)}): запуск іде з типовим. Виберіть інше в дорученні." if lost else ""
 
 
 def offers(chats) -> dict:

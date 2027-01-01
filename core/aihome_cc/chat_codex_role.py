@@ -63,6 +63,8 @@ class CodexRole:
         role = self._role()
         rows = [h for h in rows if role and (role in codex_roles.BARE or h.get("eventName") in _HOOKS_OFF) and h.get("enabled") is not False]
         if any(h.get("isManaged") or not h.get("key") for h in rows):
+            if role in codex_roles.BARE:
+                raise ChatError("У Codex є хук організації, який міг би додати своє в розмову з пристроєм, і вимкнути його не можна; розмову не почато.")
             raise ChatError("У Codex є хук організації, який може відповідати на запити замість вас, і вимкнути його не можна; розмову з роллю не почато.")
         return {h["key"]: {"enabled": False} for h in rows}
 

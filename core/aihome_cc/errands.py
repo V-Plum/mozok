@@ -242,8 +242,12 @@ class Errands:
         """Дозволи на весь командний рядок, дані до AH-324, уже не діють: потрібні команди власник дозволить поіменно."""
         wide = [r for r in self._items if chat_rules.narrow(r.get("allow")) != (r.get("allow") or [])]
         for r in wide:
+            lost = set(r["allow"]) - set(chat_rules.narrow(r["allow"]))
             r["allow"] = chat_rules.narrow(r["allow"])
-            self.notes.append(("errand.allow", True, f"Доручення «{r['title']}»: дозвіл на будь-яку команду більше не діє — агент спитає про кожну нову команду окремо"))
+            if lost & set(chat_rules.COMMAND_TOOLS):
+                self.notes.append(("errand.allow", True, f"Доручення «{r['title']}»: дозвіл на будь-яку команду більше не діє — агент спитає про кожну нову команду окремо"))
+            if lost - set(chat_rules.COMMAND_TOOLS):
+                self.notes.append(("errand.allow", True, f"Доручення «{r['title']}»: загальний дозвіл Codex на мережу чи ширші права більше не діє — агент спитає про кожну адресу окремо"))
         if wide and not self._frozen and self._unchecked is None:      # сховище мовчить — не писати: печатка на старті не збіглась би
             self._save_quiet()
 
@@ -705,8 +709,9 @@ class Errands:
                     ok = None
                 else:
                     reserved = True
+                    used = errand_agent.still(r, reg)
                     chat = reg.create(f"{r['title']} · {time.strftime('%d.%m %H:%M', time.localtime(self._now()))}"[:60], r.get("cwd") or "",
-                                      *errand_agent.still(r, reg), "manual", r.get("budget"), True, provider=r.get("provider") or "claude", **({"role": role} if role else {}))
+                                      *used, "manual", r.get("budget"), True, provider=r.get("provider") or "claude", **({"role": role} if role else {}))
                     chat.meta["errand"], chat.meta["errand_task"] = eid, _task(r)
                     with self._lock:           # розмову записано до першого повідомлення: перезапуск посередині її не загубить
                         if r in self._items:
@@ -719,6 +724,8 @@ class Errands:
                         self._reserved -= 1
                         reserved = False
                     reg.save()
+                    if errand_agent.told(r, used):
+                        chat.emit("note", text=errand_agent.told(r, used))
                     chat.send(r["prompt"], f"{BY} «{r['title']}»")
             except Exception as e:             # noqa: BLE001 — розклад не має впасти через одне доручення
                 note, ok = (str(e) if isinstance(e, AgentError) else repr(e)[:200]), False

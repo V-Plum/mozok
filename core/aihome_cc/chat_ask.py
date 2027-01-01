@@ -43,7 +43,7 @@ class ChatAsk:
             self.emit("note", text=f"Роль «{agent_roles.title(role)}» не має інструмента {tool[:80]}: відмовлено.")
             return {"allow": False, "message": why}
         self.reg.verify_rules()
-        once = agent_roles.asks_always(role)                 # правила «завжди» й «на час» на таку розмову не діють
+        once = agent_roles.asks_always(role) or chat_rules.only_once(tool, data)                 # правила «завжди» й «на час» на таку розмову не діють
         touched = self._touches(tool, data) or [None] if tool in FILE_TOOLS else self._touches(tool, data)      # у Codex одна правка буває на кілька файлів
         for path in touched if self.is_errand() else []:      # доручення править файли лише у своїй теці (AH-244); перший рубіж — хук
             root = self.meta.get("cwd") or DEFAULT_CWD
@@ -63,12 +63,13 @@ class ChatAsk:
         shown = {k: v for k, v in data.items() if k != "plan"} if plans and isinstance(data, dict) else data   # план — окремим полем, не двічі
         with self.lock:                       # план субагента — не план розмови: режим розмови від нього не залежить
             sub = plans and any(e.get("kind") == "tool" and e.get("tool_id") == tool_id and e.get("parent") for e in reversed(self.events))
+        hour = chat_rules.hour_of(tool, data)
         rule = chat_rules.rule_of(tool, data)                 # для командного рядка — сама команда, а не весь інструмент (AH-324)
         keep = rule is not None and len(self.meta.get("allow") or []) < MAX_RULES
         if rule and not once and not asks and not plans and rule in (self.meta.get("allow") or []):   # правило власника «завжди дозволяти» для цієї розмови
             self.emit("auto", tool_id=tool_id, name=tool)
             return {"allow": True, "message": ""}
-        if tool and not once and not asks and not plans and tool in self._temp():                     # тимчасовий дозвіл ще діє (AH-240)
+        if hour and not once and not asks and not plans and hour in self._temp():                     # тимчасовий дозвіл ще діє (AH-240)
             self.emit("auto", tool_id=tool_id, name=tool, temp=True)
             return {"allow": True, "message": ""}
         req = uuid.uuid4().hex[:12]
@@ -78,14 +79,14 @@ class ChatAsk:
         # Картка поверх вікна вкорочена: чого на ній не видно, на те з неї й не погоджуються — лише в розмові.
         hides = bool(short and short["more"] > diff["diff"]["more"]) or (small != full and not (short and not short["more"] and not short.get("cut")))
         p = {"req": req, "done": False, "allow": False, "message": "", "tool": tool, "t": round(self.reg.now(), 1),
-             "input": small, **({"cut": True} if hides else {}), "raw": data if asks else None, "question": asks, "data": data, "shown": diff.get("diff"), **({"diff": short} if short else {}), **({"once": True} if once else {}), "rule": rule if keep else None,
+             "input": small, **({"cut": True} if hides else {}), "raw": data if asks else None, "question": asks, "data": data, "shown": diff.get("diff"), **({"diff": short} if short else {}), **({"once": True} if once else {}), "rule": rule if keep else None, "hour": hour,
              **({"plan": True, "sub": bool(sub), "plan_text": plan.strip()[:240] + ("…" if len(plan.strip()) > 240 else "")} if plans else {})}
         with self.lock:
             began, turn = self.reg.now(), self.turn      # відлік очікування — з миті, коли запит став видимим
             self.pending[req] = p
         self.emit("ask", req=req, tool_id=tool_id, name=tool, input=full, **diff, **({"question": True} if asks else {}), **({"once": True} if once else {}),
                   **({"full": True} if rule is not None and not keep else {}),          # перелік сталих дозволів повний
-                  **({"exact": keep} if tool in chat_rules.COMMAND_TOOLS else {}),      # що пропонувати назавжди: цю команду чи нічого
+                  **({"exact": keep} if tool in chat_rules.COMMAND_TOOLS or tool == chat_rules.NETWORK else {}),      # що пропонувати назавжди: цю команду чи нічого
                   **({"plan": True, "plan_text": plan[:MAX_PLAN], **({"plan_cut": True} if len(plan) > MAX_PLAN else {})} if plans else {}))
         if self.reg.on_ask is not None:      # Telegram дізнається одразу, а не з наступним обходом (AH-305)
             self.reg.on_ask()
@@ -193,7 +194,7 @@ class ChatAsk:
                     self.reg.save()
                     self.touch()
                 return None
-            tool, name = p.get("tool") or "", p.get("rule") or ""
+            tool, name = p.get("hour") or "", p.get("rule") or ""
             if p.get("once"):                       # старе вікно могло надіслати «завжди»: дозвіл діє лише на цей раз
                 always, minutes = False, None
             minutes = None if always else rule_minutes(minutes)

@@ -37,10 +37,10 @@ def conversation(facade, session: str, name: str, folder: pathlib.Path = FOLDER)
             cwd = place.voice_folder()
         except OSError as e:                      # інакше пристрій почув би лише «не вдалося»
             raise ChatError(str(e)) from e
-    for chat in list(facade.chats.chats.values()):
-        if chat.meta.get("guest") == session and agent_roles.role_of(chat.meta) == ROLE and chat.meta.get("cwd") == cwd \
-                and not agent_choice.other(facade.chats, chat):
-            return chat
+    mine = [c for c in reversed(list(facade.chats.chats.values())) if c.meta.get("guest") == session and agent_roles.role_of(c.meta) == ROLE and c.meta.get("cwd") == cwd]
+    chat = agent_choice.holder(facade.chats, mine)
+    if chat is not None:
+        return chat
     chat = facade.chats.create(f"Голос: {name}", cwd=cwd, role=ROLE, budget=dict(BUDGET))
     chat.meta["guest"] = session
     facade.chats.save()
