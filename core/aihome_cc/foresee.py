@@ -71,7 +71,7 @@ def quiet(facade, args: dict, wait: float = WAIT) -> bool:
             return "ok"
         finally:
             slot.release()
-    return within(run, wait) == "ok" and not any(x.startswith((WAKES, PARTIAL)) for x in box[0])
+    return within(run, wait) == "ok" and bool(box[0]) and not any(x.startswith((WAKES, PARTIAL)) for x in box[0])
 
 
 def _nm(s: dict | str) -> str:
