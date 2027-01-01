@@ -1,6 +1,7 @@
 //! Оболонка: вікно, трей, один екземпляр і відомості про ядро для інтерфейсу.
 //! Логіки будинку тут немає — вона в ядрі (окремий процес, HTTP і WebSocket на 127.0.0.1).
 
+mod here;
 mod memory;
 mod mode;
 mod owner;
@@ -314,6 +315,7 @@ pub fn run() {
                 .with_handler(|app, _keys, event| voice::hotkey(app, event.state))
                 .build(),
         )
+        .manage(here::Here::default())
         .manage(Launch(Mutex::new(parse_intent(&args))))
         .invoke_handler(tauri::generate_handler![
             core_info,
@@ -336,6 +338,9 @@ pub fn run() {
             set_role,
             open_server,
             open_setup,
+            here::here_start,
+            here::here_say,
+            here::here_stop,
             voice::voice_info,
             voice::voice_set,
             voice::voice_listen,

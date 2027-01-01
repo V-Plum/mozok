@@ -10,6 +10,8 @@ export const isClient = inShell && !own;
 export type Role = "server" | "client";
 export interface ShellMode {
   role: Role | null; url: string; name: string; device: string; core: boolean; quiet: boolean; look: string; start_hidden?: boolean;
+  /** Служба на цьому ж комп'ютері (Linux); null — тут дім веде сам застосунок. */
+  here?: { service: string; package: boolean } | null;
 }
 /** key — короткий ключ сервера для звірки очима; порожньо — сервер без шифрування або з ним ще не знайомились. */
 export interface FoundServer { name: string; url: string; key: string; newer: boolean; plain?: boolean }

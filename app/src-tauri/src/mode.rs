@@ -200,6 +200,8 @@ pub struct ModeInfo {
     quiet: bool,
     look: String,
     start_hidden: bool,
+    /// Служба на цьому ж комп'ютері; null — тут її не буває (Windows).
+    here: Option<crate::here::HereInfo>,
 }
 
 fn device_name() -> String {
@@ -230,6 +232,7 @@ pub fn info(app: &AppHandle, intent: &crate::Intent) -> ModeInfo {
         quiet: intent.hidden || (s.start_hidden && intent.page.is_none() && intent.action.is_none()),
         look: s.look.clone(),
         start_hidden: s.start_hidden,
+        here: crate::here::info(),
     }
 }
 
@@ -284,6 +287,28 @@ pub fn set_role(app: &AppHandle, role: Role, url: String, name: String, key: Str
 
 /// Відкриває у вікні сторінку збереженого сервера й дає їй вузькі права.
 pub fn open(app: &AppHandle) -> Result<(), String> {
+    open_at(app, None)
+}
+
+/// Власник щойно назвав пароль адміністратора (here.rs): довіритись службі на цьому комп'ютері й відкрити її посилання.
+/// ca — відбиток SHA-256 її кореневого сертифіката, названий тим самим каналом root: звіряти очима нема чого.
+pub fn enter(app: &AppHandle, address: &str, ca: &str, secret: &str) -> Result<(), String> {
+    let url = normalize(address)?;
+    if url.scheme() != "https" || url.host_str() != Some("127.0.0.1") {
+        return Err("address".into());
+    }
+    let mode = app.state::<Mode>();
+    let server = mode.probe(url.as_str(), true)?;
+    let met = mode.met(&url, &server.key).ok_or("key")?;
+    if !pin::same(&met, ca) {
+        return Err("key".into());
+    }
+    set_role(app, Role::Client, url.to_string(), server.name, server.key)?;
+    mode.probe(url.as_str(), false)?;      // тепер уже за запам'ятованим коренем: вікно дізнається нинішній сертифікат
+    open_at(app, Some(secret))
+}
+
+fn open_at(app: &AppHandle, owner: Option<&str>) -> Result<(), String> {
     let mode = app.state::<Mode>();
     let url = {
         let s = mode.saved.lock().unwrap();
@@ -305,6 +330,8 @@ pub fn open(app: &AppHandle) -> Result<(), String> {
     mode.fresh.store(true, Ordering::Relaxed);
     mode.beat.store(crate::supervisor::now(), Ordering::Relaxed);
     let w = app.get_webview_window("main").ok_or("window")?;
+    let mut url = url;
+    url.set_fragment(owner.map(|s| format!("owner={s}")).as_deref());
     w.navigate(url).map_err(|e| e.to_string())
 }
 

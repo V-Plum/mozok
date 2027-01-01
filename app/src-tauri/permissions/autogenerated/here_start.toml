@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-here-start"
+description = "Enables the here_start command without any pre-configured scope."
+commands.allow = ["here_start"]
+
+[[permission]]
+identifier = "deny-here-start"
+description = "Denies the here_start command without any pre-configured scope."
+commands.deny = ["here_start"]

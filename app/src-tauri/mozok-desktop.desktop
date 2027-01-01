@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Mozok
+Comment=Your home under watch
+Comment[uk]=Ваш дім під наглядом
+Exec={{exec}}
+Icon={{icon}}
+StartupWMClass={{exec}}
+Categories=Utility;
+Terminal=false
