@@ -10,7 +10,8 @@
   let { toast, start = "", tab = $bindable("model") }: {
     toast: (ok: boolean, text: string) => void; start?: string; tab?: "model" | "collector" | "store";
   } = $props();
-  $effect(() => {
+  // pre: вкладку обрано до того, як самі вкладки почнуть завантажувати своє.
+  $effect.pre(() => {
     if (start === "model" || start === "collector" || start === "store") tab = start;
   });
   let model = $state<ModelInfo | null>(null);
