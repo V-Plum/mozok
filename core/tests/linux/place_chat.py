@@ -74,7 +74,7 @@ def run(place, state: pathlib.Path, secrets: list[str], agent_uid: int) -> list:
     c.ask("Write", {"file_path": str(state / "api_token"), "content": "x"}, "t2")
     del opened, real
     asked = [e for e in c.events if e["kind"] == "ask"]
-    check("a diff is drawn from the call alone; the core opens nothing", time.time() - t0 < 8 and answer["allow"] is False and asked[0]["diff"]["lines"][0] == "@@" and asked[1]["diff"].get("unsure") is True and not asked[1]["diff"]["new"], asked)
+    check("a diff is drawn from the call alone; the core opens nothing", time.time() - t0 < 8 and answer["allow"] is False and asked[0]["diff"]["lines"][0] == "@@" and (asked[1]["diff"].get("unsure") is True or os.getuid() == agent_uid and asked[1]["diff"].get("replaces") is True) and not asked[1]["diff"]["new"], asked)
     c.meta["errand"] = "e1"
     ways = {p: c.ask("Write", {"file_path": p, "content": "x"}, "t3")["message"] for p in (str(state / "api_token"), place.work + "/../mozok/x", "/etc/passwd")}
     check("an errand outside its folder is refused", all("лише у своїй теці" in m for m in ways.values()), ways)

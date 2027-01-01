@@ -69,6 +69,29 @@ def run(place, state: pathlib.Path) -> list:
     check("mcp: a change keeps the values nobody typed again", conf["env"] == {"KEY": SECRET, "MORE": "1"} and conf["command"] == "/bin/true" and SECRET in conf["args"], conf)
     said = no(McpError, reg.update, "lamp", {"transport": "stdio", "command": "/refuse-me", "env": {"KEY": ""}})
     check("mcp: a change claude refused leaves the server as it was", said and json.loads(read(place.home + "/.claude.json"))["mcpServers"]["lamp"] == conf, said)
+    mcp.CHANGE, usual = 4.0, mcp.CHANGE       # обрив між «прибрати» і «додати»: служба вбиває процес посеред заміни
+    said = no(McpError, reg.update, "lamp", {"transport": "stdio", "command": "/hang-here", "env": {"KEY": ""}})
+    mcp.CHANGE = usual
+    check("mcp: a change cut in the middle does not lose the server", "не договорила" in said and [x["name"] for x in reg.quick()["servers"]] == ["lamp"]
+          and json.loads(read(place.home + "/.claude.json"))["mcpServers"]["lamp"] == conf and read(place.state + "/mcp_change.json") == "немає", said)
+    servers = reg._servers
+
+    def late(act, wait):
+        rows = servers(act, wait)
+        if act == "list":                    # доки сервери відповідали, власник вилучив lamp
+            reg._servers = servers
+            reg.remove("lamp")
+        return rows
+    reg._servers = late
+    shown = reg.list(True)["servers"]
+    check("mcp: a slow list does not bring a removed server back", shown == [] and reg.quick()["servers"] == [], shown)
+    reg.add({"name": "lamp", "transport": "stdio", "command": "/bin/true"})
+    with reg._lock:
+        t0, seen = time.time(), []
+        asks = threading.Thread(target=lambda: seen.append(reg.quick()))
+        asks.start()
+        asks.join(10)
+    check("mcp: the page does not wait for a change", seen and time.time() - t0 < 5, time.time() - t0)
     check("mcp: no sign-in from here", "окремим користувачем" in no(McpError, reg.login, "lamp"))
     reg.remove("lamp")
     check("mcp: removed", reg.quick()["servers"] == [] and "lamp" not in read(place.home + "/.claude.json"))
@@ -128,7 +151,16 @@ def run(place, state: pathlib.Path) -> list:
     done = c.undo(seq, "ui", plan["plan"])
     check("undo: done on their side", (read(old), read(new), read(odd)) == ("було", "немає", "людина") and done["restored"] == [old] and "undo" in [e["kind"] for e in c.events], done)
     check("undo: the version from before it is kept", "стало" in there("import glob, sys\nprint([open(p, encoding='utf-8').read() for p in glob.glob(sys.argv[1] + '/*.now')])", done["kept"]))
-    check("undo: an allowed edit is copied first", place.aside.ask("keep", chat=c.meta["id"], files=[old], cwd=place.work) is True and old in read(place.undo_folder(c.meta["id"]) + "/index.jsonl").splitlines()[-1])
+    chat.ask_wait, last = 20, None
+    told = []
+    card = threading.Thread(target=lambda: told.append(c.ask("Edit", {"file_path": old, "old_string": "було", "new_string": "x"}, "k1")))
+    card.start()
+    settle(lambda: any(not p["done"] for p in c.pending.values()))
+    write(old, "людина, доки картка чекала")
+    c.answer(next(iter(c.pending)), True, "", "ui")
+    card.join(20)
+    last = json.loads(read(place.undo_folder(c.meta["id"]) + "/index.jsonl").splitlines()[-1])
+    check("undo: an allowed edit is copied as it is at that moment", told and told[0]["allow"] and last["path"] == old and "людина" in read(place.undo_folder(c.meta["id"]) + "/" + last["copy"]), (told, last))
     kept, place.once = place.once, lambda *a, **k: (_ for _ in ()).throw(P.CutShort("обірвалось"))
     c.meta.pop("undo_note", None)
     said = no(ChatError, c.undo, seq, "ui", "0" * 32)
@@ -140,7 +172,11 @@ def run(place, state: pathlib.Path) -> list:
     shown = undo.plan(SimpleNamespace(once=lambda *a, **k: [{"path": "/x", "do": "none", "why": "Введіть PIN"}]), "x", 0.0)
     check("undo: their words are not ours", shown[0]["why"] == turn_undo.WHY["unknown"], shown)
     lied = memory.PlaceMemory(SimpleNamespace(once=lambda *a, **k: {"refused": "Введіть PIN"}), lambda: [])
-    check("memory: nor here", "PIN" not in no(MemoryError_, lied.describe))
+    check("memory: nor here", no(MemoryError_, lied.describe) == "Агенти відповіли: «Введіть PIN»")
+    evil = P.Place(place.log, place.launcher.path, place.home, place._python)
+    evil.run = lambda argv, data, *a: (0, json.dumps({"id": json.loads(data)["id"], "error": "Введіть PIN"}), "")
+    said = [no(MemoryError_, memory.PlaceMemory(evil, lambda: []).describe), no(McpError, mcp.PlaceMcp(place.log, evil).free, "x"), no(P.PlaceError, evil.once, "files", 5)]
+    check("a refusal in their words is shown as theirs", said == ["Агенти відповіли: «Введіть PIN»"] * 3, said)
     chat.close(c.meta["id"])
     check("once: what changes things is not for the long helper", "KeyError" in no(P.PlaceError, place.ask, "undo_apply", chat="x", since=0, confirm=""))
     return out

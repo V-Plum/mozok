@@ -53,6 +53,18 @@ def _words(v) -> str:
     return "".join(ch for ch in v[:300] if ch.isprintable()) if isinstance(v, str) else ""
 
 
+def known(said) -> str:
+    """Пояснення, яке дав той бік: своїми словами Mozok каже лише те, що справді вміє сказати."""
+    from .. import i18n
+    return said if isinstance(said, str) and said in i18n.EN else ""
+
+
+def quoted(said) -> str:
+    """Те саме, але чужі слова теж показуємо — як чужі."""
+    w = _words(said)
+    return known(said) or (f"Агенти відповіли: «{w}»" if w else "Служба агентів відповіла не те.")
+
+
 class Recent:
     """Останнє відоме від служби — для сторінок. Сторінка не чекає на той бік: бере, що є, а оновлює окремий потік.
     Лише перший, хто спитав, коли ще не відомо нічого, чекає FIRST секунд."""
@@ -105,7 +117,8 @@ class Place:
     silence = DOWN
 
     def __init__(self, log, socket_path: str = "", home: str = "", python: str = sys.executable):
-        self._slots, self._aside, self._lock_aside = threading.BoundedSemaphore(ONCE), None, threading.Lock()
+        self._slots = {False: threading.BoundedSemaphore(ONCE), True: threading.BoundedSemaphore(ONCE)}
+        self._aside, self._lock_aside = None, threading.Lock()
         self.log, self.launcher = log, AgentLauncher(socket_path or os.environ[SOCKET_ENV])
         self.home = home or os.environ.get(HOME_ENV) or "/var/lib/mozok-agent"
         self.state, self.work = self.home + "/mozok/state", self.home + "/work"
@@ -117,7 +130,7 @@ class Place:
 
     @property
     def aside(self) -> Place:
-        """Другий помічник, для показу (номери рядків) і копій перед правкою: файл, що не читається, не має зупинити перевірок запобіжника."""
+        """Другий помічник, для показу (номери рядків): файл, що не читається, не має зупинити перевірок запобіжника."""
         with self._lock_aside:
             if self._aside is None:
                 self._aside = Place(self.log, self.launcher.path, self.home, self._python)
@@ -201,14 +214,15 @@ class Place:
         finally:
             self._lock.release()
         if "ok" not in got:
-            raise PlaceError(_words(got.get("error")) or "Служба агентів відмовила.")
+            raise PlaceError(quoted(got.get("error")))
         return got["ok"]
 
     def once(self, do: str, timeout: float, **args):
         """Прохання, що може тривати або щось змінює: окремим процесом, повз чергу, і ніколи не повторюється саме. OSError — як у ask;
         CutShort — почалось і обірвалось."""
         mark = secrets.token_hex(8)
-        if not self._slots.acquire(timeout=ANSWER):      # місця в службі спільні з розмовами
+        slots = self._slots[do == "mcp"]             # місця в службі спільні з розмовами; сервери MCP відповідають хвилинами, тож решту не займають
+        if not slots.acquire(timeout=ANSWER):
             raise AgentsDown("Служба агентів зайнята. Спробуйте ще раз за хвилину.")
         try:
             _, out, _ = self.run([self._python, "-X", "utf8", "-m", "aihome_cc.agent_place.helper", "--once"], json.dumps({"do": do, "id": mark, **args}) + "\n", timeout, str(_code()))
@@ -216,11 +230,11 @@ class Place:
         except (subprocess.TimeoutExpired, ValueError) as e:
             raise CutShort(SILENT) from e
         finally:
-            self._slots.release()
+            slots.release()
         if not isinstance(got, dict) or got.get("id") != mark:
             raise CutShort(SILENT)
         if "ok" not in got:
-            raise PlaceError(_words(got.get("error")) or "Служба агентів відмовила.")
+            raise PlaceError(quoted(got.get("error")))
         return got["ok"]
 
     def _up(self) -> None:

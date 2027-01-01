@@ -47,11 +47,15 @@ def memory(act: str, cwds: list, args: list) -> dict:
 
 def mcp(act: str, cwd: str, args: list) -> dict:
     """Сервери MCP для Claude Code: перелік, як для сторінки (без значень змінних і заголовків), або одна зміна цілком."""
-    from ..mcp_servers import McpError, McpRegistry
+    from ..mcp_servers import McpError
+    from .mcp_careful import Careful
     if act not in MCP:
         raise ValueError("невідома дія")
     try:
-        return {"got": getattr(McpRegistry(logging.getLogger("mcp"), cwd=cwd), act)(*args) or {}}
+        reg = Careful(logging.getLogger("mcp"), cwd=cwd)
+        if act != "list":            # лише перелік ядро питає, не чекаючи кінця зміни: він застав би заміну посередині
+            reg.recover()
+        return {"got": getattr(reg, act)(*args) or {}}
     except McpError as e:
         return {"refused": str(e)}
 

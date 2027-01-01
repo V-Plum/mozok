@@ -7,18 +7,18 @@ import threading
 
 from ..agent_memory import _FILE, INDEX, MAX_FILE, TYPES, Changed, MemoryError_
 from . import shape as s
-from .place import CutShort
+from .place import CutShort, known, quoted
 
 READ, CHANGE = 25.0, 120.0
 ROWS = 2000
 
-PLACE = {"id": s.line(500), "cwd": s.line(1000), "count": s.number}
-ITEM = {"file": s.line(200), "title": s.line(300), "description": s.line(2000), "type": s.one_of(*TYPES), "changed": s.number, "size": s.number, "listed": s.flag, "text": s.text(20000)}
-GONE = {"id": s.line(40), "file": s.line(200), "title": s.line(300), "at": s.number}
+PLACE = {"id": s.exact(500), "cwd": s.line(1000), "count": s.number}
+ITEM = {"file": s.exact(200), "title": s.line(300), "description": s.line(2000), "type": s.one_of(*TYPES), "changed": s.number, "size": s.number, "listed": s.flag, "text": s.text(20000)}
+GONE = {"id": s.exact(40), "file": s.exact(200), "title": s.line(300), "at": s.number}
 BEFORE = {"at": s.number, "body": s.text(MAX_FILE), "title": s.maybe(s.line(300)), "hook": s.maybe(s.line(2000)), "description": s.line(2000)}
-RECORD = {"file": s.line(200), "title": s.line(300), "hook": s.line(2000), "description": s.line(2000), "described": s.flag, "type": s.one_of(*TYPES), "body": s.text(MAX_FILE),
+RECORD = {"file": s.exact(200), "title": s.line(300), "hook": s.line(2000), "description": s.line(2000), "described": s.flag, "type": s.one_of(*TYPES), "body": s.text(MAX_FILE),
           "sha": s.line(64), "path": s.line(1000), "listed": s.flag}
-ALL = {"place": s.maybe(s.line(500)), "skipped": s.number, "moved": s.flag, "long": s.flag}
+ALL = {"place": s.maybe(s.exact(500)), "skipped": s.number, "moved": s.flag, "long": s.flag}
 
 
 def _row(v, shape: s.Shape) -> dict:
@@ -49,9 +49,9 @@ class PlaceMemory:
             raise MemoryError_(str(e)) from e
         got = got if isinstance(got, dict) else {}
         if "changed" in got:
-            raise Changed(s.known(got["changed"]) or s.ODD)
+            raise Changed(known(got["changed"]) or s.ODD)
         if "got" not in got:
-            raise MemoryError_(s.known(got.get("refused")) or "Служба агентів не змогла прочитати чи записати пам'ять.")
+            raise MemoryError_(quoted(got.get("refused")))
         return got["got"]
 
     def _change(self, act: str, *args):
@@ -72,4 +72,4 @@ class PlaceMemory:
         return _row(self._change("delete", place, name, sha), {"id": s.line(40)})
 
     def restore(self, kid: str) -> dict:
-        return _row(self._change("restore", kid), {"place": s.line(500), "file": s.line(200)})
+        return _row(self._change("restore", kid), {"place": s.exact(500), "file": s.exact(200)})
