@@ -17,7 +17,6 @@ SLACK = 40                                 # файл зменшився пом�
 OLD = {
     "core/tests/test_web_access.py": 1038,
     "app/src-tauri/src/voice.rs": 912,
-    "core/tests/test_chats.py": 896,
     "app/src/lib/pages/Data.svelte": 871,
 }
 
