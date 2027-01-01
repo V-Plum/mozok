@@ -141,6 +141,8 @@ def device_routes(facade: ServiceFacade, g) -> list:
             return _Json({"error": i18n.tr(DISK_FAILED, lang)}, status_code=503)
         facade.journal.add("web:" + sess["name"], "web.session", True,
                            f"Під'єднано пристрій «{sess['name']}» ({sess['ip']}): {LEVEL_TEXT[sess['level']]}")
+        if sess.get("instead"):
+            facade.journal.add("web:" + sess["name"], "web.session", True, f"Пристрій «{sess['instead']}» відкликано")
         resp = _Json({"name": sess["name"], "can_act": sess["can_act"], "level": sess["level"], **({"device_key": key} if key else {})})
         give_key(resp, tok, is_tls(r))
         return resp

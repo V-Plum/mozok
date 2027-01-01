@@ -1,5 +1,5 @@
 """Ключ пристрою з двох половин (AH-317): cookie сама не діє, бо її дістає кожен порт того самого комп'ютера."""
-import logging, pathlib, tempfile
+import logging, pathlib, tempfile, time
 import _env  # noqa: F401
 from aihome_cc import ha_link, i18n, seal as sl, web_access as wa
 from aihome_cc.adapters import http_api
@@ -67,6 +67,14 @@ c = client("http"); r = pair(f, c, device_key=True)
 check("without encryption no second half: the storage of an http page does not move to https", r.status_code == 200 and "device_key" not in r.json() and c.get("/api/v1/web/me").status_code == 200)
 c = client(); r = pair(f, c, device_key=True); H1 = {H: r.json()["device_key"]}; n = len(f.web.describe()["sessions"])
 check("leaving with the cookie alone removes nobody", c.post("/api/v1/web/logout", headers={"Cookie": c.cookies and f"__Host-mozok_session={c.cookies.get('__Host-mozok_session')}"}).status_code == 200 and len(f.web.describe()["sessions"]) == n)
+
+# ---- втрачене сховище лишає сеанс-привид: місць від цього не меншає ----
+f, web, client = install("w3", False); clock = [time.time()]; f.web._now = lambda: clock[0]
+keys = [pair(f, client(), device_key=True).status_code for _ in range(wa.MAX_SESSIONS)]; first = f.web._sessions[0]; first["name"] = "Ghost"; first["seen"] -= 10
+check("the limit holds while every device was here this week", set(keys) == {200} and pair(f, client(), device_key=True).status_code == 403 and any(s["name"] == "Ghost" for s in f.web.describe()["sessions"]))
+first["seen"] -= 8 * 86400
+r = pair(f, client(), device_key=True)
+check("a device not seen for a week gives its place, and the journal says so", r.status_code == 200 and len(f.web._sessions) == wa.MAX_SESSIONS and not any(s["name"] == "Ghost" for s in f.web._sessions) and any("Ghost" in str(x) for x in f.journal.rows))
 
 # ---- Linux: без другої половини нікого ----
 f, web, client = install("l", True)

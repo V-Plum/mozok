@@ -56,6 +56,7 @@ CODE_TRIES = 5            # стільки хибних спроб — і код
 IP_TRIES = 8              # хибних спроб з однієї адреси за вікно
 IP_WINDOW = 600
 MAX_SESSIONS = 20
+STALE_DAYS = 7            # місць немає — новий пристрій займає місце того, якого не бачили стільки: найчастіше це він сам, із втраченим ключем
 IDLE_DAYS = 90            # сеанс, яким не користувались 90 діб, зникає сам
 SEEN_SAVE_SEC = 300       # як часто писати «останній раз бачили» на диск
 LEVELS = ("view", "act", "full", "ask")      # ask (AH-325) — не «вище» чи «нижче»: лише короткий стан і запитання до агента, без сторінок
@@ -120,7 +121,7 @@ def _hash(token: str) -> str:
 
 
 def joined(token: str, key: str) -> str:
-    """Повний ключ сеансу з двох половин: cookie і ключа сторінки. У жодній з них двокрапки не буває."""
+    """Повний ключ сеансу з двох половин: cookie і ключа сторінки. У виданих нами двокрапки не буває."""
     return f"{token}:{key}" if token and key else token
 
 
@@ -387,9 +388,12 @@ class WebAccess:
                 self.log.warning("доступ із мережі: хибний код під'єднання з %s", ip)
                 raise WebAccessError("Код не підходить або вже не діє. Отримайте новий у вікні застосунку.")
             level = c.get("level") if c.get("level") in LEVELS else "view"
-            live = self._pruned()
+            live, gone = self._pruned(), None
             if len(live) >= MAX_SESSIONS:
-                raise WebAccessError("Під'єднано забагато пристроїв. Відкличте зайві у вікні застосунку.")
+                gone = min(live, key=lambda s: s.get("seen", 0))
+                if now - gone.get("seen", 0) < STALE_DAYS * 86400:
+                    raise WebAccessError("Під'єднано забагато пристроїв. Відкличте зайві у вікні застосунку.")
+                live = [s for s in live if s is not gone]
             token = secrets.token_urlsafe(32)
             name = " ".join(str(name or "").split())[:40] or "Пристрій"
             sess = {"id": secrets.token_hex(6), "hash": _hash(joined(token, key)), "name": name, "created": now,
@@ -397,7 +401,7 @@ class WebAccess:
             self._commit([*live, sess])
             self._code = None                       # код одноразовий; якщо запис не вдався, він ще діє — пристрій спробує знову
             self.log.info("доступ із мережі: під'єднано пристрій «%s» (%s), рівень %s", name, ip, level)
-            return token, self._public(sess)
+            return token, {**self._public(sess), **({"instead": gone["name"]} if gone else {})}
 
     # ---- сеанси ----
     def _pruned(self) -> list[dict]:
