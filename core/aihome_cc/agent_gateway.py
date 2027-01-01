@@ -24,7 +24,7 @@ from .approval_origin import named
 from . import action_params, approval_origin, approval_params, foresee, terminal_text
 from . import gateway_parts as parts
 from . import ha_tools as ha_mod
-from . import network as net_mod
+from . import network_mcp as net_mod
 from . import agent_roles as roles_mod
 from . import skills as skills_mod
 from . import state as state_mod

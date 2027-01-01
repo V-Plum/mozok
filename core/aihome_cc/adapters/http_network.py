@@ -12,7 +12,7 @@ def routes(facade: ServiceFacade, g) -> list:
 
     # ---- мережа (AH-181) ----
     async def _net(fn, *a):
-        from ..network import NetError
+        from ..network_error import NetError
         from ..routers import RouterError
         try:
             return _Json(await run_in_threadpool(fn, *a))

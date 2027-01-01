@@ -5,7 +5,9 @@
 """
 from __future__ import annotations
 
-from . import adapt, board, board_mcp, data, eyes, ha_ops, ha_tools, network, onboarding, setup_mcp
+from . import adapt, board, board_mcp, data, eyes, ha_ops, ha_tools, network, network_mcp, onboarding, setup_mcp
+from .network_error import NetError
+from .routers import RouterError
 
 
 class Part:
@@ -28,7 +30,7 @@ PARTS = (
          {"read": "gateway_read", "plan": "gateway_plan", "execute": "gateway_execute"}),
     Part(ha_tools, ha_tools.MCP_TOOLS, ha_tools.HaToolError),         # AH-184: стани, історія, автоматизації
     Part(eyes, eyes.MCP_TOOLS, eyes.EyesError),                       # AH-230: кадр камери, дашборд, вікно Mozok
-    Part(network, network.TOOLS, (network.NetError, network.RouterError),      # AH-181: мережа дому
+    Part(network, network_mcp.TOOLS, (NetError, RouterError),      # AH-181: мережа дому
          {"read": "read", "plan": "plan", "execute": "execute"}, of=lambda f: f.network),
     Part(setup_mcp, setup_mcp.MCP_TOOLS, onboarding.ERRORS),        # AH-183: майстер першого запуску
     Part(adapt, adapt.MCP_TOOLS, (adapt.AdaptError, ha_tools.HaToolError)),    # AH-197: шар адаптації

@@ -2,7 +2,7 @@
 мережевих дій. Далі в тому самому тексті йде вміст, який схвалює людина (YAML, зміна, дані служби): він лишається дослівно,
 тому перекладаються лише рядки, які пише Mozok, — на початку або в тексті, що весь складається з них.
 
-Слова беруться з ha_check.py, ha_limits.py, ha_tools.py і network.py; повноту стереже tests/test_i18n_plan.py."""
+Слова беруться з ha_check.py, ha_limits.py, ha_tools.py і network_mcp.py; повноту стереже tests/test_i18n_plan.py."""
 from __future__ import annotations
 
 import re

@@ -58,7 +58,7 @@ check("the warnings were found in the code", seen >= 14, seen)
 
 # ---- назва й пояснення: п'ятірки (параметри, ризик, назва, ціль, пояснення) ----
 seen = 0
-for f in ("agent_gateway.py", "standing_rules.py", "ha_tools.py", "ha_check.py", "network.py", "data.py", "eyes.py", "ha_ops.py", "adapt.py", "setup_mcp.py"):
+for f in ("agent_gateway.py", "standing_rules.py", "ha_tools.py", "ha_check.py", "network_mcp.py", "data.py", "eyes.py", "ha_ops.py", "adapt.py", "setup_mcp.py"):
     for n in ast.walk(ast.parse((CORE / f).read_text(encoding="utf-8"))):
         if not (isinstance(n, ast.Return) and isinstance(n.value, ast.Tuple) and len(n.value.elts) == 5):
             continue

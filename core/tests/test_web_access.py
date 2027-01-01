@@ -108,7 +108,7 @@ class Net:
     """Мережа: що саме просили позначити — у marks."""
     marks = []
     def ignore(self, client, on, comment, actor):
-        from aihome_cc.network import NetError
+        from aihome_cc.network_error import NetError
         if client == "nobody": raise NetError("Такого пристрою в мережі не знайдено.")
         self.marks.append((client, on, comment, actor)); return {"id": client, "name": "Телевізор", "comment": comment}
     def describe(self): return {"routers": [], "trouble": [], "ignored": [{"id": m[0]} for m in self.marks if m[1]]}

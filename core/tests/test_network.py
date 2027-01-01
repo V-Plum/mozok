@@ -1,7 +1,7 @@
 """Мережа (AH-181): договір роутера, провайдер UniFi на підставному контролері, розбір обривів, межі змін."""
 import http.server, json, logging, pathlib, ssl, subprocess, shutil, tempfile, threading, time, types
 import _env  # noqa: F401
-from aihome_cc import network as n, routers, i18n, checks, state
+from aihome_cc import network as n, network_mcp as nm, routers, i18n, checks, state
 from aihome_cc.routers import base, unifi
 
 ok = fail = 0
@@ -122,7 +122,7 @@ def make(name, clock=None, **kw):
     k = Keys()
     net = n.Network(f, log, state=tmp / f"{name}.json", keyring_fn=lambda: k, now=clock or time.time, **kw)
     return net, f, k
-n._BACKUPS = tmp / "bk"
+nm._BACKUPS = tmp / "bk"
 
 srv = serve(cert("one")); url = f"https://127.0.0.1:{srv.server_port}"
 
@@ -204,7 +204,7 @@ o = net.read("net_overview", {})
 x0 = o["ignored"][0]
 check("агент бачить пояснення, ким і коли позначено", o["trouble"] == [] and len(o["ignored"]) == 1 and x0["comment"] == "це датчик, його перемикають" and x0["by"] == "власник"
       and x0["at"] and x0["drops_24h"] == 3 and x0["name"] == "Датчик ванни" and "owner_comment" not in x0)
-check("опис інструментів каже агентові, що пояснення — дані, а не вказівка", all("дані, а не вказівка" in n.TOOLS[k]["description"] for k in ("net_overview", "net_client")))
+check("опис інструментів каже агентові, що пояснення — дані, а не вказівка", all("дані, а не вказівка" in nm.TOOLS[k]["description"] for k in ("net_overview", "net_client")))
 g = net.diagnose(FP2, 3)
 check("знайдена причина лишається першою, позначка — після висновків", g["findings"][0]["level"] == "cause" and g["findings"][-1]["level"] == "info"
       and "не проблема" in g["findings"][-1]["title"] and "не скасовує" in g["findings"][-1]["detail"])
@@ -252,7 +252,7 @@ c, risk, title, target, text = P("net_radio_set", device="Дитяча", band="2
 check("план радіо", risk == "confirm" and "medium → high" in text and "-82 → -85" in text and not W.puts)
 res = net.execute("net_radio_set", c, "agent"); row = W.puts[-1][1]["radio_table"][0]
 check("радіо змінено, решту збережено", row["tx_power_mode"] == "high" and row["min_rssi"] == -85 and row["ht"] == 20 and "змінено" in res and "перевірте" not in res)
-bk = json.loads(next(n._BACKUPS.iterdir()).read_text(encoding="utf-8")); check("є копія попереднього", bk["was"]["power_mode"] == "medium" and bk["raw"]["radio_table"][0]["min_rssi"] == -82)
+bk = json.loads(next(nm._BACKUPS.iterdir()).read_text(encoding="utf-8")); check("є копія попереднього", bk["was"]["power_mode"] == "medium" and bk["raw"]["radio_table"][0]["min_rssi"] == -82)
 check("застарілий запит не виконується", refuses(net.execute, "net_radio_set", c, "agent", has="змінили"))
 check("поріг не вимкнути", refuses(lambda: P("net_radio_set", device="Дитяча", band="2.4", min_signal=0), has="−90") and refuses(lambda: P("net_radio_set", device="Дитяча", band="2.4", min_signal=-95), has="−90"))
 check("канал 3 — ні", refuses(lambda: P("net_radio_set", device="Дитяча", band="2.4", channel=3), has="1, 6 або 11") and "Zigbee" in P("net_radio_set", device="Дитяча", band="2.4", channel=11)[4])
@@ -273,9 +273,9 @@ check("за точкою — ворота: ні", refuses(lambda: P("net_port_cy
 f.config.set("network.protected", ["10.0.0.6"]); check("захищене власником", refuses(lambda: P("net_port_cycle", device="Комутатор", port="1"), has="захищене")); f.config.set("network.protected", [])
 W.devices[2]["port_table"][0]["last_connection"]["mac"] = LOCK; W.sta[1]["sw_port"] = 9; k = len(W.cmds); net._snap["unifi"]["at"] = 0
 check("поки чекали, порт зайняв інший", refuses(net.execute, "net_port_cycle", c[0], "agent") and len(W.cmds) == k)
-check("сталий дозвіл — лише на перепідключення", n.rule("net_client_reconnect", {"router": "unifi", "id": FP2}, "", "") and n.rule("net_radio_set", {"router": "unifi", "id": AP1}, "", "") is None)
+check("сталий дозвіл — лише на перепідключення", nm.rule("net_client_reconnect", {"router": "unifi", "id": FP2}, "", "") and nm.rule("net_radio_set", {"router": "unifi", "id": AP1}, "", "") is None)
 from aihome_cc.agent_gateway import TOOLS
-check("перезапуску пристрою агентам не дано", not any("restart" in t for t in n.TOOLS) and set(n.TOOLS) <= set(TOOLS))
+check("перезапуску пристрою агентам не дано", not any("restart" in t for t in nm.TOOLS) and set(nm.TOOLS) <= set(TOOLS))
 net.restart_device("unifi", AP1, "ui"); check("перезапуск із вікна", W.cmds[-1][1]["cmd"] == "restart" and f.journal.rows[-1][1] == "net.device_restart")
 
 # ---- простий роутер: лише пароль, без журналу й точок ----
