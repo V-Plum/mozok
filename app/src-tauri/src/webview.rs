@@ -14,6 +14,13 @@ use tauri::{AppHandle, Manager, Url};
 
 use crate::pin;
 
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux::tune;
+#[cfg(target_os = "linux")]
+pub use linux::forget;
+
 pub fn start(app: AppHandle) {
     std::thread::spawn(move || {
         for _ in 0..100 {
@@ -58,7 +65,7 @@ pub fn forget(app: &AppHandle) {
     });
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn forget(_app: &AppHandle) {}
 
 #[cfg(windows)]
@@ -133,7 +140,7 @@ fn tune(w: &tauri::WebviewWindow) {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn tune(_w: &tauri::WebviewWindow) {}
 
 #[cfg(test)]

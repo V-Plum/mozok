@@ -275,7 +275,15 @@ fn scrub_env() {
     if cfg!(debug_assertions) {
         return;
     }
-    for name in ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", "WEBVIEW2_USER_DATA_FOLDER"] {
+    for name in [
+        "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+        "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER",
+        "WEBVIEW2_USER_DATA_FOLDER",
+        "WEBKIT_INSPECTOR_SERVER",
+        "WEBKIT_INSPECTOR_HTTP_SERVER",
+        "WEBKIT_EXEC_PATH",
+        "WEBKIT_INJECTED_BUNDLE_PATH",
+    ] {
         // SAFETY: перший рядок run() — інших потоків у процесі ще немає, оточення ніхто не читає.
         unsafe { std::env::remove_var(name) };
     }
