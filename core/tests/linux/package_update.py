@@ -169,7 +169,7 @@ def cut_short(shop, first, reboot):
         sh("systemctl", "start", "mozok-recover.service", "sockets.target", "mozok.socket", "mozok-owner.socket", "mozok-agent.socket", "mozok.service")
     else:
         os.kill(pid, signal.SIGKILL)
-    until(lambda: not UNFINISHED.exists(), 120)
+    until(lambda: not UNFINISHED.exists() and active("mozok-rollback.service") != "activating", 120)      # запис зникає раніше, ніж тека нової версії
     check("the update was really cut in the middle", new)
     same("power lost during an update: the old version starts" if reboot else "the updater killed: the old version comes back", first, "interrupted")
 
