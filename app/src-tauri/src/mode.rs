@@ -87,8 +87,23 @@ pub fn home_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("MOZOK_HOME") {
         return PathBuf::from(dir);
     }
-    PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into())).join("Mozok")
+    #[cfg(windows)]
+    return PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_else(|_| ".".into())).join("Mozok");
+    #[cfg(not(windows))]
+    user_data(std::env::var("XDG_DATA_HOME").ok(), std::env::var("HOME").ok())
 }
+
+/// Тека застосунку в домі людини за правилами XDG: відносний шлях у змінній не враховується.
+#[cfg(any(not(windows), test))]
+fn user_data(xdg: Option<String>, home: Option<String>) -> PathBuf {
+    xdg.filter(|d| d.starts_with('/'))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(home.unwrap_or_else(|| "/".into())).join(".local/share"))
+        .join("mozok-desktop")
+}
+
+/// Чи може ця оболонка сама вести дім. У Linux ядром керує systemd, а вікно — завжди клієнт (AH-322).
+pub const SERVES: bool = cfg!(windows);
 
 pub struct Mode {
     saved: Mutex<Saved>,
@@ -136,7 +151,7 @@ impl Mode {
     }
 
     pub fn is_server(&self) -> bool {
-        self.saved.lock().unwrap().role == Some(Role::Server)
+        SERVES && self.saved.lock().unwrap().role == Some(Role::Server)
     }
 
     fn store(&self, s: &Saved) -> std::io::Result<()> {
@@ -179,7 +194,10 @@ pub struct ModeInfo {
 }
 
 fn device_name() -> String {
-    std::env::var("COMPUTERNAME").unwrap_or_default()
+    if cfg!(windows) {
+        return std::env::var("COMPUTERNAME").unwrap_or_default();
+    }
+    std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default().trim().to_string()
 }
 
 pub fn info(app: &AppHandle, intent: &crate::Intent) -> ModeInfo {
@@ -199,7 +217,7 @@ pub fn info(app: &AppHandle, intent: &crate::Intent) -> ModeInfo {
         url: s.url.clone(),
         name: s.name.clone(),
         device: device_name(),
-        core: app.state::<crate::supervisor::Supervisor>().managed(),
+        core: SERVES && app.state::<crate::supervisor::Supervisor>().managed(),
         quiet: intent.hidden || (s.start_hidden && intent.page.is_none() && intent.action.is_none()),
         look: s.look.clone(),
         start_hidden: s.start_hidden,
@@ -221,6 +239,9 @@ pub fn go_home(app: &AppHandle, setup: bool) {
 /// Записує роль і одразу переходить на неї: сервер запускає ядро, клієнт його не має.
 /// key — короткий ключ сервера, який бачила людина: запам'ятовуємо саме той сертифікат, а не будь-який новіший.
 pub fn set_role(app: &AppHandle, role: Role, url: String, name: String, key: String) -> Result<(), String> {
+    if role == Role::Server && !SERVES {
+        return Err("role".into());
+    }
     let mode = app.state::<Mode>();
     let (url, ca) = if role == Role::Client {
         let url = normalize(&url)?;
@@ -533,6 +554,15 @@ mod tests {
         assert!(resolve("8.8.8.8", 1).is_empty());
         assert_eq!(resolve("192.168.1.5", 1).len(), 1);
         assert_eq!(probe("8.8.8.8", None).unwrap_err(), "unreachable");
+    }
+
+    #[test]
+    fn state_lies_in_the_persons_own_folder() {
+        let at = |xdg: Option<&str>, home: &str| user_data(xdg.map(Into::into), Some(home.into())).to_string_lossy().replace('\\', "/");
+        assert_eq!(at(None, "/home/a"), "/home/a/.local/share/mozok-desktop");
+        assert_eq!(at(Some("/data/a"), "/home/a"), "/data/a/mozok-desktop");
+        assert_eq!(at(Some("here"), "/home/a"), "/home/a/.local/share/mozok-desktop");
+        assert_eq!(at(Some(""), "/home/a"), "/home/a/.local/share/mozok-desktop");
     }
 
     #[test]
