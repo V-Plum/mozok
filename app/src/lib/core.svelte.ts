@@ -1,5 +1,6 @@
 // Зв'язок з ядром: стан приходить живим каналом (WebSocket), дії йдуть запитами.
 import { invoke } from "@tauri-apps/api/core";
+import { deviceKey, deviceSocket, keepDeviceKey } from "./deviceKey";
 import { lang, t } from "./i18n.svelte";
 import { inShell, isClient } from "./shell.svelte";
 import type { ErrandsInfo, ActionDef, AgentLink, AgentLinksInfo, AgentsInfo, AgentSkills, Approval, ApprovalRule, BackupSnapshot, BackupsInfo, CollectorInfo, Job, JournalEntry, McpInfo, ModelEntity, ModelInfo, OpPlan, OpRequest, OpsInfo, OpsTargets, PatternsInfo, SliceInfo, ChatsInfo, ChatView, HeatInfo, StoreInfo, SystemState, TelegramInfo, UpdatesInfo, VitalsInfo, WebAccessInfo, ActivityInfo, ServicesInfo, ProfileSummary } from "./types";
@@ -97,6 +98,7 @@ async function loadInfo() {
 function headers(): Record<string, string> {
   const h: Record<string, string> = { "Content-Type": "application/json", "Accept-Language": lang() };
   if (!isWeb) h.Authorization = "Bearer " + token;
+  else if (deviceKey()) h["X-Mozok-Device"] = deviceKey();
   return h;
 }
 
@@ -181,11 +183,9 @@ export function connect(): () => void {
       await loadInfo(); // токен перечитується щоразу: ядро могло створити його наново
       await loadActions();
       if (stopped || mine !== gen) return;
-      const sock = new WebSocket(
-        isWeb
-          ? location.origin.replace(/^http/, "ws") + "/api/v1/events?lang=" + lang()
-          : base.replace(/^http/, "ws") + "/api/v1/events?token=" + encodeURIComponent(token) + "&lang=" + lang(),
-      );
+      const sock = isWeb
+        ? deviceSocket("/api/v1/events?lang=" + lang())
+        : new WebSocket(base.replace(/^http/, "ws") + "/api/v1/events?token=" + encodeURIComponent(token) + "&lang=" + lang());
       ws = sock;
       // Мертвий канал сам не закриється: «close» чекає на відповідь, якої не буде. Тому не чекаємо onclose.
       const listen = (ms: number) => {
@@ -691,14 +691,15 @@ export async function jobLog(id: string): Promise<string> {
 
 /** Браузер: обмін коду з вікна застосунку на сеанс цього пристрою. */
 export async function pair(code: string, name: string): Promise<void> {
-  await call("/api/v1/web/pair", { code, name });
+  const got = await call<{ device_key?: string }>("/api/v1/web/pair", { code, name, device_key: true });
+  keepDeviceKey(got.device_key ?? "");
   core.web.paired = null;
   reopen?.();
 }
 
 /** Браузер: від'єднати цей пристрій. */
 export async function logout(): Promise<void> {
-  await call("/api/v1/web/logout", {}).catch(() => {});
+  if (await call("/api/v1/web/logout", {}).then(() => true, () => false)) keepDeviceKey("");
   core.web.paired = false;
   core.online = false;
   core.state = null;
@@ -754,7 +755,7 @@ export async function agentAction(
  *  а вікно підписує лише для ядра — до хоста терміналів далі ходить саме ядро. Пристрій із мережі — під своїм сеансом. */
 export async function agentSocket(id: string): Promise<WebSocket> {
   const path = `/api/v1/agents/${encodeURIComponent(id)}/io`;
-  if (isWeb) return new WebSocket(location.origin.replace(/^http/, "ws") + path);
+  if (isWeb) return deviceSocket(path);
   boot = ""; // канал відкривають рідко, а ядро могло щойно перезапуститись: мітку питаємо наново
   const sign = await ownerSign("GET", path, undefined, AbortSignal.timeout(LINK_MS));
   return new WebSocket(base.replace(/^http/, "ws") + path + "?token=" + encodeURIComponent(token) + (sign ? "&sign=" + sign : ""));

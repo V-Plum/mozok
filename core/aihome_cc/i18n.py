@@ -441,6 +441,8 @@ EN = {
     "Спершу ввімкніть доступ із мережі.": "Turn on network access first.",
     "Забагато спроб із цього пристрою. Спробуйте за 10 хвилин.":
         "Too many attempts from this device. Try again in 10 minutes.",
+    "Цей пристрій просить доступ старим способом, без другого ключа. Перечитайте сторінку або оновіть інтеграцію Mozok у Home Assistant і введіть код ще раз.":
+        "This device asks for access the old way, without a second key. Reload the page or update the Mozok integration in Home Assistant, then enter the code again.",
     "Код не підходить або вже не діє. Отримайте новий у вікні застосунку.":
         "The code is wrong or has expired. Get a new one in the app window.",
     "Під'єднано забагато пристроїв. Відкличте зайві у вікні застосунку.":

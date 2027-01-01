@@ -2,6 +2,7 @@
 from __future__ import annotations
 import asyncio
 import hashlib
+import secrets
 import socket
 
 from starlette.concurrency import run_in_threadpool
@@ -127,17 +128,20 @@ def device_routes(facade: ServiceFacade, g) -> list:
         except ValueError:
             body = {}
         lang = lang_of(r)
+        # Друга половина ключа (AH-317) — тому, хто вміє її надсилати. Без шифрування її не даємо: сховище сторінки http не
+        # переходить на https, і пристрій від'єднався б; там, де вона обов'язкова, даємо завжди.
+        key = secrets.token_urlsafe(32) if body.get("device_key") is True and (is_tls(r) or web.need_key) else ""
         try:
             tok, sess = await run_in_threadpool(
                 web.pair, str(body.get("code", "")), body.get("name", ""), client_ip(r),
-                r.headers.get("user-agent", ""))
+                r.headers.get("user-agent", ""), key)
         except WebAccessError as e:
             return _Json({"error": i18n.tr(str(e), lang)}, status_code=403)
         except OSError:                  # код лишається чинним: пристрій спробує ще раз
             return _Json({"error": i18n.tr(DISK_FAILED, lang)}, status_code=503)
         facade.journal.add("web:" + sess["name"], "web.session", True,
                            f"Під'єднано пристрій «{sess['name']}» ({sess['ip']}): {LEVEL_TEXT[sess['level']]}")
-        resp = _Json({"name": sess["name"], "can_act": sess["can_act"], "level": sess["level"]})
+        resp = _Json({"name": sess["name"], "can_act": sess["can_act"], "level": sess["level"], **({"device_key": key} if key else {})})
         give_key(resp, tok, is_tls(r))
         return resp
 

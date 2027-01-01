@@ -12,8 +12,9 @@ import time
 from .. import OWNER_KEY, i18n, owner as owner_mod, state as state_mod
 from ..facade import ServiceFacade
 from ..home import link
-from .http_base import (ASK_ONLY, COOKIE, COOKIE_AGE, COOKIE_TLS, LOCAL_ONLY, NO_AGENTS, OPEN_READ_DAYS, OWNER_ONLY, VIEW_ONLY, _Json, agents_off,
-                        agent_path)
+from ..web_access import joined
+from .http_base import (ASK_ONLY, COOKIE, COOKIE_AGE, COOKIE_TLS, DEVICE_KEY, LOCAL_ONLY, NO_AGENTS, OPEN_READ_DAYS, OWNER_ONLY, VIEW_ONLY, WS_NAME, _Json,
+                        agents_off, agent_path)
 
 
 def shared(facade: ServiceFacade, token: str, lan: bool, static_dir: pathlib.Path | None, owner: str | None, open_read: float, log) -> types.SimpleNamespace:
@@ -49,11 +50,22 @@ def shared(facade: ServiceFacade, token: str, lan: bool, static_dir: pathlib.Pat
         return conn.url.scheme in ("https", "wss")
 
     def session_key(conn) -> str:
-        """Ключ сеансу з cookie. У шифрованому каналі діє й давніший, виданий без шифрування: пристрій, що перейшов на
-        https, лишається під'єднаним."""
-        old = conn.cookies.get(COOKIE, "")
-        new = conn.cookies.get(COOKIE_TLS, "") if is_tls(conn) else ""
-        return new if new and (not old or web.auth(new) is not None) else old
+        """Ключ сеансу: cookie разом із другою половиною, яку надсилає сторінка (AH-317). Діє й cookie сама — для пристроїв,
+        під'єднаних раніше, — а в шифрованому каналі й та, яку видано без шифрування: пристрій, що перейшов на https,
+        лишається під'єднаним."""
+        page = page_key(conn)
+        ways = [k for c in ((conn.cookies.get(COOKIE_TLS, "") if is_tls(conn) else ""), conn.cookies.get(COOKIE, "")) if c
+                for k in ((joined(c, page), c) if page else (c,))]
+        return next((k for k in ways[:-1] if web.auth(k) is not None), ways[-1]) if ways else ""
+
+    def page_key(conn) -> str:
+        """Друга половина ключа: заголовок, а у WebSocket зі сторінки — другий у переліку протоколів."""
+        offered = conn.scope.get("subprotocols") or []
+        return conn.headers.get(DEVICE_KEY, "") or (offered[1] if len(offered) == 2 and offered[0] == WS_NAME else "")
+
+    async def greet(ws) -> None:
+        """Прийняти WebSocket. Сторінка, що запропонувала протоколи, чекає на один із них; ключа у відповідь не шлемо."""
+        await ws.accept(subprotocol=WS_NAME if WS_NAME in (ws.scope.get("subprotocols") or []) else None)
 
     def give_key(resp, tok: str, secure: bool) -> None:
         resp.set_cookie(COOKIE_TLS if secure else COOKIE, tok, max_age=COOKIE_AGE, httponly=True, samesite="strict", path="/", secure=secure)
@@ -177,7 +189,7 @@ def shared(facade: ServiceFacade, token: str, lan: bool, static_dir: pathlib.Pat
 
     return types.SimpleNamespace(
         lan=lan, token=token, static_dir=static_dir, log=log, web=web, verifier=verifier,
-        authed=authed, owner_ok=owner_ok, owner_ok_ws=owner_ok_ws, client_ip=client_ip, session_of=session_of,
+        authed=authed, owner_ok=owner_ok, owner_ok_ws=owner_ok_ws, client_ip=client_ip, session_of=session_of, greet=greet,
         is_tls=is_tls, session_key=session_key, give_key=give_key, drop_key=drop_key, deny=deny,
         lang_of=lang_of, level_of=level_of, state_for=state_for, v1=v1, v0=v0,
         agent_authed=agent_authed, _body=_body, _chat_err=_chat_err, features=features)

@@ -54,6 +54,19 @@ def value(hass, key: str, domain: str = "sensor"):
     return state.state if state else None
 
 
+async def test_key_in_two_halves(hass, mozok) -> None:
+    """The cookie alone is not enough: every request and the live channel bring the second half too."""
+    mozok.halves = True
+    flow = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    flow = await hass.config_entries.flow.async_configure(flow["flow_id"], {"host": "127.0.0.1", "port": mozok.port})
+    flow = await hass.config_entries.flow.async_configure(flow["flow_id"], {"code": "123456"})
+    assert flow["type"] is FlowResultType.CREATE_ENTRY and flow["data"]["token"] == "key1:half-key1"
+    await until(lambda: flow["result"].runtime_data.connected)
+    assert "half" not in "".join(c or "" for c in mozok.cookies)
+    await hass.config_entries.async_remove(flow["result"].entry_id)
+    assert mozok.keys == set()
+
+
 async def test_pairing_by_address(hass, mozok) -> None:
     flow = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
     flow = await hass.config_entries.flow.async_configure(flow["flow_id"], {"host": "127.0.0.1", "port": mozok.port})

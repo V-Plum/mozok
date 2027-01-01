@@ -58,13 +58,15 @@ class FakeMozok:
         self.extra: dict = {"ask_level": True}  # what an older Mozok does not say
         self.cookies: list[str | None] = []  # what every request brought along
         self.keys: set[str] = set()
+        self.halves = False  # a Mozok that gives the key in two halves
         self.sockets: list[web.WebSocketResponse] = []
         self.calls: list[tuple[str, dict]] = []
         self.muted, self.problems, self.turn = False, ["Old backup"], {"state": "done", "reply": "It is warm.", "error": ""}
         self.port, self.runner, self.n = 0, None, 0
 
     def _known(self, request) -> bool:
-        return request.cookies.get(COOKIE) in self.keys
+        key = request.cookies.get(COOKIE)
+        return key in self.keys and request.headers.get("X-Mozok-Device") == (f"half-{key}" if self.halves else None)
 
     def state(self) -> dict:
         return {
@@ -93,7 +95,7 @@ class FakeMozok:
                 return web.json_response({"error": "The code is wrong."}, status=403)
             self.n += 1
             self.keys.add(f"key{self.n}")
-            answer = web.json_response({"level": self.level})
+            answer = web.json_response({"level": self.level, **({"device_key": f"half-key{self.n}"} if self.halves and body.get("device_key") is True else {})})
             answer.set_cookie(COOKIE, f"key{self.n}", secure=True, httponly=True, path="/")
             return answer
 

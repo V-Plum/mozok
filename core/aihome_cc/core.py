@@ -1,6 +1,7 @@
 """AppCore — головний async-раннер: конфіг+лог+фасад, двигуни, адаптери, heartbeat."""
 from __future__ import annotations
 import asyncio
+import os
 import pathlib
 import sys
 import threading
@@ -102,7 +103,7 @@ class AppCore:
         self.facade.services = self.facade.jobs.services = ServiceSupervisor(self.log)      # AH-177
         self.facade.lifecycle = Lifecycle(self.facade, self.log)
         self.facade.jobs.hold_fn = self.facade.lifecycle.held
-        self.facade.web = web = WebAccess(self.log, seal=self.seal)            # AH-287: і сеансів пристроїв
+        self.facade.web = web = WebAccess(self.log, seal=self.seal, need_key=os.name != "nt")            # AH-287: і сеансів пристроїв
         web.tls = Tls(self.log, web.used(), seal=self.seal, addresses=lan_addresses)      # AH-187
         # agents.enabled: false — агентів немає зовсім: хост терміналів не запускається, запити до агентів відхиляє API.
         from .agent_place import place as agent_place

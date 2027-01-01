@@ -40,6 +40,7 @@ class _FromChat:
         return out
 
 def routes(facade: ServiceFacade, g) -> list:
+    greet = g.greet
     authed, lan, owner_ok_ws, session_of, v1, web = g.authed, g.lan, g.owner_ok_ws, g.session_of, g.v1, g.web
 
     # ---- агенти (лише вікно застосунку: термінал = повний доступ до комп'ютера) ----
@@ -134,7 +135,7 @@ def routes(facade: ServiceFacade, g) -> list:
         if up is None:
             await ws.close(code=4404)
             return
-        await ws.accept()
+        await greet(ws)
         if lan:
             facade.journal.add("web:" + sess["name"], "agents.terminal", True, f"Термінал сесії {sid} відкрито з мережі")
 

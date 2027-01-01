@@ -17,6 +17,7 @@ from typing import Any
 import aiohttp
 
 COOKIE = "__Host-mozok_session"
+DEVICE_KEY = "X-Mozok-Device"  # the second half of the device's key; Mozok on Linux does not accept the cookie alone
 CA_PATH = "/mozok-ca.crt"
 TIMEOUT = aiohttp.ClientTimeout(total=15)
 
@@ -118,7 +119,10 @@ class Client:
     def _headers(self) -> dict[str, str]:
         out = {"Accept-Language": self._lang}
         if self._token:
-            out["Cookie"] = f"{COOKIE}={self._token}"
+            cookie, _, key = self._token.partition(":")
+            out["Cookie"] = f"{COOKIE}={cookie}"
+            if key:
+                out[DEVICE_KEY] = key
         return out
 
     async def _call(self, method: str, path: str, body: Any = None, timeout: float = 15) -> tuple[Any, aiohttp.ClientResponse]:
@@ -144,12 +148,13 @@ class Client:
         return data, answer
 
     async def pair(self, code: str, name: str) -> str:
-        """Exchange the code from the Mozok window for this device's own key."""
-        _, answer = await self._call("POST", "/api/v1/web/pair", {"code": code, "name": name})
+        """Exchange the code from the Mozok window for this device's own key: a cookie and, from a newer Mozok, a second half."""
+        data, answer = await self._call("POST", "/api/v1/web/pair", {"code": code, "name": name, "device_key": True})
         cookie = answer.cookies.get(COOKIE)
         if cookie is None or not cookie.value:
             raise NotEncrypted("no key")
-        self._token = cookie.value
+        key = data.get("device_key") if isinstance(data, dict) else None
+        self._token = f"{cookie.value}:{key}" if isinstance(key, str) and key else cookie.value
         return self._token
 
     async def proves(self) -> bool:

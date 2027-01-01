@@ -262,7 +262,7 @@ def routes(facade: ServiceFacade, g) -> list:
         elif not authed(ws) or (ws.headers.get("origin") and ws.headers["origin"] not in ORIGINS):
             await ws.close(code=4401)
             return
-        await ws.accept()
+        await g.greet(ws)
         lang = lang_of(ws)
         last, sent, level = None, 0.0, None
         clock = asyncio.get_running_loop().time

@@ -6,6 +6,9 @@
   • Пристрій під'єднується одноразовим кодом, який показує вікно застосунку (6 цифр, 5 хвилин).
     У відповідь отримує власний ключ сеансу (cookie HttpOnly). Токен оболонки в мережу не йде.
   • У файлі лежить лише SHA-256 ключа сеансу: украдений файл не дає увійти.
+  • Ключ браузера з двох половин (AH-317): cookie й те, що сторінка тримає у своєму сховищі. Саму cookie браузер віддає
+    кожному порту цього комп'ютера, тож агент, відкривши тут свою сторінку, дістав би її. Відбиток — від обох разом
+    (joined), тому файл і печатка ті самі, що й були. need_key (Linux) — без другої половини не пускаємо зовсім.
   • Три рівні пристрою (AH-257, AH-207), обирає власник у вікні, коли видає код, і змінює там само:
       «перегляд» (view)  — стан дому, журнал, копії, оновлення; без дій, без агентів і їхніх розмов;
       «дії» (act)        — ще й дії, оновлення, паузи, схвалення запитів агентів; без розмов і терміналів;
@@ -40,6 +43,9 @@ SESSIONS_CHANGED = ("Перелік під'єднаних пристроїв з�
                     "Під'єднайте потрібні пристрої заново у вікні застосунку")
 SETTINGS_CHANGED = ("Налаштування доступу з мережі змінено не через Mozok: доступ вимкнено. "
                     "Увімкніть його заново у вікні застосунку, якщо він потрібен")
+
+OLD_CLIENT = ("Цей пристрій просить доступ старим способом, без другого ключа. Перечитайте сторінку або оновіть інтеграцію Mozok "
+              "у Home Assistant і введіть код ще раз.")
 
 _SETTINGS = paths.STATE / "web_access.json"
 _SESSIONS = paths.STATE / "web_sessions.json"
@@ -113,6 +119,11 @@ def _hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def joined(token: str, key: str) -> str:
+    """Повний ключ сеансу з двох половин: cookie і ключа сторінки. У жодній з них двокрапки не буває."""
+    return f"{token}:{key}" if token and key else token
+
+
 def _load(path: pathlib.Path, default):
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -155,10 +166,11 @@ def _save(path: pathlib.Path, data) -> None:
 
 class WebAccess:
     def __init__(self, log, settings_path: pathlib.Path = _SETTINGS,
-                 sessions_path: pathlib.Path = _SESSIONS, clock=time.time, seal=None, tls=None):
+                 sessions_path: pathlib.Path = _SESSIONS, clock=time.time, seal=None, tls=None, need_key: bool = False):
         self.log = log
         self.on_rekey = None                      # WebPush.forget: що зробили зі старим ключем пристрою, з новим не діє
         self.push_ids = set                       # web_push.WebPush.on_ids: кому йдуть сповіщення (AH-210)
+        self.need_key = need_key                  # чи відмовляти ключам без другої половини: Linux, де агенти — окремий користувач
         self.tls = tls                            # web_tls.Tls або None: тоді порт говорить лише HTTP (тести)
         self._ways: dict[str, bool] = {}          # сеанс → чи востаннє він прийшов шифрованим каналом (лише в пам'яті)
         self._new: dict[str, tuple[str, str]] = {}      # сеанс → (новий ключ, його відбиток), виданий і ще не вжитий: див. rotate()
@@ -355,8 +367,10 @@ class WebAccess:
         self._fails[ip] = hits
         return len(hits) >= IP_TRIES
 
-    def pair(self, code: str, name: str, ip: str, agent: str = "") -> tuple[str, dict]:
-        """Обмін коду на ключ сеансу. Повертає (ключ, публічний опис сеансу)."""
+    def pair(self, code: str, name: str, ip: str, agent: str = "", key: str = "") -> tuple[str, dict]:
+        """Обмін коду на ключ сеансу. Повертає (ключ для cookie, публічний опис сеансу). key — друга половина ключа."""
+        if self.need_key and not key:             # до перевірки коду: він лишається чинним, спроба не рахується
+            raise WebAccessError(OLD_CLIENT)
         with self._lock:
             now = self._now()
             if self._blocked(ip):
@@ -378,7 +392,7 @@ class WebAccess:
                 raise WebAccessError("Під'єднано забагато пристроїв. Відкличте зайві у вікні застосунку.")
             token = secrets.token_urlsafe(32)
             name = " ".join(str(name or "").split())[:40] or "Пристрій"
-            sess = {"id": secrets.token_hex(6), "hash": _hash(token), "name": name, "created": now,
+            sess = {"id": secrets.token_hex(6), "hash": _hash(joined(token, key)), "name": name, "created": now,
                     "seen": now, "ip": ip, "agent": str(agent or "")[:200], "level": level, "can_act": level == "full"}
             self._commit([*live, sess])
             self._code = None                       # код одноразовий; якщо запис не вдався, він ще діє — пристрій спробує знову
@@ -446,7 +460,7 @@ class WebAccess:
 
     def auth(self, token: str, ip: str = "", secure: bool | None = None) -> dict | None:
         """Сеанс за ключем або None. Оновлює «останній раз бачили»."""
-        if not token or not self._enabled:
+        if not token or not self._enabled or (self.need_key and ":" not in token):
             return None
         h = _hash(token)
         with self._lock:
