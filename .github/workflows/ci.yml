@@ -107,6 +107,10 @@ jobs:
       - name: Shell tests
         working-directory: app/src-tauri
         run: cargo test --locked
+      # Частина коду є лише у збірці для випуску (cfg(not(debug_assertions))): тести її не компілюють.
+      - name: Shell release build compiles
+        working-directory: app/src-tauri
+        run: cargo check --release --locked
   shell-linux:
     # The oldest system the window is built for
     runs-on: ubuntu-22.04
@@ -129,7 +133,3 @@ jobs:
       - name: Shell tests
         working-directory: app/src-tauri
         run: cargo test --locked
-      # Частина коду є лише у збірці для випуску (cfg(not(debug_assertions))): тести її не компілюють.
-      - name: Shell release build compiles
-        working-directory: app/src-tauri
-        run: cargo check --release --locked

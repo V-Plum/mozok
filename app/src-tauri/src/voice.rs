@@ -156,9 +156,6 @@ impl Voice {
         let phase = Arc::new(AtomicU8::new(IDLE));
         let (tx, rx) = mpsc::channel();
         let wake_dir = wake_dir.filter(|d| crate::wake::available(d));
-        if wake_dir.is_none() {
-            eprintln!("voice: моделі слова-активатора поруч немає");
-        }
         let wake_state = Arc::new(AtomicU8::new(0));
         let (s, p, w, ws) = (settings.clone(), phase.clone(), wake_dir.clone(), wake_state.clone());
         std::thread::Builder::new()
@@ -199,11 +196,8 @@ pub fn apply_hotkey(app: &AppHandle) {
     let _ = shortcuts.unregister_all();
     let mut error = String::new();
     if set.hotkey.enabled && !set.hotkey.keys.is_empty() {
-        let deaf = crate::desktop::deaf();
-        if !deaf.is_empty() {
-            error = deaf.into();
-        } else if let Err(e) = shortcuts.register(set.hotkey.keys.as_str()) {
-            error = e.to_string();
+        if let Err(e) = crate::desktop::hear(app, &set.hotkey.keys) {
+            error = e;
             note(&format!("hotkey '{}' not registered: {error}", set.hotkey.keys));
         }
     }

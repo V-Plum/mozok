@@ -475,8 +475,6 @@ class WebAccess:
             return {"code": self._code["code"], "until": self._code["until"], "level": level}
 
     def _blocked(self, ip: str) -> bool:
-        if self.near and is_loopback(ip):         # за цією адресою і вікно власника, і агенти: чужі хибні спроби не мають його зачинити; код і так живе п'ять спроб
-            return False
         now = self._now()
         hits = [t for t in self._fails.get(ip, []) if now - t < IP_WINDOW]
         self._fails[ip] = hits

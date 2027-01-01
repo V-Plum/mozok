@@ -269,6 +269,7 @@ pub fn set_role(app: &AppHandle, role: Role, url: String, name: String, key: Str
         mode.store(&next).map_err(|_| "save".to_string())?;
         *s = next;
     }
+    mode.leaf.lock().unwrap().clear(); // сертифікат попереднього сервера новому не личить
     crate::webview::forget(app);
     let sup = app.state::<crate::supervisor::Supervisor>();
     match role {
