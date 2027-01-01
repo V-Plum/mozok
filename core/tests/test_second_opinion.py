@@ -1,7 +1,7 @@
 """AH-236: друга думка — інший агент без інструментів пише заперечення; запит чинний і без неї, вирішує лише власник."""
 import json, logging, pathlib, subprocess, tempfile, threading, time, types
 import _env  # noqa: F401 — ізольована тека даних
-from aihome_cc import agent_gateway as gw, second_opinion as so, state as st
+from aihome_cc import agent_gateway as gw, opinion_agent as OA, second_opinion as so, state as st
 from aihome_cc.actions import ORIGIN
 from aihome_cc.adapters import http_base
 
@@ -86,11 +86,11 @@ op.ask(r2); check("…and stay those of the request, though the chat went on", d
 op._words.clear(); op.ask(r2); check("after a restart the stored words are used", settle(lambda: not op._busy) and runs[-1][1]["agent_said"].startswith("Перезапущу") and opinion(r2)["why"].startswith("Перезапущу")); chat.events[:] = was
 chat.events.insert(3, {"kind": "answer", "answers": {"Перезапустити?": "Так"}}); check("the owner's answer to the agent's question counts as their words", "Перезапустити? — Так" in op._talk("c1")[0]["owner"] and "Чому не світить" in op._talk("c1")[0]["owner"]); chat.events[:] = was
 chat.events.insert(3, {"kind": "answer", "answers": {f"q{i}": "так" for i in range(6)}}); check("many answers do not push out what the owner asked for", op._talk("c1")[0]["owner"].startswith("Чому не світить") and "q5 — так" in op._talk("c1")[0]["owner"]); chat.events[:] = was
-chat.meta["model"] = ""; chat.info = {"model": "claude-sonnet-5-6"}; check("the model really in use decides, not only the chosen one", op._talk("c1")[1] == "opus"); chat.info = {"model": "claude-opus-5-6"}; check("…the other way too", op._talk("c1")[1] == "sonnet")
+chat.meta["model"] = ""; chat.info = {"model": "claude-sonnet-5-6"}; check("the model really in use decides, not only the chosen one", OA.other_model("claude", *op._talk("c1")[1]) == "opus"); chat.info = {"model": "claude-opus-5-6"}; check("…the other way too", OA.other_model("claude", *op._talk("c1")[1]) == "sonnet")
 gate.clear(); op.ask(r); check("the button shows it is working, once", opinion(r)["state"] == "running" and "вже дивиться" in (no(op.ask, r) or "").replace("уже", "вже"))
 gate.set(); check("and brings the opinion", done(r) and opinion(r)["state"] == "done")
 check("unknown or decided requests are refused", no(op.ask, "nope") and (G.approvals.decide(r, False, "ui") or True) and no(op.ask, r))
-r = request(); op.set_mode("off"); check("off means off", no(op.ask, r) and op.describe() == {"mode": "off", "available": True})
+r = request(); op.set_mode("off"); check("off means off", no(op.ask, r) and op.describe() == {"mode": "off", "available": True, "by": "claude"})
 check("a wrong mode is refused", no(op.set_mode, "x") and no(op.set_mode, None) and op.mode() == "off")
 f.config[so.KEY] = "auto"
 exe[0] = None; check("no Claude Code: no opinion", not op.available()); exe[0] = "claude"

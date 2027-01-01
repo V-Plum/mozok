@@ -174,7 +174,16 @@ def routes(facade: ServiceFacade, g) -> list:
         except Exception:                                        # noqa: BLE001 — доручення чи вкладки не читаються: пам'ять решти тек показуємо
             pass
         return out
-    memory = agent_memory.AgentMemory(_memory_cwds)
+    memory, others = agent_memory.AgentMemory(_memory_cwds), {}
+
+    def _memory_all(place) -> dict:
+        """Пам'ять Claude Code і, окремим полем, що відомо про пам'ять Codex (AH-347)."""
+        from ..agent_place.place import separate
+        from ..codex_memory import CodexMemory
+        chats = facade.chats
+        if "codex" not in others and chats is not None:
+            others["codex"] = CodexMemory(getattr(chats, "codex", None), bool(separate()))
+        return dict(memory.describe(place), codex=others["codex"].describe() if "codex" in others else None, claude=bool(chats is not None and chats.exe()))
 
     # Самі записи — JSONResponse, а не _Json: слова агента не перекладаються.
     async def agents_log(_r):
@@ -189,7 +198,7 @@ def routes(facade: ServiceFacade, g) -> list:
         try:
             if r.query_params.get("file"):
                 return JSONResponse(await run_in_threadpool(memory.read, r.query_params.get("place") or "", r.query_params["file"]))
-            return JSONResponse(await run_in_threadpool(memory.describe, r.query_params.get("place")))
+            return JSONResponse(await run_in_threadpool(_memory_all, r.query_params.get("place")))
         except agent_memory.MemoryError_ as e:
             return _Json({"error": str(e)}, status_code=404)
 

@@ -5,10 +5,10 @@ import type { Approval } from "$lib/types";
 export type OpinionMode = "auto" | "ask" | "off";
 export interface Opinion {
   state: "none" | "running" | "done" | "failed"; at: number; // none — ще не питали: є лише слова агента
-  verdict?: "fine" | "doubts" | "against"; uk?: string; en?: string; model?: string;
+  verdict?: "fine" | "doubts" | "against"; uk?: string; en?: string; model?: string; by?: string;
   why?: string; // слова агента, що просить: чужий текст, без перекладу
 }
-interface Reply { pending: Approval[]; opinion?: { mode: OpinionMode; available: boolean } | null }
+interface Reply { pending: Approval[]; opinion?: { mode: OpinionMode; available: boolean; by?: string } | null }
 
 /** Стан налаштування; null — ядро старіше. */
 export const opinionInfo = async () => (await call<Reply>("/api/v1/approvals")).opinion ?? null;

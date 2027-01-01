@@ -475,13 +475,13 @@ export async function agentLog(): Promise<import("./types").AgentLogInfo> {
   return call("/api/v1/agents/log");
 }
 /** Пам'ять агента (AH-231). */
-export async function memoryGet(place?: string): Promise<import("./types").MemoryInfo> {
+export async function memoryGet(place?: string): Promise<import("./agents/memory").MemoryInfo> {
   return call("/api/v1/memory" + (place ? "?place=" + encodeURIComponent(place) : ""));
 }
-export async function memoryRead(place: string, file: string): Promise<import("./types").MemoryRecord> {
+export async function memoryRead(place: string, file: string): Promise<import("./agents/memory").MemoryRecord> {
   return call(`/api/v1/memory?place=${encodeURIComponent(place)}&file=${encodeURIComponent(file)}`);
 }
-export async function memoryPost(body: Record<string, unknown>): Promise<import("./types").MemoryInfo> {
+export async function memoryPost(body: Record<string, unknown>): Promise<import("./agents/memory").MemoryInfo> {
   return call("/api/v1/memory", body);
 }
 /** Розмова як Markdown; секрети приховує ядро. */

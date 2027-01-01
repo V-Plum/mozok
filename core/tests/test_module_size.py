@@ -21,7 +21,7 @@ OLD = {
     "core/tests/test_chats.py": 896,
     "core/aihome_cc/network.py": 875,
     "app/src/lib/pages/Data.svelte": 871,
-    "app/src/lib/types.ts": 830,
+    "app/src/lib/types.ts": 822,
 }
 
 ok = fail = 0

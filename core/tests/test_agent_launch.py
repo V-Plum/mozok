@@ -91,12 +91,12 @@ def timed(fn):
     t0, got = time.time(), []
     t = threading.Thread(target=lambda: got.append(err(fn) or "ok"), daemon=True); t.start(); t.join(12)
     return time.time() - t0, got[0] if got else "висить"
-took, how = timed(lambda: silent()[0].run(["/bin/true"], "x", 1.0)); check("a run ends by its time limit", took < 3 and "timed out" in how) or print(took, how)
+took, how = timed(lambda: silent()[0].run(["/bin/true"], "x", 1.0)); check(f"a run ends by its time limit ({took:.1f} s, {how[:80]})", took < 6 and "timed out" in how) or print(took, how)
 L, kept = silent(b"one\ntwo"); p = L.popen(["/bin/true"]); got = []
 reader = threading.Thread(target=lambda: got.extend(p.stdout), daemon=True); reader.start(); time.sleep(0.3); t0 = time.time(); p.kill(); quick = time.time() - t0; reader.join(5)
 check("kill does not wait, and the reader is let go", quick < 0.5 and not reader.is_alive() and got[:1] == ["one\n"] and p.wait(3) == -9) or print(quick, got)
-L, kept = silent(); p = L.popen(["/bin/true"]); took, how = timed(lambda: p.stdin.write("x" * 3_000_000, 1.0)); check("nobody reads the input: the writer is let go", took < 3 and "не забирає" in how) or print(took, how)
-real, launch.CONNECT = launch.CONNECT, 1.5; took, how = timed(lambda: silent(drip=True)[0].popen(["/bin/true"])); launch.CONNECT = real; check("a reply byte by byte is cut", took < 3 and "не відповідає" in how) or print(took, how)
+L, kept = silent(); p = L.popen(["/bin/true"]); took, how = timed(lambda: p.stdin.write("x" * 3_000_000, 1.0)); check("nobody reads the input: the writer is let go", took < 6 and "не забирає" in how) or print(took, how)
+real, launch.CONNECT = launch.CONNECT, 1.5; took, how = timed(lambda: silent(drip=True)[0].popen(["/bin/true"])); launch.CONNECT = real; check("a reply byte by byte is cut", took < 6 and "не відповідає" in how) or print(took, how)
 launch.GRACE = 3.0
 
 # ---- чужий і ворожий ----

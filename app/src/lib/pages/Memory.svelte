@@ -8,7 +8,7 @@
   import { onMount } from "svelte";
   import { ApiError, core, isWeb, memoryGet, memoryPost, memoryRead, why } from "$lib/core.svelte";
   import { locale, t } from "$lib/i18n.svelte";
-  import type { MemoryInfo, MemoryItem, MemoryRecord } from "$lib/types";
+  import type { MemoryInfo, MemoryItem, MemoryRecord } from "$lib/agents/memory";
   import Button from "$lib/ui/Button.svelte";
 
   let { toast }: { toast: (ok: boolean, text: string) => void } = $props();
@@ -120,7 +120,8 @@
 <div class="wrap">
   <article class="card glass-2 rise">
     <h3>{t("Пам'ять агента")}</h3>
-    <p class="muted">{t("Що Claude Code сам записав про дім і ваші вподобання. На початку кожної розмови він читає перелік назв, а потрібний запис — коли до нього дійде справа. Тут можна виправити неточне й прибрати зайве.")}</p>
+    {#if info?.claude === false && !info.items.length}<p class="muted">{t("Записи, які можна переглянути й виправити, веде лише Claude Code, а його на цьому комп'ютері немає.")}</p>{:else}
+    <p class="muted">{t("Що Claude Code сам записав про дім і ваші вподобання. На початку кожної розмови він читає перелік назв, а потрібний запис — коли до нього дійде справа. Тут можна виправити неточне й прибрати зайве.")}</p>{/if}
     <div class="row">
       <input type="search" bind:value={q} placeholder={t("Знайти в пам'яті")} aria-label={t("Знайти в пам'яті")} spellcheck="false" />
       {#if (info?.places.length ?? 0) > 1}
@@ -136,6 +137,16 @@
     {#if dirty}<p class="muted">{t("Є незбережена правка: інші записи відкриються, коли ви її збережете чи скасуєте.")}</p>{/if}
   </article>
 
+  {#if info?.codex}
+    <article class="card glass-2 rise">
+      <h3>{t("Пам'ять Codex")}</h3>
+      <p class="muted">{info.codex.on ? t("Увімкнена. Codex сам складає зведення з минулих розмов і сам його переписує, тож виправити запис звідси не можна: правка не втрималась би.")
+        : info.codex.on === false ? t("Вимкнена: між розмовами Codex нічого не запам'ятовує. Вмикають її в самому Codex.") : t("Codex не сказав, чи веде він пам'ять.")}
+        {t("Сталі побажання для Codex записують у файл AGENTS.md робочої теки: його він читає на початку кожної розмови.")}</p>
+      {#if info.codex.on && info.codex.folder}<p class="muted path selectable">{info.codex.folder}</p>{/if}
+    </article>
+  {/if}
+
   {#if kept && orphan}
     <article class="card glass-2 rise" role="status">
       <h3>{t("Незбережена правка")}</h3>
@@ -147,6 +158,8 @@
 
   {#if !info}
     <p class="muted empty">{trouble || t("Завантажую…")}</p>
+  {:else if !info.items.length && info.claude === false}
+    <!-- агента, який веде записи, немає: сказано вище -->
   {:else if !info.items.length}
     <p class="muted empty">{t("Агент ще нічого не запам'ятав. Записи з'являються самі під час розмов, а ще можна попросити: «запам'ятай, що…».")}</p>
   {:else if !shown.length}

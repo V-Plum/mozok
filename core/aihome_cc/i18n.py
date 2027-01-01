@@ -1124,6 +1124,7 @@ EN = {
     "Цей сервер звідси змінити не можна. Вилучіть його й додайте заново.": "This server cannot be changed from here. Remove it and add it again.",
     "Сервером плагіна керує сам плагін.": "A plugin's server is managed by the plugin itself.",
     "Сервер записано у файлі проєкту .mcp.json — правте його там.": "The server is written in the project file .mcp.json: edit it there.",
+    "На цьому комп'ютері немає ні Claude Code, ні Codex.": "Neither Claude Code nor Codex is on this computer.",
     "Codex не відповів. Спробуйте ще раз за хвилину.": "Codex did not answer. Try again in a minute.",
     "Доручення просило ширших прав, не назвавши команди: відмовлено.": "The errand asked for wider rights without naming a command: refused.",
     "Mozok не знає агента, якому його доручено. Відкрийте доручення й виберіть агента.": "Mozok does not know the agent this errand is given to. Open the errand and choose an agent.",

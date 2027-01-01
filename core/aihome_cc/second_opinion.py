@@ -3,7 +3,7 @@
 Власник бачить на картці запиту обидві позиції: слова агента, що просить, і зауваження другого. Вирішує лише власник:
 думка нічого не дозволяє, не відхиляє й не затримує, а картка чинна з першої миті, ще до неї.
 
-Другий агент — окремий короткий запуск Claude Code без жодного інструмента, без серверів MCP, налаштувань і розмови: він
+Другий агент — окремий короткий запуск Claude Code або Codex (opinion_agent.py) без жодного інструмента, без серверів MCP, налаштувань і розмови: він
 не може нічого зробити, лише відповісти текстом. Усе, що йому дають (дія, параметри, слова агента), — чужі дані: лист чи
 сайт, який обдурив першого агента, спробує й другого. Тому думка показується як думка, а «заперечень немає» не
 підсвічується як дозвіл.
@@ -18,7 +18,7 @@ import tempfile
 import threading
 import time
 
-from . import chat_opinion, opinion_private, safe_json
+from . import chat_opinion, opinion_agent, opinion_private, safe_json
 from .agent_cli import claude_exe
 from .os_process import run_bounded
 
@@ -65,23 +65,28 @@ def argv(exe: str, model: str) -> list[str]:
 
 
 def run_cli(args: list[str], data: str, place=None) -> str:
+    from .codex_cli import clean_env
+    env = clean_env() if "exec" in args[1:2] else dict(os.environ, PYTHONIOENCODING="utf-8")      # Codex — без ключів API з оточення
     # тека — нейтральна: проєктних файлів і CLAUDE.md другому агентові не треба
     # Агенти живуть окремо (AH-321): і другого запускає їхня служба. Його відповідь тоді — слово їхнього користувача, не більше.
-    code, out, err = place.run(args, data, TIMEOUT) if place is not None else run_bounded(args, data, TIMEOUT, tempfile.gettempdir(), dict(os.environ, PYTHONIOENCODING="utf-8"))
+    code, out, err = place.run(args, data, TIMEOUT) if place is not None else run_bounded(args, data, TIMEOUT, tempfile.gettempdir(), env)
     if not out.strip():
         raise ValueError(f"CLI нічого не відповів, код {code}: {_cut(err, 200)}")
     return out
 
 
-def parse(out: str) -> dict:
+def parse(out: str, provider: str = "claude") -> dict:
     """Думка з відповіді CLI. Усе, що не схоже на думку, — помилка, а не «заперечень немає»."""
     from .tg_text import visible
-    res = safe_json.loads(out)
-    if not isinstance(res, dict) or res.get("is_error"):
-        raise ValueError(f"CLI повернув помилку: {_cut(res.get('result') if isinstance(res, dict) else '', 200)}")
-    got = res.get("structured_output")
-    if not isinstance(got, dict):
-        got = safe_json.loads(res.get("result") or "")
+    if provider == "codex":
+        got = opinion_agent.codex_answer(out)
+    else:
+        res = safe_json.loads(out)
+        if not isinstance(res, dict) or res.get("is_error"):
+            raise ValueError(f"CLI повернув помилку: {_cut(res.get('result') if isinstance(res, dict) else '', 200)}")
+        got = res.get("structured_output")
+        if not isinstance(got, dict):
+            got = safe_json.loads(res.get("result") or "")
     if not isinstance(got, dict) or got.get("verdict") not in VERDICTS or not all(isinstance(got.get(k), str) and got[k].strip() for k in ("uk", "en")):
         raise ValueError("неочікувана відповідь")
     return {"verdict": got["verdict"], **{k: _cut(visible(got[k]), MAX_TEXT) for k in ("uk", "en")}}
@@ -95,8 +100,8 @@ class SecondOpinion:
         self._chats = chat_opinion.ChatOpinions(facade)
         self._slots, self._lock, self._auto = threading.BoundedSemaphore(AT_ONCE), threading.Lock(), []
         self._busy: set[str] = set()
-        self._words: dict[str, tuple[dict, str]] = {}      # id запиту → слова розмови на мить запиту й модель для думки
-        self._heard: dict[str, tuple[dict, str]] = {}      # те саме для запитів розмов: їх багато, і слів запитів на дії вони не витісняють
+        self._words: dict[str, tuple[dict, tuple]] = {}      # id запиту → слова розмови на мить запиту й хто просить: (агент, модель)
+        self._heard: dict[str, tuple[dict, tuple]] = {}      # те саме для запитів розмов: їх багато, і слів запитів на дії вони не витісняють
 
     # ---- налаштування ----
     def mode(self) -> str:
@@ -109,11 +114,21 @@ class SecondOpinion:
         self.facade.config.set(KEY, value)
         return value
 
+    def _codex(self):
+        return getattr(getattr(self.facade, "chats", None), "codex", None)
+
+    def _reviewer(self, sure: bool = False) -> tuple[str, str]:
+        """(агент, його програма) для думки: той, хто відповідає типово. sure — може зачекати на CLI. Немає жодного — ("", "")."""
+        choice, codex = getattr(getattr(self.facade, "chats", None), "choice", None), self._codex()
+        exes = {"claude": self._exe() or "", "codex": (codex.exe() if codex is not None else "") or ""}
+        first = (choice.now() if sure else choice.shown()) if choice is not None else "claude"
+        return next(((p, exes[p]) for p in (first, *exes) if exes.get(p)), ("", ""))
+
     def available(self) -> bool:
-        return bool(getattr(self.facade, "agents_on", False)) and bool(self._exe())
+        return bool(getattr(self.facade, "agents_on", False)) and bool(self._reviewer()[0])
 
     def describe(self) -> dict:
-        return {"mode": self.mode(), "available": self.available()}
+        return {"mode": self.mode(), "available": self.available(), "by": self._reviewer()[0]}
 
     # ---- запуск ----
     def remember(self, rec: dict, chat: str = "") -> None:
@@ -134,7 +149,7 @@ class SecondOpinion:
         while len(rows) > KEEP_WORDS:
             rows.pop(next(iter(rows)))
 
-    def _said(self, rid: str) -> tuple[dict, str] | None:
+    def _said(self, rid: str) -> tuple[dict, tuple] | None:
         return self._heard.get(rid) or self._words.get(rid)
 
     def consider(self, rec: dict) -> None:
@@ -167,7 +182,7 @@ class SecondOpinion:
         if self.mode() == "off":
             raise OpinionError("Другу думку вимкнено в налаштуваннях.")
         if not self.available():
-            raise OpinionError("Claude Code не знайдено на цьому комп'ютері.")
+            raise OpinionError("На цьому комп'ютері немає ні Claude Code, ні Codex.")
         # запит розмови: агент стоїть і чекає, його слова — ті, що зараз у розмові
         if not self._start(rec, self._talk(rec["chat"]) if rid.startswith(chat_opinion.PREFIX) else None):
             raise OpinionError("Другий агент уже дивиться цей запит.")
@@ -205,10 +220,13 @@ class SecondOpinion:
                 rec = self._store(rid).get(rid)
                 if rec["state"] != "pending":         # власник вирішив, доки чекали черги
                     return
-                said, model = self._said(rid) or ({"agent": self._why(rid)}, "sonnet")
+                said, asker = self._said(rid) or ({"agent": self._why(rid)}, ("", ""))
                 self._note(rid, {"state": "running"})      # відлік — від початку роботи, а не від черги
                 try:
-                    got = {"state": "done", **parse(self._run(argv(self._exe() or "claude", model), self._data(rec, said))), "model": model}
+                    by, exe = self._reviewer(sure=True)
+                    model = opinion_agent.other_model(by, *asker, offer=self._codex().describe()["models"] if by == "codex" else ())
+                    args = opinion_agent.codex_argv(exe, model, PROMPT) if by == "codex" else argv(exe or "claude", model)
+                    got = {"state": "done", **parse(self._run(args, self._data(rec, said)), by), "model": model or opinion_agent.NAMES[by], **({"by": by} if by == "codex" else {})}
                     got["may_leave"] = opinion_private.may_leave(self.facade, rec, said, got)      # чи можна текст у Telegram
                 except (OSError, ValueError, subprocess.SubprocessError) as e:
                     self.log.warning("друга думка для %s не вийшла: %s", rid, repr(e)[:300])
@@ -222,13 +240,12 @@ class SecondOpinion:
             with self._lock:
                 self._busy.discard(rid)
 
-    def _talk(self, chat: str) -> tuple[dict, str]:
-        """Останні слова власника й агента з розмови, що просить, і модель для другої думки — інша, ніж у першого, якщо
-        його модель відома (агент поза Mozok її не каже)."""
+    def _talk(self, chat: str) -> tuple[dict, tuple]:
+        """Останні слова власника й агента з розмови, що просить, і хто просить: (агент, модель). Агент поза Mozok про себе не каже."""
         from .tg_text import visible
         c = self.facade.chats.chats.get(chat) if chat and getattr(self.facade, "chats", None) is not None else None
         if c is None:
-            return {}, "sonnet"
+            return {}, ("", "")
         rows, said = list(c.events), {}
         last = next((i for i in range(len(rows) - 1, -1, -1) if rows[i].get("kind") == "user"), None)
         if last is not None:
@@ -238,7 +255,7 @@ class SecondOpinion:
             said["owner"] = "\n".join(_cut(visible(x), MAX_SAID // len(told)) for x in told)
         # лише слова цього ходу: пояснення з попереднього стосується іншої дії
         said["agent"] = next((_cut(visible(e.get("text")), MAX_SAID) for e in reversed(rows[(last or 0):]) if e.get("kind") == "text" and not e.get("parent")), "")
-        return {k: v for k, v in said.items() if v}, "opus" if "sonnet" in str((getattr(c, "info", None) or {}).get("model") or c.meta.get("model") or "") else "sonnet"
+        return {k: v for k, v in said.items() if v}, (getattr(c, "PROVIDER", "claude"), str((getattr(c, "info", None) or {}).get("model") or c.meta.get("model") or ""))
 
     @staticmethod
     def _data(rec: dict, said: dict) -> str:
