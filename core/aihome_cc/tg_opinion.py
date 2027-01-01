@@ -2,16 +2,14 @@
 
 Чат приватний, і запит із даними виклику в ньому вже є, тож думку туди можна слати — але лише тоді, коли сам запит показано там
 повністю. Запит із паролем сюди не йде, а другий агент його бачить і може переказати самим значенням, якого вже не впізнати.
-Так само й зі словами розмови. Тоді, або коли думка сама схожа на секрет, кажемо лише, що вона є у вікні. Слів агента, що просить, сюди не додаємо. Думка —
+Так само й зі словами розмови та параметрами дії: про них вирішує opinion_private.py, коли думка готова. Тоді кажемо лише, що вона є у вікні. Слів агента, що просить, сюди не додаємо. Думка —
 теж чужий текст: один рядок із рискою, щоб не видати себе за слова Mozok. Кнопок «Дозволити» вона не додає й не прибирає.
 """
 from __future__ import annotations
 
 import logging
 
-from . import chat_text
 from .second_opinion import TIMEOUT, OpinionError
-from .tg_secrets import holds_secret, knows
 from .tg_text import line, units
 
 CODE = "q"                               # код кнопки; «y», «n», «s» і «o…» — зайняті (tg_chats.py)
@@ -27,25 +25,11 @@ IN_WINDOW = "прочитайте її у вікні Mozok"
 class TgOpinion:
     def __init__(self, facade, tr, now):
         self.facade, self._tr, self._now = facade, tr, now
-        self._safe: dict[str, tuple[str, bool]] = {}      # запит → (текст думки, чи можна його сюди): запит перемальовується щосекунди
 
     def _state(self, rec: dict) -> tuple[str, dict]:
         op = (rec["ask"].get("opinion") if rec.get("ask") else rec.get("opinion")) or {}
         st = op.get("state") or "none"
         return ("failed" if st == "running" and not -2 < self._now() - (op.get("at") or 0) < STALE else st), op
-
-    def _clean(self, rid: str, text: str, why: str) -> bool:
-        if self._safe.get(rid, ("",))[0] != text:
-            try:
-                known = chat_text.known_secrets(self.facade)
-                heard = f"{getattr(self.facade, 'opinions').words(rid)}\n{why}"
-                ok = not any(knows(x, known) or holds_secret({"text": x}, known, x) for x in (text, heard))
-            except Exception:             # noqa: BLE001 — не перевірили: вважаємо, що секрет є
-                ok = False
-            while len(self._safe) > 60:
-                self._safe.pop(next(iter(self._safe)))
-            self._safe[rid] = (text, ok)
-        return self._safe[rid][1]
 
     def add(self, rec: dict, body: str, lang: str, whole: bool = True) -> str:
         """Запит разом із думкою про нього. whole — запит показано тут повністю."""
@@ -57,7 +41,7 @@ class TgOpinion:
         elif st == "done":
             head, text = self._tr(HEAD.get(op.get("verdict"), HEAD["doubts"])), line(op.get("en" if lang == "en" else "uk"))
             extra = f"{head}:\n│ {text}"
-            if not whole or not self._clean(rec["id"], text, str(op.get("why") or "")) or units(body) + units(extra) + 2 > ROOM:
+            if not whole or op.get("may_leave") is not True or units(body) + units(extra) + 2 > ROOM:
                 extra = f"{head}: {self._tr(IN_WINDOW)}"
         else:
             return body

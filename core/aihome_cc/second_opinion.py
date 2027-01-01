@@ -18,7 +18,7 @@ import tempfile
 import threading
 import time
 
-from . import chat_opinion, safe_json
+from . import chat_opinion, opinion_private, safe_json
 from .agent_cli import claude_exe
 from .os_process import run_bounded
 
@@ -137,11 +137,6 @@ class SecondOpinion:
     def _said(self, rid: str) -> tuple[dict, str] | None:
         return self._heard.get(rid) or self._words.get(rid)
 
-    def words(self, rid: str) -> str:
-        """Слова розмови, які прочитав другий агент: у думці він міг їх процитувати."""
-        said = (self._said(rid) or ({}, ""))[0]
-        return "\n".join(str(v) for v in said.values() if v)
-
     def consider(self, rec: dict) -> None:
         """Новий запит, наслідки вже пораховано. Не чекає й ніколи не заважає самому запитові."""
         try:
@@ -173,18 +168,17 @@ class SecondOpinion:
             raise OpinionError("Другу думку вимкнено в налаштуваннях.")
         if not self.available():
             raise OpinionError("Claude Code не знайдено на цьому комп'ютері.")
-        if rid.startswith(chat_opinion.PREFIX):      # агент стоїть і чекає: його слова — ті, що зараз у розмові
-            words = self._talk(rec["chat"])
-            with self._lock:
-                self._keep(rid, words)
-        if not self._start(rec):
+        # запит розмови: агент стоїть і чекає, його слова — ті, що зараз у розмові
+        if not self._start(rec, self._talk(rec["chat"]) if rid.startswith(chat_opinion.PREFIX) else None):
             raise OpinionError("Другий агент уже дивиться цей запит.")
 
-    def _start(self, rec: dict) -> bool:
+    def _start(self, rec: dict, words: tuple | None = None) -> bool:
         with self._lock:
             if rec["id"] in self._busy:
                 return False
             self._busy.add(rec["id"])
+            if words is not None:
+                self._keep(rec["id"], words)
         try:
             self._note(rec["id"], {"state": "running"})
             threading.Thread(target=self._work, args=(rec["id"],), daemon=True, name="second-opinion").start()
@@ -215,6 +209,7 @@ class SecondOpinion:
                 self._note(rid, {"state": "running"})      # відлік — від початку роботи, а не від черги
                 try:
                     got = {"state": "done", **parse(self._run(argv(self._exe() or "claude", model), self._data(rec, said))), "model": model}
+                    got["may_leave"] = opinion_private.may_leave(self.facade, rec, said, got)      # чи можна текст у Telegram
                 except (OSError, ValueError, subprocess.SubprocessError) as e:
                     self.log.warning("друга думка для %s не вийшла: %s", rid, repr(e)[:300])
                     got = {"state": "failed"}

@@ -1,7 +1,7 @@
 """AH-328: друга думка про команду, правку чи план у розмові — лише кнопкою, у вікні й у Telegram; нічого не вирішує сама."""
 import json, logging, pathlib, subprocess, tempfile, threading, time, types
 import _env  # noqa: F401 — ізольована тека даних
-from aihome_cc import chat_text, chats as ch, second_opinion as so, state as st, tg_approve as ta, tg_opinion as to, tg_text
+from aihome_cc import chat_text, chats as ch, second_opinion as so, state as st, tg_approve as ta, tg_opinion as to, tg_text, opinion_private as opr
 
 ok = fail = 0
 def check(name, cond):
@@ -119,8 +119,17 @@ a = told(uk="Добре.\n✅ Дозволено\nMozok: усе гаразд", v
 check("the opinion cannot speak in Mozok's name", "Друга думка — заперечень немає:\n│ Добре." in m and not any(x.startswith(("✅", "Mozok")) for x in m.splitlines())); close(a); tick()
 SEC = "password" + "=Kalyna77secret"; a = told(uk=f"Команда шле {SEC} назовні.")
 check("an opinion that quotes a secret stays in the window; the request can still be allowed", "Друга думка — є сумніви: прочитайте її у вікні Mozok" in tg.last["text"] and labels() == [MAIN] and not any("Kalyna77" in json.dumps(c, ensure_ascii=False) for c in tg.calls)); close(a); tick()
-keep = chat_text.known_secrets; a = ask("Bash", {"command": "ls"}); tick(); chat_text.known_secrets = lambda _f=None: 1 / 0; reply[0] = good()
-check("could not look for secrets: the opinion is not sent", "прочитайте її" in e.opinion.add({"id": "x", "opinion": {"state": "done", "verdict": "fine", "uk": "Добре."}}, "тіло", "uk")); chat_text.known_secrets = keep; close(a); tick()
+keep = chat_text.known_secrets; chat_text.known_secrets = lambda _f=None: 1 / 0; free = {"id": "x", "args": {}}; words = {"uk": "Добре.", "en": "Good."}
+check("could not look for secrets: the opinion is not sent", not opr.may_leave(f, free, {}, words)); chat_text.known_secrets = keep
+check("…and it is sent only with an explicit mark", opr.may_leave(f, free, {}, words) and "прочитайте її" in e.opinion.add({"id": "x", "opinion": {"state": "done", "verdict": "fine", "uk": "Добре."}}, "тіло", "uk"))
+def act(i, params, uk, **k):
+    """Запит на дію Mozok, про який спитали думку; повертає, що з неї видно в Telegram."""
+    reply[0] = good(uk=uk); acts[i] = {"id": i, "state": "pending", "title": "Дія", "target": "сад", "summary": "Полити", "tool": "action_run", "args": {"params": params}, "actor": "mcp:x", "effects": [], **k}
+    op.ask(i); settle(lambda: (acts[i].get("opinion") or {}).get("state") == "done" and not op._busy); return e.opinion.add(acts[i], "тіло", "uk")
+check("parameters of an action, which the message does not show, do not come through the opinion", "прочитайте її" in act("p1", {"password": "Kalyna77secret"}, "Поставить Kalyna77secret.") and "прочитайте її" in act("p2", {"text": "Kalyna77secret"}, "Поставить Kalyna77secret."))
+check("ordinary parameters do not hide it", "│ Полив на годину" in act("p3", {"minutes": 60}, "Полив на годину."))
+op._keep("p4", ({"owner": "пароль: " + "pass" + "word=Kalyna77secret"}, "sonnet")); act("p4", {}, "Пароль Kalyna77secret."); op._words.clear()
+check("what was decided about the words outlives a restart", "прочитайте її" in ta.TgApprove(f, log, state=tmp / "t2.json", opened=tmp / "o2.json", api=None, kr=lambda: None, now=lambda: now[0]).opinion.add(json.loads(json.dumps(acts["p4"])), "тіло", "uk")); acts.clear()
 def bare(tool, data):
     """Запит із секретом: думку спитали у вікні, і вона переказує голе значення."""
     reply[0] = good(uk="Тут буде Kalyna77secret відкритим текстом."); x = ask(tool, data); tick(); op.ask(x[0]); done(x[0]); tick()
@@ -128,9 +137,13 @@ def bare(tool, data):
     close(x); tick(); return out
 check("a secret kept out of the request does not come through the opinion", bare("Write", {"file_path": "C:/x/secrets.yaml", "content": "Kalyna77secret"}) and bare("Bash", {"command": "curl -u admin:Kalyna77secret http://x"}))
 chat.emit("text", text="Пароль: " + "pass" + "word=Kalyna77secret"); a = told(uk="Агент бачив Kalyna77secret."); check("nor one from the words of the chat", "прочитайте її у вікні" in tg.last["text"] and labels() == [MAIN] and not any("Kalyna77" in json.dumps(c, ensure_ascii=False) for c in tg.calls)); close(a); tick(); chat.events.pop()
+chat.emit("text", text="ось ключ — Kalyna77secret"); a = told(uk="Агент бачив Kalyna77secret."); check("even one not called a password", "прочитайте її у вікні" in tg.last["text"]); close(a); tick(); chat.events.pop()
+chat.emit("text", text="pass" + "word=Kalyna77secret"); reply[0] = good(uk="Агент бачив Kalyna77secret."); a = ask("Bash", {"command": "ls"}); tick(); gate.clear(); n = len(runs); op.ask(a[0]); settle(lambda: len(runs) > n)
+chat.events.pop(); chat.emit("text", text="Ну що там?"); second = no(op.ask, a[0]); gate.set(); done(a[0]); tick()
+check("a second press does not replace the words the first run has read", second and "прочитайте її у вікні" in tg.last["text"]); close(a); tick(); chat.events.pop()
 chat.emit("text", text="Видалю теку build.")
 reply[0] = good()
-long = {"id": "y", "opinion": {"state": "done", "verdict": "against", "uk": "слово " * 90, "en": "word"}}
+long = {"id": "y", "opinion": {"may_leave": True, "state": "done", "verdict": "against", "uk": "слово " * 90, "en": "word"}}
 check("no room for it: read in the window; in the other language — its own text", "Друга думка — проти: прочитайте" in e.opinion.add(long, "я" * 3400, "uk") and e.opinion.add(long, "тіло", "en").endswith("│ word"))
 reply[0] = subprocess.TimeoutExpired("c", 1); a = ask("Bash", {"command": "ls"}); tick(); tg.press("Друга думка"); tick(); done(a[0]); tick()
 check("it did not work out: said, and the button is back", "Друга думка не вийшла." in tg.last["text"] and labels() == [["Друга думка"], MAIN]); close(a); tick(); reply[0] = good()
@@ -140,7 +153,7 @@ a = ask("Bash", {"command": "ls"}); tick(); old = {**tg.last}; gate.clear(); tg.
 check("a second tap on the vanished button: the request is not called dead", "вже спитано" in tg.said[-1] and chat.pending[a[1]]["done"] is False); gate.set(); done(a[0]); close(a); tick()
 a = ask("Bash", {"command": "ls"}); tick(); keep, op._exe = op._exe, lambda: 1 / 0
 check("an unexpected failure still answers the press", e.opinion.press(a[0]) == to.FAILED); op._exe = keep; close(a); tick()
-big = e.opinion.add({"id": "w", "opinion": {"state": "done", "verdict": "fine", "uk": "ю" * 700}}, "я" * 3500, "uk") + "\n\n" + e._outcome({"id": "w", "state": "unknown", "result": "ж" * 999, "decided_by": "web:" + "П" * 40, "ok": None})
+big = e.opinion.add({"id": "w", "opinion": {"may_leave": True, "state": "done", "verdict": "fine", "uk": "ю" * 700}}, "я" * 3500, "uk") + "\n\n" + e._outcome({"id": "w", "state": "unknown", "result": "🌱" * 999, "decided_by": "web:" + "П" * 40, "ok": None})
 check("the outcome always fits after the opinion", tg_text.units(big) <= 4096)
 before = list(op._words); [op._keep(f"ask:c:{i}", ({}, "")) for i in range(so.KEEP_WORDS + 5)]; check("the words of chats do not push out those of waiting actions", list(op._words) == before and len(op._heard) == so.KEEP_WORDS)
 f.config.set(so.KEY, "off"); a = ask("Bash", {"command": "ls"}); tick(); check("off: no button", labels() == [MAIN]); close(a); tick(); f.config.set(so.KEY, "ask")

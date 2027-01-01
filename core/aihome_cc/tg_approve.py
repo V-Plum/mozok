@@ -29,7 +29,7 @@ from .telegram import TelegramError, TelegramSettings, _keyring
 from .tg_chats import ChatAsks, PREFIX as ASK
 from .tg_opinion import CODE as OPINION, THERE, TgOpinion
 from .tg_pair import Pairing, same_bot
-from .tg_text import line as _line, units as _units, visible
+from .tg_text import cut, line as _line, units as _units, visible
 
 NAME = "tg_approve"
 SEAL = "tg_approve"
@@ -387,7 +387,7 @@ class TgApprove(Engine):
             return self.chats.outcome(rec) + self._where(rec)
         out = self._tr(OUTCOME.get(rec["state"], OUTCOME["expired"])) + self._where(rec)
         res = visible(self._tr(rec.get("result") or "")).strip() if rec["state"] in ("done", "failed", "unknown") else ""
-        return out + (": " + (res[:MAX_RESULT] + ("…" if len(res) > MAX_RESULT else "")) if res else "")
+        return out + (": " + cut(res, MAX_RESULT) if res else "")
 
     # ---- прохід ----
     def _interval(self) -> float:
