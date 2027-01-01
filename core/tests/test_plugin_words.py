@@ -41,7 +41,7 @@ row, uk = get("/api/v1/incidents", "en")["items"][0], get("/api/v1/incidents", "
 check("after a restart the page of incidents is in English, a cut text too", len(row["events"]) == 8 and row["events"][0]["message"] == "A: warm" and not [x for x in (*row["events"], *row["left"]) if CYR.search(x["message"])])
 check("…in Ukrainian as it was, and the record itself is untouched", uk["events"][0]["message"] == "A: тепло" and I.list()[0]["events"][0]["message"] == "A: тепло")
 rows = [e for e in get("/api/v1/journal", "en")["entries"] if e["action"] == "incident.close"]
-check("the row of the journal about it", len(rows) == 1 and "0 of 8 resolved. Left: • A: warm • B: warm" in rows[0]["result"] or print(rows))
+check("the row of the journal about it", len(rows) == 1 and "0 of 8 resolved. Left: • A: warm • B: warm • C: warm • xxx" in rows[0]["result"] and rows[0]["result"].endswith("• E: warm • F: warm … and 2 more") or print(rows))
 short = "Інцидент закрито через 5 хв: відновилось 1 з 9. Лишилось: • A: тепло • Немає · щось • B: тепло … і ще 3"
 check("…with the count of the rest", i18n.tr(short, "en") == "Incident closed after 5 min: 1 of 9 resolved. Left: • A: warm • Немає · щось • B: warm … and 3 more" or print(i18n.tr(short, "en")))
 check("“resolved” after a restart, before the check has spoken again", web_push.alert_wording("✅ Відновлено: A: тепло", "en")[1] == "A: warm")
@@ -55,7 +55,7 @@ tell("A", rule={"message": RULE["message"]}); core(); check("a withdrawn one is 
 tell("\ud83d"); tell("Після"); core(); check("half an emoji does not stop the writing", i18n.tr("Після: тепло", "en") == "Після: warm")
 keep, kept.path = kept.path, p / "no" / "x.json"; tell("Диск"); kept.path = keep; tell("A", RESOLVED); core(); check("what could not be written goes with the next one", i18n.tr("Диск: тепло", "en") == "Диск: warm")
 
-ask = {"tool": "t", "risk": "low", "target": "B: тепло", "effects": [{"note": "B: тепло"}]}
+ask = {"tool": "t", "risk": "low", "target": "B: тепло", "effects": [{"note": "B: тепло"}], "a": {"kind": "note", "text": "B: тепло"}, "b": {"last_ok": 1, "detail": "B: тепло"}, "summary": "Інцидент закрито через 5 хв: відновилось 1 з 2. Лишилось: • Немає\n • Відновлено"}
 check("what the owner approves is not rewritten, at any depth", i18n.localize({"items": [ask]}, "en")["items"][0] == ask and i18n.localize({"detail": "B: тепло"}, "en")["detail"] == "B: warm")
 for bad in ("{", "[]", '{"а": 5, "б": "", "в": "c"}', "null", '{"a":' * 50000):
     p.write_text(bad, encoding="utf-8"); core(); check(f"a damaged file stops nothing: {bad[:30]}", set(i18n.KEPT) <= {"в"})

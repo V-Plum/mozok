@@ -2101,7 +2101,7 @@ def tr(s, lang: str = "uk", plugins: bool = True):
     plan = i18n_plan.translate(s)
     if plan is not None:
         return plan
-    m = _LEFT.match(s)                          # рядок журналу: перелік проблем через « • » (incidents._close)
+    m = _LEFT.match(s) if plugins and "\n" not in s else None                          # рядок журналу: перелік проблем через « • » (incidents._close)
     if m:
         return " • ".join([tr(m[1], lang), *(tr(x, lang, plugins) for x in m[2].split(" • "))]) + (" " + tr(m[3][1:], lang) if m[3] else "")
     if " · " in s and "\n" not in s:            # кілька рядків — це вміст, який схвалюють: по словах його не перекладати
@@ -2135,12 +2135,12 @@ def localize(obj, lang: str = "uk", plugins: bool = True):
             return obj
         ours = plugins and not {"tool", "risk"} <= obj.keys()       # запит агента на дозвіл
         return {k: (v if k in _RAW else [tr_log(x, lang) if isinstance(x, str) else localize(x, lang, ours) for x in v] if k == "lines" and isinstance(v, list)
-                    else [_ROLE_IN.sub(lambda m: f"{m[1]} (role: {tr(m[2], lang)}){m[3]}", x) if isinstance(x, str) else localize(x, lang, ours) for x in v] if k == "errands" and isinstance(v, list)
-                    else (_log_text(v) or tr(v, lang)) if k == "detail" and "last_ok" in obj and isinstance(v, str)      # стан копії: підсумок із її журналу
+                    else [_ROLE_IN.sub(lambda m: f"{m[1]} (role: {tr(m[2], lang, ours)}){m[3]}", x) if isinstance(x, str) else localize(x, lang, ours) for x in v] if k == "errands" and isinstance(v, list)
+                    else (_log_text(v) or tr(v, lang, ours)) if k == "detail" and "last_ok" in obj and isinstance(v, str)      # стан копії: підсумок із її журналу
                     else tr_actor(v, lang) if k == "actor" and isinstance(v, str)
                     else tr(v, lang, ours) if k in _FIELDS and isinstance(v, str)
                     # стрічка розмови: зауваження пише Mozok, а в підсумках ходу й дій — слова агента, тож лише точний збіг
-                    else tr(v, lang) if k == "text" and isinstance(v, str) and obj.get("kind") in ("note", "error")
+                    else tr(v, lang, ours) if k == "text" and isinstance(v, str) and obj.get("kind") in ("note", "error")
                     else EN.get(v, v) if k in ("text", "message") and isinstance(v, str) and obj.get("kind") in ("result", "tool_result", "answer")
                     else {**localize(v, lang, ours), "text": tr(v["text"], lang)} if k == "login" and isinstance(v, dict) and isinstance(v.get("text"), str)
                     else localize(v, lang, ours))

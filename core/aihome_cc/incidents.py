@@ -352,7 +352,7 @@ class Incidents:
         if self._journal is None:
             return
         try:
-            self._journal.add("ядро", action, ok, text[:600])
+            self._journal.add("ядро", action, ok, text[:SHOWN * (MAX_TEXT + 10) + 200])      # перелік цілком: обрізаний посеред слова не перекласти
         except Exception as e:                    # noqa: BLE001
             self.log.warning("інциденти: запис у журнал не вдався: %r", e)
 
