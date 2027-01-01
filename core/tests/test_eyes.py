@@ -48,6 +48,7 @@ eyes.link = Link()
 rows = []
 fac = types.SimpleNamespace(journal=types.SimpleNamespace(add=lambda *a, **k: rows.append(a)), config=types.SimpleNamespace(get=lambda k, d=None: d), telegram=None)
 tmp = pathlib.Path(tempfile.mkdtemp())
+tempfile.tempdir = str(tmp)      # теки браузера — лише наші: поруч можуть іти тести іншої копії коду чи справжній Mozok
 G = gw.AgentGateway(fac, logging.getLogger("t"), approvals=gw.Approvals(tmp / "a.json"), rules=gw.Rules(tmp / "r.json")); G._effects = lambda *a: []
 fac.gateway = G
 def rpc(name, _g=None, _who="mcp:t", **a): return mh.handle(_g or G, {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "mozok_" + name, "arguments": a}}, _who, sleep=lambda s: None)["result"]
