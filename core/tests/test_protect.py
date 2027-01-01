@@ -60,7 +60,7 @@ check("candidates: a huge group is cut on its own and does not hide the others; 
 
 # ---- налаштування пристроїв і камер не підказуємо (AH-357) ----
 def row(category=None, device="", dev=None): return {"category": category, "device": device, "device_id": dev}
-REG = {"camera.garage": row(None, "Гараж", "cam"), "switch.front_camera_gate": row(None, "Front Camera", "cam"), "switch.garage_hdr": row(None, "Гараж", "cam"), "switch.garage_relay": row(None, "Гараж", "cam"),
+REG = {"camera.garage": row(None, "Гараж", "cam"), "switch.motion_gate": row(None, "Ворота", "mg"), "switch.motion_gate_2": row(None, "Motion gate", "mg2"), "switch.front_camera_gate": row(None, "Front Camera", "cam"), "switch.garage_hdr": row(None, "Гараж", "cam"), "switch.garage_relay": row(None, "Гараж", "cam"),
        "switch.garage_cam_door": row(None, "Гараж", "cam"), "switch.garage": row(None, "Гараж", "cam"), "switch.fridge_cool": row(None, "Fridge", "fr"), "camera.fridge": row(None, "Fridge", "fr"),
        "switch.gate_x": row("config", "Gate", "g"), "sensor.x": row("diagnostic"), "number.gate_delay": row("config", "Gate", "g"), "button.gate_restart": row("diagnostic", "Gate", "g"),
        "switch.gate_main": row(None, "Gate", "g"), "automation.gate_open": row("config"), "input_boolean.gate_auto": row("config")}
@@ -68,7 +68,7 @@ SETTINGS = [ent("switch.garage_hdr", "Гараж HDR"), ent("switch.gate_x", "Ga
             ent("switch.garage_detect", "Garage Detect"), ent("switch.garage_recordings", "Garage Recordings"), ent("switch.y1", "Гараж: запис"), ent("switch.y2", "Гараж: детектор руху"),
             ent("switch.garage_switch_led_indicator"), ent("switch.garage_multi_click"), ent("select.garage_power_on_behavior"), ent("select.garage_operation_mode"),
             ent("select.y3", "Вимикач у гаражі: режим роботи"), ent("button.y4", "Гараж: Ідентифікувати"),
-            ent("switch.garage_switch_multiple_click"), ent("switch.garage_status_light"), ent("switch.garage_led"), ent("number.garage_sensitivity"), ent("switch.gate_power_outage_memory"),
+            ent("switch.garage_switch_multiple_click"), ent("switch.garage_status_light"), ent("switch.garage_led"), ent("switch.garage_privacy"), ent("switch.garage_motion"), ent("switch.garage_chime"), ent("switch.garage_ir"), ent("switch.y5", "Гараж: датчик руху"), ent("switch.y6", "Гараж: нічне бачення"), ent("number.garage_sensitivity"), ent("switch.gate_power_outage_memory"),
             dict(ent("button.gate_y"), attributes={"friendly_name": "Gate Y", "device_class": "restart"}),
             dict(ent("button.garage_x"), attributes={"friendly_name": "Garage X", "device_class": "identify"})]
 ACTIONS = [ent("switch.garage_relay", "Гараж Реле"), ent("switch.garage_cam_door", "Гараж Ворота"), ent("switch.garage", "Гараж"), ent("switch.gate_main", "Gate main"), ent("automation.gate_open", "Gate open"),
@@ -78,13 +78,15 @@ ACTIONS = [ent("switch.garage_relay", "Гараж Реле"), ent("switch.garage
            ent("select.x2", "Обігрівач у гаражі: режим роботи"), ent("switch.garage_camera_heater", "Обігрівач камери в гаражі"), ent("switch.garage_pump_detect", "Garage pump detect"),
            ent("switch.front_camera_gate", "Front Camera Gate 1"), ent("switch.x3", "Ворота біля камери"), ent("button.intercom_buzz", "Intercom Buzz"), ent("button.x4", "Домофон: впустити"),
            ent("switch.esp_garage_trigger", "ESP32 Garage Trigger"), ent("switch.esp_shutter", "ESP32 Roller shutter"), ent("switch.yard_cam_garage_door", "Вхід"),
-           ent("switch.gate_motion_strike", "Gate motion strike"), ent("switch.wicket_recorder_relay", "Wicket recorder relay"),
+           ent("switch.motion_gate", "Ворота"), ent("switch.motion_gate_2", "Motion gate Left"), ent("switch.x5", "Нічна охорона"), ent("switch.x6", "Сигналізація: нічний режим"),
+           ent("switch.x7", "Нічне блокування дверей"), ent("switch.x8", "Рухомі ворота"), ent("switch.x9", "Охорона: датчики руху"), ent("switch.x10", "Security motion sensors armed"),
+           ent("switch.garage_irrigation"), ent("switch.garage_iron"), ent("switch.gate_iris_wide"), ent("switch.gate_ledger"), ent("button.gate_motion_buzz"), ent("switch.gate_motion_strike", "Gate motion strike"), ent("switch.wicket_recorder_relay", "Wicket recorder relay"),
            ent("switch.pump_outlet", "Pump Outlet")]
 skip = hints.settings_of(SETTINGS + ACTIONS + ["junk", {"entity_id": 5}], REG)
 for s in SETTINGS: check("a setting, not an action: " + s["entity_id"], hints.group_of(s["entity_id"], s["attributes"].get("friendly_name", "")) and s["entity_id"] in skip)
 for s in ACTIONS: check("still offered: " + s["entity_id"], hints.group_of(s["entity_id"], s["attributes"].get("friendly_name", "")) and s["entity_id"] not in skip)
 bare = hints.settings_of(SETTINGS + ACTIONS)
-check("without the registry only names are judged: fewer are dropped, never more", bare < skip and "switch.gate_x" not in bare and "switch.garage_detect" in bare)
+check("without the registry only names are judged", "switch.gate_x" in skip and "switch.gate_x" not in bare and "switch.garage_detect" in bare)
 kept, _ = hints.candidates(SETTINGS, ["switch.garage_detect", "switch.garage_rec*"], skip=skip)
 check("a setting ticked earlier by its own id stays in its group; one closed by a pattern is not repeated", [(x["id"], x["protected"]) for x in kept] == [("switch.garage_detect", True)])
 

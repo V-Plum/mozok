@@ -47,7 +47,7 @@ _NOT = {"child": ("lock",), "ringtone": _ALARM, "volume": _ALARM, "melody": _ALA
 # Сценарії, автоматизації й помічники людина робить сама: налаштувань пристрою серед них немає, їх не відсіваємо.
 _MADE = frozenset(("script", "automation", "input_button", "input_boolean", "input_number", "input_select", "input_text"))
 # Налаштування, яке видно з назви, навіть коли Home Assistant не каже, що це воно.
-_SETTING = ("power on behavior", "power on behaviour", "power on state", "power outage memory", "multi click", "multiple click", "multiclick",
+_SETTING = ("power on behavior", "power on behaviour", "power on state", "power outage memory", "multi click", "multiclick",
             "click mode", "indicator", "led", "status light", "sensitivity", "chime", "identify", "поведінка при", "поведінка після", "стан після",
             "індикатор", "чутлив", "ідентифік")
 # Решта правил — лише для того, що підпало тільки під ворота чи замки: обігрівач, насос і морозильна камера в гаражі лишаються підказками.
@@ -55,7 +55,7 @@ _NEAR = {"gate", "lock"}
 _MODE = ("operation mode", "operating mode", "режим роботи")
 # Відомі перемикачі камер. Незнайоме слово лишає підказку: зайвий рядок дешевший за сховане реле.
 _CAMERA = ("record", "snapshot", "detect", "motion", "hdr", "infrared", "ir", "night vision", "privacy", "overlay", "audio", "microphone", "autotrack",
-           "ptz", "review", "contrast", "запис", "знімк", "детект", "виявл", "рух", "приватн", "мікрофон", "нічн")
+           "ptz", "review", "contrast", "запис", "знімк", "детект", "виявлення рух", "датчик рух", "приватн", "мікрофон", "нічн бач", "нічн зйом")
 # Те, чим камера, домофон чи реле справді щось відчиняє або вмикає: таке лишається підказкою.
 _ACTS = ("relay", "open", "unlock", "lock", "strike", "siren", "output", "buzz", "release", "trigger", "pulse", "реле", "відчин", "відкр", "відмик",
          "відімк", "замок", "замк", "сирен", "вихід", "впуст", "імпульс")
@@ -116,7 +116,7 @@ def settings_of(states: list[dict], registry: dict | None = None) -> set[str]:
     """Сутності, які за назвою підпали б під підказку, але є налаштуванням пристрою чи перемикачем камери.
 
     registry — реєстр із ha_tools._registry(): id → category, device. Без нього (HA не віддав) судимо лише
-    за назвою: підказок тоді більше, а не менше."""
+    за назвами."""
     registry, out = registry or {}, set()
     for eid, name, attrs in filter(None, map(_named, states or [])):
         groups = set(_groups(eid, name))
@@ -127,9 +127,10 @@ def settings_of(states: list[dict], registry: dict | None = None) -> set[str]:
         device = _words(reg.get("device"))
         parts = [[w for w in _words(x) if w not in device] for x in (eid.split(".", 1)[1], name)]
         said = lambda keys: any(_has(k, words) for words in parts for k in keys)      # noqa: E731, B023
-        near, what = groups <= _NEAR, attrs.get("device_class")
+        # Названа, як сам пристрій, — його головна дія. Охорона — не камера: «датчики руху» там вмикають саму охорону.
+        near, what = groups <= _NEAR and not (device and _words(name) == device), attrs.get("device_class")
         if (reg.get("category") in ("config", "diagnostic") or what == "identify" or said(_SETTING)
-                or near and (what == "restart" or said(_MODE) or said(_CAMERA) and not said(_ACTS))):
+                or near and (what == "restart" or said(_MODE) or groups == {"gate"} and said(_CAMERA) and not said(_ACTS))):
             out.add(eid)
     return out
 

@@ -58,6 +58,16 @@
     return () => { clearTimeout(wait); settled = false; };
   });
 
+  // Картки читають дані один раз. Ті, що не дочекались ядра, починають знову, щойно воно відповіло; намальовані не чіпаємо: там може бути чернетка.
+  let again = $state<Partial<Record<Card, number>>>({});
+  let lost = false;
+  $effect(() => {
+    if (!core.online) { lost = true; return; }
+    if (!lost) return;
+    lost = false;
+    untrack(() => TABS.flatMap(cardsOf).filter((c) => !cardAt(c)).forEach((c) => (again[c] = (again[c] ?? 0) + 1)));
+  });
+
   // Інша вкладка відкривається згори, а не на місці, докуди прокрутили попередню.
   let seen = shown();
   $effect(() => {
@@ -112,8 +122,8 @@
 <div class="tabs" bind:this={root}>
   {#each TABS as tab (tab)}
     <div class="tab" role="group" aria-label={TAB_TITLE[tab]()} hidden={shown() !== tab}>
-      {#each cardsOf(tab) as id (id)}<div class="slot" data-card={id}>{@render card(id)}</div>{/each}
-      {#if !core.online && tab !== "general"}<p class="muted">{t("Ядро не відповіло.")}</p>{/if}
+      {#each cardsOf(tab) as id (id)}<div class="slot" data-card={id}>{#key again[id]}{@render card(id)}{/key}</div>{/each}
+      {#if core.seen && !core.online && tab !== "general"}<p class="muted">{t("Ядро не відповіло.")}</p>{/if}
     </div>
   {/each}
 </div>
