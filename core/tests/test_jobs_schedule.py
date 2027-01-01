@@ -52,17 +52,23 @@ check("a job caught by a core crash is shown as unknown, with its start time, no
       row["state"] == "warn" and "невідомий" in row["result"] and row["last"] == 1700000000.0 and row["fails"] == 0 and not row["running"])
 check("it is handed to the journal once", reg5.interrupted() == [{"id": "d", "title": "D", "started": 1700000000.0}] and reg5.interrupted() == [])
 check("the result has an English form", "unknown" in j_i18n.tr(row["result"], "en"))
-on5 = json.loads(s5.read_text(encoding="utf-8"))["d"]
+def disk(p):
+    """Що на диску. Файл саме замінюють — Windows його в цю мить не відкриває."""
+    for _ in range(200):
+        try: return json.loads(p.read_text(encoding="utf-8"))
+        except PermissionError: time.sleep(0.01)
+    return json.loads(p.read_text(encoding="utf-8"))
+on5 = disk(s5)["d"]
 check("recovery is saved at once, and a stale catch-up flag goes with it", "running_since" not in on5 and "catching" not in on5 and on5["last_unknown"] is True and not list(tmp.glob("*.tmp")))
 check("the journal row keeps the start time in English", "(started at 03:00 31.12)" in j_i18n.tr("Завдання «D» (розпочато о 03:00 31.12): ядро перезапустилось під час запуску — невідомо, чи воно завершилось. Перевірте журнал завдання.", "en")
       and "Job " in j_i18n.tr("Завдання «D»: ядро перезапустилось під час запуску — невідомо, чи воно завершилось. Перевірте журнал завдання.", "en"))
 reg5.start("d", manual=True)
-on_disk = json.loads(s5.read_text(encoding="utf-8"))["d"]
+on_disk = disk(s5)["d"]
 check("a started job is marked on disk before it runs", isinstance(on_disk.get("running_since"), float))
 for _ in range(300):
-    if not {r["id"]: r for r in reg5.list()}["d"]["running"] and "running_since" not in json.loads(s5.read_text(encoding="utf-8"))["d"]: break   # запис стану йде слідом за процесом
+    if not {r["id"]: r for r in reg5.list()}["d"]["running"] and "running_since" not in disk(s5)["d"]: break   # запис стану йде слідом за процесом
     time.sleep(0.1)
-after = json.loads(s5.read_text(encoding="utf-8"))["d"]
+after = disk(s5)["d"]
 row = {r["id"]: r for r in reg5.list()}["d"]
 check("a finished job clears the mark and the unknown state", "running_since" not in after and "last_unknown" not in after and row["state"] == "ok" and after["runs"] == 4)
 check("a later start reports nothing", j.JobRegistry(logging.getLogger("t"), defs, s5, tmp / "logs").interrupted() == [])
@@ -114,8 +120,8 @@ write_ = j.jobs_state.write
 def full(path, text):
     if path.name == "s8.json" and "last_end" in text: raise PermissionError("busy")
     return write_(path, text)
-j.jobs_state.write = full; r8.start("quick"); row = ends(r8, "quick"); time.sleep(0.2); stale_ = json.loads((tmp / "s8.json").read_text(encoding="utf-8"))["quick"]; j.jobs_state.write = write_
-check("the end of a job did not get to the disk: known here, and written as soon as it can be", row["state"] == "ok" and "running_since" in stale_ and r8._unsaved and (r8.retry(), json.loads((tmp / "s8.json").read_text(encoding="utf-8"))["quick"].get("last_code"))[1] == 0 and not r8._unsaved)
+j.jobs_state.write = full; r8.start("quick"); row = ends(r8, "quick"); time.sleep(0.2); stale_ = disk(tmp / "s8.json")["quick"]; j.jobs_state.write = write_
+check("the end of a job did not get to the disk: known here, and written as soon as it can be", row["state"] == "ok" and "running_since" in stale_ and r8._unsaved and (r8.retry(), disk(tmp / "s8.json")["quick"].get("last_code"))[1] == 0 and not r8._unsaved)
 from aihome_cc import jobs_run as jr_
 max_, jr_.MAX_OUT = jr_.MAX_OUT, 1000; t_ = time.time(); r8.start("noisy"); row = ends(r8, "noisy"); jr_.MAX_OUT = max_
 check("a job that floods the disk is stopped", "понад 200 МБ" in row["result"] and time.time() - t_ < 15)
