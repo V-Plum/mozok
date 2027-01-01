@@ -73,7 +73,10 @@ def routes(facade: ServiceFacade, g) -> list:
         """Інциденти (AH-202): найновіші перші, з хронологією. Тексти — ті самі, що в перевірках огляду."""
         inc = getattr(facade, "incidents", None)
         rows = await run_in_threadpool(inc.list, min(_num(r.query_params.get("limit"), 10), 30)) if inc is not None else []
-        return _Json({"items": i18n.localize(rows, lang_of(r)), "enabled": inc is not None})
+        lang = lang_of(r)
+        for x in (x for i in rows for x in (*i["events"], *i["left"])):      # `message` — загальне поле: перекладаємо саме тут
+            x["message"] = i18n.tr(x["message"], lang)
+        return _Json({"items": i18n.localize(rows, lang), "enabled": inc is not None})
 
     async def set_mute(r):
         body = await r.json()

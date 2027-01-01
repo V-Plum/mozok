@@ -37,6 +37,7 @@ REMIND = 60 * 60      # коли сказати, що частина не від
 MAX_AGE = 24 * 3600   # найдовший інцидент, с
 KEEP = 30             # скільки інцидентів пам'ятаємо
 MAX_EVENTS = 200      # найбільше подій у хронології одного інциденту
+MAX_TEXT = 500        # найдовший текст проблеми в хронології
 SHOWN = 6             # скільки проблем називаємо в сповіщенні
 ROOT_KEYS = ("ha:down",)
 ROOT_GRACE = 20 * 60  # скільки інцидент «HA не відповідав» чекає на наслідки після повернення HA, с
@@ -136,7 +137,7 @@ class Incidents:
         інакше інцидент не закрився б."""
         g = self._group(a.key)
         inc["events"].append({"ts": a.ts, "kind": RESOLVED if a.kind == RESOLVED else NEW, "key": a.key[:200],
-                              "message": str(a.message if message is None else message)[:500], "severity": a.severity, "group": g[1] if g else ""})
+                              "message": str(a.message if message is None else message)[:MAX_TEXT], "severity": a.severity, "group": g[1] if g else ""})
         inc["last"] = a.ts
 
     # ---- причина ----

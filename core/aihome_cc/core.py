@@ -92,7 +92,7 @@ class AppCore:
         brought = profile.apply(self.config, self.seal, self.log)
         self.bus = AlertBus(self.log)
         self.facade = ServiceFacade(self.config, self.bus, self.log)
-        plugin_words.load(self.log)          # AH-330
+        self.bus.subscribe(plugin_words.Kept(self.log).heard)                  # AH-330
         self.facade.plugins = Plugins(self.facade, self.log, seal=self.seal)          # AH-159
         self.facade.plugins.load_early()                                       # AH-248: власний вартовий, вікно тиші й запасні входи — до модулів
 
@@ -359,7 +359,6 @@ class AppCore:
             self.facade.push.stop()
             self.advert.stop()
             self.facade.services.stop_all()
-            plugin_words.flush()
             self.mqtt.stop()
             self.mcp.stop()
             self.log.info("=== %s зупинено ===", APP_NAME)

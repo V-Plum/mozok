@@ -3,74 +3,31 @@
 Перекладач отримує готову пару «цей текст → цей переклад» і впізнає лише точний збіг. Шаблонів сюди не давати: вони чіпляли б
 чужі тексти, зокрема те, що людина схвалює в запиті агента.
 
-Самі пари лежать і на диску (AH-330): рядок журналу чи інциденту, зроблений до перезапуску, після нього теж перекладається."""
+Пам'ять (`SAID`) тримає все, що перевірки кажуть щопроходу, зокрема з мінливими числами. На диск (`KEPT`, AH-330) ідуть лише тексти,
+з якими проблема вийшла в сповіщення: саме вони лишаються в інцидентах і журналі й мають перекладатись і після перезапуску."""
 from __future__ import annotations
 import json
-import os
 import pathlib
 import threading
 
-from . import i18n, paths
+from . import i18n, paths, safe_json
+from .events import Alert, NEW
+from .incidents import MAX_TEXT
 
-KEEP = 2000                                # пар у пам'яті: найдавніші відпадають
+KEEP = 2000                                # пар у пам'яті й на диску: найдавніші відпадають
 FILE = paths.STATE / "plugin_words.json"
-DELAY = 30.0                               # нові пари пишемо разом, а не файл на кожну, с
-_lock = threading.Lock()
-_path: pathlib.Path | None = None          # None — load не кликали: на диск не пишемо
-_timer: threading.Timer | None = None
-_log = None
 
 
-def load(log, path: pathlib.Path = FILE) -> None:
-    global _path, _log
-    flush()
-    _path, _log = path, log
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        pairs = [(k, v) for k, v in raw.items() if isinstance(v, str) and v][-KEEP:]
-    except FileNotFoundError:
-        return
-    except (OSError, ValueError, AttributeError) as e:      # зіпсований файл — лише переклади: почнемо з порожнього
-        log.warning("слова плагінів: файл не читається (%s)", type(e).__name__)
-        return
-    with _lock:
-        for k, v in pairs:
-            i18n.SAID.setdefault(k, v)
-
-
-def flush() -> None:
-    """Дописати на диск те, що чекає. Кличуть таймер і зупинка ядра."""
-    global _timer
-    with _lock:
-        if _timer is None or _path is None:
-            return
-        _timer.cancel()
-        _timer = None
-        try:
-            _path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = _path.with_suffix(".tmp")
-            with tmp.open("w", encoding="utf-8") as f:
-                json.dump(i18n.SAID, f, ensure_ascii=False)
-                f.flush()
-                os.fsync(f.fileno())
-            tmp.replace(_path)
-        except OSError as e:
-            _log.warning("слова плагінів не записано: %s", type(e).__name__)
+def _put(d: dict, text: str, english: str) -> None:
+    d.pop(text, None)
+    d[text] = english
+    while len(d) > KEEP:
+        d.pop(next(iter(d)), None)
 
 
 def remember(text: str, english: str | None) -> None:
-    global _timer
-    if not english or english == text:
-        return
-    with _lock:
-        new = i18n.SAID.pop(text, None) != english
-        i18n.SAID[text] = english
-        while len(i18n.SAID) > KEEP:
-            i18n.SAID.pop(next(iter(i18n.SAID)), None)
-        if new and _path is not None and _timer is None:
-            _timer = threading.Timer(DELAY, flush)
-            _timer.daemon = True
-            _timer.start()
+    if english and english != text:
+        _put(i18n.SAID, text, english)
 
 
 def say(c: dict, slots: dict, default: str) -> tuple[str, str | None]:
@@ -83,3 +40,45 @@ def say(c: dict, slots: dict, default: str) -> tuple[str, str | None]:
     english = put(str(c["message_en"])) if c.get("message") and c.get("message_en") else None
     remember(text, english)
     return text, english
+
+
+class Kept:
+    """Пари, що лежать на диску. Підписник шини алертів — першим: далі ті самі тексти бере облік інцидентів."""
+
+    def __init__(self, log, path: pathlib.Path = FILE):
+        self.log, self.path = log, path
+        self._lock = threading.Lock()
+        self._owed = False                     # минулий запис не вдався: дописати з наступним
+        i18n.KEPT.clear()
+        try:
+            raw = safe_json.loads(path.read_text(encoding="utf-8"))
+            i18n.KEPT.update([(k, v) for k, v in raw.items() if isinstance(v, str) and v][-KEEP:])
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, AttributeError) as e:      # це лише переклади: почнемо з порожнього
+            log.warning("слова плагінів: файл не читається (%s)", type(e).__name__)
+
+    def heard(self, alert: Alert) -> None:
+        text = str(alert.message)
+        english = i18n.SAID.get(text)
+        with self._lock:
+            new = self._owed
+            for t, e in {text: english, text[:MAX_TEXT]: english and english[:MAX_TEXT]}.items():      # інцидент довгий текст обрізає
+                if e and i18n.KEPT.get(t) != e:
+                    _put(i18n.KEPT, t, e)
+                    new = True
+                elif not e and alert.kind == NEW and i18n.KEPT.pop(t, None):      # перевірка щойно сказала це вже без перекладу: автор його прибрав
+                    new = True
+            if new:
+                self._write()
+
+    def _write(self) -> None:
+        self._owed = True
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(i18n.KEPT), encoding="ascii")
+            tmp.replace(self.path)
+            self._owed = False
+        except OSError as e:
+            self.log.warning("слова плагінів не записано: %s", type(e).__name__)
