@@ -17,7 +17,7 @@ import threading
 import time
 
 from . import paths
-from .web_access import WebAccessError
+from .web_access import WebAccessError, is_loopback
 
 SERVICE = "Mozok"
 LINK_TTL, TICKET_TTL = 600, 120
@@ -129,8 +129,11 @@ class OwnerAccess:
             self._open.pop(sid, None)
 
     # ---- консоль ----
-    def invite(self, pin: str | None = None, reset: bool = False) -> str:
-        """Нове посилання (секрет із нього); попереднє більше не діє. reset — відкликати всіх власників, PIN задати новий."""
+    def invite(self, pin: str | None = None, reset: bool = False, window: bool = False) -> str:
+        """Нове посилання (секрет із нього); попереднє більше не діє. reset — відкликати всіх власників, PIN задати новий.
+        window — для вікна на цьому ж комп'ютері (AH-322): доступу з мережі не вмикає, приймається лише звідси й без цифр.
+        Цифри доводять, що посилання відкрив той, хто сидить у консолі; тут його ніхто не бачить і не переносить: від root
+        воно йде каналом просто у вікно, яке щойно назвало пароль адміністратора."""
         self.web.verify_first()
         if pin is not None:
             self.set_pin(pin)
@@ -143,10 +146,10 @@ class OwnerAccess:
                         self.web.revoke(s["id"])
                     except KeyError:              # сховище щойно відповіло, і сеанс зник разом з усім неперевіреним
                         pass
-            if not self.web.enabled:
+            if not self.web.enabled and not window:
                 self.web.configure(enabled=True)
             secret = secrets.token_urlsafe(24)
-            self._invite = {"hash": _sha(secret), "until": self._now() + LINK_TTL, "claim": None}
+            self._invite = {"hash": _sha(secret), "until": self._now() + LINK_TTL, "claim": None, "window": window}
             return secret
 
     def mine(self, secret: str) -> bool:
@@ -201,7 +204,7 @@ class OwnerAccess:
         """Браузер приніс секрет із посилання. Повертає квиток, із яким сторінка чекає відповіді, і цифри для звірки."""
         with self._lock:
             inv = self._live()
-            if inv is None or not hmac.compare_digest(inv["hash"], _sha(str(secret))):
+            if inv is None or not hmac.compare_digest(inv["hash"], _sha(str(secret))) or (inv["window"] and not is_loopback(ip)):
                 if not 0 <= self._now() - self._told < 60:      # хто шле навмання, не має витіснити з журналу решту
                     self._told = self._now()
                     self.log.warning("вхід власника: посилання не підходить (%s)", ip)
@@ -213,6 +216,9 @@ class OwnerAccess:
             shown = lambda s: " ".join("".join(ch if ch.isprintable() else " " for ch in str(s or "")).split())      # noqa: E731 — це піде в термінал root
             inv["claim"] = {"state": "ask", "ticket": _sha(ticket), "tries": 0, "check": f"{secrets.randbelow(10 ** 4):04d}", "ip": ip,
                             "name": shown(name)[:40] or "Браузер", "agent": shown(agent)[:200]}
+            if inv["window"]:
+                inv["claim"].update(state="yes", check="")
+                inv["until"] = self._now() + TICKET_TTL
             return {"ticket": ticket, "check": inv["claim"]["check"]}
 
     def take(self, ticket: str, key: str, instead: str | None = None) -> tuple[str, dict] | None:
