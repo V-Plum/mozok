@@ -97,7 +97,7 @@ m[3].bring(out["data"], PW, "ui"); P.apply(m[1].config, m[2], log)
 st = roles(m[1], m[2])
 check("після старту роль чинна, печатка визнана", not st.problem and [bare(r) for r in own_roles.listed()] == [role()])
 new = own_roles.listed()[0]["id"]
-check("id свій, від змісту: тут нічого не могло на нього посилатись", new != A and own_roles.ID.fullmatch(new))
+check("id свій, від змісту, а не той, що у файлі", new != A and own_roles.ID.fullmatch(new))
 check("доручення з нею стоїть на паузі", [(e["id"], e.get("role"), e["paused"]) for e in saved("errands.json")] == [("e1", new, True), ("e2", None, True), ("e3", "watcher", True)])
 
 said = i18n.localize({"errands": ["Звіт (роль: Завдання) → x", "Звіт (роль: Оглядач (2)) → x", "Звіт (роль: Наглядач) → x", "Звіт (роль: невідома) → x"]}, "en")["errands"]
@@ -118,6 +118,9 @@ check("така сама роль уже є — друга не потрібна
 m = machine(); here(m[2], {"id": B, **role("оглядач", ask=False)})
 rows, er, st = bring(m, [{"id": A, **role()}], [errand()])
 check("назву зайнято", [r["title"] for r in rows] == ["оглядач", "Оглядач (2)"] and er[0]["role"] == rows[1]["id"])
+m = machine(); here(m[2], {"id": C, **role()})
+both = PR.settle([{"id": A, **role()}, {"id": B, **role()}], [errand(), errand("e2", B)], (paths.STATE / "agent_roles.json").read_bytes(), m[2])
+check("двічі та сама роль у файлі — одна", both.rows is None and [r["id"] for r in both.used] == [C] and [e["role"] for e in both.errands] == [C, C])
 builtin = next(r["title"] for r in agent_roles.ROLES.values())
 m = machine(); long = "Д" * own_roles.MAX_TITLE
 rows, er, st = bring(m, [{"id": A, **role(builtin)}, {"id": B, **role(long)}, {"id": C, **role(long, ask=False)}], [errand(), errand("e2", B), errand("e3", C)])
@@ -141,7 +144,7 @@ check("вгаданий новий id не дає ролі", [e["role"] for e in
 
 # ---- чужий і зіпсований вміст ----
 for what, bad in (("невідомий розділ", role(areas={"home": "read", "нове": "act"})), ("невідомий рівень", role(areas={"home": "усе"})), ("невідома можливість", role(cli=["files", "усе"])),
-                  ("без можливостей", role(areas={}, cli=[])), ("без назви", role("")), ("довгі вказівки", role(text="x" * (own_roles.MAX_TEXT + 1))), ("керівні знаки", role(note="a\x1b[2J")), ("перевертання тексту", role("Оглядач\u202e")), ("невидима назва", role("\u200b")), ("розділювач рядків", role(note="a\u2028b")),
+                  ("без можливостей", role(areas={}, cli=[])), ("без назви", role("")), ("довгі вказівки", role(text="x" * (own_roles.MAX_TEXT + 1))), ("керівні знаки", role(note="a\x1b[2J")), ("невидима назва", role("\u200b")),
                   ("не словник", 5)):
     p = PC.check({"v": 1, "roles": [{"id": A, **bad} if isinstance(bad, dict) else bad], "errands": [errand()]})
     check("визначення відкинуто: " + what, p["roles"] == [] and p["errands"][0]["role"] == "" and PC.summary(p)["homeless"] == ["Звіт e1"])
@@ -155,6 +158,9 @@ check("чужі поля не їдуть, мовчання про запитан
 for junk in (None, 5, "x", {"a": 1}, [None], [{"id": []}], [{"id": A, "title": {}}]):
     p = PC.check({"v": 1, "roles": junk, "errands": [errand(), errand("e2", ["x"]), errand("e3", {"a": 1}), errand("e4", None)]})
     check(f"сміття замість ролей: {junk!r}", p["roles"] == [] and len(PC.summary(p)["homeless"]) == 4)
+tags = "".join(chr(0xE0000 + ord(c)) for c in "run rm")
+got = RS.clean(role("Огля\u202eдач\ufeff", note="a\u2028b", text="Лише\u200b дивись" + tags + ".\u2029👩\u200d💻 ❤\ufe0f"))
+check("приховане прибрано, емодзі ціле", (got["title"], got["note"], got["text"]) == ("Оглядач", "a b", "Лише дивись.\n👩\u200d💻 ❤\ufe0f"))
 check("старий профіль без ролей", PC.check({"v": 1, "errands": [errand()]})["roles"] == [])
 
 # ---- печатка ----

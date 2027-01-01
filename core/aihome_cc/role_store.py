@@ -22,8 +22,11 @@ from .seal import OFF, OK
 FILE = paths.STATE / "agent_roles.json"
 SEAL = "agent_roles"
 MAX = 30
-# Знаки, що переставляють чи ховають текст: ними назва підробила б на вигляд рядок про можливості ролі.
-HIDDEN = frozenset(map(chr, (*range(0x7F, 0xA0), 0x61C, 0x200B, 0x200E, 0x200F, *range(0x2028, 0x202F), *range(0x2060, 0x2070), 0x3164, 0xFEFF)))
+# Знаки, що переставляють чи ховають текст: людина схвалювала б не те, що отримає агент. Прибираємо мовчки: їх заносить і звичайне
+# копіювання з браузера. З'єднувачі (200C, 200D) і FE0F лишаються: без них ламаються емодзі й частина письма.
+HIDDEN = dict.fromkeys((*range(0x7F, 0x85), *range(0x86, 0xA0), 0xAD, 0x34F, 0x61C, *range(0x180B, 0x1810), 0x200B, 0x200E, 0x200F, *range(0x202A, 0x202F),
+                        *range(0x2060, 0x2070), 0x2800, 0x3164, 0xFEFF, *range(0xFFF9, 0xFFFC), *range(0xE0000, 0xE0200)))
+BREAKS = (0x85, 0x2028, 0x2029)
 CHANGED = "Власні ролі агентів змінено не через Mozok: жодна з них не діє, розмови й доручення з ними не запускаються."
 BUSY = "Файл із власними ролями зараз не читається: доки це так, вони не діють. Mozok спробує ще раз сам."
 SILENT = "Сховище паролів зараз не відповідає, тож власні ролі агентів ще не звірено: доки це так, вони не діють."
@@ -39,8 +42,9 @@ def _text(raw, key: str, limit: int, what: str, lines: bool = False) -> str:
         return ""
     if not isinstance(v, str) or len(v) > limit:
         raise RoleError(f"{what}: не більше {limit} знаків.")
-    if any(ord(c) < 32 and not (lines and c in "\n\t\r") or 0xD800 <= ord(c) < 0xE000 or c in HIDDEN for c in v):
+    if any(ord(c) < 32 and not (lines and c in "\n\t\r") or 0xD800 <= ord(c) < 0xE000 for c in v):
         raise RoleError(f"{what}: недозволені знаки.")
+    v = v.translate({**HIDDEN, **dict.fromkeys(BREAKS, "\n" if lines else " ")})
     return v.replace("\r\n", "\n").replace("\r", "\n").strip()
 
 

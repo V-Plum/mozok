@@ -130,5 +130,6 @@ def settle(roles: list[dict], errands: list[dict], raw: bytes | None, seal) -> S
             taken.add(mine["title"].casefold())
             rows.append(mine)
         now[r["id"]] = mine["id"]
-        used.append({"id": mine["id"], **_body(mine)})
+        if all(u["id"] != mine["id"] for u in used):
+            used.append({"id": mine["id"], **_body(mine)})
     return Settled(rows if len(rows) > len(have) else None, used, _moved(errands, now), why)
