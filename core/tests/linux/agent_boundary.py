@@ -432,8 +432,10 @@ def official_cli():
         for w in ('claude_install',):
             go(w, 240, sa.TERMINALS[w][2].split("'")[1].replace('; exec bash', ''))
         go('where', 20, 'ls -la ~/.local/bin ~/.claude/local ~/.codex 2>&1; for x in claude codex; do ~/.local/bin/$x --version; done')
-        go('claude login', 40, 'script -qec "timeout 25 $HOME/.local/bin/claude auth login" /dev/null < <(sleep 24)')
-        go('claude login raw', 40, 'stty cols 100 2>/dev/null; script -qec "stty cols 100 rows 30; timeout 25 $HOME/.local/bin/claude auth login" /dev/null < <(sleep 24) | cat -v | cut -c1-160')
+        go('claude login pty', 45, 'script -qec "stty cols 100 rows 30; timeout --foreground 25 $HOME/.local/bin/claude auth login" /dev/null < <(sleep 27)')
+        go('claude login narrow', 45, 'script -qec "stty cols 60 rows 30; timeout --foreground 25 $HOME/.local/bin/claude auth login" /dev/null < <(sleep 27) | cat -v | cut -c1-70')
+        go('claude login plain', 45, 'timeout 25 ~/.local/bin/claude auth login < <(sleep 27)')
+        go('claude status', 45, 'timeout 25 ~/.local/bin/claude auth status; echo; timeout 10 ~/.local/bin/claude auth login --help')
     """, 600)
     print(r.stdout, r.stderr[-1500:])
 
