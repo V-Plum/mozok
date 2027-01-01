@@ -275,7 +275,7 @@ check("without the store the old config list still works", h._protected(NoStore(
 import inspect
 from aihome_cc import agent_gateway as gw, onboarding as ob, setup_mcp as sm
 check("there is no agents' tool that mentions the list, and no setup tool can mark it reviewed",
-      not any("protect" in n for n in gw.TOOLS) and "protect" not in inspect.getsource(sm.mcp_execute) and "do_protect" not in inspect.getsource(ob.Onboarding))
+      not any("protect" in n for n in gw.TOOLS) and "protect" not in inspect.getsource(sm.mcp_execute) and not hasattr(ob.Onboarding, "do_protect"))
 check("the list file is guarded from agents like the tokens", "ha_protected" in agent_guard.STATE_FILES)
 
 # ---- маршрути ----
