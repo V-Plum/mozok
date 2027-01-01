@@ -259,7 +259,7 @@ import time as _time
 for _ in range(400):                             # чекаємо на справжній таймер, але не довше за 20 с
     if real_sent: break
     _time.sleep(0.05)
-_time.sleep(0.2)
+_time.sleep(inc.HOLD * 1.5)                      # чи не прийде друге
 inc.HOLD = old_hold
 check("through the real bus and timer: five alerts give one incident message and no ordinary ones", len(real_sent) == 1 and "збоїв одразу — 5" in real_sent[0][0])
 

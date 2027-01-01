@@ -11,6 +11,10 @@ def check(name, cond):
     if cond: ok += 1
     else: fail += 1; print("FAIL", name)
 
+def settle(cond, t=20.0):
+    end = time.time() + t
+    while not cond() and time.time() < end: time.sleep(0.05)
+
 def ended(sid, t=30.0):
     """Дочекатись, доки хост побачить кінець сесії: на завантаженій машині це не мить."""
     end = time.time() + t
@@ -27,9 +31,7 @@ host = subprocess.Popen([sys.executable, "-m", "aihome_cc.ptyhost", str(PORT)], 
                         creationflags=NO_WINDOW)
 try:
     reg = ag.AgentRegistry(log, PORT, tmp / "tabs.json", spawn_host=False, status_dir=tmp / "st")
-    for _ in range(40):
-        if reg.host_info(): break
-        time.sleep(0.25)
+    settle(reg.host_info, 40)
     info = reg.host_info(); check("host up", bool(info) and info["version"] == 1)
     tok = reg._token()
     import urllib.request, urllib.error
@@ -49,7 +51,7 @@ try:
         except TimeoutError: continue
         if m["t"] == "o": buf += m["d"]
     check("io roundtrip", "MOZOK-42" in buf)
-    ws.send(json.dumps({"t": "r", "c": 100, "r": 30})); time.sleep(0.5)
+    ws.send(json.dumps({"t": "r", "c": 100, "r": 30})); settle(lambda: any(x["id"] == tid and x["cols"] == 100 for x in reg.describe()["sessions"]))
     d = reg.describe(); me = [x for x in d["sessions"] if x["id"] == tid][0]
     check("resize + describe", me["cols"] == 100 and me["rows"] == 30 and me["kind"] == "tab" and d["host"]["ok"])
     ws.close()
@@ -107,20 +109,20 @@ try:
             stub = tmp / "claude"; stub.write_text('#!/bin/sh\nfor a; do n=$a; done; echo started; sleep "$n"\n'); stub.chmod(0o755)
             return [str(stub), "-c", str(sec)]
         return ["cmd.exe", "/d", "/c", f"wmic process where processid=%RANDOM% get name >nul 2>&1 & echo started & ping -n {int(sec)+1} 127.0.0.1 >nul"]
-    reg.launch_jarvis(fake_argv(30), {"CLAUDE_CONFIG_DIR": str(cfg)}, str(tmp), title="Jarvis"); time.sleep(1.5)
+    reg.launch_jarvis(fake_argv(30), {"CLAUDE_CONFIG_DIR": str(cfg)}, str(tmp), title="Jarvis")
     j = [x for x in reg.describe()["sessions"] if x["kind"] == "jarvis"][0]
     sid1 = j["session"]; check("jarvis session id", j["alive"] and uuid.UUID(sid1) and j["meta"]["resumed"] is False)
-    cl = dict(list_processes()).get(j["pid"], "")
+    settle(lambda: "--name Jarvis" in dict(list_processes()).get(j["pid"], "")); cl = dict(list_processes()).get(j["pid"], "")
     check("jarvis args order", ("--session-id " + sid1 + " --name Jarvis") in cl and cl.index("--session-id") < cl.index("/c" if NT else "-c")) or print(repr(cl))
     try: reg.launch_jarvis(fake_argv(30), {}, str(tmp), title="Jarvis"); check("no double jarvis", False)
     except ag.AgentError: check("no double jarvis", True)
     reg._call("/sessions/jarvis/kill", {}); ended("jarvis")
     (cfg / "projects" / "C--X" / (sid1 + ".jsonl")).write_text("{}")
-    reg.launch_jarvis(fake_argv(0), {"CLAUDE_CONFIG_DIR": str(cfg)}, str(tmp), title="Jarvis"); time.sleep(0.5)
+    reg.launch_jarvis(fake_argv(0), {"CLAUDE_CONFIG_DIR": str(cfg)}, str(tmp), title="Jarvis")
     j = [x for x in reg.describe()["sessions"] if x["kind"] == "jarvis"][0]
     check("jarvis resumes same id", j["session"] == sid1 and j["meta"]["resumed"] is True)
     ended("jarvis")   # «продовження» вмерло за секунду → наступний запуск бере новий id
-    reg.launch_jarvis(fake_argv(30), {"CLAUDE_CONFIG_DIR": str(cfg)}, str(tmp), title="Jarvis"); time.sleep(0.5)
+    reg.launch_jarvis(fake_argv(30), {"CLAUDE_CONFIG_DIR": str(cfg)}, str(tmp), title="Jarvis")
     j = [x for x in reg.describe()["sessions"] if x["kind"] == "jarvis"][0]
     check("broken resume → new id", j["session"] != sid1 and j["meta"]["resumed"] is False)
     reg._call("/sessions/jarvis/kill", {})

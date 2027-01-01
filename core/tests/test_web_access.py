@@ -468,7 +468,8 @@ check("hello only on lan app", la.get("/api/v1/web/hello", headers=H).status_cod
 out = TestClient(app, base_url="http://192.168.1.2:8790", client=("8.8.8.8", 5))
 check("hello not for internet", out.get("/api/v1/web/hello").status_code == 403)
 async def find(probe, wait=10):
-    tr = await discovery.start(8790, 0); listen = tr.get_extra_info("sockname")[1]      # вільний порт: набір ганяють і кілька сесій водночас
+    with so.socket(so.AF_INET, so.SOCK_DGRAM) as free: free.bind(("0.0.0.0", 0)); listen = free.getsockname()[1]      # вільний: набір ганяють і кілька сесій водночас
+    tr = await discovery.start(8790, listen)
     s = so.socket(so.AF_INET, so.SOCK_DGRAM); s.setblocking(False); s.bind(("127.0.0.1", 0))
     try:
         s.sendto(probe, ("127.0.0.1", listen))

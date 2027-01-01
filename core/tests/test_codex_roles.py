@@ -52,8 +52,9 @@ x = new("maker", "plan"); s = go(x); check("«план»: про команди 
 x = new("watcher"); s = go(x); b = reg.branch(x.meta["id"], x.events[0]["seq"]); check("гілка успадковує роль", b.meta["role"] == "watcher" and b.PROVIDER == "codex"); reg.close(b.meta["id"]); reg.close(x.meta["id"])
 
 # ---- нагляд за подіями ----
+# Чекаємо менше, ніж ROLE.LATE: зупинка, відкладена таймером, — теж вада (команда встигла б виконатись).
 def dies(role, method="started", **it):
-    x = new(role); s = go(x); s.item(method, **it); got = settle(lambda: s.code is not None and said(x, "error"), 15); why = said(x, "error"); reg.close(x.meta["id"]); return got and bool(why)
+    x = new(role); s = go(x); s.item(method, **it); got = settle(lambda: s.code is not None and said(x, "error")); why = said(x, "error"); reg.close(x.meta["id"]); return got and bool(why)
 CMD = {"type": "commandExecution", "id": "e1", "command": "whoami", "cwd": str(work), "status": "inProgress"}
 for role in ("watcher", "network"):
     check(f"{role}: команда чи правка — стоп", dies(role, **CMD) and dies(role, type="fileChange", id="f1", changes=[]))

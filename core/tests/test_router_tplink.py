@@ -149,7 +149,7 @@ def serve(w):
             if "form=login" in self.path and code == 200: self.send_header("Set-Cookie", "sysauth=abc; path=/")
             self.send_header("Content-Length", str(len(raw))); self.end_headers(); self.wfile.write(raw)
         do_GET = do_POST = go
-    s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); threading.Thread(target=s.serve_forever, daemon=True).start(); servers.append(s)
+    s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); s.handle_error = lambda *a: None; threading.Thread(target=s.serve_forever, daemon=True).start(); servers.append(s)
     return f"http://127.0.0.1:{s.server_port}"
 clock = [1000.0]
 now = lambda: clock[0]

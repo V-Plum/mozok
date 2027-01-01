@@ -166,7 +166,7 @@ check("web: an honest file that could not be written is written later", (n := h.
 h = web_home("w14"); plant(h); h.ring.down = True; w = h.start(); gate, real_get = threading.Event(), h.ring.get_password; h.ring.down = False
 h.ring.get_password = lambda a, b: (gate.wait(30), real_get(a, b))[1]; file_seal.Background._run = real_run
 t0 = time.monotonic(); first = w.auth(h.tok), w.enabled, w.describe(), w.auth("evil"); took = time.monotonic() - t0; gate.set(); w._later._thread.join(20)
-check("web: a store that only keeps silent holds no request up; the answer counts when it comes", took < 10 and all(first)      # чекали б на сховище — було б 30
+check("web: a store that only keeps silent holds no request up; the answer counts when it comes", took < 2.5 and all(first)      # сховище мовчить 30 с: чекати на нього не можна й трохи
       and w.auth("evil") is None and w.changed == ["sessions"])
 h.ring.get_password = real_get; file_seal.Background._run = lambda _s, work: work()
 
