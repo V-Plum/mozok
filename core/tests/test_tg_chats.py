@@ -98,7 +98,7 @@ chat_text.known_secrets = keep
 a = ask("mcp__x__create", {"projectKey": "AH", "summary": "Password field is too narrow", "max_tokens": 4096}); tick(); check("an ordinary request that only mentions keys and passwords can be allowed", labels()[0][1] == "Дозволити"); close(a)
 a = ask("Bash", {"command": "rm -rf .", "cwd": "C:/temp/safe"}); tick(); check("the real folder is always there", str(tmp) in tg.last["text"]); close(a)
 a = ask("mcp__x__make", {"description": "вимкнути все"}); tick(); check("in a tool of a server «description» is data, not the agent's words", "description: вимкнути" in tg.last["text"] and "пояснення" not in tg.last["text"]); close(a)
-a = ask("mcp__x__make", {"text": "\U0001f600" * 1700}); tick(); check("the length is counted as Telegram does", labels() == [["Відхилити"]] and "задовгий" in tg.last["text"]); close(a)
+a = ask("mcp__x__make", {"text": "\U0001f600" * 1760}); tick(); check("the length is counted as Telegram does", labels() == [["Відхилити"]] and "задовгий" in tg.last["text"]); close(a)
 
 # ---- правки ----
 (tmp / "a.txt").write_text("старий вміст диска\nсвітло", encoding="utf-8")

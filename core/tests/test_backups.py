@@ -171,7 +171,8 @@ check("describe: flags and no check yet", d2["targets"][0]["has_archives"] and n
 def wait_check(bkx):
     for _ in range(200):
         st = bkx.check_state()
-        if st and st["state"] != "running": return st
+        if st and st["state"] != "running":
+            with bkx._lock: return st              # підсумок уже на диску, а потік ще відпускає свою позначку
         time.sleep(0.01)
     raise AssertionError("перевірка не завершилась")
 act = next(a for a in reg.list() if a["id"] == b.CHECK_ACTION)
