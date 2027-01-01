@@ -34,6 +34,7 @@ from .standing_rules import MAX_RULE_MINUTES, Rules
 from .approvals import Approvals
 from .gateway_tools import TOOLS
 
+ASKED = "на прохання власника в Telegram"
 TOKEN_FILE = paths.STATE / "agent_token"
 MAX_TEXT = 4000
 
@@ -377,10 +378,11 @@ class AgentGateway:
         if tool == "action_run":
             approval_params.check_size(clean["params"])
         rule = None if roles_mod.asks_always(role) else self._rule(tool, clean, title, target)
-        if rule and self.rules.has(rule["key"], errand):  # власник дозволив цю дію: назавжди або на час
+        how = f"{'тимчасовий' if self.rules.temporary(rule['key']) else 'сталий'} дозвіл" if rule and self.rules.has(rule["key"], errand) else ASKED if self._asked(tool, clean, summary, role) else ""
+        if how:                              # власник дозволив цю дію (назавжди або на час) чи щойно сам про неї попросив
             try:
                 with approval_origin.begun(self.facade, tool, actor, title, target):
-                    result = self._perform(tool, clean, f"{actor} ({'тимчасовий' if self.rules.temporary(rule['key']) else 'сталий'} дозвіл)", title, target)
+                    result = self._perform(tool, clean, f"{actor} ({how})", title, target)
             except Exception as e:       # noqa: BLE001
                 raise GatewayError(str(e) or repr(e)) from e
             return {"status": "ok", "result": result}
@@ -395,10 +397,16 @@ class AgentGateway:
             self._notify(rec)                # запит уже діє, і власник може вирішити одразу: наслідки лише доповнюють його (AH-232)
             rec = self.approvals.note(rec["id"], effects=[{"note": x} for x in self._effects(tool, clean)]) or rec
             if opinions: opinions.consider(rec)
-            if tg := getattr(self.facade, "tg_approve", None): tg.wake()
+            for tg in (getattr(self.facade, "tg_approve", None), getattr(getattr(self.facade, "assistant", None), "asks", None)):
+                if tg is not None: tg.wake()
         return dict(self._public(rec), status="approval_required",
                     hint="Власник має дозволити це в Mozok. Стан — approval_status або approval_wait з цим approval_id. "
                          "Не повторюйте запит і не шукайте обхідних шляхів.")
+
+    def _asked(self, tool: str, clean: dict, summary: str, role: str) -> bool:
+        """Світло, про яке власник щойно сам попросив помічника в Telegram (AH-351): друге питання про те саме зайве."""
+        asks = getattr(getattr(self.facade, "assistant", None), "asks", None)
+        return role == "assistant" and asks is not None and asks.asked(tool, clean, summary, (ORIGIN.get() or {}).get("chat") or "")
 
     def _effects(self, tool: str, clean: dict) -> list[str]:
         try:
@@ -430,7 +438,7 @@ class AgentGateway:
         if tool == "action_run" and risk == "confirm":
             approval_params.check_size(clean["params"])
         rule = self._rule(tool, clean, title, target) if risk == "confirm" and not roles_mod.asks_always(role) else None
-        would = "refuse" if risk == "dangerous" else "run" if risk == "safe" or rule and self.rules.has(rule["key"], errand) else "ask"
+        would = "refuse" if risk == "dangerous" else "run" if risk == "safe" or rule and self.rules.has(rule["key"], errand) or self._asked(tool, clean, summary, role) else "ask"
         return {"would": would, "title": title, "target": target, "summary": summary, "effects": [] if risk == "dangerous" else self._effects(tool, clean),
                 "note": "Нічого не виконано." + (" Ця дія агентам недоступна: її виконує лише власник у Mozok." if would == "refuse" else "")}
 
@@ -440,6 +448,9 @@ class AgentGateway:
     def _notify(self, rec: dict, lost: bool = False) -> None:
         """За налаштуванням approvals.telegram — коротке повідомлення в Telegram (типово вимкнено)."""
         try:
+            asks = getattr(getattr(self.facade, "assistant", None), "asks", None)
+            if asks is not None and not lost and asks.takes(rec):      # AH-351: з кнопками в чаті помічника
+                return
             buttons = getattr(self.facade, "tg_approve", None)      # AH-170: той самий запит уже йде з кнопками
             if buttons is not None and buttons.on:
                 if buttons.healthy and not lost:

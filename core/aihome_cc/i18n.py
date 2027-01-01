@@ -607,6 +607,10 @@ EN = {
     "Зупинено.": "Stopped.",
     "Зараз я нічого не роблю.": "I am not doing anything right now.",
     "Чекаю на ваше рішення у вікні Mozok.": "Waiting for your decision in the Mozok window.",
+    "Помічника зупинено. Вирішіть запит у вікні Mozok.": "The assistant is stopped. Decide on the request in the Mozok window.",
+    "Світло на прохання в Telegram помічник вмикає без запиту": "The assistant switches lights asked for in Telegram without a request",
+    "Світло на прохання в Telegram помічник вмикає лише після дозволу": "The assistant switches lights asked for in Telegram only after approval",
+    "Запит помічника не вдалося показати тут. Його можна вирішити лише у вікні Mozok.": "The assistant's request could not be shown here. You can decide on it only in the Mozok window.",
     "Відповіді не вийшло. Спробуйте запитати інакше.": "No answer came out. Try asking differently.",
     "Решта відповіді — у вікні Mozok, у розмові «{title}».": "The rest of the answer is in the Mozok window, in the conversation “{title}”.",
     "Цього бота слухає хтось інший: інша програма або інший комп'ютер. Дайте помічникові окремого бота.":

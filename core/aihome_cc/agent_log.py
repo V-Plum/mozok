@@ -22,7 +22,7 @@ _KIND = (("ha.config.", "automations"), ("ha_config_", "automations"), ("ha.call
          ("network.", "network"), ("backups.", "backups"), ("jobs.pause", "pauses"), ("job_pause", "pauses"), ("checks.pause", "pauses"), ("check_set", "pauses"), ("notifications", "pauses"),
          ("jobs.", "jobs"), ("job_run", "jobs"), ("mcp.request", None))
 EDITS, SHELLS = ("Edit", "Write", "MultiEdit", "NotebookEdit"), ("Bash", "PowerShell")
-_WHO = re.compile(r"^mcp:(.*?)(?: \((?:дозволив .*|тимчасовий дозвіл|сталий дозвіл)\))?$")
+_WHO = re.compile(r"^mcp:(.*?)(?: \((?:дозволив .*|тимчасовий дозвіл|сталий дозвіл|на прохання власника в Telegram)\))?$")
 
 
 def _kind(action: str):

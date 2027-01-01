@@ -72,6 +72,7 @@ LEFT = 600                                    # с: стільки без claude
 class Assistant:
     def __init__(self, facade, log, keyring_fn=_keyring):
         self.facade, self.log, self._kr, self.talk = facade, log, keyring_fn, TgTalk(facade, log)
+        self.asks = None                           # AssistantAsks (AH-351): кнопки дозволів у чаті з помічником; ставить ядро
         self._mute = False                         # сховище паролів не відповіло: це не «токена немає»
         self._in, self._seen = (False, False), None      # хто ввійшов: Claude Code, Codex (каже майстер); коли востаннє бачили claude
 
@@ -154,7 +155,7 @@ class Assistant:
         if offset:
             self.talk.remember(token, offset)      # код під'єднання вже прочитано: агентові він не повідомлення
         self.talk.stop()                           # бот чи власник могли змінитись
-        self.facade.config.set("assistant", {"enabled": True, "name": name, "owner": str(owner), "via": via})
+        self.facade.config.set("assistant", {"enabled": True, "name": name, "owner": str(owner), "via": via, **({} if self.lights() else {"lights": False})})
 
     def install_plugin(self, run=subprocess.run) -> None:
         """Офіційний плагін: встановити й вимкнути для решти сесій. Уже встановлений не чіпаємо."""
@@ -227,6 +228,15 @@ class Assistant:
         return True
 
 
+    def lights(self) -> bool:
+        """Чи вмикає помічник світло на пряме прохання в Telegram без запиту (AH-351). Вимикає це людина, у вікні."""
+        return self.conf().get("lights") is not False
+
+    def set_lights(self, on: bool) -> None:
+        if not self.ready():
+            raise AssistantError("Помічника ще не налаштовано.")
+        self.facade.config.set("assistant.lights", on)
+
     def _pairing(self) -> bool:
         pair = getattr(getattr(self.facade, "setup", None), "pair", None)
         return pair is not None and pair.holds(self.token())
@@ -268,6 +278,7 @@ class Assistant:
         name = self.conf()["name"]
         out.update(name=name, ready=True, can_chat=via == "session" and (claude_in or codex_in))
         if via == "chat":
+            out["lights"] = self.lights()
             if out["paused"]:
                 return {"state": "done", "detail": "Помічника зупинено", **out}      # налаштовано; зупинила його людина
             if lack or self.talk.error:

@@ -288,6 +288,12 @@
     {#if s.via === "chat"}
       {#if s.ready}
         <p class="muted">{s.paused ? t("Помічник не читає й не виконує повідомлень, доки ви його не ввімкнете.") : s.state === "done" ? t("Напишіть боту в Telegram. Розмову видно й у розділі «Агенти».") : t("Розмову видно й у розділі «Агенти».")}</p>
+        {#if s.lights !== undefined}
+          <div class="field"><span>{t("Світло, про яке ви просите в Telegram")}</span>
+            <Seg value={s.lights ? "now" : "ask"} label={t("Світло, про яке ви просите в Telegram")} disabled={busy === "lights"} options={[["now", t("Вмикати одразу")], ["ask", t("Питати")]]}
+                 onchange={(v: string) => { if ((v === "now") !== s.lights) act("assistant", "lights", () => setupTelegram({ lights: v === "now" }), true); }} /></div>
+          <p class="muted">{t("Про решту змін помічник питає кнопками просто в чаті. Те, що ви позначили як небезпечне, йому недоступне.")}</p>
+        {/if}
         <div class="row">
           <Button kind={s.paused ? "accent" : "plain"} busy={busy === "hold"} onclick={() => holdHelper(!s.paused)}>{s.paused ? t("Увімкнути") : t("Зупинити")}</Button>
           {#if !rebind && !pairOf("assistant")}<Button kind="ghost" onclick={() => { name = s.name ?? ""; rebind = true; }}>{t("Інший бот або ім'я")}</Button>{/if}

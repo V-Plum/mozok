@@ -273,6 +273,11 @@ class AppCore:
             self.facade.agents.helper_name = lambda: a.conf().get("name") if a.conf().get("enabled") and a.via() == "session" else None
             if self.facade.agents_on:                                            # без агентів помічника нема кому запускати
                 self.engines.append(AssistantEngine(self.facade, self.log))
+                from .assistant_asks import AssistantAsks
+                a.asks = a.talk.asks = AssistantAsks(self.facade, self.log, a)        # AH-351: його запити — кнопками в тому ж чаті
+                self.engines.append(a.asks)
+                wakes = (self.facade.tg_approve.wake, a.asks.wake)
+                self.facade.chats.on_ask = lambda: [w() for w in wakes]
 
         for e in self.engines:
             self.facade.register_engine(e.name, e)

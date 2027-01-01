@@ -385,7 +385,13 @@ class TgApprove(Engine):
     def _pending(self) -> list[dict]:
         """Усе, що чекає на власника: запити на дії Mozok і (якщо ввімкнено) дозволи й питання розмов."""
         gw = getattr(self.facade, "gateway", None)
-        return (gw.approvals.pending() if gw is not None else []) + (self.chats.pending(self._open) if self.with_chats else [])
+        rows = (gw.approvals.pending() if gw is not None else []) + (self.chats.pending(self._open) if self.with_chats else [])
+        return [r for r in rows if r["id"] in self._open or not self._elsewhere(r)]
+
+    def _elsewhere(self, rec: dict) -> bool:
+        """Запит помічника з'являється в чаті з ним самим (assistant_asks.py): двічі про одне не питаємо."""
+        asks = getattr(getattr(self.facade, "assistant", None), "asks", None)
+        return asks is not None and asks.takes(rec)
 
     def _closing(self) -> bool:
         return bool(getattr(getattr(self.facade, "lifecycle", None), "closing", None))
@@ -490,13 +496,16 @@ class TgApprove(Engine):
             q = u.get("callback_query")
             if not isinstance(q, dict) or self._closing():      # ядро вже зупиняється: почате обірвалось би посередині
                 continue
-            say, act = self._press(q)
-            try:
-                self._api(token, "answerCallbackQuery", {"callback_query_id": q.get("id"), "text": self._tr(say)[:190]})
-            except TelegramError as e:        # відповідь на натискання — лише чемність; рішення від неї не залежить
-                self.log.info("схвалення в Telegram: відповідь на натискання не пішла: %s", e)
-            if act:
-                self._spawn(self._decide, *act)
+            self._answer(token, q)
+
+    def _answer(self, token: str, q: dict) -> None:
+        say, act = self._press(q)
+        try:
+            self._api(token, "answerCallbackQuery", {"callback_query_id": q.get("id"), "text": self._tr(say)[:190]})
+        except TelegramError as e:            # відповідь на натискання — лише чемність; рішення від неї не залежить
+            self.log.info("схвалення в Telegram: відповідь на натискання не пішла: %s", e)
+        if act:
+            self._spawn(self._decide, *act)
 
     def _press(self, q: dict) -> tuple[str, tuple | None]:
         """Що сказати на натискання й чи є що вирішувати."""
