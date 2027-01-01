@@ -70,9 +70,15 @@ def run(place, state: pathlib.Path) -> list:
     said = no(McpError, reg.update, "lamp", {"transport": "stdio", "command": "/refuse-me", "env": {"KEY": ""}})
     check("mcp: a change claude refused leaves the server as it was", said and json.loads(read(place.home + "/.claude.json"))["mcpServers"]["lamp"] == conf, said)
     mcp.CHANGE, usual = 8.0, mcp.CHANGE       # обрив між «прибрати» і «додати»: служба вбиває процес посеред заміни
+    changed, left = reg._changed, []
+
+    def cut(name):                           # мить після обриву, до першого прохання, яке все повертає
+        left.extend([read(place.state + "/mcp_change.json"), read(place.home + "/.claude.json")])
+        changed(name)
+    reg._changed = cut
     said = no(McpError, reg.update, "lamp", {"transport": "stdio", "command": "/hang-here", "env": {"KEY": ""}})
-    mcp.CHANGE, left = usual, json.loads(read(place.state + "/mcp_change.json"))
-    check("mcp: (the change was cut after the old entry was gone)", left["old"] == conf and "lamp" not in json.loads(read(place.home + "/.claude.json"))["mcpServers"])
+    mcp.CHANGE, reg._changed = usual, changed
+    check("mcp: (the change was cut after the old entry was gone)", left[0] != "немає" and json.loads(left[0])["old"] == conf and "lamp" not in json.loads(left[1])["mcpServers"], said)
     check("mcp: a change cut in the middle does not lose the server", "не договорила" in said and [x["name"] for x in reg.quick()["servers"]] == ["lamp"]
           and json.loads(read(place.home + "/.claude.json"))["mcpServers"]["lamp"] == conf and read(place.state + "/mcp_change.json") == "немає", said)
     servers = reg._servers
