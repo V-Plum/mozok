@@ -3,6 +3,10 @@ name: Linux package
 # first setup and removes it. Publishes nothing and uses no secrets. The release workflow calls it and signs the result.
 on:
   workflow_call:
+    outputs:
+      sha256:
+        description: the archive that was built and tried
+        value: ${{ jobs.build.outputs.sha256 }}
   workflow_dispatch:
   pull_request:
     paths:
@@ -18,21 +22,31 @@ permissions:
   actions: read      # the jobs hand the archive over through the run
 concurrency:
   group: linux-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   build:
     runs-on: ubuntu-22.04
+    outputs:
+      sha256: ${{ steps.archive.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
+      - name: Core tests before a release is built
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          python -m pip install --no-deps --require-hashes --only-binary=":all:" -r core/requirements-linux.lock
+          python -X utf8 core/tests/run_all.py
       - name: Interface
         working-directory: app
         run: bun install --frozen-lockfile && bun run build
       - name: Archive
-        run: python -X utf8 stage_linux.py
+        id: archive
+        run: |
+          python -X utf8 stage_linux.py
+          echo "sha256=$(sha256sum target/linux/mozok-linux-x86_64.tar.gz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mozok-linux

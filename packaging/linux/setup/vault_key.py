@@ -38,6 +38,7 @@ def _opens(key: pathlib.Path, place: pathlib.Path) -> bool:
                "-p", f"LoadCredential=vault-key:{key}", "-p", f"WorkingDirectory={place / 'core'}", "-E", f"MOZOK_DATA={CORE}",
                str(place / "python/bin/python3"), "-B", "-X", "utf8", "-c", OPEN, ok=True)
     if r.returncode not in (0, 3):   # not about the key at all: asking for it again would never end
+        KEY.with_name(".vault.key").unlink(missing_ok=True)
         raise Fail(t("Не вдалося перевірити ключ паролів: ", "The key to the passwords could not be tried: ") + (r.stderr or r.stdout).strip()[-600:])
     return r.returncode == 0
 

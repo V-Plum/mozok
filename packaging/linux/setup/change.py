@@ -90,7 +90,7 @@ def _replace(place: pathlib.Path, before: pathlib.Path) -> bool:
         units.stop()
     _files(place)
     if other:
-        units.open_sockets(place)
+        units.open_sockets(place, agents)
     return agents
 
 

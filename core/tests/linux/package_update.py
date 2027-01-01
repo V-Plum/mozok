@@ -130,6 +130,12 @@ def other_units(folder):
     (folder / "release.json").write_text(json.dumps({**r, "units": r["units"] + ["mozok-extra.socket"]}))
 
 
+def another_socket(folder):
+    other_units(folder)
+    s = folder / "units/mozok.socket"
+    s.write_text(s.read_text() + "# once more\n")
+
+
 def same(name, first, want_last):
     """Працює стара версія, і від нової нічого не лишилось."""
     last = json.loads(LAST.read_text())
@@ -318,13 +324,17 @@ def main(archive):
         check("the owner is still signed in", got and until(lambda: got[0]("/api/v1/web/me", headers=got[1])[0] == 200, 30))
         r, last = update()
         check("and then there is nothing newer", r.returncode == 0 and last["result"] == "none", (r, last))
-        shop.publish("99.0.5", other_units)
+        shop.publish("99.0.5", another_socket)
         sh("systemctl", "mask", "--now", "mozok-agent.service")      # власник вимкнув агентів: оновленню це не завада
+        r, last = update()
+        check("agents that were switched off are no obstacle, even when a socket changes", r.returncode == 0 and last["result"] == "updated" and version() == "99.0.5", (r, last))
+        sh("systemctl", "unmask", "mozok-agent.service")
+        sh("systemctl", "start", "mozok-agent.socket", "mozok-agent.service")
+        shop.publish("99.0.6", another_socket)
         seen = Ports()
         r, last = update()
-        check("with the same sockets the port is never free; agents that were switched off are no obstacle", seen.end() == 0 and r.returncode == 0 and last["result"] == "updated", (seen.free, r, last))
-        sh("systemctl", "unmask", "mozok-agent.service")
-        check("two versions are kept, not more", sorted(p.name for p in (OPT / "releases").iterdir()) == ["99.0.4", "99.0.5"] and version() == "99.0.5", version())
+        check("with the same sockets the port is never free", seen.end() == 0 and r.returncode == 0 and last["result"] == "updated" and active("mozok-agent.service") == "active", (seen.free, r, last))
+        check("two versions are kept, not more", sorted(p.name for p in (OPT / "releases").iterdir()) == ["99.0.5", "99.0.6"] and version() == "99.0.6", version())
         r = sh("/usr/local/bin/mozok", "uninstall", "--purge", input="erase\n", stdin=None)
         check("nothing of the updater is left either", r.returncode == 0 and not LAST.parent.exists() and not OPT.exists() and not list(UNITS.glob("mozok*")), r)
 
