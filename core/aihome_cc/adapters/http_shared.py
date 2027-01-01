@@ -58,7 +58,7 @@ def shared(facade: ServiceFacade, token: str, lan: bool, static_dir: pathlib.Pat
         page = page_key(conn)
         ways = [k for c in ((conn.cookies.get(COOKIE_TLS, "") if is_tls(conn) else ""), conn.cookies.get(COOKIE, "")) if c
                 for k in ((joined(c, page), c) if page else (c,))]
-        return next((k for k in ways[:-1] if web.auth(k) is not None), ways[-1]) if ways else ""
+        return next((k for k in ways[:-1] if web.auth(k, client_ip(conn)) is not None), ways[-1]) if ways else ""
 
     def page_key(conn) -> str:
         """Друга половина ключа: заголовок, а у WebSocket зі сторінки — другий у переліку протоколів."""
