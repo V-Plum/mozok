@@ -20,6 +20,7 @@ from .web_access import WebAccessError, lan_addresses
 PATH = "/run/mozok-owner.sock"
 WAIT = 5.0                          # с, скільки тримаємо прохання «чекаю», доки нічого не змінилось
 UP = 20.0                           # с на те, щоб відкрити мережевий порт
+NOT_UP = "Мережевий порт не відкрився. Причина — у журналі служби: journalctl -u mozok."
 
 
 def peer_uid(sock) -> int:
@@ -102,6 +103,8 @@ class OwnerConsole:
 
     async def _invite(self, ask: dict) -> tuple[dict, str | None]:
         owner, web = self.owner, self.owner.web
+        if ask.get("window") is True:
+            return await self._window(ask)
         was, reset = web.enabled, ask.get("reset") is True
         ips = await asyncio.to_thread(self._addresses)             # питає й ім'я комп'ютера, а домашній DNS буває повільний
         if not ips:
@@ -120,7 +123,21 @@ class OwnerConsole:
                 if not was:                       # ввімкнули лише заради цього посилання
                     await asyncio.to_thread(web.configure, False)
                     self.journal.add("консоль", "web.access", True, "Доступ із мережі вимкнено: порт не відкрився")
-                raise OwnerError(web.listen_error or (web.tls.error if web.tls is not None else "") or "Мережевий порт не відкрився. Причина — у журналі служби: journalctl -u mozok.")
+                raise OwnerError(web.listen_error or (web.tls.error if web.tls is not None else "") or NOT_UP)
             await asyncio.sleep(0.2)
         self.journal.add("консоль", "web.owner", True, "Видано посилання для входу власника")
         return {"links": [f"https://{ip}:{web.port}/#owner={secret}" for ip in ips if web.tls.covers(ip)], "keys": web.tls.fingerprints(), "minutes": owner.minutes()}, secret
+
+    async def _window(self, ask: dict) -> tuple[dict, str | None]:
+        """Посилання для вікна на цьому ж комп'ютері (AH-322): мережа для нього не потрібна й не вмикається."""
+        owner, web = self.owner, self.owner.web
+        end = asyncio.get_running_loop().time() + UP
+        while not (web.near_up and web.tls is not None and web.tls.context is not None):
+            if asyncio.get_running_loop().time() > end:
+                raise OwnerError(web.listen_error or (web.tls.error if web.tls is not None else "") or NOT_UP)
+            await asyncio.sleep(0.2)
+        secret = await asyncio.to_thread(owner.invite, ask.get("pin"), False, True)
+        if ask.get("pin") is not None:
+            self.journal.add("консоль", "web.owner", True, "PIN власника змінено")
+        self.journal.add("консоль", "web.owner", True, "Видано посилання для вікна власника на цьому комп'ютері")
+        return {"url": f"https://127.0.0.1:{web.port}/", "secret": secret, "ca": web.tls.fingerprints()["ca"]}, secret

@@ -126,6 +126,15 @@ def _hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def is_loopback(addr: str) -> bool:
+    """Адреса цього ж комп'ютера; IPv4 на сокеті IPv6 — теж."""
+    try:
+        ip = ipaddress.ip_address(addr)
+    except ValueError:
+        return False
+    return ip.is_loopback or bool(getattr(ip, "ipv4_mapped", None) and ip.ipv4_mapped.is_loopback)
+
+
 def joined(token: str, key: str) -> str:
     """Повний ключ сеансу з двох половин: cookie і ключа сторінки. У виданих нами двокрапки не буває."""
     return f"{token}:{key}" if token and key else token
@@ -187,11 +196,13 @@ def _save(path: pathlib.Path, data) -> None:
 
 class WebAccess:
     def __init__(self, log, settings_path: pathlib.Path = _SETTINGS,
-                 sessions_path: pathlib.Path = _SESSIONS, clock=time.time, seal=None, tls=None, need_key: bool = False):
+                 sessions_path: pathlib.Path = _SESSIONS, clock=time.time, seal=None, tls=None, need_key: bool = False, near: bool = False):
         self.log = log
         self.on_rekey = None                      # WebPush.forget: що зробили зі старим ключем пристрою, з новим не діє
         self.push_ids = set                       # web_push.WebPush.on_ids: кому йдуть сповіщення (AH-210)
         self.need_key = need_key                  # чи відмовляти ключам без другої половини: Linux, де агенти — окремий користувач
+        self.near = near                          # Linux (AH-322): порт завжди приймає вікно на цьому ж комп'ютері; «увімкнено» — лише про мережу
+        self.near_up = False                      # чи порт зараз відкрито хоча б для цього комп'ютера; виставляє HTTP-адаптер
         self.tls = tls                            # web_tls.Tls або None: тоді порт говорить лише HTTP (тести)
         self._ways: dict[str, bool] = {}          # сеанс → чи востаннє він прийшов шифрованим каналом (лише в пам'яті)
         self._new: dict[str, tuple[str, str]] = {}      # сеанс → (новий ключ, його відбиток), виданий і ще не вжитий: див. rotate()
@@ -405,6 +416,10 @@ class WebAccess:
         self._soon()                              # це питає й цикл, що тримає порт: підкинуте «увімкнено» має закритись саме
         return self._enabled
 
+    def lets_in(self, ip: str) -> bool:
+        """Чи приймаємо зараз пристрої з цієї адреси: з мережі — коли доступ увімкнено, із цього ж комп'ютера — ще й за near."""
+        return self._enabled or (self.near and is_loopback(ip))
+
     @property
     def port(self) -> int:
         return self._port
@@ -426,7 +441,7 @@ class WebAccess:
             except (OSError, WebAccessError):
                 self._enabled, self._port = was
                 raise
-            if not self._enabled:
+            if not self._enabled and not self.near:
                 self._code = None
             self._settled("settings")
 
@@ -443,7 +458,7 @@ class WebAccess:
         """Код під'єднання для одного пристрою з рівнем level (без нього — той, що пропонує вікно)."""
         with self._lock:
             self._verify(True)
-            if not self._enabled:
+            if not self._enabled and not self.near:
                 raise WebAccessError("Спершу ввімкніть доступ із мережі.")
             if level is not None and level not in LEVELS:
                 raise WebAccessError("Рівень пристрою: view, act, full або ask.")
@@ -460,6 +475,8 @@ class WebAccess:
             return {"code": self._code["code"], "until": self._code["until"], "level": level}
 
     def _blocked(self, ip: str) -> bool:
+        if self.near and is_loopback(ip):         # за цією адресою і вікно власника, і агенти: чужі хибні спроби не мають його зачинити; код і так живе п'ять спроб
+            return False
         now = self._now()
         hits = [t for t in self._fails.get(ip, []) if now - t < IP_WINDOW]
         self._fails[ip] = hits
@@ -494,7 +511,7 @@ class WebAccess:
         instead — попередній сеанс того самого браузера: його місце й займаємо."""
         if not key:
             raise WebAccessError(OLD_CLIENT)
-        if not self._enabled:
+        if not self.lets_in(ip):
             raise WebAccessError("Спершу ввімкніть доступ із мережі.")
         with self._lock:
             return self._enter(name, ip, agent, key, "full", {"owner": True}, instead)
@@ -508,7 +525,7 @@ class WebAccess:
                instead: str | None = None) -> tuple[str, dict]:
         """Новий сеанс, уже на диску. Під замком."""
         self._verify(True)
-        if not self._enabled:                     # щойно з'ясувалось, що «увімкнено» підкинули у файл: і код, виданий за ним, не діє
+        if not self.lets_in(ip):                  # щойно з'ясувалось, що «увімкнено» підкинули у файл: і код, виданий за ним, не діє
             raise WebAccessError("Спершу ввімкніть доступ із мережі.")
         now, live, gone = self._now(), [s for s in self._pruned() if s["id"] != instead], None
         if len(live) >= MAX_SESSIONS:
@@ -586,7 +603,7 @@ class WebAccess:
     def auth(self, token: str, ip: str = "", secure: bool | None = None) -> dict | None:
         """Сеанс за ключем або None. Оновлює «останній раз бачили»."""
         self._soon()
-        if not token or not self._enabled or (self.need_key and ":" not in token):
+        if not token or not self.lets_in(ip) or (self.need_key and ":" not in token):
             return None
         h = _hash(token)
         with self._lock:

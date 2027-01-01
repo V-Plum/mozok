@@ -461,10 +461,10 @@ class Tls:
                 "named": ca is None or not sig or bool(sig[0]) and sig[0][0] in _allowed(ca)}
 
 
-def doorman(tls: Tls, first_byte_sec: float = 15.0, handshake_sec: float = 15.0):
+def doorman(tls: Tls, first_byte_sec: float = 15.0, handshake_sec: float = 15.0, lets_in=lambda ip: True):
     """Клас протоколу для uvicorn: перший байт з'єднання каже, чи це TLS (0x16), чи HTTP. Далі працює звичайний
     протокол uvicorn — поверх TLS або напряму. Чи приймати HTTP, вирішує вже _LanGuard: він знає шлях і може повести
-    браузер на https."""
+    браузер на https. lets_in(адреса) — чи приймаємо з неї взагалі: решті не відповідаємо нічим, навіть сертифікатом."""
     from uvicorn.protocols.http.h11_impl import H11Protocol
 
     class Doorman(asyncio.Protocol):
@@ -476,6 +476,9 @@ def doorman(tls: Tls, first_byte_sec: float = 15.0, handshake_sec: float = 15.0)
 
         def connection_made(self, transport):
             self._transport = transport
+            if not lets_in((transport.get_extra_info("peername") or ("",))[0]):
+                transport.abort()
+                return
             self._open.add(self)
             self._timer = self._loop.call_later(first_byte_sec, transport.abort)
 
@@ -496,6 +499,8 @@ def doorman(tls: Tls, first_byte_sec: float = 15.0, handshake_sec: float = 15.0)
             self._open.discard(self)
 
         def data_received(self, data):
+            if self._timer is None:              # щойно відмовлено, а байти вже були в дорозі
+                return
             self._timer.cancel()
             if data[0] != 0x16:
                 self._done()
