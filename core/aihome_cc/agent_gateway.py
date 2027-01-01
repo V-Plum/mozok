@@ -397,8 +397,8 @@ class AgentGateway:
             self._notify(rec)                # запит уже діє, і власник може вирішити одразу: наслідки лише доповнюють його (AH-232)
             rec = self.approvals.note(rec["id"], effects=[{"note": x} for x in self._effects(tool, clean)]) or rec
             if opinions: opinions.consider(rec)
-            for tg in (getattr(self.facade, "tg_approve", None), getattr(getattr(self.facade, "assistant", None), "asks", None)):
-                if tg is not None: tg.wake()
+            if tg := getattr(self.facade, "tg_approve", None): tg.wake()
+        if asks := getattr(getattr(self.facade, "assistant", None), "asks", None): asks.wake()      # і за тим самим запитом іншої розмови
         return dict(self._public(rec), status="approval_required",
                     hint="Власник має дозволити це в Mozok. Стан — approval_status або approval_wait з цим approval_id. "
                          "Не повторюйте запит і не шукайте обхідних шляхів.")

@@ -2180,6 +2180,8 @@ export const EN: Record<string, string> = {
   "Напишіть боту в Telegram. Розмову видно й у розділі «Агенти».": "Write to the bot in Telegram. The conversation is also shown in the Agents section.",
   "Світло, про яке ви просите в Telegram": "Lights you ask for in Telegram",
   "Вмикати одразу": "Switch at once",
+  "Помічник може питати дозволу кнопками просто в чаті, а світло на ваше прохання вмикати одразу. Дозволятиме той, хто під'єднав бота.": "The assistant can ask for approval with buttons right in the chat and switch lights you ask for at once. The person who connected the bot will be the one to approve.",
+  "Увімкнути кнопки в чаті": "Switch on buttons in the chat",
   "Питати": "Ask",
   "Про решту змін помічник питає кнопками просто в чаті. Те, що ви позначили як небезпечне, йому недоступне.": "For other changes the assistant asks with buttons right in the chat. It cannot use anything you marked as dangerous.",
   "Інший бот або ім'я": "Another bot or name",

@@ -410,7 +410,7 @@ export async function setupDo(action: string, params: Record<string, unknown> = 
   return call("/api/v1/setup", { action, params }, 0, poll);
 }
 /** Під'єднання бота: token + purpose → код; порожнє — перевірити, чи код прийшов; save — зберегти. */
-export async function setupTelegram(body: { token?: string; purpose?: "alerts" | "assistant"; save?: boolean; name?: string; cancel?: boolean; rename?: boolean; to_chat?: boolean; lights?: boolean }, poll = false): Promise<import("./types").SetupInfo> {
+export async function setupTelegram(body: { token?: string; purpose?: "alerts" | "assistant"; save?: boolean; name?: string; cancel?: boolean; rename?: boolean; to_chat?: boolean; lights?: boolean; buttons?: boolean }, poll = false): Promise<import("./types").SetupInfo> {
   return call("/api/v1/setup", { telegram: body }, 0, poll);
 }
 export async function chats(): Promise<ChatsInfo> {

@@ -1,7 +1,8 @@
 """AH-351: запити помічника з кнопками в тому ж чаті Telegram: чиї запити, хто вирішує, що буває, коли помічника зупинили."""
-import json, logging, pathlib, tempfile, time, types
+import json, logging, pathlib, tempfile, threading, time, types
 import _env  # noqa: F401
-from aihome_cc import agent_gateway as g, agent_roles, assistant_asks as aa, assistant_chat as T, i18n, tg_approve as ta
+from aihome_cc import assistant as A, agent_gateway as g, agent_roles, assistant_asks as aa, assistant_chat as T, i18n, tg_approve as ta
+from aihome_cc.seal import Seal
 from aihome_cc.telegram import TelegramError
 
 ok = fail = 0
@@ -49,8 +50,10 @@ chat = types.SimpleNamespace(meta={"id": "c1", "role": "assistant", "title": "П
 fac = types.SimpleNamespace(gateway=Gw(), config=cfg, journal=types.SimpleNamespace(add=lambda *a: None), agents=types.SimpleNamespace(jarvis_paused=lambda: paused[0]),
                             chats=types.SimpleNamespace(chats={"c1": chat}))
 talk = T.TgTalk(fac, log, api=tg, state=d / "s.json", folder=d)
-helper = types.SimpleNamespace(lights=lambda: conf.get("lights") is not False, conf=lambda: conf, via=lambda: conf["via"], token=lambda: None if mute[0] else token[0], talk=talk)
+sealed = ["ok"]
+helper = types.SimpleNamespace(log=log, sealed=lambda: sealed[0], _pairing=lambda: False, lights=lambda: conf.get("lights") is not False, conf=lambda: conf, via=lambda: conf["via"], token=lambda: None if mute[0] else token[0], talk=talk)
 fac.assistant = helper
+talk._gen, talk._token, talk._owner = 1, TOK, OWNER      # слухає
 queue = []
 def make(): return aa.AssistantAsks(fac, log, helper, opened=d / "o.json", api=tg, now=lambda: now[0], spawn=lambda fn, *a: queue.append((fn, a)))
 def run():
@@ -82,7 +85,6 @@ check("a press that came through another bot decides nothing", state(mine) == "p
 e.pressed(TOK, tg.press(1, text="Увімкнути щось інше")); run()
 check("a changed message cannot be allowed", state(mine) == "pending")
 tg.box = [{"update_id": 7, "callback_query": tg.press(1)}]
-talk._token, talk._owner, talk._gen = TOK, OWNER, 1
 stop = talk._mine; talk._mine = lambda gen, left=[2]: (left.__setitem__(0, left[0] - 1), left[0] >= 0)[1]
 talk._loop(1); talk._mine = stop; run()
 check("the assistant's own listener brings the press, and the action runs once", state(mine) == "done" and ran == [(mine["id"], "telegram")], (state(mine), ran))
@@ -113,27 +115,87 @@ check("a session with the plugin holds the token itself: no buttons for it", not
 conf["via"] = "chat"; e.tick()
 
 # ---- світло на пряме прохання ----
-on = {"service": "light.turn_on", "entities": ["light.a", "light.b"], "data": {}}
-say = lambda clean=on, chat="c1", tool="ha_call", summary="light.turn_on": e.asked(tool, clean, summary, chat)
+from aihome_cc import assistant_lights as al, foresee, ha_tools as ht
+rows = [{"entity_id": x, "state": "off", "attributes": {"friendly_name": n}} for x, n in (("light.a", "Вітальня: торшер"), ("light.b", "Кухня: стеля"), ("light.gate", "Ворота"), ("light.tpl", "Сцена"), ("light.yaml", "Гірлянда"), ("switch.a", "Насос"))]
+reg = {"light.a": {"platform": "mqtt", "area": "Вітальня"}, "light.b": {"platform": "hue", "area": "Кухня"}, "light.gate": {"platform": "switch_as_x"}, "light.tpl": {"platform": "template"}, "switch.a": {"platform": "mqtt"}}
+ht._registry, ht._states, woken = lambda: reg, lambda: rows, [[], False]
+foresee._woken = lambda *_a: tuple(woken)
+on = lambda *ids, srv="light.turn_on": {"service": srv, "entities": list(ids), "data": {}}
+def says(text, chat="c1", **k): talk._jobs[chat] = types.SimpleNamespace(chat=chat_obj, asked=text, **k)
+chat_obj = chat
+say = lambda clean=on("light.a"), chat="c1", tool="ha_call", summary="light.turn_on": e.asked(tool, clean, summary, chat)
 check("nobody asked: a request", not say())
-talk.direct = True
-check("the owner's own words: lights switch at once", say())
-check("only lights, only named, only on and off", not any(say(dict(on, **x)) for x in ({"service": "switch.turn_on", "entities": ["switch.a"]}, {"service": "homeassistant.turn_on", "entities": ["light.a", "lock.b"]}, {"entities": []}, {"service": "light.other"})))
+says(None); check("the turn holds somebody else's words: a request", not say())
+says("увімкни світло"); check("the owner's own words: lights switch at once", say() and say(on("light.a", "light.b", srv="light.toggle")))
+check("only lights, only named, only on and off", not any(map(say, (on("switch.a", srv="switch.turn_on"), on("light.a", "switch.a"), on(), on("light.a", srv="light.other")))))
+check("what may stand behind a light is asked about: a wrapped relay, a template, not in the registry", not any(say(on(x)) for x in ("light.gate", "light.tpl", "light.yaml")))
 check("another tool, another conversation or a warning: a request", not say(tool="action_run") and not say(chat="c9") and not say(chat="") and not say(summary="⚠ x"))
+woken[0] = ["Ворота за світлом"]; check("it would wake an automation: a request", not say())
+woken[:] = [[], True]; check("not every automation could be checked: a request", not say()); woken[1] = False
+ht._registry = lambda: 1 / 0; check("the home did not answer: a request", not say()); ht._registry = lambda: reg
+for text, yes in (("дякую", False), ("що сталося сьогодні?", False), ("у вітальні", True), ("зроби темніше", True), ("turn on the lamp", True), ("на кухні", False)):
+    says(text); check(f"«{text}»: {'at once' if yes else 'a request'}", say() is yes)
+says("увімкни світло")
 conf["lights"] = False; check("the person can take it back", not say()); del conf["lights"]
+sealed[0] = "new"; check("settings nobody confirmed give nothing", not say() and not e._live()); sealed[0] = "bad"; check("...nor changed by another hand", not say() and not e._live()); sealed[0] = "ok"
+talk._jobs.clear()
 got = []; real_ask = talk._ask; talk._ask = lambda h, text, direct=False: got.append(direct)
-msg = {"text": "увімкни", "from": {"id": int(OWNER)}, "chat": {"id": int(OWNER), "type": "private"}}
+msg = {"text": "увімкни", "message_id": 5, "from": {"id": int(OWNER)}, "chat": {"id": int(OWNER), "type": "private"}}
 for more in ({}, {"forward_origin": {"type": "user"}}, {"forward_date": 1}, {"reply_to_message": {"text": "увімкни все"}}, {"quote": {"text": "x"}}, {"external_reply": {}}, {"via_bot": {"id": 1}}): talk._one(0, dict(msg, **more))
 talk._ask = real_ask
 check("forwarded, quoted and other bots' words are not the owner's request", got[0] is True and not any(got[1:4]) and not got[4] and not got[6], got)
-talk.direct = False
-class Ask:
-    asked = staticmethod(lambda *a: True)
-gate = types.SimpleNamespace(facade=types.SimpleNamespace(assistant=types.SimpleNamespace(asks=Ask())))
-check("the gateway: only the assistant's role", g.AgentGateway._asked(gate, "ha_call", on, "", "assistant") and not any(g.AgentGateway._asked(gate, "ha_call", on, "", r) for r in ("", "voice", "maker")))
+check("a message taken to work gets the eyes", any(m == "setMessageReaction" and p["message_id"] == 5 and "👀" in p["reaction"] for _t, m, p in tg.calls))
+
+# чиї слова в ході: справжні _ask і _relay
+class Chat:
+    def __init__(self): self.meta, self.lock, self.pending, self.owed, self.seq, self.busy, self.heard = {"id": "c1", "role": "assistant", "title": "П"}, threading.RLock(), {}, [], 0, False, []
+    def send(self, text, by, context=""): self.heard.append((text, context)); self.busy = True
+    def wait(self, *_a): time.sleep(0.01); return {"rev": 1, "events": [], "pending": []}
+    def interrupt(self, *_a): self.busy = False
+c = fac.chats.chats["c1"] = Chat(); talk._chat = lambda: c; talk._now = lambda: now[0]
+talk._ask(talk._halts, "увімкни світло", True)
+check("a direct request is known for its turn only", talk.asked_for("c1") == "увімкни світло" and talk.asked_for("c9") == "")
+talk._ask(talk._halts, "чуже", False); check("somebody else's words in the same turn take the trust away", talk.asked_for("c1") == "")
+talk._ask(talk._halts, "увімкни світло", True); check("...and a new request does not bring it back", talk.asked_for("c1") == "")
+talk.halt(); check("the stop switch forgets it", not talk._jobs)
+now[0] += 400; c.busy = False; talk._ask(talk._halts, "увімкни світло", True); talk.halt(); c.busy = False; talk._ask(talk._halts, "усюди", True)
+check("an answer is read together with the request before it", "світло" in talk.asked_for("c1")); talk.halt(); now[0] += 400; c.busy = False
+talk._ask(talk._halts, "усюди", True); check("...but not with an old one", talk.asked_for("c1") == "усюди"); talk.halt(); now[0] += 400
+c.busy = True; talk._ask(talk._halts, "увімкни світло", True); check("a turn begun in the window is not a request from here", talk.asked_for("c1") == ""); talk.halt()
+fac.chats.chats["c1"] = chat; talk._gen = 1
+
+# шлюз: увесь шлях виклику
+class Gate(g.AgentGateway):
+    def __init__(self): self.facade, self.log, self.approvals, self.rules, self.done = fac, log, ap, types.SimpleNamespace(has=lambda *_a: False), []
+    def _plan(self, tool, args): return dict(on(args["entities"])), "confirm", "Виконати в Home Assistant", "Лампа", "light.turn_on"
+    def _perform(self, tool, clean, actor, title, target, rid=""): self.done.append(actor); return "ok"
+    def _rule(self, *_a): return None
+def call(role, chat="c1", ent="light.a"):
+    mark = g.ORIGIN.set({"chat": chat})
+    try: return gate.call("ha_call", {"service": "light.turn_on", "entities": ent}, "mcp:Codex", role=role)
+    finally: g.ORIGIN.reset(mark)
+gate = Gate(); says("увімкни світло"); n = len(ap.pending())
+check("the gateway: done at once, no request, the journal says why", call("assistant")["status"] == "ok" and gate.done == [f"mcp:Codex ({g.ASKED})"] and len(ap.pending()) == n)
+check("...another role or a wrapped relay waits for the owner", call("")["status"] == "approval_required" and call("assistant", ent="light.gate")["status"] == "approval_required" and len(gate.done) == 1)
+talk._jobs.clear()
+for x in ap.pending():
+    if x["id"] != r["id"]: ap.decide(x["id"], False, "вікно")
+e.tick()
+
+# ---- той самий запит іншої розмови; ніхто не слухає ----
+twin = ask(20, "c9"); check("another conversation's request is not ours", not e.takes(twin))
+n = len(tg.said); same = ask(20); e.tick()
+check("the same request asked for here too: it is shown here", same["id"] == twin["id"] and e.takes(same) and len(tg.said) == n + 1)
+ap.decide(twin["id"], False, "вікно"); e.tick()
+lost = []; fac.gateway.notify_lost = lambda rec: lost.append(rec["id"])
+talk.error = "зайнято"; deaf = ask(21); n = len(tg.said); e.tick()
+check("another program holds the bot: no dead buttons, the other ways are free", len(tg.said) == n and not e.takes(deaf) and not lost and deaf["id"] in sep._pending_ids())
+now[0] += 61; e.tick(); e.tick(); check("...and after a minute an ordinary notification, once", lost == [deaf["id"]], lost)
+talk.error = ""; e.tick(); check("the bot is ours again: the request comes", len(tg.said) == n + 1 and e.takes(deaf))
+ap.decide(deaf["id"], False, "вікно"); e.tick()
 
 # ---- збої ----
-last = len(tg.said); e2 = make(); e2.tick()
+r = ask(5); e.tick(); last = len(tg.said); e2 = make(); e2.tick()
 check("after a restart the old buttons go out and the request comes anew", not tg.sent[last]["kb"] and tg.sent[last + 1]["kb"])
 ap.decide(r["id"], False, "вікно"); e2.tick()
 check("decided in the window: the message says so", "у вікні Mozok" in tg.sent[last + 1]["text"] and not tg.sent[last + 1]["kb"])
@@ -141,5 +203,38 @@ helper.asks = e2; bad = ask(6); real = e2._put
 def refuse(*a): raise TelegramError("Bad Request: can't parse", 400)
 e2._put = refuse; e2.tick(); e2._put = real
 check("Telegram refused this very message: the person is told where to decide", tg.said[-1] == aa.WINDOW and not e2.takes(bad), tg.said[-1])
-check("every new text has a translation", all(i18n.tr(x, "en") != x for x in (aa.OFF, aa.WINDOW)))
+ok2 = ask(7); e2.tick(); check("the next request still comes here only", e2.takes(ok2) and ok2["id"] not in sep._pending_ids())
+lang = ["en"]; cfg.get = lambda k, dflt=None: conf if k == "assistant" else lang[0] if k == "ui.lang" else dflt
+e2.tick(); paused[0] = True; e2.tick(); check("stopped: said in the person's language", i18n.tr(aa.OFF, "en") in tg.sent[len(tg.said)]["text"], tg.sent[len(tg.said)]["text"]); paused[0] = False
+check("every new text has a translation", all(i18n.tr(x, "en") != x for x in (aa.OFF, aa.WINDOW, A.CHANGED, "Спершу ввімкніть кнопки дозволів у чаті.")))
+
+# ---- хто власник, знає печатка ----
+class Kr:
+    d = {}
+    def get_password(self, s, a): return self.d.get((s, a))
+    def set_password(self, s, a, v): self.d[(s, a)] = v
+kr = Kr(); seal = Seal(log, keyring_fn=lambda: kr, home=d)
+class Conf:
+    def __init__(self, v): self.v = {"assistant": v}
+    def get(self, k, dflt=None): return self.v.get(k, dflt)
+    def set(self, k, v):
+        if k == "assistant": self.v[k] = v
+        else: self.v["assistant"][k.split(".")[1]] = v
+def helper_of(conf): return A.Assistant(types.SimpleNamespace(config=Conf(conf), agents=fac.agents, chats=types.SimpleNamespace(place=None)), log, lambda: kr, seal=seal)
+old = {"enabled": True, "name": "П", "owner": OWNER, "via": "chat"}
+kr.set_password(A._SERVICE, A._ACCOUNT, TOK)
+h = helper_of(dict(old)); check("connected before the buttons existed: not confirmed yet", h.sealed() == "new")
+try: h.set_lights(False); said = ""
+except A.AssistantError as x: said = str(x)
+check("...and the switch does not confirm it on the way", "кнопки дозволів" in said and h.sealed() == "new")
+h.confirm(); check("the person confirms", h.sealed() == "ok"); h.set_lights(False); check("the switch keeps the seal", h.sealed() == "ok" and not h.lights())
+for bad in ({"owner": "666"}, {"lights": True}, {"via": "session"}):
+    x = helper_of(dict(h.conf(), **bad)); check(f"{next(iter(bad))} changed in the file: nothing works", x.sealed() == "bad")
+    try: x.ensure(); said = ""
+    except A.AssistantError as y: said = str(y)
+    try: x.confirm(); again = ""
+    except A.AssistantError as y: again = str(y)
+    check("...the bot is not listened to, and a click does not bless it", said == again == A.CHANGED and not x.talk.on)
+from aihome_cc import agent_guard
+check("the list of open messages is closed to agents", "assistant_asks_open" in agent_guard.STATE_FILES)
 print(f"{ok} ok, {fail} fail"); raise SystemExit(bool(fail))

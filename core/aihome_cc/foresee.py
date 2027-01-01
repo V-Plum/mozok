@@ -23,6 +23,7 @@ MAX_ENTITIES = 8             # стільки рядків про окремі �
 MAX_RELATED = 10             # для стількох шукаємо автоматизації, які це зачепить
 MAX_CONFIGS = 25
 MAX_NAMES = 5
+WAKES, PARTIAL = "Може запустити автоматизації: ", "Перевірено не всі автоматизації: їх чи пристроїв забагато."
 _ON_OFF = {"on": "увімкнено", "off": "вимкнено"}
 _PLAIN = ("light", "switch", "fan", "input_boolean", "siren", "humidifier", "group", "remote")      # стан — саме on чи off
 _OFF_ONLY = ("climate", "media_player", "water_heater")      # вимкнений — off, а ввімкнений — режим, якого наперед не знаємо
@@ -55,6 +56,22 @@ def effects(facade, tool: str, args: dict, wait: float = WAIT) -> list[str]:
         finally:
             slot.release()
     return [x for x in (_line(x, 400) for x in box[:MAX_LINES]) if x] if within(run, wait) else []      # не встигло: наполовину зібраного не показуємо
+
+
+def quiet(facade, args: dict, wait: float = WAIT) -> bool:
+    """Чи служба нікого не розбудить: ні автоматизації, ні «перевірено не всі». Не встигли чи не змогли перевірити — False."""
+    slot = _SLOTS[False]
+    if not slot.acquire(blocking=False):
+        return False
+    box: list[list[str]] = []
+
+    def run() -> str:
+        try:
+            box.append(service(args["service"], args["entities"], args.get("data")))
+            return "ok"
+        finally:
+            slot.release()
+    return within(run, wait) == "ok" and not any(x.startswith((WAKES, PARTIAL)) for x in box[0])
 
 
 def _nm(s: dict | str) -> str:
@@ -185,9 +202,9 @@ def service(srv: str, ids: list[str], data: dict | None = None) -> list[str]:
             out.append(f"Скрипт викличе: {_more(calls, 8)}.")
     woken, partial = _woken(ht, rows, moved)
     if woken:
-        out.append(f"Може запустити автоматизації: {_names(woken)}.")
+        out.append(f"{WAKES}{_names(woken)}.")
     if partial:
-        out.append("Перевірено не всі автоматизації: їх чи пристроїв забагато.")
+        out.append(PARTIAL)
     return out
 
 

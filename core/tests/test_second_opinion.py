@@ -59,7 +59,7 @@ a = request(origin={"chat": "c1"}); check("a request gets an opinion by itself",
 args, data = runs[-1]
 check("the second agent has no tools, servers, settings or session", args[args.index("--tools") + 1] == "" and args[args.index("--setting-sources") + 1] == "" and {"--safe-mode", "--strict-mcp-config", "--no-session-persistence"} <= set(args) and "--mcp-config" not in args)
 check("nothing about the request goes into the command line", not any("Брокер" in x or "лампа" in x for x in args))
-check("it sees the action and this turn's words only", data["owner_said_to_agent"] == "Чому не світить лампа?" and data["agent_said"].startswith("Перезапущу брокер.") and "\u202e" not in data["agent_said"] and "старе" not in str(data) and "k1" in data["parameters"])
+check("it sees the action, this turn's words and the lines before them apart", data["owner_said_to_agent"] == "Чому не світить лампа?" and data["agent_said"].startswith("Перезапущу брокер.") and "\u202e" not in data["agent_said"] and "старе" not in data["owner_said_to_agent"] + data["agent_said"] and data["earlier_in_this_conversation"] == [{"owner": "старе"}, {"agent": "старе пояснення"}] and "k1" in data["parameters"])
 check("another model than the asker's", args[args.index("--model") + 1] == "opus" and opinion(a)["model"] == "opus")
 check("the owner sees the asking agent's words too", opinion(a)["why"].startswith("Перезапущу брокер."))
 check("the request itself waits as before", G.approvals.get(a)["state"] == "pending")
@@ -135,5 +135,12 @@ except subprocess.TimeoutExpired: late = True
 check("the time limit holds for a wrapper with a child", late and time.time() - t0 < 12)
 check("the exit code and the error text are kept", run_bounded([sys.executable, "-c", "import sys; sys.stderr.write('not logged in'); sys.exit(3)"], "", 20, str(tmp), dict(os.environ))[::2] == (3, "not logged in"))
 check("with agents off the route takes nothing", http_base.agent_path("/api/v1/opinion", "POST"))
+# AH-351: «Вечірнє світло» — відповідь на питання агента, а не окреме прохання
+import types as _t
+talk = _t.SimpleNamespace(events=[{"kind": "user", "text": "дуже давнє"}, {"kind": "text", "text": "давня відповідь"}, {"kind": "user", "text": "ще одне"}, {"kind": "text", "text": "Гаразд."}, {"kind": "user", "text": "вимкни автоматизацію"}, {"kind": "text", "text": "Дивлюся."},
+    {"kind": "tool", "name": "x"}, {"kind": "text", "text": "Яку вимкнути?"}, {"kind": "text", "text": "підагент", "parent": "p"}, {"kind": "user", "text": "Вечірнє світло"}, {"kind": "text", "text": "Надішлю запит."}], meta={"id": "c9"})
+op.facade.chats.chats["c9"] = talk; said9 = op._talk("c9")[0]
+check("the lines before the last message are there, the agent's last words of each turn only", said9["owner"] == "Вечірнє світло" and said9["before"] == [{"owner": "ще одне"}, {"agent": "Гаразд."}, {"owner": "вимкни автоматизацію"}, {"agent": "Яку вимкнути?"}])
+check("...and reach the second agent", "Яку вимкнути?" in op._data({"title": "t", "target": "x", "tool": "ha_call", "args": {}, "actor": "a"}, said9))
 print(f"{ok} ok, {fail} fail")
 raise SystemExit(1 if fail else 0)

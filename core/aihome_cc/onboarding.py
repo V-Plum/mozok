@@ -531,6 +531,9 @@ class Onboarding(Preflight):
         elif body.get("rename"):
             name = self.facade.assistant.rename(body.get("name"))
             self.facade.journal.add(actor, "setup.assistant", True, f"Помічника перейменовано на «{name}»")
+        elif body.get("buttons"):
+            self.facade.assistant.confirm()
+            self.facade.journal.add(actor, "setup.assistant", True, "Кнопки дозволів у чаті з помічником увімкнено")
         elif isinstance(body.get("lights"), bool):
             self.facade.assistant.set_lights(body["lights"])
             self.facade.journal.add(actor, "setup.assistant", True, "Світло на прохання в Telegram помічник вмикає " + ("без запиту" if body["lights"] else "лише після дозволу"))

@@ -105,6 +105,7 @@ class Approvals:
             for r in self._items:           # той самий запит повторно — той самий запис, без дублів
                 if r["state"] == "pending" and (r["actor"], r["tool"]) == (actor, tool) and _same(r["args"], args) and (not own or (r.get("chat") or "") == chat) and (r.get("rule") is None) == (rule is None):      # запит майстра не позичає чужої кнопки «завжди»
                     if chat and not r.get("chat"): r["chat"] = chat; self._save()
+                    elif chat and chat not in (r["chat"], *r.get("also", ())): r.setdefault("also", []).append(chat); self._save()      # просить і ця розмова: помічник покаже запит у своєму чаті
                     return dict(r), False
             if sum(r["state"] == "pending" for r in self._items) >= MAX_PENDING:
                 raise GatewayError("Забагато запитів чекає на схвалення. Дочекайтеся рішення власника.")

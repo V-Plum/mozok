@@ -199,7 +199,7 @@ class AppCore:
         self.facade.agents.kit = self.facade.chats.kit = self.facade.kit
         self.facade.kit.place = place
         self.facade.beat = Beat(self.config, self.log)                        # AH-183: серцебиття в HA без MQTT
-        self.facade.assistant = Assistant(self.facade, self.log)
+        self.facade.assistant = Assistant(self.facade, self.log, seal=self.seal)
         self.facade.mqtt_connected = lambda: False
         self.facade.setup = Onboarding(self.facade, self.log)
         self.facade.chats.choice = agent_choice.Choice(self.config, self.facade.chats, self.facade.setup._login)      # AH-345

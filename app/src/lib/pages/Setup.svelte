@@ -288,6 +288,10 @@
     {#if s.via === "chat"}
       {#if s.ready}
         <p class="muted">{s.paused ? t("Помічник не читає й не виконує повідомлень, доки ви його не ввімкнете.") : s.state === "done" ? t("Напишіть боту в Telegram. Розмову видно й у розділі «Агенти».") : t("Розмову видно й у розділі «Агенти».")}</p>
+        {#if s.buttons === false && s.state !== "error"}
+          <p class="muted">{t("Помічник може питати дозволу кнопками просто в чаті, а світло на ваше прохання вмикати одразу. Дозволятиме той, хто під'єднав бота.")}</p>
+          <div class="row"><Button busy={busy === "buttons"} onclick={() => act("assistant", "buttons", () => setupTelegram({ buttons: true }), true)}>{t("Увімкнути кнопки в чаті")}</Button></div>
+        {/if}
         {#if s.lights !== undefined}
           <div class="field"><span>{t("Світло, про яке ви просите в Telegram")}</span>
             <Seg value={s.lights ? "now" : "ask"} label={t("Світло, про яке ви просите в Telegram")} disabled={busy === "lights"} options={[["now", t("Вмикати одразу")], ["ask", t("Питати")]]}
