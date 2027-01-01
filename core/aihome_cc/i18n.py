@@ -592,6 +592,8 @@ EN = {
     "Починає слухати бота": "Starting to listen to the bot",
     "Агент, який відповідає, не ввійшов за підпискою": "The agent that answers is not signed in with a subscription",
     "Не вдалося записати стан помічника на диск, тож повідомлення поки не виконую.": "Could not write the assistant's state to the disk, so messages are not acted on for now.",
+    "Чекає код: доки його немає, помічник мовчить": "Waiting for the code: until it comes, the assistant is silent",
+    "Сховище паролів не відповідає.": "The password store is not responding.",
     "Помічника ще не налаштовано.": "The assistant is not set up yet.",
     "Помічника в Telegram тепер веде розмова Mozok": "The Telegram assistant is now led by a Mozok conversation",
     "Для помічника бракує агента: встановіть Claude Code або Codex.": "The assistant needs an agent: install Claude Code or Codex.",

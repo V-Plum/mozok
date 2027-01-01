@@ -290,7 +290,7 @@
         <p class="muted">{s.paused ? t("Помічник не читає й не виконує повідомлень, доки ви його не ввімкнете.") : s.state === "done" ? t("Напишіть боту в Telegram. Розмову видно й у розділі «Агенти».") : t("Розмову видно й у розділі «Агенти».")}</p>
         <div class="row">
           <Button kind={s.paused ? "accent" : "plain"} busy={busy === "hold"} onclick={() => holdHelper(!s.paused)}>{s.paused ? t("Увімкнути") : t("Зупинити")}</Button>
-          {#if !rebind}<Button kind="ghost" onclick={() => { name = s.name ?? ""; rebind = true; }}>{t("Інший бот або ім'я")}</Button>{/if}
+          {#if !rebind && !pairOf("assistant")}<Button kind="ghost" onclick={() => { name = s.name ?? ""; rebind = true; }}>{t("Інший бот або ім'я")}</Button>{/if}
         </div>
       {:else}
         <p class="muted">{t("Бере інформацію про дім і просить змін так само, як агент у вікні: змінює щось лише після вашого схвалення. Потрібен окремий бот, не той, що надсилає сповіщення.")}</p>
@@ -298,7 +298,7 @@
       {#if s.missing?.includes("agent")}
         <p>{t("Спершу ввійдіть в агента, який відповідатиме: це перший крок майстра.")}</p>
         <div class="row"><Button kind="accent" onclick={() => (opened = "agent")}>{t("Відкрити крок")}</Button></div>
-      {:else if !s.ready || rebind}
+      {:else if !s.ready || rebind || pairOf("assistant")}
         <label class="field"><span>{t("Ім'я помічника")}</span>
           <input type="text" bind:value={name} maxlength="24" autocomplete="off" spellcheck="false" placeholder={t("Домовик")} /></label>
         {#if s.ready && name.trim() && name.trim() !== s.name}

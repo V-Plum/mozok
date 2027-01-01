@@ -169,7 +169,7 @@ AC.holder = lambda reg, chats, wait=3.0: None if old in chats else hold(reg, cha
 h.finish("відповідь А", p=p1); settle(lambda: "відповідь А" in t.said); settle(lambda: len(h.talk._jobs) == 1); t.put("В"); settle(lambda: len(p2.words()) > 1); h.finish("відповідь БВ", p=p2); settle(lambda: not h.talk._jobs)
 check("агента змінили посеред ходу: обидві відповіді, кожна раз", t.said.count("відповідь А") == 1 and t.said.count("відповідь БВ") == 1, t.said); AC.holder = hold
 t.put("Г"); settle(lambda: len(p2.words()) > 2); h.talk.stop(); h.talk.start(TOK, OWNER); h.finish("відповідь Г", p=p2); check("слухача перезапустили — відповідь не загубилась", settle(lambda: "відповідь Г" in t.said), t.said)
-settle(lambda: not h.talk._jobs); t.put("Ґ"); settle(lambda: len(p2.words()) > 3); t.refuse = [TelegramError("мережа")] * 8; h.finish("відповідь Ґ", p=p2); check("зв'язок зник надовго — відповідь дочекалась", settle(lambda: t.said.count("відповідь Ґ") == 9) and not t.refuse, t.said)
+settle(lambda: not h.talk._jobs); t.put("Ґ"); settle(lambda: len(p2.words()) > 3); t.refuse = [TelegramError("Немає зв'язку з Telegram (URLError).")] * 8; h.finish("відповідь Ґ", p=p2); check("зв'язок зник надовго — відповідь дочекалась", settle(lambda: t.said.count("відповідь Ґ") == 9) and not t.refuse, t.said)
 settle(lambda: not h.talk._jobs); t.put("Д"); c = h.chat; settle(lambda: c.busy and len(p2.words()) > 4); n = len(t.said); c_int = c.interrupt; c.interrupt = lambda why="", **k: c.stop(why); t.put("/stop")
 check("/stop, який зупинив процес силоміць, теж має відповідь", settle(lambda: T.HALTED in t.said[n:]), t.said[n:]); h.talk.stop()
 h = House(True); t = h.tele; keep, left = T.TgTalk.remember, [2]
@@ -189,6 +189,14 @@ check("чекає на рішення — власник про це знає", 
 from aihome_cc import tg_pair
 pr = tg_pair.Pairing(lambda tok, m, p=None, to=20: {"result": {"username": "b"} if m == "getMe" else []}); long_tok = "123456789:" + "A" * 35
 pr.begin(long_tok, True); check("доки чекаємо код, бот зайнятий майстром", pr.holds(long_tok) and not pr.holds("99:x") and not pr.holds(None)); pr.cancel(); check("…а потім вільний", not pr.holds(long_tok))
+
+h = House(True); t = h.tele; h.talk._token, h.talk._owner = TOK, OWNER; t.refuse = [TelegramError("Немає зв'язку з Telegram (TimeoutError).")] * 9
+check("обрив після надсилання: не більше трьох однакових", not h.talk._send("sendMessage", {"text": "a"}, T.PATIENT) and len(t.said) == T.UNSURE); t.refuse = []
+h.talk.start(TOK, OWNER); t.put("хто ти?"); settle(lambda: h.procs and h.procs[-1].words()); w = h.procs[-1].words(); check("агент знає своє ім'я", "Your name is Домовик." in w[0], w)
+h.finish("Домовик."); settle(lambda: not h.talk._jobs); t.put("ще"); settle(lambda: len(h.procs[-1].words()) > 1); check("…і вдруге про це не кажемо", "Your name" not in h.procs[-1].words()[1]); h.finish("так"); settle(lambda: not h.talk._jobs)
+a = A.Assistant(types.SimpleNamespace(chats=h.reg, config=h.conf, agents=h.facade.agents), log, None); a.talk = h.talk; a.rename("Дживс"); t.put("а тепер?"); settle(lambda: len(h.procs[-1].words()) > 2)
+check("перейменували — і розмову, і агента", h.chat.meta["title"] == "Дживс" and "Your name is Дживс." in h.procs[-1].words()[2], h.procs[-1].words())
+h.facade.lifecycle.closing = object(); n = len(h.procs); h.talk._take(h.talk._halts, [{"from": {"id": int(OWNER)}, "chat": {"id": int(OWNER), "type": "private"}, "date": time.time(), "text": "запізно"}]); check("ядро зупиняється — нового не починаємо", len(h.procs) == n and "запізно" not in " ".join(h.procs[-1].words())); h.talk.stop()
 
 # ---- довгі відповіді ----
 long = ("слово " * 5000).strip(); got = T.parts(long)
@@ -225,6 +233,14 @@ a = helper(True, True, "codex"); check("вибрано Codex, а ввійшли 
 check("під'єднана раніше сесія лишається сесією", helper(True, True, "codex", conf=on).via() == "session"); check("під'єднана розмова лишається розмовою", helper(True, True, conf={**on, "via": "chat"}).via() == "chat")
 a = helper(False, True, conf=on); check("claude зник на мить — сесія лишається", a.via() == "session"); a._seen -= A.LEFT + 1; check("…а прибрали зовсім — розмова", a.via() == "chat")
 a.facade.agents.live = True; check("…та живу сесію не вбиваємо", a.ensure() and a.facade.agents.stopped == 0 and not a.talk.on); a.to_chat(); check("перейти на розмову можна самому", a.ensure() and a.facade.agents.stopped == 1 and a.talk.on and a.step(False, True)["detail"] == "Домовик працює")
+a = helper(False, True, conf=on); a.facade.agents.live = True; a.via(); a._seen -= A.LEFT + 1; check("claude прибрали, а сесія ще жива — крок про сесію", a.step(False, True)["via"] == "session")
+a = helper(False, True, conf={**on, "via": "chat"}); a.ensure(); a.facade.setup = types.SimpleNamespace(pair=types.SimpleNamespace(holds=lambda tok: tok == TOK)); check("код від цього бота чекає майстер — слухач мовчить, крок це каже", a.ensure() and not a.talk.on and a.step(False, True)["detail"].startswith("Чекає код"))
+a.facade.setup = None; check("…а потім слухає знову", a.ensure() and a.talk.on)
+def dead(): raise OSError("зайнято")
+a._kr = dead; said = ""
+try: a.ensure()
+except A.AssistantError as e: said = str(e)
+check("сховище паролів мовчить — це не стоп-кран", "Сховище" in said and a.talk.on)
 a = helper(True, False, conf=on); check("сесії майстер це пропонує", a.step(True, False)["can_chat"] and not a.step(False, False)["can_chat"]); check("розмові не бракує ні Bun, ні плагіна", helper(False, True).missing() == [] and helper(False, False).missing() == ["agent"])
 a = helper(False, True); a.save("Домовик", TOK, OWNER, 42); check("під'єднання", a.conf()["via"] == "chat" and (TOK, 42) in a.talk.log and a.ready() and not A.CHANNEL.exists())
 a.facade.agents.live = True; check("стара сесія бота не ділить", a.ensure() and a.facade.agents.stopped == 1 and a.talk.on and a.talk.log[-1] == (TOK, OWNER))

@@ -29,6 +29,7 @@ STALE = 600                                   # с: старіше за це в�
 QUEUE = 5                                     # скільки повідомлень може чекати на агента
 PART, PARTS = 3900, 5                         # знаків Telegram у повідомленні; скільки повідомлень на одну відповідь
 TYPING = 5.0
+UNSURE = 3                                     # з них таких, після яких невідомо, чи Telegram уже прийняв: інакше та сама відповідь прийшла б багато разів
 PATIENT = 25                                  # спроб доставити відповідь агента: понад десять хвилин без зв'язку
 
 HELLO = "Вітаю, я {name}. Питайте про дім або просіть щось змінити. /new — почати розмову спочатку, /stop — зупинити відповідь."
@@ -69,6 +70,7 @@ class TgTalk:
         self._token = self._owner = ""
         self._jobs: dict[str, types.SimpleNamespace] = {}      # розмови, відповіді яких ідуть у Telegram; зникла звідси — потік виходить
         self._sending = self._sent = self._halts = 0           # повідомлень у дорозі до агента; скільки їх рушило й дійшло; скільки разів смикали стоп-кран
+        self._told: dict[str, str] = {}        # яким ім'ям агент себе вже знає в цій розмові
         self._dropped = 0
         self.error, self.heard_at = "", 0.0    # чому не слухаємо; коли Telegram відповів востаннє
 
@@ -178,7 +180,7 @@ class TgTalk:
         if len(fresh) < len(mine):
             self._say(OLD)
         for m in fresh:
-            if self._halts != halts:
+            if self._halts != halts or self._closing():
                 return
             try:
                 self._one(halts, m)
@@ -245,13 +247,13 @@ class TgTalk:
 
     def _ask(self, halts: int, text: str) -> None:
         chat = self._chat()
-        cid = chat.meta["id"]
+        cid, name = chat.meta["id"], self.name()
         with chat.lock:
             crowded, start = len(chat.owed) >= QUEUE, chat.seq
         if crowded:
             return self._say(BUSY)
         with self._lock:
-            if self._halts != halts:
+            if self._halts != halts or self._closing():
                 return
             self._sending += 1
             self._sent += 1
@@ -263,12 +265,13 @@ class TgTalk:
         if go:
             threading.Thread(target=self._relay, args=(job, start), name="assistant-reply", daemon=True).start()
         try:
-            chat.send(text, "telegram")
+            chat.send(text if self._told.get(cid) == name else f"[Your name is {name}.]\n\n{text}", "telegram")
+            self._told[cid] = name
         finally:
             with self._lock:
                 self._sending -= 1
                 self._sent += 1
-        if self._halts != halts:                   # стоп-кран смикнули, доки агент запускався: тоді переривати ще не було чого
+        if self._halts != halts or self._closing():      # стоп-кран смикнули, доки агент запускався: тоді переривати ще не було чого
             chat.interrupt(HALTED)
 
     def _relay(self, job, at: int) -> None:
@@ -332,6 +335,7 @@ class TgTalk:
 
     def _send(self, method: str, params: dict, tries: int = 4, job=None) -> bool:
         token, owner = job.to if job is not None else (self._token, self._owner)
+        unsure = 0
         for i in range(tries):
             if job is not None and self._jobs.get(job.chat.meta["id"]) is not job:
                 return False                      # стоп-кран: те, що не встигло піти, у вікні
@@ -339,7 +343,8 @@ class TgTalk:
                 self._api(token, method, {"chat_id": owner, **params, **({"link_preview_options": '{"is_disabled": true}'} if method == "sendMessage" else {})})
                 return True
             except TelegramError as e:
-                if i + 1 == tries or e.code in (400, 401, 403, 404):
+                unsure += not e.code and "URLError" not in str(e)      # URLError — навіть не з'єднались; решта — обрив посеред розмови
+                if i + 1 == tries or unsure >= UNSURE or e.code in (400, 401, 403, 404):
                     if tries > 1:
                         self.log.warning("помічник у Telegram: відповідь не пішла: %s", e)
                     return False

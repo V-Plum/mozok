@@ -72,6 +72,7 @@ LEFT = 600                                    # с: стільки без claude
 class Assistant:
     def __init__(self, facade, log, keyring_fn=_keyring):
         self.facade, self.log, self._kr, self.talk = facade, log, keyring_fn, TgTalk(facade, log)
+        self._mute = False                         # сховище паролів не відповіло: це не «токена немає»
         self._in, self._seen = (False, False), None      # хто ввійшов: Claude Code, Codex (каже майстер); коли востаннє бачили claude
 
     def conf(self) -> dict:
@@ -79,8 +80,10 @@ class Assistant:
 
     def token(self) -> str | None:
         try:
-            return self._kr().get_password(_SERVICE, _ACCOUNT) or None
+            v, self._mute = self._kr().get_password(_SERVICE, _ACCOUNT) or None, False
+            return v
         except Exception:                       # noqa: BLE001
+            self._mute = True
             return None
 
     def ready(self) -> bool:
@@ -97,7 +100,7 @@ class Assistant:
         if getattr(self.facade.chats, "place", None) is not None:      # термінала з плагіном у чужого користувача немає
             return "chat"
         if c.get("enabled") and not fresh:
-            return "chat" if c.get("via") == "chat" or self._claude_left() and self._codex() else "session"
+            return "chat" if c.get("via") == "chat" or self._claude_left() and self._codex() and not self.alive() else "session"
         if not _claude_exe():
             return "chat"
         return "session" if self._pick() == "claude" else "chat"
@@ -202,13 +205,16 @@ class Assistant:
 
     def ensure(self) -> bool:
         """Сесія має працювати. True — працює або щойно запущена."""
-        if not self.ready() or self.facade.agents.jarvis_paused():
+        ready, paused = self.ready(), self.facade.agents.jarvis_paused()
+        if not ready and not paused and self._mute and self.conf().get("enabled"):
+            raise AssistantError("Сховище паролів не відповідає.")      # відповіді, що вже йдуть, не чіпаємо
+        if not ready or paused:
             self.talk.halt()
             return False
         if self._pairing():                        # людина саме надсилає цьому боту код: прочитати його має майстер
             self.talk.stop()
             return True
-        if self.via() == "chat" and (self.conf().get("via") == "chat" or not self.alive()):      # живу сесію на розмову не міняємо
+        if self.via() == "chat":
             return self._ensure_talk()
         self.talk.stop()                           # двох слухачів Telegram не терпить
         if self.alive():
@@ -227,6 +233,9 @@ class Assistant:
 
     def rename(self, name: str) -> str:
         self.facade.config.set("assistant.name", clean_name(name))
+        chat = self.talk._known()
+        if chat is not None:
+            self.facade.chats.set_options(chat.meta["id"], title=self.conf()["name"])
         return self.conf()["name"]
 
     def to_chat(self) -> None:
@@ -263,6 +272,8 @@ class Assistant:
                 return {"state": "done", "detail": "Помічника зупинено", **out}      # налаштовано; зупинила його людина
             if lack or self.talk.error:
                 return {"state": "error", "detail": self.talk.error or "Агент, який відповідає, не ввійшов за підпискою", **out}
+            if self._pairing():
+                return {"state": "todo", "detail": "Чекає код: доки його немає, помічник мовчить", **out}
             return {"state": "done" if self.talk.on else "todo", "detail": f"{name} працює" if self.talk.on else "Починає слухати бота", **out}
         if not self.alive():
             return {"state": "error", "detail": "Сесія помічника не запущена", **out}
