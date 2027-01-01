@@ -268,6 +268,9 @@ check("a large body over TLS", st in (403, 413))
 class Ghost:      # з'єднання, якого давно немає, а сервер його ще чекає: так порт не відкрився власникові (AH-339)
     def shutdown(s): pass
 servers[-1].server_state.connections.add(Ghost())
+asked = http_api.discovery.start
+async def breaks(*a, **k): http_api.discovery.start = asked; raise RuntimeError("discovery")      # перше відкриття зірветься зовсім
+http_api.discovery.start = breaks
 live.set_plain(False); t0 = time.time()
 check("while the old server is closing the window does not say the port is open", until(lambda: not w.listening, 3))
 def closed(s):

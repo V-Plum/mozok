@@ -46,7 +46,7 @@ from .. import ha_link, web_push, web_tls
 from . import (http_agents, http_approvals, http_backups, http_board, http_chats, http_data, http_home, http_network, http_overview, http_owner, http_read, http_setup, http_web)
 from .http_shared import shared
 from .http_agents import _FromChat
-from .http_stop import halt
+from .http_stop import halt, loop_errors
 from .http_base import AGENT_SETUP, AGENT_WRITES, COOKIE, COOKIE_TLS, FULL_ONLY, NO_AGENTS, OPEN_READ_DAYS, ORIGINS, agent_path
 from .http_guard import _LanGuard, _LocalGuard, _PageHeaders, local_host_ok, page_csp
 
@@ -153,80 +153,86 @@ class HttpApi:
         async def close():
             nonlocal server, task, port, finder
             web.listening = False              # одразу: доки старий сервер дозакривається, вікно не каже «увімкнено»
-            if finder is not None:
-                finder.close()
-                finder = None
-            if server is not None:
-                await halt(server, task, self.log)
-                self.log.info("доступ із мережі: порт %s закрито", port[0])
-            server = task = port = None
+            was, server, task, port, finder = (server, task, port, finder), None, None, None, None
+            if was[3] is not None:
+                try:
+                    was[3].close()
+                except Exception as e:             # noqa: BLE001
+                    self.log.warning("пошук у мережі не закрився: %r", e)
+            if was[0] is not None:
+                await halt(was[0], was[1], self.log, stop)
+                self.log.info("доступ із мережі: порт %s закрито", was[2][0])
 
         try:
             while not stop.is_set():
-                want = (web.port, web.plain_ok) if web.enabled else None      # заборонили HTTP — відкриті без шифрування канали теж закриваємо
-                tls = web.tls
-                if want is not None and tls is not None:
-                    # Окремий фоновий потік: сховище паролів може мовчати довго, а ні порт із дозволеним HTTP, ні зупинка ядра
-                    # на нього не чекають. Адреса комп'ютера могла змінитись, сертифікат — добігти кінця, тож питаємо знову й знову.
-                    if clock() >= tls_at and (maker is None or not maker.is_alive()):
-                        maker = threading.Thread(target=tls.ensure, name="web-tls", daemon=True)
-                        maker.start()
-                        tls_at = clock() + 15
-                        for _ in range(60 if port is None else 0):      # перше відкриття: зазвичай це частки секунди
-                            if not maker.is_alive():
-                                break
-                            await asyncio.sleep(0.05)
-                    notes, tls.notes = tls.notes, []
-                    for action, ok, text in notes:
-                        self.facade.journal.add("mozok", action, ok, text)
-                if task is not None and task.done():
-                    self.log.error("доступ із мережі: сервер зупинився: %r", task.exception())
-                    server = task = port = None
-                    web.listening = False
-                    if finder is not None:
-                        finder.close()
-                        finder = None
-                if want != port:
-                    await close()
-                    if want is not None and not (failed and failed[0] == want
-                                                 and asyncio.get_running_loop().time() - failed[1] < 30):
-                        await parked.only(tcp_ports() - {self.port, want[0]})
-                        socks = held(want[0])
-                        try:
-                            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                            if os.name != "nt":      # інакше порт, який щойно закрили, Linux тримає ще хвилину; у Windows ця позначка пустила б на порт і чужу програму
-                                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                            if socks:
-                                sock.close()
-                            else:
-                                sock.bind(("0.0.0.0", want[0]))
-                                socks = [sock]
-                        except OSError as e:
-                            sock.close()
-                            failed = (want, asyncio.get_running_loop().time())
-                            web.listen_error = f"Порт {want[0]} зайнятий іншою програмою."
-                            self.log.warning("доступ із мережі: порт %s не відкрито: %r", want[0], e)
-                        else:
-                            failed = None
-                            web.listen_error = ""
-                            app = build_app(self.facade, token, lan=True, static_dir=self.static_dir)
-                            server = uvicorn.Server(uvicorn.Config(
-                                app, log_config=None, access_log=False, lifespan="off",
-                                http=web_tls.doorman(tls) if tls is not None else "auto",
-                                ws="websockets-sansio", server_header=False, proxy_headers=False))
-                            task = asyncio.create_task(server.serve(sockets=socks))
-                            port = want
-                            web.listening = True
-                            self.log.info("доступ із мережі: %s://<адреса цього ПК>:%s (інтерфейс: %s)",
-                                          "https" if tls is not None and tls.context else "http", want[0], self.static_dir)
-                            try:
-                                finder = await discovery.start(want[0], tls=lambda: web.tls is not None and web.tls.context is not None)
-                            except OSError as e:      # без пошуку клієнт під'єднується за адресою
-                                self.log.warning("пошук у мережі не працює: %r", e)
-                if task is None:
-                    await parked.only(tcp_ports() - {self.port})
+                pause = 1.0
                 try:
-                    await asyncio.wait_for(stop.wait(), timeout=1.0)
+                    want = (web.port, web.plain_ok) if web.enabled else None      # заборонили HTTP — відкриті без шифрування канали теж закриваємо
+                    tls = web.tls
+                    if want is not None and tls is not None:
+                        # Окремий фоновий потік: сховище паролів може мовчати довго, а ні порт із дозволеним HTTP, ні зупинка ядра
+                        # на нього не чекають. Адреса комп'ютера могла змінитись, сертифікат — добігти кінця, тож питаємо знову й знову.
+                        if clock() >= tls_at and (maker is None or not maker.is_alive()):
+                            maker = threading.Thread(target=tls.ensure, name="web-tls", daemon=True)
+                            maker.start()
+                            tls_at = clock() + 15
+                            for _ in range(60 if port is None else 0):      # перше відкриття: зазвичай це частки секунди
+                                if not maker.is_alive():
+                                    break
+                                await asyncio.sleep(0.05)
+                        notes, tls.notes = tls.notes, []
+                        for action, ok, text in notes:
+                            self.facade.journal.add("mozok", action, ok, text)
+                    if task is not None and task.done():
+                        self.log.error("доступ із мережі: сервер зупинився: %r", "скасовано" if task.cancelled() else task.exception())
+                        await close()      # з'єднання зупиненого сервера живуть і без нього
+                    if want != port:
+                        if port is not None:
+                            await close()
+                            continue          # доки закривали, налаштування могли змінитись, а ядро — почати зупинку
+                        if want is not None and not (failed and failed[0] == want
+                                                     and asyncio.get_running_loop().time() - failed[1] < 30):
+                            await parked.only(tcp_ports() - {self.port, want[0]})
+                            socks = held(want[0])
+                            try:
+                                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                                if os.name != "nt":      # інакше порт, який щойно закрили, Linux тримає ще хвилину; у Windows ця позначка пустила б на порт і чужу програму
+                                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                                if socks:
+                                    sock.close()
+                                else:
+                                    sock.bind(("0.0.0.0", want[0]))
+                                    socks = [sock]
+                            except OSError as e:
+                                sock.close()
+                                failed = (want, asyncio.get_running_loop().time())
+                                web.listen_error = f"Порт {want[0]} зайнятий іншою програмою."
+                                self.log.warning("доступ із мережі: порт %s не відкрито: %r", want[0], e)
+                            else:
+                                failed = None
+                                web.listen_error = ""
+                                app = build_app(self.facade, token, lan=True, static_dir=self.static_dir)
+                                server = uvicorn.Server(uvicorn.Config(
+                                    app, log_config=None, access_log=False, lifespan="off",
+                                    http=web_tls.doorman(tls) if tls is not None else "auto",
+                                    ws="websockets-sansio", server_header=False, proxy_headers=False))
+                                task = asyncio.create_task(server.serve(sockets=socks))
+                                port = want
+                                web.listening = True
+                                self.log.info("доступ із мережі: %s://<адреса цього ПК>:%s (інтерфейс: %s)",
+                                              "https" if tls is not None and tls.context else "http", want[0], self.static_dir)
+                                try:
+                                    finder = await discovery.start(want[0], tls=lambda: web.tls is not None and web.tls.context is not None)
+                                except OSError as e:      # без пошуку клієнт під'єднується за адресою
+                                    self.log.warning("пошук у мережі не працює: %r", e)
+                    if task is None:
+                        await parked.only(tcp_ports() - {self.port})
+                except Exception as e:      # noqa: BLE001 — один збій не має назавжди лишити порт закритим (AH-339)
+                    self.log.exception("доступ із мережі: %r, пробую ще", e)
+                    await close()
+                    pause = 5.0
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=pause)
                 except asyncio.TimeoutError:
                     pass
         finally:
@@ -235,6 +241,7 @@ class HttpApi:
 
     async def serve(self, stop: asyncio.Event):
         open_read = self.open_read
+        loop_errors(asyncio.get_running_loop(), self.log)
         token = load_token()
         if open_read > time.time():
             self.log.info("маршрути читання стану ще приймають запити без токена до %s (перехідний період)",
@@ -260,5 +267,5 @@ class HttpApi:
                 self.log.error("HTTP-адаптер упав: %r", task.exception())
         finally:
             stopper.cancel()
-            await asyncio.gather(halt(server, task, self.log), lan_task, return_exceptions=True)
+            await asyncio.gather(halt(server, task, self.log, stop), lan_task, return_exceptions=True)
             self.log.info("HTTP-адаптер зупинено")

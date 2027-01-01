@@ -44,6 +44,8 @@ def shared(facade: ServiceFacade, token: str, lan: bool, static_dir: pathlib.Pat
         return conn.client.host if conn.client else ""
 
     def session_of(conn) -> dict | None:
+        if not is_tls(conn) and not getattr(web, "plain_ok", True):      # HTTP заборонили: відкритий раніше канал теж більше не діє (AH-339)
+            return None
         return web.auth(session_key(conn), client_ip(conn), is_tls(conn))
 
     def is_tls(conn) -> bool:

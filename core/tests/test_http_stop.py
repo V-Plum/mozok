@@ -27,16 +27,19 @@ async def deaf(_r):
     while time.monotonic() < end:
         try: await asyncio.sleep(30)
         except asyncio.CancelledError: pass
+wrote = []
+async def slow_write(_r):      # запис іде потоком, рядок журналу — після нього
+    await asyncio.to_thread(time.sleep, 1.6); wrote.append("journal"); return PlainTextResponse("ok")
 async def live(ws):
     await ws.accept(); await asyncio.Event().wait()      # розриву не помічає
 
 WS = "GET /live HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: eHh4eHh4eHh4eHh4eHh4eA==\r\n\r\n"
 
 
-async def case(path=None, ghost=False, gone=False):
+async def case(path=None, ghost=False, gone=False, before=None, stop=None, grace=1.0):
     """(за скільки зупинився, журнал, чи бачить клієнт кінець, чи порт знову вільний)"""
     log, s = Log(), socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(Starlette(routes=[Route("/", hello), Route("/never", never), Route("/deaf", deaf), WebSocketRoute("/live", live)]),
+    server = uvicorn.Server(uvicorn.Config(Starlette(routes=[Route("/", hello), Route("/never", never), Route("/deaf", deaf), Route("/write", slow_write), WebSocketRoute("/live", live)]),
                                            log_config=None, access_log=False, lifespan="off", ws="websockets-sansio"))
     task = asyncio.create_task(server.serve(sockets=[s]))
     while not server.started: await asyncio.sleep(0.01)
@@ -46,12 +49,13 @@ async def case(path=None, ghost=False, gone=False):
         wr.write((WS if path == "/live" else f"GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").encode()); await asyncio.sleep(0.3)
         if gone: wr.transport.abort(); await asyncio.sleep(0.1)
     if ghost: server.server_state.connections.add(type("Ghost", (), {"shutdown": lambda s: None})())
-    t0 = time.monotonic(); await http_stop.halt(server, task, log, grace=1.0); took = time.monotonic() - t0
+    if before: before(server)
+    t0 = time.monotonic(); await http_stop.halt(server, task, log, stop, grace=grace); took = time.monotonic() - t0
     shut = True
     if rd is not None and not gone:
         try: await asyncio.wait_for(rd.read(), 2)
+        except TimeoutError: shut = False      # першим: він теж OSError
         except OSError: pass
-        except asyncio.TimeoutError: shut = False
         wr.close()
     with socket.socket() as again:
         try: again.bind(("127.0.0.1", port)); free = True
@@ -64,11 +68,29 @@ async def main():
     check("an idle server stops at once, nothing is said", took < 1 and not rows and free)
     took, rows, shut, _ = await case("/")
     check("…and with an idle client too", took < 1 and not rows and shut)
-    for name, kw, word in (("a request that never ends", dict(path="/never"), ""), ("…whose client is gone", dict(path="/never", gone=True), ""),
-                           ("a live channel that does not notice the end", dict(path="/live"), ""), ("a connection that no longer exists", dict(ghost=True), "Ghost"),
+    for name, kw, word in (("a request that never ends", dict(path="/never"), "never"), ("…whose client is gone", dict(path="/never", gone=True), ""),
+                           ("a live channel that does not notice the end", dict(path="/live"), "live"), ("a connection that no longer exists", dict(ghost=True), "Ghost"),
                            ("a handler that ignores cancelling", dict(path="/deaf"), "")):
         took, rows, shut, free = await case(**kw)
         check(f"{name}: cut off in time, the client sees it, the port is free", 0.9 < took < 6 and len(rows) == 1 and word in rows[0] and shut and (free or sys.platform != "win32"))
+
+    # помилка посеред зупинки: решта каналів не має пережити сервер
+    def crash(server):
+        def boom(): raise RuntimeError("connection is closing")
+        for c in list(server.server_state.connections): c.shutdown = boom
+    took, rows, shut, _ = await case("/live", before=crash)
+    check("the server dies while closing: the channel is cut all the same, the reason is told", took < 6 and shut and any("is closing" in r for r in rows))
+    lost = type("Lost", (), {"abort": lambda s: None})()
+    # з'єднання закрилось, а від сервера не відчепилось (так буває у Windows, коли shutdown() сокета дає помилку)
+    took, rows, _, free = await case("/", gone=True, before=lambda sv: [s._attach(lost) for s in sv.servers], grace=20.0)
+    check("a transport that never detached: nobody waits for the whole grace", took < 6 and len(rows) == 1)
+    ev = asyncio.Event(); ev.set()
+    took, rows, shut, _ = await case("/deaf", stop=ev, grace=20.0)
+    check("the core is stopping: no longer than its own budget", took < 3.9 and shut)
+    await case("/write"); check("a write already begun still gets its line in the journal", wrote == ["journal"])
+    log = Log(); log.warning = lambda f, *a, **k: log.rows.append(f % a); lp = asyncio.new_event_loop(); http_stop.loop_errors(lp, log)
+    for n in range(3): lp.call_exception_handler({"message": "Exception in callback <x at 0x%x>" % n, "exception": OSError("reset")})
+    lp.close(); check("errors of the loop itself get to the core's log, the same one once", len(log.rows) == 1 and "reset" in log.rows[0])
 
 logging.disable(logging.CRITICAL)
 loop = asyncio.new_event_loop(); loop.run_until_complete(main())
