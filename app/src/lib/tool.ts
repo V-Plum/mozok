@@ -7,4 +7,4 @@ const RIGHTS: Record<string, () => string> = {
 };
 /** Коротка назва сталого дозволу для підписів кнопок: команда в ньому буває довгою. */
 export const ruleName = (r: string) => (r.length > 80 ? toolName(r).slice(0, 80) + "…" : toolName(r));
-export const toolName = (n: string | undefined) => RIGHTS[n ?? ""]?.() ?? (n ?? "").replace(/^mcp__([^_]+(?:_[^_]+)*?)__/, "$1 · ");
+export const toolName = (n: string | undefined): string => (n?.startsWith("CodexNetwork: ") ? `${toolName("CodexNetwork")} — ${n.slice(14)}` : undefined) ?? RIGHTS[n ?? ""]?.() ?? (n ?? "").replace(/^mcp__([^_]+(?:_[^_]+)*?)__/, "$1 · ");

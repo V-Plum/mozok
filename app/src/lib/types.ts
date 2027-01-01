@@ -724,6 +724,7 @@ export function questionsOf(input: unknown): AgentQuestion[] {
 }
 /** Доручення агентові за розкладом (AH-203). */
 /** Роль агента (AH-235): що розмові можна взагалі, незалежно від дозволів. */
+import type { AgentChoiceInfo, ErrandAgents } from "./settings/choice";
 export interface AgentRole { id: string; title: string; note: string; hidden?: boolean }
 export interface Errand {
   role?: string; provider?: string;
@@ -732,11 +733,10 @@ export interface Errand {
   telegram?: boolean; telegram_last?: { error: string }; // AH-243
   last?: { at: number; ok: boolean | null; note: string; chat?: string } | null;
 }
-export interface ErrandsInfo {
+export interface ErrandsInfo extends ErrandAgents {
   items: Errand[]; max: number; models: string[]; efforts: string[]; default_cwd: string;
   budget_max: Required<ChatBudget>; default_budget: ChatBudget; max_prompt: number; keep: number; opened?: string | null;
   allow_policy?: "errand" | "run"; roles?: AgentRole[];
-  agents?: { id: string; models: { id: string; title: string; efforts?: string[] }[]; efforts: string[] }[]; agent?: string; // AH-345: хто може виконувати; agent — кого пропонувати новому
   telegram?: { error: string; to: string }; // куди йде підсумок у Telegram; error — чому нікуди
 }
 /** Підказка згадки через @ (AH-226): id — те, що піде агентові; name і where — чужий текст, без перекладу. */
@@ -750,11 +750,8 @@ export interface UndoPlan {
   seq: number; t: number; shell: number; tools: string[]; agents: number; plan: string; kept_in: string;
   files: { path: string; do: "restore" | "delete" | "none"; reason?: string; gone?: boolean }[];
 }
-/** Хто відповідає, коли агента не названо (AH-345): wanted — вибір людини («» — вибирає Mozok), now — хто це зараз. */
-export interface AgentChoiceInfo { wanted: string; now: string; installed: string[] }
 export interface ChatsInfo {
-  budget_max?: Required<ChatBudget>;
-  roles?: AgentRole[]; // AH-235
+  budget_max?: Required<ChatBudget>; roles?: AgentRole[]; // AH-235
   chats: ChatMeta[]; models: string[]; efforts: string[]; modes: string[]; max: number;
   available: boolean; default_cwd: string; opened?: string; choice?: AgentChoiceInfo;
   limits?: { items: AgentLimit[]; updated: number | null } | null; max_chat_bytes?: number; // AH-176

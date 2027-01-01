@@ -383,7 +383,7 @@
     }
   }
   function pick(id: string) { adding = false; sheet = ""; wanted = null; active = id; }
-  function startNew() { adding = true; sheet = ""; form.cwd = info?.default_cwd ?? ""; }
+  function startNew() { adding = true; form.provider ||= info?.choice?.now ?? "";  sheet = ""; form.cwd = info?.default_cwd ?? ""; }
   async function create() {
     try {
       info = await chatNew({ title: form.title, cwd: form.cwd, model: form.model, effort: form.effort, mode: form.mode, snapshot: form.snapshot, provider: fresh, ...(form.role ? { role: form.role } : {}) });

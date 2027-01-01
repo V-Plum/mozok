@@ -196,8 +196,14 @@ class CodexCli:
     def models(self) -> tuple:
         return tuple(m["id"] for m in self._sure()["models"])
 
-    def efforts(self) -> tuple:
-        return tuple(dict.fromkeys(e for m in self._sure()["models"] for e in m["efforts"]))
+    def efforts(self, model: str = "") -> tuple:
+        """Зусилля названої моделі; без назви — усіх."""
+        return tuple(dict.fromkeys(e for m in self._sure()["models"] if model in ("", m["id"]) for e in m["efforts"]))
+
+    def problem(self) -> str:
+        """Чому переліку моделей немає; порожньо — він є."""
+        s = self._sure()
+        return "" if s["models"] else s["problem"] or "Codex не відповів. Спробуйте ще раз за хвилину."
 
     def saw_limits(self, raw) -> None:
         """Ліміти, про які повідомила сама розмова, — свіжіші за опитані. Неповне повідомлення не стирає решти."""

@@ -30,6 +30,25 @@ def installed(reg, provider: str) -> bool:
     return bool(reg.codex is not None and reg.codex.exe()) if provider == "codex" else bool(reg.exe())
 
 
+def gone(reg, provider: str, wait: float = 3.0, sleep=time.sleep) -> bool:
+    """Чи справді агента прибрали. Під час власного оновлення CLI на мить зникає — через це розмову не міняємо."""
+    end = time.monotonic() + wait
+    while not installed(reg, provider):
+        if time.monotonic() >= end:
+            return True
+        sleep(0.5)
+        if provider == "codex" and reg.codex is not None:
+            reg.codex.forget()
+    return False
+
+
+def other(reg, chat) -> bool:
+    """Чи відповідати вже не цій розмові: її агента прибрали або людина вибрала іншого."""
+    choice = getattr(reg, "choice", None)
+    wanted = choice.wanted() if choice is not None else ""
+    return bool(wanted and wanted != chat.PROVIDER and installed(reg, wanted)) or gone(reg, chat.PROVIDER)
+
+
 class Choice:
     """reg — розмови (chats.ChatRegistry); login — стан входу в Claude Code (Onboarding._login), довго не думає: має кеш."""
 

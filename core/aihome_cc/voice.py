@@ -396,7 +396,7 @@ class Voice:
         """Розмова «Голос» власника."""
         cid = (self.facade.config.get("voice", {}) or {}).get("chat")
         chat = self.facade.chats.chats.get(cid) if cid else None
-        if chat is None or not agent_choice.installed(self.facade.chats, chat.PROVIDER):      # агента прибрали з комп'ютера — відповість інший
+        if chat is None or agent_choice.other(self.facade.chats, chat):
             chat = self.facade.chats.create(CHAT_TITLE)
             self.facade.config.set("voice.chat", chat.meta["id"])
         return chat

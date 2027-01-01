@@ -6,8 +6,12 @@
 """
 from __future__ import annotations
 import json
+import re
 
 COMMAND_TOOLS = ("Bash", "PowerShell", "Monitor", "CodexInput")
+# Права, яких Codex просить окремо від команди. Мережа запам'ятовується разом з адресою, а ширші права й запис у теку — ніколи:
+# з назви самого інструмента не видно, на що саме людина погодилась (AH-345).
+NETWORK, NEVER = "CodexNetwork", ("CodexPermissions", "CodexFolderWrite", "CodexInput")
 MAX_RULE = 4000               # довшу команду щоразу питаємо: у переліку дозволів її однаково не прочитати
 # Поля, від яких зміст команди не залежить. Решта (тека Codex, запуск без пісочниці CLI) — частина дозволу.
 _ASIDE = {"command", "description", "reason", "timeout", "timeout_ms", "run_in_background", "persistent"}
@@ -15,10 +19,13 @@ _ASIDE = {"command", "description", "reason", "timeout", "timeout_ms", "run_in_b
 
 def rule_of(tool: str, data) -> str | None:
     """Назва правила для цього виклику; None — сталого правила для нього не буває (команди не видно або вона задовга)."""
+    if tool in NEVER:             # CodexInput: видно лише програму, а не те, що їй напишуть: «завжди» означало б будь-що
+        return None
+    if tool == NETWORK:
+        host, protocol = (str((data if isinstance(data, dict) else {}).get(k) or "").strip().lower() for k in ("host", "protocol"))
+        return f"{NETWORK}: {protocol or 'any'}://{host}" if re.fullmatch(r"[\w.:\[\]-]{1,255}", host, re.A) and re.fullmatch(r"[\w-]{0,20}", protocol, re.A) else None
     if tool not in COMMAND_TOOLS:
         return tool or None
-    if tool == "CodexInput":      # видно лише програму, а не те, що їй напишуть: «завжди» означало б будь-що
-        return None
     command = data.get("command") if isinstance(data, dict) else None
     if not isinstance(command, str) or not command.strip():
         return None
@@ -33,8 +40,8 @@ def rule_of(tool: str, data) -> str | None:
 
 
 def narrow(rules) -> list[str]:
-    """Збережені правила без загальних дозволів на командний рядок: їх давали до AH-324, і тепер вони не діють."""
-    return [r for r in rules if isinstance(r, str) and r and r not in COMMAND_TOOLS] if isinstance(rules, list) else []
+    """Збережені правила без загальних дозволів на командний рядок і на права Codex: їх давали до AH-324 й AH-345, і тепер вони не діють."""
+    return [r for r in rules if isinstance(r, str) and r and r not in (*COMMAND_TOOLS, NETWORK, *NEVER)] if isinstance(rules, list) else []
 
 
 def short(rule: str) -> str:

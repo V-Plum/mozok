@@ -660,6 +660,9 @@ class CodexChat(CodexRole, Chat):
             if isinstance(net, dict):
                 name, data = NETWORK_TOOL, {"host": str(net.get("host") or ""), "protocol": str(net.get("protocol") or ""), "command": command, **why}
             elif not command.strip():
+                if self.is_errand():            # ширші права без названої команди: людини поруч може не бути, а доручення обходиться без них
+                    self.emit("note", text="Доручення просило ширших прав, не назвавши команди: відмовлено.")
+                    return {"decision": "decline"}, ""
                 name, data = RIGHTS_TOOL, {"kind": str(p.get("kind") or ""), **why}
             else:
                 data = {"command": command, "cwd": str(p.get("cwd") or ""), **why}

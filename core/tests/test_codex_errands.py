@@ -2,7 +2,7 @@
 import base64, json, logging, os, pathlib, subprocess, sys, tempfile, threading, time, tomllib, types
 import _env  # noqa: F401 — ізольована тека даних
 from _codex_server import Server
-from aihome_cc import agent_choice as AC, chats as ch, codex_cli as C, codex_guard as CG, codex_roles as CX, errand_agent as EA, errands as er, paths, voice_ask as VA
+from aihome_cc import agent_choice as AC, chats as ch, codex_cli as C, codex_guard as CG, codex_roles as CX, chat_rules as RU, errand_agent as EA, errands as er, paths, voice_ask as VA
 
 ok = fail = 0
 def check(name, cond):
@@ -112,6 +112,44 @@ for src in (["C:/Users/x/.codex/AGENTS.md"], None):
     ways["sources"] = src; check(f"файл інструкцій користувача ({'є' if src else 'невідомо'}) — розмови немає", raises(lambda: q.send("ще", "voice:HA"), "AGENTS.md") and not q.alive())
 ways.clear(); on(True, False); check("Codex прибрали — відповідає інший", VA.conversation(f, "s1", "HA", tmp / "voice").PROVIDER == "claude")
 check("роль голосу: лише Mozok", CX.refusal("voice", "mcp__mozok__mozok_ha_states") is None and all(CX.refusal("voice", t) for t in ("Bash", "apply_patch", "request_user_input", "mcp__x__y")))
+
+def net(host, answer=None, rid=[200]):
+    """Codex просить мережу до host: (чи питали людину, що він почув). answer — (дозволити, завжди)."""
+    rid[0] += 1; n = x.seq
+    s.ask(rid[0], "item/commandExecution/requestApproval", itemId=f"n{rid[0]}", command="curl", cwd=str(work), networkApprovalContext={"host": host, "protocol": "https"})
+    settle(lambda: s.reply(rid[0]) or any(a["kind"] == "ask" and a["seq"] > n for a in x.events)); card = next((a for a in x.events if a["kind"] == "ask" and a["seq"] > n), None)
+    if card: x.answer(card["req"], *((False, "", "ui", False) if answer is None else (answer[0], "", "ui", answer[1])))
+    settle(lambda: s.reply(rid[0])); return card is not None, s.reply(rid[0])["result"]["decision"]
+on(False, True); ways.clear(); e = book(); reg.on_rule = e.rule_changed; r = e.save({**base, "title": "Мережа", "model": "m-big"}, "ui"); nid = r["id"]
+x, s = go(nid); check("«завжди» на мережу — лише до цієї адреси", net("a.example", (True, True)) == (True, "accept") and net("a.example") == (False, "accept") and net("evil.example") == (True, "decline"))
+check("…і в дорученні записано саме її", next(i for i in e.describe()["items"] if i["id"] == nid)["allow"] == ["CodexNetwork: https://a.example"])
+n = x.seq; s.ask(300, "item/commandExecution/requestApproval", itemId="r", command="", cwd=str(work)); settle(lambda: s.reply(300)); check("ширші права без команди — відмова без картки", s.reply(300)["result"]["decision"] == "decline" and not any(a["kind"] == "ask" and a["seq"] > n for a in x.events))
+check("загальні дозволи, дані раніше, більше не діють", RU.narrow(["CodexNetwork", "CodexPermissions", "CodexFolderWrite", "CodexInput", "Edit", "CodexNetwork: https://a.example"]) == ["Edit", "CodexNetwork: https://a.example"]
+      and RU.rule_of("CodexPermissions", {"kind": "x"}) is None and RU.rule_of("CodexFolderWrite", {"folder": "x"}) is None and RU.rule_of("CodexNetwork", {"host": "a b", "protocol": ""}) is None)
+s.done(); settle(lambda: not x.busy); x.stop()
+
+# ---- з Codex вийшли ----
+account["account"] = None; out = C.CodexCli(log, exe=lambda: "codex.exe", spawn=lambda argv: Server(argv, **account), background=False); reg.codex, kept = out, cli
+check("змінити назву доручення можна й без входу", e.save({**base, "id": nid, "title": "Інша назва", "provider": "codex", "model": "m-big"}, "ui")["title"] == "Інша назва")
+check("нова розмова з моделлю каже, що робити", raises(lambda: reg.create("x", str(work), "m-big", provider="codex"), out.describe()["problem"]) and out.describe()["problem"])
+reg.codex = cli; account.clear()
+check("зусилля — тієї самої моделі", raises(lambda: e.save({**base, "id": nid, "provider": "codex", "model": "m-small", "effort": "ultra"}, "ui")) and e.save({**base, "id": nid, "provider": "codex", "model": "m-small", "effort": "low"}, "ui")["effort"] == "low"
+      and EA.still({"provider": "codex", "model": "m-small", "effort": "ultra"}, reg) == ("m-small", ""))
+e._get(nid)["provider"] = "майбутній"; check("невідомий агент — у «Вхідних» одразу", any(p["id"] == "errand:" + nid and "не знає агента" in p["detail"] for p in e.problems()))
+
+# ---- голос: чужі хуки, власні інструкції, зміна вибору ----
+hk = lambda *names, **w: lambda rows: [*rows, *({**rows[0], "key": n, "currentHash": "h", "source": "user", "eventName": n, "command": "notes.cmd", **w} for n in names)]      # noqa: E731
+q = VA.conversation(f, "s3", "HA", tmp / "voice"); ways["hooks"] = hk("sessionStart", "userPromptSubmit", "stop"); q.send("Привіт", "voice:HA"); settle(lambda: q._turn_id and not q.owed)
+sent = json.dumps(servers[-1].sent); check("жоден хук користувача в голосі не діє", all(f'"{n}": {{"enabled": false}}' in sent for n in ("sessionStart", "userPromptSubmit", "stop"))); q.stop()
+ways["hooks"] = hk("sessionStart", isManaged=True); check("хук, якого не вимкнути, — розмови немає", raises(lambda: q.send("ще", "voice:HA"), "хук організації")); ways.clear()
+for k in ("model_instructions_file", "instructions"):
+    ways["cfg"] = {k: "мої нотатки"}; check(f"власні інструкції Codex ({k}) — розмови немає", raises(lambda: q.send("ще", "voice:HA"), "власні інструкції"))
+ways.clear(); ways["sources"] = ["AGENTS.md"]
+check("порада вибрати Claude Code — лише коли він є", raises(lambda: q.send("ще", "voice:HA"), "з теки .codex.")); on(True, True)
+check("…і вона помагає", raises(lambda: q.send("ще", "voice:HA"), "виберіть у налаштуваннях") and choice.set("claude") and VA.conversation(f, "s3", "HA", tmp / "voice").PROVIDER == "claude"); ways.clear(); choice.set("")
+check("без вибору людини розмова лишається", not AC.other(reg, q)); on(True, False)
+back = []; check("Codex зник на мить — розмова та сама", not AC.gone(reg, "codex", 5, lambda s: (back.append(s), have.update(codex="codex.exe"))) and back); on(True, False)
+check("зник зовсім — відповідає інший", AC.gone(reg, "codex", 0))
 
 # ---- хук окремим процесом ----
 def guard(tool, data, root=work, role="errand", cwd=work):

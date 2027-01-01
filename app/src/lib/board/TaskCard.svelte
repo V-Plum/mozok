@@ -2,6 +2,8 @@
   // Одна задача дошки: хто робить, що каже, і дії власника, можливі в цьому стані.
   import { locale, t } from "$lib/i18n.svelte";
   import type { BoardTask } from "$lib/board/board";
+  import { chats } from "$lib/core.svelte";
+  import { MODEL } from "$lib/chat/names";
   import Button from "$lib/ui/Button.svelte";
   import Dot from "$lib/ui/Dot.svelte";
 
@@ -11,7 +13,14 @@
     onchat: (id: string) => void; onedit: (task: BoardTask) => void; ondrop: (task: BoardTask) => void; onrelease: (task: BoardTask) => void;
   } = $props();
 
-  const MODELS = { opus: "Opus", sonnet: "Sonnet", haiku: "Haiku", fable: "Fable" };
+  // Моделі — того агента, який відповідає типово (AH-345): на комп'ютері може бути лише Codex.
+  let models = $state<[string, string][]>([]);
+  async function offer() {
+    giving = true;
+    const v = await chats().catch(() => null);
+    models = !v ? [] : v.choice?.now === "codex" ? (v.codex?.models ?? []).map((m) => [m.id, m.title]) : v.models.map((m) => [m, MODEL[m] ?? m]);
+    if (!models.some(([id]) => id === model)) model = "";
+  }
   const SILENT = 6 * 3600; // сесія ззовні мовчить довше — варто глянути, чи вона ще робить
   let reply = $state("");
   let asked: number | null = null; // питання, на яке почали писати відповідь: змінилось — ядро відмовить, а не прийме «так» на інше
@@ -75,7 +84,7 @@
   {#if giving && task.state === "open"}
     <div class="row">
       <label><span class="muted">{t("Модель")}</span>
-        <select bind:value={model}><option value="">{t("типова")}</option>{#each Object.entries(MODELS) as [id, name] (id)}<option value={id}>{name}</option>{/each}</select></label>
+        <select bind:value={model}><option value="">{t("типова")}</option>{#each models as [id, name] (id)}<option value={id}>{name}</option>{/each}</select></label>
       <label><span class="muted">{t("Не довше, хв")}</span><input type="number" min="0" max="240" step="1" bind:value={minutes} placeholder="—" /></label>
       <Button kind="accent" {busy} disabled={busy || badMinutes} onclick={give}>{t("Почати розмову")}</Button>
       <Button kind="ghost" onclick={() => (giving = false)}>{t("Скасувати")}</Button>
@@ -86,7 +95,7 @@
     {#if task.who?.chat && task.live !== "gone"}<Button onclick={() => onchat(task.who?.chat ?? "")}>{t("Відкрити розмову")}</Button>{/if}
     {#if canAct}
       {#if task.state === "proposed"}<Button kind="accent" disabled={busy} onclick={() => act({ accept: task.id }, t("Задача в черзі."))}>{t("Погодитись")}</Button>{/if}
-      {#if task.state === "open" && !giving}<Button disabled={busy} onclick={() => (giving = true)}>{t("Дати агентові")}</Button>{/if}
+      {#if task.state === "open" && !giving}<Button disabled={busy} onclick={offer}>{t("Дати агентові")}</Button>{/if}
       {#if task.state === "open" || held}<Button kind="ghost" disabled={busy} onclick={() => act({ close: { id: task.id, state: "done" } })}>{t("Зроблено")}</Button>{/if}
       {#if held || closed}<Button kind="ghost" disabled={busy} onclick={() => (held ? onrelease(task) : act({ release: task.id }, t("Задача знову в черзі.")))}>{t("Повернути в чергу")}</Button>{/if}
       {#if task.state === "open" || task.state === "proposed"}<Button kind="ghost" disabled={busy} onclick={() => onedit(task)}>{t("Змінити")}</Button>{/if}

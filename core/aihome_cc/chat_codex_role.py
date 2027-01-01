@@ -24,6 +24,8 @@ LATE = 5.0                               # с: за стільки Codex мав 
 HOOK_WAIT = 3700                         # с: довше, ніж людина може думати (3600). Не встиг би хук — Codex виконав би команду без нього
 OTHER = "Codex виконав не ту команду або не в тій теці, на які ви погодились, тож розмову зупинено."
 _NAME = re.compile(r"[A-Za-z0-9_-]+")
+_HOOKS_OFF = ("preToolUse", "permissionRequest", "preModelRequest", "postModelRequest")      # ті, що можуть змінити дію або те, що бачить модель
+_BASE = ("model_instructions_file", "experimental_instructions_file", "instructions")      # свій базовий промпт у config.toml: про нього Codex не повідомляє
 
 
 class CodexRole:
@@ -56,8 +58,10 @@ class CodexRole:
         return f" --role {role}{' --plan' if self._role_mode() == 'plan' else ''}{errand} --ask {path}"
 
     def _role_hooks(self, rows: list[dict]) -> dict:
-        """Власні хуки користувача: один міг би переписати команду після згоди людини, інший — погодитись за неї. У розмові з роллю їх вимкнено."""
-        rows = [h for h in rows if self._role() and h.get("eventName") in ("preToolUse", "permissionRequest") and h.get("enabled") is not False]
+        """Власні хуки користувача: один міг би переписати команду після згоди людини, інший — погодитись за неї. У розмові з роллю їх вимкнено.
+        У розмові з чужим пристроєм — усі до одного: хук початку сесії дописує в розмову слова користувача, а хук запиту виконався б на чужому тексті."""
+        role = self._role()
+        rows = [h for h in rows if role and (role in codex_roles.BARE or h.get("eventName") in _HOOKS_OFF) and h.get("enabled") is not False]
         if any(h.get("isManaged") or not h.get("key") for h in rows):
             raise ChatError("У Codex є хук організації, який може відповідати на запити замість вас, і вимкнути його не можна; розмову з роллю не почато.")
         return {h["key"]: {"enabled": False} for h in rows}
@@ -78,7 +82,10 @@ class CodexRole:
         if not role:
             return {}
         got = self._call(proc, "config/read", {"cwd": cwd, "includeLayers": False}, wait)
-        have = ((got or {}).get("config") or {}).get("mcp_servers") or {}
+        cfg = (got or {}).get("config") or {}
+        have = cfg.get("mcp_servers") or {}
+        if role in codex_roles.BARE and any(cfg.get(k) for k in _BASE):
+            raise ChatError("У налаштуваннях Codex задано власні інструкції (model_instructions_file), а запитання з пристрою їх бачити не має. " + self._way_out("Приберіть їх із config.toml"))
         if not isinstance(have, dict) or any(not _NAME.fullmatch(str(n)) for n in have):      # назву, яку не вписати в налаштування, не вимкнути
             raise ChatError("Не вдалося вимкнути чужі сервери MCP для розмови з роллю; розмову не почато.")
         return {"config": {**codex_roles.config(have), "mcp_servers.mozok.env.MOZOK_CHAT_KEY": self.key}, "developerInstructions": codex_roles.prompt(role, codex_roles.ERRAND_WORDS if role == codex_roles.ERRAND else agent_roles.ROLES[role]["prompt"], self._role_mode() == "plan")}
@@ -88,7 +95,10 @@ class CodexRole:
         додає до кожної розмови, і вимкнути його не можна. Codex сам каже, що додав: є хоч щось або не сказав — розмови немає."""
         if self._role() in codex_roles.BARE and got.get("instructionSources") != []:
             raise ChatError("Codex додає до кожної розмови ваш файл інструкцій AGENTS.md, а запитання з пристрою його бачити не має. "
-                            "Приберіть файл AGENTS.md з теки .codex або виберіть для нових розмов Claude Code.")
+                            + self._way_out("Приберіть файл AGENTS.md з теки .codex"))
+
+    def _way_out(self, fix: str) -> str:
+        return fix + (" або виберіть у налаштуваннях, що відповідає Claude Code." if self.reg.exe() else ".")
 
     def _role_said(self, text: str) -> str:
         """«$назва» у тексті вмикає вміння користувача: у запитанні з пристрою це лише слова."""

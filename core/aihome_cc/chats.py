@@ -255,9 +255,9 @@ class ChatRegistry:
             return CodexChat
         return Chat
 
-    def _offer(self, provider: str) -> tuple[tuple, tuple]:
-        """Моделі й зусилля, з яких можна вибирати для цього провайдера."""
-        return (self.codex.models(), self.codex.efforts()) if provider == "codex" and self.codex is not None else (MODELS, EFFORTS)
+    def _offer(self, provider: str, model: str = "") -> tuple[tuple, tuple]:
+        """Моделі й зусилля, з яких можна вибирати для цього провайдера; зусилля — названої моделі."""
+        return (self.codex.models(), self.codex.efforts(model)) if provider == "codex" and self.codex is not None else (MODELS, EFFORTS)
 
     def _guard_check(self) -> None:
         try:
@@ -456,7 +456,9 @@ class ChatRegistry:
                 raise ChatError("Codex не знайдено на цьому комп'ютері.")
         elif not self.exe():
             raise ChatError("Claude Code не знайдено на цьому комп'ютері.")
-        models, efforts = self._offer(provider)
+        models, efforts = self._offer(provider, model)
+        if provider == "codex" and (model or effort) and not models:       # ще не ввійшли: «невідома модель» нічого б не пояснила
+            raise ChatError(self.codex.problem())
         cwd = (cwd or DEFAULT_CWD).strip()
         if not self.is_folder(cwd):
             raise ChatError(f"Теки {cwd} немає.")

@@ -39,7 +39,7 @@ def conversation(facade, session: str, name: str, folder: pathlib.Path = FOLDER)
             raise ChatError(str(e)) from e
     for chat in list(facade.chats.chats.values()):
         if chat.meta.get("guest") == session and agent_roles.role_of(chat.meta) == ROLE and chat.meta.get("cwd") == cwd \
-                and agent_choice.installed(facade.chats, chat.PROVIDER):      # агента прибрали з комп'ютера — відповість інший
+                and not agent_choice.other(facade.chats, chat):
             return chat
     chat = facade.chats.create(f"Голос: {name}", cwd=cwd, role=ROLE, budget=dict(BUDGET))
     chat.meta["guest"] = session

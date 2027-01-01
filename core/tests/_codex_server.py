@@ -45,7 +45,7 @@ class Server:
         elif me == "model/list": say({"data": [{"id": "m-big", "displayName": "Big", "supportedReasoningEfforts": [{"reasoningEffort": "low"}, {"reasoningEffort": "ultra"}], "isDefault": True},
                                                {"id": "m-small", "displayName": "Small", "supportedReasoningEfforts": [{"reasoningEffort": "low"}]}, {"id": "m-old", "hidden": True}, {"id": "bad name\n"}]})
         elif me == "account/rateLimits/read": say({"rateLimits": {"primary": {"usedPercent": 12, "windowDurationMins": 300, "resetsAt": time.time() + 900}, "secondary": {"usedPercent": 5, "windowDurationMins": 10080, "resetsAt": time.time() + 9000}}})
-        elif me == "config/read": say({"config": {"mcp_servers": w.get("mcp", {"mozok": {}, "foreign": {}})}})
+        elif me == "config/read": say({"config": {"mcp_servers": w.get("mcp", {"mozok": {}, "foreign": {}}), **w.get("cfg", {})}})
         elif me == "hooks/list":
             rows = [{"key": f"k{k}", "currentHash": f"h{k}", "eventName": e, "source": "sessionFlags", "handlerType": "command", "enabled": True, "trustStatus": "untrusted",
                      "command": next(a for a in self.argv if a.startswith(f"hooks.{e[0].upper() + e[1:]}="))} for k, e in enumerate(("preToolUse", "postToolUse"))]

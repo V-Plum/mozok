@@ -67,9 +67,9 @@ def _hhmm(v) -> str:
     return f"{int(m[1]):02d}:{m[2]}"
 
 
-def clean(raw: dict, exists=os.path.isdir, offer=None) -> dict:
+def clean(raw: dict, exists=os.path.isdir, offer=None, was: dict | None = None) -> dict:
     """Опис доручення з того, що надіслало вікно: лише відомі поля, перевірені. Хибне — ErrandError.
-    offer(provider) → (моделі, зусилля); None — моделі Codex не звіряються (спитати його можна не завжди)."""
+    was — записане раніше; offer(provider, model) → (моделі, зусилля); None — моделі Codex не звіряються (спитати його можна не завжди)."""
     if not isinstance(raw, dict):
         raise ErrandError("Доручення: очікується опис із назвою, підказкою й розкладом.")
     title = " ".join(str(raw.get("title") or "").split())[:60]
@@ -100,7 +100,7 @@ def clean(raw: dict, exists=os.path.isdir, offer=None) -> dict:
         raise ErrandError("Такої ролі немає.")
     if role:
         out["role"] = role
-    out.update(errand_agent.clean(raw, offer))
+    out.update(errand_agent.clean(raw, offer, was))
     try:
         budget = budget_of(raw.get("budget")) if raw.get("budget") is not None else dict(DEFAULT_BUDGET)
     except ChatError as e:
@@ -466,8 +466,10 @@ class Errands:
         with self._lock:
             lost = [{"id": "errand:" + r["id"], "title": f"Доручення «{r['title']}» не запускається", "detail": ROLE_LOST}
                     for r in self._items if agent_roles.role_of(r) == "?" and not r.get("paused")]
+            lost += [{"id": "errand:" + r["id"], "title": f"Доручення «{r['title']}» не запускається", "detail": "Mozok не знає агента, якому його доручено. Відкрийте доручення й виберіть агента."}
+                     for r in self._items if (r.get("provider") or "claude") not in errand_agent.PROVIDERS and agent_roles.role_of(r) != "?" and not r.get("paused")]
             return lost + [{"id": "errand:" + r["id"], "title": f"Доручення «{r['title']}» не запустилось", "detail": (r.get("last") or {}).get("note", "")}
-                    for r in self._items if agent_roles.role_of(r) != "?" and (r.get("last") or {}).get("ok") is False and not r.get("paused")
+                    for r in self._items if agent_roles.role_of(r) != "?" and (r.get("provider") or "claude") in errand_agent.PROVIDERS and (r.get("last") or {}).get("ok") is False and not r.get("paused")
                     and now - ((r.get("last") or {}).get("at") or 0) < FAIL_SHOWN]
 
     # ---- дії власника ----
@@ -481,7 +483,11 @@ class Errands:
             with self._lock:
                 raw = {**raw, "telegram": self._get(str(raw["id"])).get("telegram") is True}
         chats = getattr(self.facade, "chats", None)
-        new = clean(raw, exists=chats.is_folder if getattr(chats, "place", None) is not None else os.path.isdir, offer=getattr(chats, "_offer", None))      # теку агентів, що живуть окремо, бачать лише вони
+        was = None
+        if isinstance(raw, dict) and raw.get("id"):
+            with self._lock:
+                was = dict(self._get(str(raw["id"])))
+        new = clean(raw, exists=chats.is_folder if getattr(chats, "place", None) is not None else os.path.isdir, offer=getattr(chats, "_offer", None), was=was)      # теку агентів, що живуть окремо, бачать лише вони
         with self._change():
             eid = str(raw.get("id") or "") if isinstance(raw, dict) else ""
             if eid:

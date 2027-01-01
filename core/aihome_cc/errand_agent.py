@@ -11,18 +11,20 @@ PROVIDERS = ("claude", "codex")
 _NAME = re.compile(r"[\w.:/-]{1,80}")
 
 
-def clean(raw: dict, offer=None) -> dict:
+def clean(raw: dict, offer=None, was: dict | None = None) -> dict:
     """{provider?, model, effort} з перевіреного опису. Моделі Codex знає лише він сам: без offer приймаємо будь-яку назву,
-    а чи вона ще є, видно під час запуску (`still`)."""
+    а чи вона ще є, видно під час запуску (`still`). was — записане раніше: те, чого людина не міняла, не перевіряємо."""
     provider = raw.get("provider") or "claude"
     if provider not in PROVIDERS:
         raise AgentError("Невідомий провайдер.")
     model, effort = str(raw.get("model") or ""), str(raw.get("effort") or "")
-    if provider == "codex" and offer is None:
+    models, efforts = offer(provider, model) if offer is not None and (model or effort) else ((), ()) if provider == "codex" else (MODELS, EFFORTS)
+    if was and (was.get("provider") or "claude", was.get("model") or "", was.get("effort") or "") == (provider, model, effort):
+        pass
+    elif provider == "codex" and not models:      # переліку немає: Codex не ввійшов або мовчить — це не привід не зберегти доручення
         if any(x and not _NAME.fullmatch(x) for x in (model, effort)):
             raise AgentError("Невідома модель чи зусилля.")
     elif model or effort:
-        models, efforts = offer(provider) if offer is not None else (MODELS, EFFORTS)
         model, effort = _pick(model, models), _pick(effort, efforts)
     return {**({"provider": provider} if provider != "claude" else {}), "model": model, "effort": effort}
 
@@ -50,8 +52,9 @@ def still(r: dict, reg) -> tuple[str, str]:
     model, effort = r.get("model") or "", r.get("effort") or ""
     if r.get("provider") != "codex" or not (model or effort) or reg.codex is None:
         return model, effort
-    models, efforts = reg._offer("codex")
-    return model if not models or model in models else "", effort if not efforts or effort in efforts else ""
+    models, _all = reg._offer("codex")
+    model = model if model in models else ""
+    return model, effort if effort in reg._offer("codex", model)[1] else ""
 
 
 def offers(chats) -> dict:
