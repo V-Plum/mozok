@@ -38,6 +38,7 @@ GRAB = 8                       # с на знімок вікна: завислу
 WIDTHS = {"wide": 1280, "phone": 412}
 MAX_HEIGHT = 2600
 WAIT_PAGE, SETTLE = 30.0, 2.5
+START = 45.0                   # перша відповідь браузера: на завантаженій машині він піднімається довше за 20 с
 NO_WINDOW_HERE = "Знімок вікна працює лише у Windows."
 SENT = "Зображення отримає агент, а з ним — і сервіс його моделі. Mozok його не зберігає."
 SENT_BOARD = "Якщо на дашборді є камери, їх теж буде видно. " + SENT
@@ -292,7 +293,7 @@ def _shoot(exe: str, url: str, tok: str, path: str, view: str, width: int) -> tu
     guard.daemon = True
     guard.start()
     try:
-        room = b.cmd("Target.createBrowserContext")["browserContextId"]      # як InPrivate: сховище сторінок — лише в пам'яті
+        room = b.cmd("Target.createBrowserContext", timeout=START)["browserContextId"]      # як InPrivate: сховище сторінок — лише в пам'яті
         target = b.cmd("Target.createTarget", url="about:blank", browserContextId=room)["targetId"]
         s = b.cmd("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
         js = lambda text: (b.cmd("Runtime.evaluate", s, expression=text, returnByValue=True).get("result") or {}).get("value")      # noqa: E731
