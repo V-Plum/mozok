@@ -420,8 +420,13 @@ class ChatRegistry:
             "args": [str(pathlib.Path(__file__).with_name("chat_perm.py"))],
             "env": {"MOZOK_CORE": self.core_url, "MOZOK_CHAT": chat.meta["id"], "MOZOK_CHAT_KEY": chat.key}},
             **extra}})
+        return self.private_file(p.name, text)
+
+    def private_file(self, name: str, text: str) -> pathlib.Path | str:
+        """Файл для запуску CLI в теці, закритій від агентів."""
         if self.place is not None:
-            return self.place.private_file(p.name, text)
+            return self.place.private_file(name, text)
+        p = self.dir / name
         p.write_text(text, encoding="utf-8")
         return p
 
@@ -468,7 +473,7 @@ class ChatRegistry:
                 "model": _pick(model, models), "effort": _pick(effort, efforts), "mode": _pick(mode, MODES) or "manual",
                 "created": round(self.now()), "last": None, "started": False, **({"budget": budget} if budget else {}),
                 **({"role": role} if role else {}),
-                **({"snapshot": True} if snapshot is True and (not role or agent_roles.ROLES[role]["snapshot"]) else {}), **({"about": about} if about else {})}
+                **({"snapshot": True} if snapshot is True and (not role or agent_roles.get(role)["snapshot"]) else {}), **({"about": about} if about else {})}
         chat = self._kind(provider)(self, meta)
         self.chats[meta["id"]] = chat
         self.save()
@@ -512,7 +517,7 @@ class ChatRegistry:
         c.stop()
         del self.chats[cid]
         self.save()
-        for p in (c.file, self.dir / f"{cid}.mcp.json", self.dir / f"guard.{cid}.settings.json", self.dir / f"guard.{cid}.errand.settings.json"):   # події показу; сама сесія Claude лишається у його сховищі
+        for p in (c.file, self.dir / f"{cid}.mcp.json", self.dir / f"{cid}.role.txt", self.dir / f"guard.{cid}.settings.json", self.dir / f"guard.{cid}.errand.settings.json"):   # події показу; сама сесія Claude лишається у його сховищі
             try:
                 p.unlink()
             except OSError:

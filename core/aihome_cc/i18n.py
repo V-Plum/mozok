@@ -15,6 +15,31 @@ from . import i18n_plan
 LANGS = ("uk", "en")
 
 EN = {
+    "Дім": "Home",
+    "Пристрої, історія, автоматизації, камери, дашборди, модель дому": "Devices, history, automations, cameras, dashboards, the home model",
+    "Оновлення та перезапуски Home Assistant": "Home Assistant updates and restarts",
+    "Роутер, точки доступу, пристрої в мережі": "Router, access points, devices on the network",
+    "Огляд, журнал, завдання, дії, сповіщення, сесії агентів, налаштування": "Overview, journal, jobs, actions, notifications, agent sessions, setup",
+    "Дошка": "Board",
+    "Задачі для агентів": "Tasks for agents",
+    "Читати файли": "Read files",
+    "Будь-які файли на цьому комп'ютері, крім ключів Mozok": "Any files on this computer except Mozok's keys",
+    "Правити файли": "Edit files",
+    "Разом із читанням": "Includes reading",
+    "Виконувати команди": "Run commands",
+    "Командою можна прочитати чи змінити що завгодно, зокрема файли": "A command can read or change anything, files included",
+    "Шукати в інтернеті": "Search the web",
+    "Пошук і читання сторінок": "Searching and reading pages",
+    "Власні ролі агентів змінено не через Mozok: жодна з них не діє, розмови й доручення з ними не запускаються.": "Your own agent roles were changed outside Mozok: none of them works, and chats and errands with them do not start.",
+    "Сховище паролів зараз не відповідає, тож власні ролі агентів ще не звірено: доки це так, вони не діють.": "The password store is not responding, so your own agent roles are not verified yet: until then they do not work.",
+    "Дайте ролі назву.": "Give the role a name.",
+    "Опис ролі неповний.": "The role's description is incomplete.",
+    "Роль без жодної можливості нічого не зробить: виберіть хоч одну.": "A role with no capabilities can do nothing: choose at least one.",
+    "Такої ролі вже немає. Оновіть сторінку.": "This role no longer exists. Reload the page.",
+    "Роль із такою назвою вже є.": "A role with this name already exists.",
+    "Роль не записалась на диск. Спробуйте ще раз.": "The role could not be written to disk. Try again.",
+    "Роль розмови змінено: агент продовжить із новою з наступного повідомлення.": "The chat's role was changed: the agent will go on with the new one from the next message.",
+    "Власні ролі агентів, змінені не через Mozok, переглянуто: перелік почато заново": "Agent roles changed outside Mozok were reviewed: the list was started over",
     "Zigbee2MQTT не надсилає звітів: чи не замовк котрийсь датчик Zigbee, видно лише з доступності в Home Assistant.": "Zigbee2MQTT is not sending reports: whether a Zigbee sensor has gone silent shows only from its availability in Home Assistant.",
     "Zigbee2MQTT не надсилає звітів: чи не замовк котрийсь датчик Zigbee, зараз не видно.": "Zigbee2MQTT is not sending reports: whether a Zigbee sensor has gone silent cannot be seen right now.",
     "Датчики Zigbee: зв'язок не перевіряється": "Zigbee sensors: not being checked for silence",
@@ -1386,7 +1411,15 @@ def _adapt_text(body: str) -> str:
     return "Before → after:\n" + "\n".join(_adapt_line(x) for x in body.split("\n")) + (f"\n\nWhy (the agent's words): {why.removesuffix(late)}{tail}" if sep else "")
 
 
+_FIELD_EN = {"Назва": "Name", "Пояснення": "Note", "Вказівки агентові": "Instructions"}       # поля власної ролі
 _PATTERNS = [
+    (re.compile(r"^Роль агентів «(.+)»: збережено$", re.S), "Agent role “{0}” saved", ()),
+    (re.compile(r"^Роль агентів «(.+)»: вилучено$", re.S), "Agent role “{0}” removed", ()),
+    (re.compile(r"^Роль «(.+)» ще використовують: розмов — (\d+), доручень — (\d+)\. Закрийте розмови й виберіть дорученням іншу роль\.$", re.S), "The role “{0}” is still in use: chats — {1}, errands — {2}. Close the chats and choose another role for the errands.", ()),
+    (re.compile(r"^Зараз працює розмова з цією роллю: «(.+)»\. Дочекайтесь кінця ходу або зупиніть його\.$", re.S), "A chat with this role is working now: “{0}”. Wait for the turn to end or stop it.", ()),
+    (re.compile(r"^Власних ролей уже (\d+); вилучіть зайву\.$"), "There are already {0} roles of your own; remove one you do not need.", ()),
+    (re.compile(r"^(Назва|Пояснення|Вказівки агентові): не більше (\d+) знаків\.$"), lambda a, b: f"{_FIELD_EN[a]}: at most {b} characters.", ()),
+    (re.compile(r"^(Назва|Пояснення|Вказівки агентові): недозволені знаки\.$"), lambda a: f"{_FIELD_EN[a]}: characters that are not allowed.", ()),
     (re.compile(r"^Ключ сховища паролів не читається \((\w+)\)\. Перевірте /etc/mozok/vault\.key\.$"), "The key to the password store cannot be read ({0}). Check /etc/mozok/vault.key.", ()),
     (re.compile(r"^Файл паролів не (читається|записується) \((\w+)\): (.+)\.$"), lambda how, e, p: f"The password file cannot be {'read' if how == 'читається' else 'written'} ({e}): {p}.", ()),
     (re.compile(r"^Файл паролів зник: (.+)\. Поверніть його з копії\. Щоб почати з порожнього й ввести паролі заново, видаліть (.+)\.$"),
@@ -2070,7 +2103,7 @@ def tr(s, lang: str = "uk", plugins: bool = True):
     return s
 
 
-_RAW = ("records", "input", "shown_params", "args")   # налаштування копій (їх редагують) і дані, які агент дав дії чи інструменту (їх схвалюють): як є
+_RAW = ("records", "input", "shown_params", "args", "own")   # налаштування копій і власні ролі (їх редагують) і дані, які агент дав дії чи інструменту (їх схвалюють): як є
 _FIELDS = ("title", "detail", "label", "summary", "target", "result", "error", "schedule", "note", "keeps", "reason", "hint")
 
 

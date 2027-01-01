@@ -16,6 +16,7 @@
   import Jobs from "$lib/pages/Jobs.svelte";
   import Journal from "$lib/pages/Journal.svelte";
   import Memory from "$lib/pages/Memory.svelte";
+  import Roles from "$lib/roles/Roles.svelte";
   import Network from "$lib/pages/Network.svelte";
   import OwnerEntry from "$lib/pages/OwnerEntry.svelte";
   import Overview from "$lib/pages/Overview.svelte";
@@ -65,7 +66,7 @@
   let slim = $state(localStorage.getItem("cc.slim") === "1"); // бічну панель згорнуто до значків
   $effect(() => localStorage.setItem("cc.slim", slim ? "1" : "0"));
   let dataTab = $state<"model" | "collector" | "store">("model");
-  let agentView = $state<"chats" | "errands" | "memory" | "terminals">((["terminals", "errands", "memory"] as const).find((v) => v === localStorage.getItem("cc.agents")) ?? "chats");
+  let agentView = $state<"chats" | "errands" | "roles" | "memory" | "terminals">((["terminals", "errands", "roles", "memory"] as const).find((v) => v === localStorage.getItem("cc.agents")) ?? "chats");
   $effect(() => localStorage.setItem("cc.agents", agentView));
   $effect(() => { if (core.features?.demo && agentView === "terminals") agentView = "chats"; });   // у демо термінали порожні
   const overall = $derived<Health>(!core.online && core.problem ? "crit" : !core.seen ? "unknown" : !core.online ? "crit" : (st?.state ?? "unknown"));
@@ -115,7 +116,7 @@
   const agentPage = $derived(pages.some((p) => p.id === "agents"));
   const places = $derived([
     ...pages.map((p) => ({ id: p.id as string, page: p.id as string, title: p.title() })),
-    ...(agentPage ? [{ id: "agents.chats", title: t("Розмови") }, { id: "agents.errands", title: t("Доручення") }, { id: "agents.memory", title: t("Пам'ять") }, ...(core.features?.demo ? [] : [{ id: "agents.terminals", title: t("Термінали") }])].map((x) => ({ ...x, page: "agents", under: t("Агенти") })) : []),
+    ...(agentPage ? [{ id: "agents.chats", title: t("Розмови") }, { id: "agents.errands", title: t("Доручення") }, { id: "agents.roles", title: t("Ролі") }, { id: "agents.memory", title: t("Пам'ять") }, ...(core.features?.demo ? [] : [{ id: "agents.terminals", title: t("Термінали") }])].map((x) => ({ ...x, page: "agents", under: t("Агенти") })) : []),
     ...(pages.some((p) => p.id === "data") ? [{ id: "data.model", title: t("Модель будинку") }, { id: "data.collector", title: t("Колектор") }, { id: "data.store", title: t("База") }].map((x) => ({ ...x, page: "data", under: t("Дані") })) : []),
   ]);
   function openPlace(id: string) {
@@ -229,7 +230,7 @@
     <header class="bar">
       <h1>{current.title()}</h1>
       {#if page === "agents"}
-        <Seg bind:value={agentView} label={t("Агенти")} options={[["chats", t("Розмови")], ["errands", t("Доручення")], ["memory", t("Пам'ять")], ...(core.features?.demo ? [] : [["terminals", core.features?.helper ? t("Термінали й {name}", { name: core.features.helper }) : t("Термінали")] as [typeof agentView, string]])]} />
+        <Seg bind:value={agentView} label={t("Агенти")} options={[["chats", t("Розмови")], ["errands", t("Доручення")], ["roles", t("Ролі")], ["memory", t("Пам'ять")], ...(core.features?.demo ? [] : [["terminals", core.features?.helper ? t("Термінали й {name}", { name: core.features.helper }) : t("Термінали")] as [typeof agentView, string]])]} />
       {:else if page === "data"}
         <Seg bind:value={dataTab} label={t("Дані")} options={[["model", t("Модель будинку")], ["collector", t("Колектор")], ["store", t("База")]]} />
       {/if}
@@ -266,7 +267,7 @@
         {:else if page === "updates"}
           <Updates {toast} onsetup={() => (page = "settings")} onchat={openChat} />
         {:else if page === "agents"}
-          {#if agentView === "chats"}<Chats {toast} onsetup={remote() ? undefined : openWizard} />{:else if agentView === "errands"}<Errands {toast} onchat={openChat} />{:else if agentView === "memory"}<Memory {toast} />{:else}<Agents {toast} />{/if}
+          {#if agentView === "chats"}<Chats {toast} onsetup={remote() ? undefined : openWizard} />{:else if agentView === "errands"}<Errands {toast} onchat={openChat} />{:else if agentView === "roles"}<Roles {toast} />{:else if agentView === "memory"}<Memory {toast} />{:else}<Agents {toast} />{/if}
         {:else if page === "data"}
           <Data {toast} start={sub} bind:tab={dataTab} />
         {:else if page === "journal"}

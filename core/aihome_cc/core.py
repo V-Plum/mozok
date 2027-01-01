@@ -175,6 +175,8 @@ class AppCore:
         self.facade.adapt = adapt_mod.Adapt(self.facade, self.log, seal=self.seal)
         adapt_mod.register(self.facade.checks, self.facade.adapt)
         self.facade.vitals = Vitals(self.facade, self.log)
+        from .role_store import RoleStore
+        self.facade.roles = RoleStore(self.facade, self.log, seal=self.seal)         # AH-302: до розмов і доручень — вони питають, чи є така роль
         self.facade.chats = ChatRegistry(self.log, f"http://127.0.0.1:{self.config.get('http.port', 8787)}", place=place, seal=self.seal, codex=codex)
         self.facade.chats.perms.tell = lambda action, ok, text: self.facade.journal.add("ядро", action, ok, text)
         for action, ok, text in self.facade.chats.perms.notes:                       # що печатка сказала про дозволи розмов

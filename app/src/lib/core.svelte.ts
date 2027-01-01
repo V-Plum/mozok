@@ -443,6 +443,12 @@ export async function shutdownCore(deliberate: boolean): Promise<void> {
   await call("/api/v1/shutdown", { deliberate });
 }
 /** Доручення агентам за розкладом (AH-203). */
+export async function rolesGet(): Promise<import("./roles/types").RolesInfo> {
+  return call("/api/v1/roles");
+}
+export async function rolesPost(body: Record<string, unknown>): Promise<import("./roles/types").RolesInfo> {
+  return call("/api/v1/roles", body);
+}
 export async function errandsGet(): Promise<ErrandsInfo> {
   return call<ErrandsInfo>("/api/v1/errands");
 }

@@ -28,7 +28,7 @@ def agents_off(facade) -> str:
     """Чому агентів немає: у цій системі їх не можна пускати (AH-321) або їх вимкнено в налаштуваннях."""
     return getattr(facade, "agents_why", "") or AGENTS_OFF
 # Без агентів (agents.enabled: false): усе, що запускає Claude Code, хост терміналів чи читає їхні налаштування.
-AGENT_WRITES = ("/api/v1/agents", "/api/v1/chats", "/api/v1/memory", "/api/v1/errands", "/api/v1/board", "/api/v1/opinion", "/api/v1/mentions", "/api/v1/updates/review", "/api/v1/voice/turn")
+AGENT_WRITES = ("/api/v1/agents", "/api/v1/chats", "/api/v1/memory", "/api/v1/errands", "/api/v1/roles", "/api/v1/board", "/api/v1/opinion", "/api/v1/mentions", "/api/v1/updates/review", "/api/v1/voice/turn")
 AGENT_ALL = ("/api/v1/mcp",)
 AGENT_SETUP = ("assistant_plugin", "terminal", "host_start", "chat")     # кроки майстра, що запускають агента чи пишуть у його налаштування
 

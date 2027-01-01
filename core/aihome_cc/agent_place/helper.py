@@ -50,7 +50,7 @@ def token(text: str) -> None:
 
 def guard(chat: str, errand_root: str = "", role: str = "") -> None:
     from ..agents import guard_settings
-    if role and not agent_roles.known(role):
+    if role and agent_roles.get(role) is None:
         raise ValueError("невідома роль")
     guard_works()
     guard_settings(CHATS, errand_root or None, undo_dir=str(UNDO / _name(chat)), chat=_name(chat), role=role)

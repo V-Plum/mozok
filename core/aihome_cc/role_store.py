@@ -1,0 +1,225 @@
+"""Сховище власних ролей (AH-302): `state/agent_roles.json` під печаткою.
+
+Роль звужує агента, тож підмінений файл міг би її розширити. Тому діє лише звірене: файл змінено не через Mozok, сховище паролів
+мовчить чи файл не читається — жодної власної ролі немає, і розмови та доручення з ними не запускаються (agent_roles: «невідома»).
+
+Зміна діє з наступного запуску: вільні розмови з цією роллю зупиняємо, а доки хоч одна працює, роль не змінюється.
+"""
+from __future__ import annotations
+import json
+import os
+import pathlib
+import secrets
+import threading
+import time
+
+from . import agent_roles, own_roles, paths
+from .agents import AgentError
+from .file_seal import DOWN, EVERY, FileSeal
+from .seal import OFF, OK
+
+FILE = paths.STATE / "agent_roles.json"
+SEAL = "agent_roles"
+MAX = 30
+CHANGED = "Власні ролі агентів змінено не через Mozok: жодна з них не діє, розмови й доручення з ними не запускаються."
+SILENT = "Сховище паролів зараз не відповідає, тож власні ролі агентів ще не звірено: доки це так, вони не діють."
+
+
+class RoleError(AgentError):
+    """Відмова з текстом для людини."""
+
+
+def _text(raw, key: str, limit: int, what: str, lines: bool = False) -> str:
+    v = raw.get(key)
+    if v is None:
+        return ""
+    if not isinstance(v, str) or len(v) > limit:
+        raise RoleError(f"{what}: не більше {limit} знаків.")
+    if any(ord(c) < 32 and not (lines and c in "\n\t\r") or 0xD800 <= ord(c) < 0xE000 for c in v):
+        raise RoleError(f"{what}: недозволені знаки.")
+    return v.replace("\r\n", "\n").replace("\r", "\n").strip()
+
+
+def clean(raw: dict) -> dict:
+    """Роль із форми; чужих полів не зберігаємо."""
+    title = _text(raw, "title", own_roles.MAX_TITLE, "Назва")
+    if not title:
+        raise RoleError("Дайте ролі назву.")
+    areas, cli = raw.get("areas"), raw.get("cli")
+    if not isinstance(areas, dict) or not isinstance(cli, list):
+        raise RoleError("Опис ролі неповний.")
+    r = {"title": title, "note": _text(raw, "note", own_roles.MAX_NOTE, "Пояснення"), "text": _text(raw, "text", own_roles.MAX_TEXT, "Вказівки агентові", True),
+         "areas": {k: v for k, v in areas.items() if v}, "cli": [c for c in own_roles.CLI if c in cli or c == "files" and "edit" in cli], "ask": raw.get("ask") is not False}
+    if not own_roles.shape(r) or any(not isinstance(c, str) or c not in own_roles.CLI for c in cli):
+        raise RoleError("Опис ролі неповний.")
+    if not r["areas"] and not r["cli"]:
+        raise RoleError("Роль без жодної можливості нічого не зробить: виберіть хоч одну.")
+    return r
+
+
+class RoleStore:
+    def __init__(self, facade, log, path: pathlib.Path = FILE, seal=None):
+        self.facade, self.log, self.path = facade, log, path
+        self._lock = threading.RLock()
+        self.seal = FileSeal(seal, SEAL)
+        self.problem = ""
+        self._rows: list[dict] = []          # прочитане з файла; діє лише опубліковане
+        there, raw = True, None
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            there, raw = False, []
+        except (OSError, ValueError) as e:
+            log.warning("ролі агентів: файл не читається (%s)", type(e).__name__)
+        good = isinstance(raw, list) and all(own_roles.shape(r) and own_roles.ID.fullmatch(str(r.get("id"))) for r in raw)
+        self._rows = raw if good else []
+        self._readable = good
+        own_roles.publish([])
+        st = self.seal.check(self._payload(raw if isinstance(raw, list) else [{"?": "зіпсований файл"}]))
+        self._settle(st, there)
+        if self.problem == SILENT:           # розмова з роллю питати сховище не може: звіряємо самі, щойно воно відповість
+            threading.Thread(target=self._wait_for_seal, name="roles-seal", daemon=True).start()
+
+    def _wait_for_seal(self) -> None:
+        while self.seal.waiting:
+            time.sleep(EVERY)
+            self.verify()
+
+    def _settle(self, st: str, there: bool = True) -> None:
+        """Файл, якого Mozok ніколи не запечатував, але в якому вже є ролі, — теж чужий: версій без печатки не було."""
+        if self._readable and (self.seal.seal is None or st == OK or not self._rows and st not in (OFF, "bad")):
+            self.problem = ""
+            own_roles.publish(self._rows)
+        elif st == OFF:
+            self.problem = SILENT if there else ""
+        else:
+            self._rows, self.problem = [], CHANGED
+            self._say("roles.unsigned", False, CHANGED)
+
+    def _say(self, action: str, ok: bool, text: str) -> None:
+        try:
+            self.facade.journal.add("ядро", action, ok, text)
+        except Exception as e:               # noqa: BLE001 — рядок журналу не вартий старту ядра
+            self.log.warning("ролі агентів: рядок журналу не записано (%r)", e)
+
+    def verify(self, force: bool = False) -> None:
+        """Сховище мовчало на старті: щойно відповість, звірити прочитане."""
+        with self._lock:
+            st = self.seal.again(force)
+            if st is not None:
+                self._settle(st)
+
+    @staticmethod
+    def _payload(rows) -> bytes:
+        return json.dumps(rows, ensure_ascii=False, sort_keys=True).encode("utf-8")
+
+    # ---- для вікна ----
+    def describe(self) -> dict:
+        self.verify()
+        with self._lock:
+            # own — слова людини: переклад їх не чіпає (i18n._RAW)
+            return {"own": [dict(r, used=self._used(r["id"])) for r in own_roles.listed()], "detail": self.problem, "changed": self.problem == CHANGED, "max": MAX,
+                    "builtin": [r for r in agent_roles.describe() if not r.get("own") and not r.get("hidden")],
+                    "areas": [{"id": k, "title": t, "note": n} for k, (t, n, _names) in own_roles.AREAS.items()],
+                    "cli": [{"id": k, "title": t, "note": n} for k, (t, n) in own_roles.CLI.items()],
+                    "limits": {"title": own_roles.MAX_TITLE, "note": own_roles.MAX_NOTE, "text": own_roles.MAX_TEXT}}
+
+    def _chats(self, role: str) -> list:
+        reg = getattr(self.facade, "chats", None)
+        return [c for c in list(reg.chats.values()) if c.meta.get("role") == role] if reg is not None else []
+
+    def _used(self, role: str) -> dict:
+        er = getattr(self.facade, "errands", None)
+        return {"chats": len(self._chats(role)), "errands": er.with_role(role) if er is not None else 0}
+
+    def save(self, raw: dict) -> dict:
+        row, rid = clean(raw), raw.get("id")
+        with self._lock:
+            self._ready()
+            rows = list(self._rows)
+            at = next((i for i, r in enumerate(rows) if r["id"] == rid), None)
+            if rid is not None and at is None:
+                raise RoleError("Такої ролі вже немає. Оновіть сторінку.")
+            if any(r["title"].casefold() == row["title"].casefold() and r["id"] != rid for r in rows) or self._taken(row["title"]):
+                raise RoleError("Роль із такою назвою вже є.")
+            if at is None:
+                if len(rows) >= MAX:
+                    raise RoleError(f"Власних ролей уже {MAX}; вилучіть зайву.")
+                row["id"] = "own-" + secrets.token_hex(4)
+                rows.append(row)
+            else:
+                row["id"] = rid
+                if row == rows[at]:
+                    return row
+                self._idle(rid)
+                rows[at] = row
+            self._write(rows)
+            self._restart(row["id"])
+        return row
+
+    def remove(self, rid: str) -> str:
+        with self._lock:
+            self._ready()
+            row = next((r for r in self._rows if r["id"] == rid), None)
+            if row is None:
+                raise RoleError("Такої ролі вже немає. Оновіть сторінку.")
+            used = self._used(rid)
+            if used["chats"] or used["errands"]:
+                raise RoleError(f"Роль «{row['title']}» ще використовують: розмов — {used['chats']}, доручень — {used['errands']}. Закрийте розмови й виберіть дорученням іншу роль.")
+            self._write([r for r in self._rows if r["id"] != rid])
+            return row["title"]
+
+    def accept(self) -> None:
+        """Людина прочитала, що файл змінено не через Mozok: починаємо з порожнього переліку."""
+        with self._lock:
+            self.verify(True)
+            if self.problem == CHANGED:
+                self._write([])
+
+    def _ready(self) -> None:
+        self.verify(True)
+        if self.problem:
+            raise RoleError(self.problem)
+
+    @staticmethod
+    def _taken(title: str) -> bool:
+        return title.casefold() in {r["title"].casefold() for r in agent_roles.ROLES.values()}
+
+    def _idle(self, rid: str) -> None:
+        busy = [c.meta["title"] for c in self._chats(rid) if c.busy]
+        if busy:
+            raise RoleError(f"Зараз працює розмова з цією роллю: «{busy[0]}». Дочекайтесь кінця ходу або зупиніть його.")
+
+    def _restart(self, rid: str) -> None:
+        for c in self._chats(rid):           # CLI отримав роль на старті: з новою він запуститься на наступне повідомлення
+            if c.alive():
+                c.stop("Роль розмови змінено: агент продовжить із новою з наступного повідомлення.")
+
+    def _write(self, rows: list[dict]) -> None:
+        """Відбиток, потім файл. Не вдалося — діє те, що діяло."""
+        payload = self._payload(rows)
+        was = self._payload(self._rows)
+        try:
+            mac = self.seal.stamp(payload)
+        except OSError as e:
+            raise RoleError(DOWN) from e
+        if self.seal.seal is not None and not mac:
+            raise RoleError(DOWN)
+        tmp = self.path.with_suffix(".tmp")
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with tmp.open("w", encoding="utf-8") as f:
+                f.write(json.dumps(rows, ensure_ascii=False, indent=1))
+                f.flush()
+                os.fsync(f.fileno())
+            tmp.replace(self.path)
+        except OSError as e:
+            if not self.problem:             # підміненому файлу старої печатки не повертаємо
+                try:
+                    self.seal.stamp(was)
+                except OSError:
+                    pass
+            raise RoleError("Роль не записалась на диск. Спробуйте ще раз.") from e
+        self._rows, self.problem = rows, ""
+        self._readable = True
+        own_roles.publish(rows)

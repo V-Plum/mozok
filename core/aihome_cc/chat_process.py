@@ -27,7 +27,7 @@ class ChatProcess:
                 "--permission-prompt-tool", "mcp__mozok_ask__ask",
                 # запобіжник: ключі Mozok агентові недоступні; у дорученні — ще й правки лише у своїй теці
                 # і копія файла перед кожною правкою — щоб власник міг скасувати правки ходу (AH-225)
-                "--settings", self.reg.guard_settings((m.get("cwd") or DEFAULT_CWD) if self.errand_run or m.get("errand") else None, m["id"], **({"role": role} if role else {}))]
+                "--settings", self.reg.guard_settings((m.get("cwd") or DEFAULT_CWD) if self.errand_run or m.get("errand") else None, m["id"], **({"role": agent_roles.wire(role)} if role else {}))]
         # назва — аргумент командного рядка: без знаків, що мають силу в оболонці (CLI може виявитись .cmd)
         argv += ["--resume", m["id"]] if m.get("started") else ["--session-id", m["id"], "--name", m["title"].translate(_ARG_DROP).strip() or "Mozok"]
         for flag, key in (("--model", "model"), ("--effort", "effort"), ("--permission-mode", "mode")):
@@ -39,7 +39,10 @@ class ChatProcess:
         if self.reg.kit is not None:
             argv += self.reg.kit.claude_args()       # сервер MCP уже у файлі містка
         if role:
-            argv += ["--append-system-prompt", agent_roles.ROLES[role]["prompt"], *agent_roles.tools_arg(role)]
+            r = agent_roles.get(role)
+            # слова власної ролі пише людина: будь-якою мовою й у кілька рядків, тож вони їдуть файлом, а не аргументом
+            argv += ["--append-system-prompt-file", str(self.reg.private_file(f"{m['id']}.role.txt", r["prompt"]))] if "own" in r else ["--append-system-prompt", r["prompt"]]
+            argv += agent_roles.tools_arg(role)
         if self.errand_run or m.get("errand") or role:
             # Доручення працює без власника: лише сервери з нашого файла (місток дозволів і Mozok, що знає цю розмову).
             # Розмова з роллю — так само: чужих серверів роль не знає, а Mozok має бачити, чия це розмова.

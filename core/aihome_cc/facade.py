@@ -50,6 +50,7 @@ class ServiceFacade:
         self.home = None                      # home.Link — ставить ядро
         self.voice = None                     # voice.Voice — ставить ядро (AH-196)
         self.incidents = None                 # incidents.Incidents — пов'язані збої однією подією (AH-202)
+        self.roles = None                     # role_store.RoleStore — власні ролі агентів (AH-302)
         self.errands = None                   # errands.Errands — доручення за розкладом (AH-203)
         self.agents_why = ""                  # чому агентів вимкнено, хоч у налаштуваннях вони є (AH-321)
         self.opinions = None                  # second_opinion.SecondOpinion — друга думка про запити агентів (AH-236)

@@ -520,6 +520,11 @@ class Errands:
             self._items.remove(r)
         return r["title"]
 
+    def with_role(self, role: str) -> int:
+        """Скільки доручень мають цю роль (AH-302)."""
+        with self._lock:
+            return sum(r.get("role") == role for r in self._items)
+
     def set_paused(self, eid: str, paused: bool) -> str:
         with self._change():
             r = self._get(eid)

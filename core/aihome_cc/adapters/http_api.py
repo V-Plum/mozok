@@ -43,7 +43,7 @@ from ..systemd_sockets import Parked, held, tcp_ports
 from .. import state as state_mod
 from ..facade import ServiceFacade
 from .. import ha_link, web_push, web_tls
-from . import (http_agents, http_approvals, http_backups, http_board, http_chats, http_data, http_home, http_mcp, http_network, http_overview, http_owner, http_read, http_setup, http_web)
+from . import (http_agents, http_approvals, http_backups, http_board, http_chats, http_data, http_home, http_mcp, http_network, http_overview, http_owner, http_read, http_roles, http_setup, http_web)
 from .http_shared import shared
 from .http_agents import _FromChat
 from .http_stop import brief, halt, loop_errors
@@ -106,7 +106,7 @@ def build_app(facade: ServiceFacade, token: str, lan: bool = False,
     застосунку. Без ключа (ядро запущено без оболонки, для розробки) діє сам токен."""
     g = shared(facade, token, lan, static_dir, owner, open_read, log)
     web = facade.web
-    api = [route for section in (http_chats, http_board, http_agents, http_mcp, http_approvals, http_overview, http_data,
+    api = [route for section in (http_chats, http_roles, http_board, http_agents, http_mcp, http_approvals, http_overview, http_data,
                                  http_home, http_setup, http_network, http_backups, http_web)
            for route in section.routes(facade, g)]
     if lan:

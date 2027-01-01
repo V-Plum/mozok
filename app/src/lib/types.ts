@@ -698,7 +698,7 @@ export function questionsOf(input: unknown): AgentQuestion[] {
 /** Доручення агентові за розкладом (AH-203). */
 /** Роль агента (AH-235): що розмові можна взагалі, незалежно від дозволів. */
 import type { AgentChoiceInfo, ErrandAgents } from "./settings/choice";
-export interface AgentRole { id: string; title: string; note: string; hidden?: boolean }
+export interface AgentRole { id: string; title: string; note: string; hidden?: boolean; own?: boolean; cli?: string[]; snapshot?: boolean }
 export interface Errand {
   role?: string; provider?: string;
   id: string; title: string; prompt: string; daily?: string | null; weekly?: string | null; cwd: string; model: string; effort: string;
