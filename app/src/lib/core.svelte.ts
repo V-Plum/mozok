@@ -2,6 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { deviceKey, deviceSocket, keepDeviceKey } from "./deviceKey";
 import { lang, t } from "./i18n.svelte";
+import { askPin, forgetPin, ownerKey } from "./ownerPin.svelte";
 import { inShell, isClient } from "./shell.svelte";
 import type { ErrandsInfo, ActionDef, AgentLink, AgentLinksInfo, AgentsInfo, AgentSkills, Approval, ApprovalRule, BackupSnapshot, BackupsInfo, Job, JournalEntry, McpInfo, OpPlan, OpRequest, OpsInfo, OpsTargets, ChatsInfo, ChatView, SystemState, TelegramInfo, UpdatesInfo, VitalsInfo, WebAccessInfo, ActivityInfo, ServicesInfo, ProfileSummary } from "./types";
 
@@ -39,12 +40,16 @@ export const core = $state({
   // Браузер у мережі: paired null — ще не знаємо, false — потрібен код під'єднання.
   // level (AH-257): view — перегляд; act — ще й дії; full — ще й розмови та термінал агентів;
   // ask (AH-325) — лише запитання до агента, для Home Assistant: сторінки такий пристрій не має.
-  web: { paired: null as boolean | null, name: "", can_act: false, level: "view" as WebLevel, host: "" },
+  web: { paired: null as boolean | null, name: "", can_act: false, level: "view" as WebLevel, host: "", owner: false },
   ownerDoor: false, // тут вікна застосунку немає: власник входить браузером за посиланням із консолі (AH-317)
 });
 
 /** Що зараз перед очима: відкрита розмова (її запити видно в самій стрічці) і прохання відкрити іншу. */
 export const ui = $state({ chat: "", openChat: "", draft: null as { chat: string; text: string } | null });   // draft — невідправлений текст для розмови, яку зараз відкриють
+
+/** Пристрій із мережі, але не власника: те, що належить вікну застосунку, йому лише пояснюють. Там, де вікна немає (AH-317),
+ *  його заступає браузер власника: ядро спитає PIN перед зміною. */
+export const remote = () => isWeb && !core.web.owner;
 
 let base = "";
 let token = "";
@@ -74,9 +79,9 @@ async function loadInfo() {
     base = "";
     token = "";
     core.info = { url: location.origin, token_file: "" };
-    const me = await call<{ name: string; can_act: boolean; level?: WebLevel; host: string }>("/api/v1/web/me", undefined, LINK_MS);
+    const me = await call<{ name: string; can_act: boolean; level?: WebLevel; host: string; owner?: boolean }>("/api/v1/web/me", undefined, LINK_MS);
     // Старіше ядро рівня не знає: там «дії» означали повний контроль.
-    core.web = { paired: true, ...me, level: me.level ?? (me.can_act ? "full" : "view") };
+    core.web = { paired: true, ...me, owner: me.owner === true, level: me.level ?? (me.can_act ? "full" : "view") };
     if (core.web.level === "ask") throw new ApiError(401, "", "ask_only"); // далі відмовить кожен запит: показуємо екран із кодом
   } else if (inTauri) {
     const i = await invoke<{ url: string; token: string; token_file: string; problem?: string; crash?: string; rollback?: string }>("core_info");
@@ -101,6 +106,7 @@ function headers(): Record<string, string> {
   const h: Record<string, string> = { "Content-Type": "application/json", "Accept-Language": lang() };
   if (!isWeb) h.Authorization = "Bearer " + token;
   else if (deviceKey()) h["X-Mozok-Device"] = deviceKey();
+  if (isWeb && ownerKey()) h["X-Mozok-Owner"] = ownerKey();
   return h;
 }
 
@@ -121,8 +127,8 @@ async function ownerSign(method: string, path: string, body?: string | Blob, sig
   return invoke<string>("owner_sign", { boot, method, target: u.pathname + u.search, body: typeof body === "string" ? body : null, bodySha });
 }
 
-/** Запит до ядра. У вікні застосунку — з підписом власника; пристрій із мережі ходить під своїм сеансом. */
-async function send(path: string, init: { body?: string | Blob; type?: string | null; signal?: AbortSignal } = {}): Promise<Response> {
+/** Запит до ядра. У вікні застосунку — з підписом власника; пристрій із мережі ходить під своїм сеансом, власникові в браузері ядро каже, коли потрібен PIN. */
+async function send(path: string, init: { body?: string | Blob; type?: string | null; signal?: AbortSignal; poll?: boolean } = {}): Promise<Response> {
   const method = init.body === undefined ? "GET" : "POST";
   const go = async () => {
     const h = headers();
@@ -130,11 +136,14 @@ async function send(path: string, init: { body?: string | Blob; type?: string | 
     else if (init.type) h["Content-Type"] = init.type;
     const s = await ownerSign(method, path, init.body, init.signal);
     if (s) h["X-Mozok-Sign"] = s;
+    if (isWeb && init.poll) h["X-Mozok-Poll"] = "1"; // питає сторінка, а не людина: прав власника це не подовжує (вікну CORS зайвого заголовка не пустить)
     return fetch(base + path, { method, headers: h, body: init.body, signal: init.signal });
   };
+  const used = ownerKey();
   const r = await go();
-  if (r.status !== 403 || !inTauri) return r;
+  if (r.status !== 403 || !(inTauri || core.web.owner)) return r;
   const why = await r.clone().json().catch(() => ({}));
+  if (core.web.owner && why.code === "pin") return !init.poll && (await askPin(used)) ? go() : r;
   if (why.code !== "owner_key") return r;
   boot = ""; // ядро перезапускалось між запитами: нова мітка, друга спроба
   return go();
@@ -146,9 +155,10 @@ function refusal(r: Response, data: { error?: unknown; code?: string }): string 
   return typeof data.error === "string" && r.status !== 401 ? data.error : "";
 }
 
-/** `ms` — скільки чекати: без межі запит, що пішов у мертве з'єднання (телефон змінив мережу), висить хвилинами. */
-export async function call<T>(path: string, body?: unknown, ms = 0): Promise<T> {
-  const r = await send(path, { body: body === undefined ? undefined : JSON.stringify(body), signal: ms ? AbortSignal.timeout(ms) : undefined });
+/** `ms` — скільки чекати: без межі запит, що пішов у мертве з'єднання (телефон змінив мережу), висить хвилинами.
+    `poll` — запит шле таймер, а не людина: PIN через нього не питаємо. */
+export async function call<T>(path: string, body?: unknown, ms = 0, poll = false): Promise<T> {
+  const r = await send(path, { poll, body: body === undefined ? undefined : JSON.stringify(body), signal: ms ? AbortSignal.timeout(ms) : undefined });
   if (!r.ok) {
     const data = await r.json().catch(() => ({}));
     throw new ApiError(r.status, refusal(r, data), data.code ?? "", data);
@@ -396,12 +406,12 @@ export async function networkRestart(router: string, device: string): Promise<st
 export async function setup(): Promise<import("./types").SetupInfo> {
   return call("/api/v1/setup");
 }
-export async function setupDo(action: string, params: Record<string, unknown> = {}): Promise<import("./types").SetupInfo> {
-  return call("/api/v1/setup", { action, params });
+export async function setupDo(action: string, params: Record<string, unknown> = {}, poll = false): Promise<import("./types").SetupInfo> {
+  return call("/api/v1/setup", { action, params }, 0, poll);
 }
 /** Під'єднання бота: token + purpose → код; порожнє — перевірити, чи код прийшов; save — зберегти. */
-export async function setupTelegram(body: { token?: string; purpose?: "alerts" | "assistant"; save?: boolean; name?: string; cancel?: boolean }): Promise<import("./types").SetupInfo> {
-  return call("/api/v1/setup", { telegram: body });
+export async function setupTelegram(body: { token?: string; purpose?: "alerts" | "assistant"; save?: boolean; name?: string; cancel?: boolean }, poll = false): Promise<import("./types").SetupInfo> {
+  return call("/api/v1/setup", { telegram: body }, 0, poll);
 }
 export async function chats(): Promise<ChatsInfo> {
   return call<ChatsInfo>("/api/v1/chats");
@@ -590,8 +600,8 @@ export async function adapt(body?: { reset?: string; rollback?: string; standard
   return call("/api/v1/adapt", body);
 }
 
-export async function tgApprove(body?: { token?: string; save?: boolean; cancel?: boolean; remove?: boolean; test?: boolean; enabled?: boolean; delay?: number; chats?: boolean }): Promise<import("./types").TgApproveInfo> {
-  return call("/api/v1/approvals/telegram", body);
+export async function tgApprove(body?: { token?: string; save?: boolean; cancel?: boolean; remove?: boolean; test?: boolean; enabled?: boolean; delay?: number; chats?: boolean }, poll = false): Promise<import("./types").TgApproveInfo> {
+  return call("/api/v1/approvals/telegram", body, 0, poll);
 }
 
 /** Зміна налаштувань Telegram. Помилка — з текстом для людини (його дає ядро). */
@@ -651,8 +661,15 @@ export function paired(key: string): void {
   reopen?.();
 }
 
+/** PIN власника: у відповідь ключ, із яким ядро приймає його зміни; закрити можна й одразу. */
+export const ownerUnlock = async (pin: string) => (await call<{ key: string }>("/api/v1/web/owner/pin", { pin }, 20_000)).key;
+export async function ownerClose(): Promise<void> {
+  await call("/api/v1/web/owner/pin", { close: true });
+  forgetPin();
+}
 /** Браузер: від'єднати цей пристрій. */
 export async function logout(): Promise<void> {
+  forgetPin();
   if (await call("/api/v1/web/logout", {}).then(() => true, () => false)) keepDeviceKey("");
   core.web.paired = false;
   core.online = false;

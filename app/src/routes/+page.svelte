@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import { fade } from "svelte/transition";
-  import { chatAbout, chatNew, chatPost, core, home, isWeb, relang, runAction, setupDo, ui, why } from "$lib/core.svelte";
+  import { chatAbout, chatNew, chatPost, core, home, isWeb, relang, remote, runAction, setupDo, ui, why } from "$lib/core.svelte";
+  import { pin } from "$lib/ownerPin.svelte";
+  import PinDialog from "$lib/ui/PinDialog.svelte";
   import { lang, t } from "$lib/i18n.svelte";
   import { readLog } from "$lib/journalLog.svelte";
   import Agents from "$lib/pages/Agents.svelte";
@@ -164,7 +166,7 @@
   $effect(() => {
     if (greeted || !core.features) return;
     greeted = true;
-    if (core.features.setup && !core.features.home && page === "overview" && !isWeb) page = "setup";
+    if (core.features.setup && !core.features.home && page === "overview" && !remote()) page = "setup";
   });
   async function openWizard() {
     try {
@@ -264,7 +266,7 @@
         {:else if page === "updates"}
           <Updates {toast} onsetup={() => (page = "settings")} onchat={openChat} />
         {:else if page === "agents"}
-          {#if agentView === "chats"}<Chats {toast} onsetup={isWeb ? undefined : openWizard} />{:else if agentView === "errands"}<Errands {toast} onchat={openChat} />{:else if agentView === "memory"}<Memory {toast} />{:else}<Agents {toast} />{/if}
+          {#if agentView === "chats"}<Chats {toast} onsetup={remote() ? undefined : openWizard} />{:else if agentView === "errands"}<Errands {toast} onchat={openChat} />{:else if agentView === "memory"}<Memory {toast} />{:else}<Agents {toast} />{/if}
         {:else if page === "data"}
           <Data {toast} start={sub} bind:tab={dataTab} />
         {:else if page === "journal"}
@@ -306,6 +308,7 @@
 {/if}
 
 <Toasts />
+{#if pin.asking}<PinDialog />{/if}
 
 {#if muteMenu.open}
   <div class="catch" onclick={() => (muteMenu.open = false)} role="presentation" transition:fade={{ duration: 80 }}></div>

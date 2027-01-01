@@ -2,7 +2,7 @@
   // Мережа (AH-181): інтернет, пристрої роутера, хто відпадає й чому. Показуємо лише те, що цей роутер уміє.
   import { onMount, tick } from "svelte";
   import { slide } from "svelte/transition";
-  import { core, isWeb, network, networkClient, networkIgnore, networkReconnect, networkRestart, why } from "$lib/core.svelte";
+  import { core, isWeb, remote, network, networkClient, networkIgnore, networkReconnect, networkRestart, why } from "$lib/core.svelte";
   import { locale, t } from "$lib/i18n.svelte";
   import { prefs } from "$lib/prefs.svelte";
   import type { ActionDef, NetClient, NetDevice, NetDiagnosis, NetEvent, NetInfo, NetRouter } from "$lib/types";
@@ -272,7 +272,7 @@
             <div class="it"><span class="selectable">{d.name}{#if d.update}<span class="tag">{t("є прошивка {v}", { v: d.update })}</span>{/if}</span>
               <span class="muted num">{about(d)}</span>
               {#each d.radios as x (x.band)}<span class={["num", (x.busy ?? 0) >= 60 ? "hot" : "muted"]}>{radio(x)}</span>{/each}</div>
-            {#if !isWeb && r.caps.includes("device_restart") && d.kind !== "gateway"}
+            {#if !remote() && r.caps.includes("device_restart") && d.kind !== "gateway"}
               <Button kind="ghost" busy={busy[d.id]} disabled={d.state !== "online"} onclick={() => restart(r, d)}>{t("Перезапустити")}</Button>
             {/if}</div></li>
         {/each}

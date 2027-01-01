@@ -1,6 +1,6 @@
 <script lang="ts">
   // Налаштування: картки по порядку; кожна — у своєму файлі.
-  import { core, isWeb } from "$lib/core.svelte";
+  import { core, isWeb, remote } from "$lib/core.svelte";
   import { inShell, isClient } from "$lib/shell.svelte";
   import About from "$lib/settings/About.svelte";
   import Advanced from "$lib/settings/Advanced.svelte";
@@ -21,6 +21,7 @@
   import PushCard from "./PushCard.svelte";
   import RouterLink from "./RouterLink.svelte";
   import Skills from "./Skills.svelte";
+  import ThisDevice from "./ThisDevice.svelte";
   import TgApprove from "./TgApprove.svelte";
   import VoiceCard from "./VoiceCard.svelte";
 
@@ -34,23 +35,23 @@
 <Protect {toast} />
 <RouterLink {toast} />
 <VoiceCard {toast} agents={core.features?.agents !== false} />
-{#if !isWeb}
+{#if !remote()}
   <Guide {onwizard} {ontour} />
   <Profile {toast} />
 {/if}
-{#if isWeb}<NetAccess {toast} />{#if !inShell}<PushCard {toast} />{/if}{/if}
+{#if isWeb}<ThisDevice {toast} />{#if !inShell}<PushCard {toast} />{/if}{/if}
 <AgentRules {toast} />
 <Skills {toast} />
-{#if !isWeb}<AgentLinks {toast} />{/if}
+{#if !remote()}<AgentLinks {toast} />{/if}
 <Plugins {toast} />
 <ErrandPolicy {toast} />
 <OpinionMode {toast} />
-{#if !isWeb}<TgApprove {toast} /><AdaptCard {toast} />{/if}
+{#if !remote()}<TgApprove {toast} /><AdaptCard {toast} />{/if}
 {#if !isWeb || isClient}
   <Startup />
 {/if}
 <Alerts {toast} {onrequest} />
-{#if !isWeb}
+{#if !remote()}
   <NetAccess {toast} />
 {/if}
 {#if !isWeb || isClient}

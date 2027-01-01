@@ -2,7 +2,7 @@
   // Бекапи: стан копій, їхні налаштування (AH-179), запуск поза розкладом, перелік збереженого й відновлення в окрему теку.
   import { onMount } from "svelte";
   import { slide } from "svelte/transition";
-  import { backupArchives, backupRestore, backupSnapshots, backups as loadBackups, backupsSet, core, home, isWeb, jobAction, runAction, why } from "$lib/core.svelte";
+  import { backupArchives, backupRestore, backupSnapshots, backups as loadBackups, backupsSet, core, home, isWeb, remote, jobAction, runAction, why } from "$lib/core.svelte";
   import { locale, t } from "$lib/i18n.svelte";
   import { prefs } from "$lib/prefs.svelte";
   import type { ActionDef, BackupRecord, BackupsInfo, BackupTarget } from "$lib/types";
@@ -351,11 +351,11 @@
                     <span class="num">{day(s.time)}</span>
                     <span class="muted num selectable">{s.note}</span>
                   </div>
-                  {#if !isWeb && x.restorable && x.type !== "mirror"}
+                  {#if !remote() && x.restorable && x.type !== "mirror"}
                     <Button kind="ghost" onclick={() => { pick = pick?.id === s.id ? null : s; path = ""; }}>{pick?.id === s.id ? t("Скасувати") : t("Відновити…")}</Button>
                   {/if}
                 </div>
-                {#if pick?.id === s.id && !isWeb}
+                {#if pick?.id === s.id && !remote()}
                   <div class="restore" transition:slide={{ duration: prefs.motion ? 160 : 0 }}>
                     <span class="muted">{t("Що відновити: тека або файл у теці, що копіюється, наприклад «docs» чи «repo/scripts». Порожньо — усе.")}</span>
                     <div class="row">
@@ -367,7 +367,7 @@
               </li>
             {/each}
           </ul>
-          {#if isWeb}<p class="muted foot">{t("Відновлення запускається лише у вікні застосунку на самому комп'ютері.")}</p>{/if}
+          {#if remote()}<p class="muted foot">{t("Відновлення запускається лише у вікні застосунку на самому комп'ютері.")}</p>{/if}
         </div>
       {/if}
     </article>

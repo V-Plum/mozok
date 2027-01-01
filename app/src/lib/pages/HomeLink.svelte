@@ -1,7 +1,7 @@
 <script lang="ts">
   // Налаштування → Home Assistant (AH-159, AH-217): адреса, вхід через браузер або токен і що ця установка вміє.
   import { onDestroy, onMount } from "svelte";
-  import { home, homeConnect, homeFind, homeLogin, homeLoginState, isWeb, why } from "$lib/core.svelte";
+  import { home, homeConnect, homeFind, homeLogin, homeLoginState, isWeb, remote, why } from "$lib/core.svelte";
   import { t } from "$lib/i18n.svelte";
   import type { FoundHome, HomeInfo } from "$lib/types";
   import Button from "$lib/ui/Button.svelte";
@@ -17,15 +17,15 @@
   let looking = $state(false);
   let found = $state<FoundHome[] | null>(null);
   let error = $state("");
-  let manual = $state(false);                       // вставити токен рукою
+  let manual = $state(isWeb);                       // вставити токен рукою; з браузера — лише так: сторінка входу відкрилась би на сервері
   let waiting = $state<{ open: string; opened?: boolean } | null>(null); // вхід триває у браузері
   let timer: ReturnType<typeof setTimeout> | undefined;
   let gone = false;
 
-  const open = $derived(!!info && !isWeb && (editing || !info.configured));
+  const open = $derived(!!info && !remote() && (editing || !info.configured));
   onMount(async () => {
     try {
-      const r = isWeb ? null : await homeLoginState().catch(() => null); // вхід почато, а сторінку відкрили наново
+      const r = remote() ? null : await homeLoginState().catch(() => null); // вхід почато, а сторінку відкрили наново
       const h = await home();
       if (gone) return;
       info = h;
@@ -49,7 +49,8 @@
     info = h;
     url = h.url;
     token = "";
-    editing = manual = false;
+    editing = false;
+    manual = isWeb;
     toast(true, t("Home Assistant під'єднано: версія {v}.", { v: h.version }));
   }
   async function login() {
@@ -98,11 +99,13 @@
   }
   async function look() {
     looking = true;
+    error = "";
     try {
       found = await homeFind();
       if (found.length === 1 && !url.trim()) url = found[0].url;
-    } catch {
-      found = [];
+    } catch (err) {
+      found = null;
+      error = why(err, t("Ядро не відповіло."));
     } finally {
       looking = false;
     }
@@ -130,7 +133,7 @@
       <div class="field">
         <span class="selectable">{info.name || info.url}
           <span class="muted num">{[info.kind_title, info.version].filter(Boolean).map((x) => "· " + x).join(" ")}</span></span>
-        {#if !isWeb && !editing}<Button onclick={() => (editing = true)}>{t("Змінити…")}</Button>{/if}
+        {#if !remote() && !editing}<Button onclick={() => (editing = true)}>{t("Змінити…")}</Button>{/if}
       </div>
       {#if info.name}<p class="muted selectable">{info.url}</p>{/if}
       {#if info.refused && !editing}<p class="error" role="alert">{info.refused}</p>{/if}
@@ -140,7 +143,7 @@
       {#if !info.supervisor}
         <p class="muted">{t("У цій установці немає Supervisor, тому додатки й хост звідси не керуються.")}</p>
       {/if}
-    {:else if isWeb}
+    {:else if remote()}
       <p class="muted">{t("Не під'єднано. Під'єднують його у вікні Mozok на сервері.")}</p>
     {/if}
     {#if open && waiting}
@@ -172,9 +175,9 @@
         {/if}
         {#if error}<p class="error" role="alert">{error}</p>{/if}
         <div class="row">
-          <Button kind="ghost" disabled={busy} onclick={() => { manual = !manual; error = token = ""; }}>{manual ? t("Увійти через браузер") : t("Вставити токен")}</Button>
+          {#if !isWeb}<Button kind="ghost" disabled={busy} onclick={() => { manual = !manual; error = token = ""; }}>{manual ? t("Увійти через браузер") : t("Вставити токен")}</Button>{/if}
           <div class="grow"></div>
-          {#if info.configured}<Button disabled={busy} onclick={() => { editing = manual = false; error = ""; token = ""; url = info!.url; }}>{t("Скасувати")}</Button>{/if}
+          {#if info.configured}<Button disabled={busy} onclick={() => { editing = false; manual = isWeb; error = ""; token = ""; url = info!.url; }}>{t("Скасувати")}</Button>{/if}
           <Button kind="accent" {busy} disabled={!url.trim() || (manual && !info.configured && !token.trim())}>{manual ? t("Перевірити й під'єднати") : t("Увійти через браузер")}</Button>
         </div>
       </form>

@@ -1,7 +1,7 @@
 <script lang="ts">
   // Налаштування → Мережа (AH-181): який роутер, його адреса й користувач. Пароль ядро назад не віддає.
   import { onMount } from "svelte";
-  import { isWeb, network, networkFind, networkSet, why } from "$lib/core.svelte";
+  import { remote, network, networkFind, networkSet, why } from "$lib/core.svelte";
   import { t } from "$lib/i18n.svelte";
   import type { ActionDef, NetInfo, NetRouter } from "$lib/types";
   import Button from "$lib/ui/Button.svelte";
@@ -45,11 +45,13 @@
   }
   async function look() {
     looking = true;
+    error = "";
     try {
       found = await networkFind();
       if (found.length === 1 && !url.trim()) pick(found[0]);
-    } catch {
-      found = [];
+    } catch (err) {
+      found = null;
+      error = why(err, t("Ядро не відповіло."));
     } finally {
       looking = false;
     }
@@ -90,7 +92,7 @@
         <span class="selectable">{r.name}
           <span class="muted num">{[r.type_title, r.version].filter(Boolean).map((x) => "· " + x).join(" ")}</span>
           <span class="muted block">{[r.url, r.user].filter(Boolean).join(" · ")}</span></span>
-        {#if !isWeb && editing === null}
+        {#if !remote() && editing === null}
           <span class="picks"><Button kind="ghost" onclick={() => (ask = r)}>{t("Від'єднати")}</Button><Button onclick={() => edit(r)}>{t("Змінити…")}</Button></span>
         {/if}
       </div>
@@ -98,9 +100,9 @@
       {#if r.plain}<p class="muted">{t("З'єднання з цим роутером не зашифроване: пароль видно в домашній мережі.")}</p>{/if}
     {/each}
     {#if editing === null}
-      {#if isWeb && !info.routers.length}
+      {#if remote() && !info.routers.length}
         <p class="muted">{t("Роутер не під'єднано. Адресу й пароль вводять у вікні Mozok на сервері.")}</p>
-      {:else if !isWeb}
+      {:else if !remote()}
         <div class="field">
           <span class="muted">{info.routers.length ? "" : t("З роутером Mozok бачить, хто де під'єднаний і чому пристрій відпадає від Wi-Fi.")}</span>
           <Button onclick={() => edit(null)}>{info.routers.length ? t("Додати ще один…") : t("Під'єднати роутер…")}</Button>

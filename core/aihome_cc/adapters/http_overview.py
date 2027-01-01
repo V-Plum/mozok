@@ -10,11 +10,11 @@ from starlette.websockets import WebSocketDisconnect
 from .. import i18n, safe_json, state as state_mod
 from ..actions import ActionError
 from ..facade import ServiceFacade
-from .http_base import AGENT_ROWS, LOCAL_ONLY, ORIGINS, OWNER_ONLY, PING_SEC, PUSH_SEC, _Json, _num
+from .http_base import AGENT_ROWS, ORIGINS, OWNER_ONLY, PING_SEC, PUSH_SEC, _Json, _num
 
 
 def routes(facade: ServiceFacade, g) -> list:
-    authed, deny, lan, lang_of, level_of, owner_ok = g.authed, g.deny, g.lan, g.lang_of, g.level_of, g.owner_ok
+    authed, lan, lang_of, level_of, local_only, owner_ok = g.authed, g.lan, g.lang_of, g.level_of, g.local_only, g.owner_ok
     session_of, state_for, v1, verifier = g.session_of, g.state_for, g.v1, g.verifier
 
     # ---- v1 ----
@@ -136,8 +136,8 @@ def routes(facade: ServiceFacade, g) -> list:
                 facade.journal.add(r.state.actor, "jobs.pause", True, f"Завдання «{job['title']}» " +
                                    ("поставлено на паузу" if body["paused"] else "увімкнено"))
             elif body.get("mode") in ("native", "wintask"):      # AH-177: хто веде завдання — ядро чи Планувальник
-                if lan:
-                    return deny(i18n.tr(LOCAL_ONLY, lang_of(r)), "local_only")
+                if (no := local_only(r)) is not None:
+                    return no
                 await run_in_threadpool(facade.jobs.set_mode, jid, body["mode"])
                 text = "Завдання веде ядро Mozok." if body["mode"] == "native" else "Завдання веде Планувальник Windows."
                 facade.journal.add(r.state.actor, "jobs.mode", True, f"Завдання «{job['title']}»: " +
@@ -182,12 +182,15 @@ def routes(facade: ServiceFacade, g) -> list:
             deliberate = False
         # Перезапуск ядра приймається за самим токеном: те саме вміє будь-яка програма користувача, зупинивши
         # процес, а сесіям розробки потрібен чемний перезапуск після правок. Зупинити ядро зовсім — лише з підписом.
-        window = await owner_ok(r)
+        # З браузера (туди пускає лише власника з PIN-ом) — тільки перезапуск: зупинене звідти вже не запустити.
+        if lan and deliberate:
+            return _Json({"error": "Зупинити Mozok можна лише на сервері: sudo systemctl stop mozok."}, status_code=400)
+        window = lan or await owner_ok(r)
         if deliberate and not window:
             return _Json({"error": i18n.tr(OWNER_ONLY, lang_of(r)), "code": "owner_key"}, status_code=403)
         facade.journal.add(r.state.actor if window else "token", "core.shutdown", True,
                            "Вихід із Mozok: ядро зупинено свідомо" if deliberate else
-                           "Оболонка перезапускає ядро" if window else "Перезапуск ядра на запит із токеном із файлу, не з вікна")
+                           "Перезапуск ядра з пристрою власника" if lan else "Оболонка перезапускає ядро" if window else "Перезапуск ядра на запит із токеном із файлу, не з вікна")
         facade.lifecycle.shutdown(deliberate)
         return _Json({"ok": True})
 

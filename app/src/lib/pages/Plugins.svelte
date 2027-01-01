@@ -1,7 +1,7 @@
 <script lang="ts">
   // Налаштування → Плагіни (AH-159): перевірки, дії й завдання, написані для конкретного дому.
   import { onMount } from "svelte";
-  import { core, isWeb, shutdownCore, why } from "$lib/core.svelte";
+  import { ApiError, core, remote, shutdownCore, why } from "$lib/core.svelte";
   import { t } from "$lib/i18n.svelte";
   import { pluginAdd, plugins, pluginSet, pluginSettings, pluginsReset, pluginTrust, words, type PluginOffer, type PluginRow, type PluginsInfo, type SettingValue } from "$lib/plugins";
   import Button from "$lib/ui/Button.svelte";
@@ -56,7 +56,13 @@
   }
   async function apply() {
     restarting = true;
-    await shutdownCore(false).catch(() => {});
+    try {
+      await shutdownCore(false);
+    } catch (e) {
+      if (!(e instanceof ApiError)) return; // зв'язок обірвав сам перезапуск
+      restarting = false;
+      toast(false, why(e, t("Ядро не відповіло.")));
+    }
   }
   function parts(p: PluginRow): string {
     const xs: [number | undefined, (n: number) => string][] = [
@@ -75,7 +81,7 @@
       <p class="error">{info.unreadable
         ? t("Перелік увімкнених плагінів не читається, тому жоден плагін не завантажено. Увімкніть потрібні заново; старий файл лишиться поруч копією.")
         : t("Перелік увімкнених плагінів змінено не через Mozok (або Mozok встановлено заново в ту саму теку), тому жоден плагін не завантажено. Увімкніть потрібні заново.")}</p>
-      {#if !isWeb}<div class="row"><Button {...{ busy: busy === "*" }} disabled={busy !== null} onclick={reset}>{t("Зрозуміло, почати перелік заново")}</Button></div>{/if}
+      {#if !remote()}<div class="row"><Button {...{ busy: busy === "*" }} disabled={busy !== null} onclick={reset}>{t("Зрозуміло, почати перелік заново")}</Button></div>{/if}
     {/if}
     {#if info.ignored?.length}<p class="error">{t("Рядок plugins.trusted у config.yaml більше не діє, його прибрано. За ним не завантажено: {list}. Якщо плагін потрібен, увімкніть його тут.", { list: info.ignored.join(", ") })}</p>{/if}
     {#each info.plugins as p (p.id)}
@@ -83,7 +89,7 @@
         <div class="field">
           <span class="name"><Dot state={p.error ? "warn" : p.enabled && !p.restart ? "ok" : "unknown"} size="s" />
             {words(p, p.name)} <span class="muted num">{p.version}</span></span>
-          {#if !isWeb}
+          {#if !remote()}
             {#if p.settings?.length}<Button kind="ghost" expanded={open === p.id} label={t("Налаштування плагіна «{name}»", { name: words(p, p.name) })} disabled={busy !== null} onclick={() => (open = open === p.id ? null : p.id)}>{t("Налаштувати")}</Button>{/if}
             {#if p.enabled && p.has_code}<Button kind="ghost" disabled={busy !== null} onclick={() => (p.trusted ? trust(p, false) : (askTrust = p))}>{p.trusted ? t("Знову підтверджувати зміни") : t("Довіряти змінам…")}</Button>{/if}
             {#if p.enabled && p.changed}<Button kind="accent" busy={busy === p.id} disabled={busy !== null} onclick={() => (ask = p)}>{t("Підтвердити зміни…")}</Button>{/if}
@@ -96,7 +102,7 @@
         {:else if parts(p)}<p class="muted num">{parts(p)}</p>{/if}
         {#if p.trusted}<p class="muted">{t("Змінам файлів цього плагіна Mozok довіряє без перепитування.")}</p>{/if}
         {#if !p.enabled && !p.error && p.missing?.length}<p class="muted">{t("Щоб увімкнути, заповніть: {list}", { list: p.missing.map((x) => words(p, x)).join(", ") })}</p>{/if}
-        {#if open === p.id && p.settings?.length && !isWeb}<PluginForm plugin={p} busy={busy === p.id} disabled={busy !== null} onsave={(v) => save(p, v)} />{/if}
+        {#if open === p.id && p.settings?.length && !remote()}<PluginForm plugin={p} busy={busy === p.id} disabled={busy !== null} onsave={(v) => save(p, v)} />{/if}
         {#if askTrust?.id === p.id}
           <div class="ask" role="alertdialog" aria-label={p.name}>
             <p>{t("Після цього Mozok запускатиме код плагіна, хай як зміняться його файли, і не перепитуватиме. Вмикайте лише для плагіна, який правите самі: будь-яка програма, що може писати в його теку, отримає права Mozok.")}</p>
@@ -116,11 +122,11 @@
       <p class="muted">{t("Плагінів поки немає.")}</p>
     {/each}
     {#if info.sealed === false && !info.unsigned && info.plugins.some((p) => p.enabled)}<p class="muted">{t("Печатки на переліку ввімкнених плагінів немає: сховище паролів Windows недоступне.")}</p>{/if}
-    {#if restart && !isWeb}
+    {#if restart && !remote()}
       <div class="field"><span>{t("Зміни діятимуть після перезапуску ядра (кілька секунд, агенти теж перезапустяться).")}</span>
         <Button kind="accent" busy={restarting} onclick={apply}>{t("Перезапустити ядро")}</Button></div>
     {/if}
-    {#if info.offers?.length && !isWeb && !info.unsigned}<PluginCatalog offers={info.offers} {busy} onadd={add} />{/if}
+    {#if info.offers?.length && !remote() && !info.unsigned}<PluginCatalog offers={info.offers} {busy} onadd={add} />{/if}
   </article>
 {/if}
 

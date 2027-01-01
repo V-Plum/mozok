@@ -3,13 +3,12 @@ from __future__ import annotations
 from starlette.concurrency import run_in_threadpool
 from starlette.routing import Route
 
-from .. import i18n
 from ..facade import ServiceFacade
-from .http_base import LOCAL_ONLY, _Json, _num
+from .http_base import _Json, _num
 
 
 def routes(facade: ServiceFacade, g) -> list:
-    deny, lan, lang_of, v1 = g.deny, g.lan, g.lang_of, g.v1
+    local_only, v1 = g.local_only, g.v1
 
     # ---- дані: модель будинку, колектор, база (AH-160) ----
     def _data(fn, *a, code=502):
@@ -90,8 +89,8 @@ def routes(facade: ServiceFacade, g) -> list:
         try:
             plan = await run_in_threadpool(facade.behavior.plan_settings, body.get("patch"))
             if plan["risk"] == "dangerous":
-                if lan:
-                    return deny(i18n.tr(LOCAL_ONLY, lang_of(r)), "local_only")
+                if (no := local_only(r)) is not None:
+                    return no
                 if body.get("confirm") != str(plan["retention"]["now"]):
                     return _Json({"error": "потрібне підтвердження", "needs_confirmation": True, "plan": plan}, status_code=409)
             elif plan["risk"] == "confirm" and not body.get("confirmed"):

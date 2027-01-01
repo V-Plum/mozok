@@ -169,6 +169,8 @@ def routes(facade: ServiceFacade, g) -> list:
         if body.get("cancel") is True:
             await run_in_threadpool(ha_login.cancel)
             return _Json(ha_login.status())
+        if lan:                                        # сторінка входу відкрилась би на сервері, а не в того, хто питає
+            return _Json({"error": "Вхід через браузер працює лише у вікні застосунку. Тут вставте токен доступу Home Assistant."}, status_code=400)
         try:
             return _Json(await run_in_threadpool(ha_login.start, str(body.get("url") or ""), lang_of(r), r.state.actor))
         except home_mod.HomeError as e:

@@ -2,10 +2,9 @@
   // Дані (AH-160): модель будинку, колектор поведінки і його база. Читання, перевірка моделі, пауза колектора.
   import { onMount } from "svelte";
   import { slide } from "svelte/transition";
-  import { core, isWeb, runAction, why } from "$lib/core.svelte";
+  import { core, isWeb, remote, runAction, why } from "$lib/core.svelte";
   import {
-    dataCollector, dataCollectorPause, dataEntities, dataExport, dataHeat, dataModel, dataModelCheck, dataModelRegenerate, dataPatterns,
-    dataSettings, dataSettingsApply, dataSettingsTry, dataSlice, dataStore, dataVerify, dataZone,
+    dataCollector, dataCollectorPause, dataEntities, dataExport, dataHeat, dataModel, dataModelCheck, dataModelRegenerate, dataPatterns, dataSettings, dataSettingsApply, dataSettingsTry, dataSlice, dataStore, dataVerify, dataZone,
   } from "$lib/data";
   import { locale, t } from "$lib/i18n.svelte";
   import { prefs } from "$lib/prefs.svelte";
@@ -759,7 +758,7 @@
         {/each}
       </ul>
       <p class="muted foot">{t("Усього записів за період: {n}", { n: num(cut.total) })}</p>
-      {#if !isWeb}
+      {#if !remote()}
         <div class="row end">
           <span class="muted foot grow selectable">{exported ? t("Збережено: {f} · {s}", { f: exported.file, s: size(exported.bytes) }) : t("Записи за цей період і фільтр можна зберегти файлом у {d}. База не змінюється.", { d: store.export_dir ?? "" })}</span>
           <Button busy={busy === "export-csv"} disabled={!!busy || !cut.total} onclick={() => doExport("csv")}>{t("Експорт у CSV")}</Button>

@@ -1,7 +1,7 @@
 <script lang="ts">
   // Налаштування → скіли для агентів (AH-184): знання, з якими агенти Mozok працюють у домі.
   import { onMount } from "svelte";
-  import { agentSkills, isWeb, setAgentSkills, why } from "$lib/core.svelte";
+  import { agentSkills, remote, setAgentSkills, why } from "$lib/core.svelte";
   import { t } from "$lib/i18n.svelte";
   import type { AgentSkills } from "$lib/types";
   import Seg from "$lib/ui/Seg.svelte";
@@ -31,7 +31,7 @@
   <article class="card glass-2 rise form" style:--i={4}>
     <h3>{t("Скіли для агентів")}</h3>
     <p class="muted">{t("Готові знання про Home Assistant, автоматизації й Mozok. Агент читає потрібне, коли береться за справу.")}</p>
-    {#if !isWeb}
+    {#if !remote()}
       <div class="field"><span>{t("Давати скіли агентам")}</span>
         <Seg value={info.enabled} label={t("Давати скіли агентам")} options={[[true, t("Так")], [false, t("Ні")]]} onchange={(v: boolean) => set(v)} />
       </div>
@@ -44,7 +44,7 @@
         </li>
       {/each}
     </ul>
-    {#if !isWeb}
+    {#if !remote()}
       <p class="muted">{t("Власні скіли кладіть сюди, оновлення Mozok їх не чіпає:")} <span class="path">{info.folder}</span></p>
     {/if}
   </article>

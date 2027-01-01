@@ -10,7 +10,7 @@
 
 <script lang="ts">
   // Бот сповіщень: куди слати, токен, чат. Рядки картки «Сповіщення».
-  import { core, isWeb, saveTelegram, telegram } from "$lib/core.svelte";
+  import { core, remote, saveTelegram, telegram } from "$lib/core.svelte";
   import { lang, t } from "$lib/i18n.svelte";
   import Button from "$lib/ui/Button.svelte";
   import Seg from "$lib/ui/Seg.svelte";
@@ -32,7 +32,7 @@
   }
   $effect(() => {
     void lang(); // налаштування Telegram приходять від ядра вибраною мовою
-    if (core.online && !isWeb) telegram().then((info) => (tg = info)).catch(() => {});
+    if (core.online && !remote()) telegram().then((info) => (tg = info)).catch(() => {});
   });
 </script>
 

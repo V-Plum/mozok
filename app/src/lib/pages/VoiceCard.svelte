@@ -2,7 +2,7 @@
   // Налаштування → Голос (AH-196). Верх картки — спільне для дому (його тримає сервер): хто відповідає,
   // чим розпізнавати й озвучувати. Низ — лише для цього комп'ютера (його тримає оболонка): клавіші, мікрофон.
   import { onMount } from "svelte";
-  import { core, isWeb, voiceInfo, voiceSet, voiceTurn, why } from "$lib/core.svelte";
+  import { core, isWeb, remote, voiceInfo, voiceSet, voiceTurn, why } from "$lib/core.svelte";
   import { t } from "$lib/i18n.svelte";
   import { inShell, shell } from "$lib/shell.svelte";
   import type { VoiceInfo, VoiceLocal, VoiceProvider } from "$lib/types";
@@ -145,8 +145,8 @@
       {#if stt?.needs_key}
         {#if stt.has_key}
           <div class="field"><span class="muted">{t("Ключ збережено у сховищі облікових даних Windows.")}</span>
-            {#if !isWeb}<Button kind="ghost" disabled={busy} onclick={() => saveKey(stt, "")}>{t("Прибрати ключ")}</Button>{/if}</div>
-        {:else if isWeb}
+            {#if !remote()}<Button kind="ghost" disabled={busy} onclick={() => saveKey(stt, "")}>{t("Прибрати ключ")}</Button>{/if}</div>
+        {:else if remote()}
           <p class="muted">{t("Ключ уводять у вікні Mozok на сервері.")}</p>
         {:else}
           <form class="field" onsubmit={(e) => { e.preventDefault(); if (key.trim()) void saveKey(stt, key.trim()); }}>

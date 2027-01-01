@@ -7,7 +7,7 @@
   // Перші кроки після майстра (AH-214): кілька речень про розділи. Сторінка за карткою жива — можна клацати далі самому.
   import { onMount, tick } from "svelte";
   import { fly } from "svelte/transition";
-  import { core, isWeb } from "$lib/core.svelte";
+  import { core, remote } from "$lib/core.svelte";
   import { t } from "$lib/i18n.svelte";
   import { prefs } from "$lib/prefs.svelte";
   import Button from "$lib/ui/Button.svelte";
@@ -30,7 +30,7 @@
   ]);
   const steps = $derived([
     ...ALL.filter((s) => pages.includes(s.page)).map((s) => ({ page: s.page, title: s.title(), text: s.text(), list: [] as string[] })),
-    { page: "settings", title: t("Налаштування"), text: isWeb ? t("Вигляд, мова й сповіщення цього пристрою.") : t("Вигляд, сповіщення, доступ із телефона й майстер, якщо щось лишилось на потім. Швидкий пошук усього — Ctrl+K."), list: off },
+    { page: "settings", title: t("Налаштування"), text: remote() ? t("Вигляд, мова й сповіщення цього пристрою.") : t("Вигляд, сповіщення, доступ із телефона й майстер, якщо щось лишилось на потім. Швидкий пошук усього — Ctrl+K."), list: off },
   ]);
 
   let at = $state(0);

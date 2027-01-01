@@ -111,8 +111,8 @@ class OwnerAccess:
                 self._open[sid] = (_sha(key), self._now())
             return key
 
-    def opened(self, sid: str, key: str) -> bool:
-        """Чи права цього сеансу зараз відкрито; кожен запит із ключем подовжує."""
+    def opened(self, sid: str, key: str, use: bool = True) -> bool:
+        """Чи права цього сеансу зараз відкрито; кожна зміна (use) подовжує."""
         with self._lock:
             got, now = self._open.get(sid), self._now()
             if got is None or not key or not hmac.compare_digest(got[0], _sha(key)):
@@ -120,7 +120,8 @@ class OwnerAccess:
             if not 0 <= now - got[1] <= OPEN_SEC:
                 del self._open[sid]
                 return False
-            self._open[sid] = (got[0], now)
+            if use:
+                self._open[sid] = (got[0], now)
             return True
 
     def close(self, sid: str) -> None:

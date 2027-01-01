@@ -1,11 +1,10 @@
 <script lang="ts">
   import { copyText } from "$lib/menu";
-  // Налаштування → Доступ із мережі. У вікні застосунку — керування; у браузері — лише «цей пристрій».
+  // Налаштування → Доступ із мережі: керування — для вікна застосунку й для браузера власника. Сам пристрій — ThisDevice.svelte.
   import { onMount } from "svelte";
   import { slide } from "svelte/transition";
-  import { core, isWeb, logout, setWebAccess, webAccess, webCode, webSession, why } from "$lib/core.svelte";
+  import { core, isWeb, setWebAccess, webAccess, webCode, webSession, why } from "$lib/core.svelte";
   import { locale, t } from "$lib/i18n.svelte";
-  import { push, pushOff } from "$lib/push.svelte";
   import { prefs } from "$lib/prefs.svelte";
   import type { ActionDef, WebAccessInfo, WebSession } from "$lib/types";
   import Button from "$lib/ui/Button.svelte";
@@ -73,6 +72,12 @@
           summary: t("Mozok стане видно пристроям домашньої мережі за адресою цього комп'ютера. Увійти зможе лише пристрій із кодом із цього вікна; що йому дозволено, ви обираєте, коли видаєте код. Повний рівень — це й термінал агентів, тобто повний доступ до комп'ютера.") },
         run: () => act(() => setWebAccess({ enabled: true })),
       };
+    } else if (isWeb) {
+      ask = {
+        def: { id: "web.disable", title: t("Вимкнути доступ із мережі"), risk: "dangerous", running: false, target: info.host,
+          summary: t("Цей браузер теж втратить зв'язок із Mozok. Повернути доступ можна буде лише в консолі сервера: sudo mozok owner.") },
+        run: () => act(() => setWebAccess({ enabled: false })),
+      };
     } else act(() => setWebAccess({ enabled: false }), t("Доступ із мережі вимкнено. Під'єднані пристрої втратили зв'язок."));
   }
   function revoke(s: WebSession) {
@@ -114,11 +119,6 @@
       run: () => act(() => setWebAccess({ renew_tls: true }), t("Створено новий сертифікат.")),
     };
   }
-  /** Від'єднатись самому: спершу прибрати й підписку на сповіщення з браузера. */
-  async function leave() {
-    if (push.on) await pushOff().catch(() => {});
-    await logout();
-  }
   // Що звужує права: з повного — будь-куди, з дій — до перегляду. «Запитання» осторонь: сторінок не бачить, зате питає агента.
   const narrower = (was: Level, to: Level) => was === "full" || (was === "act" && to === "view");
   const GIVE = $derived<Record<Level, string>>({ view: t("Дозволити перегляд"), act: t("Дозволити дії"), full: t("Дати повний рівень"), ask: t("Дозволити запитання до агента") });
@@ -134,7 +134,7 @@
   }
 
   async function refresh() {
-    if (isWeb || !core.online) return;
+    if (!core.online) return;
     try {
       info = await webAccess();
     } catch {}
@@ -147,24 +147,7 @@
   });
 </script>
 
-{#if isWeb}
-  <article class="card glass-2 rise form">
-    <h3>{t("Цей пристрій")}</h3>
-    <div class="field">
-      <span>{core.web.name}
-        <span class="muted">· {core.web.level === "full" ? t("повний рівень") : core.web.can_act ? t("перегляд і дії") : t("лише перегляд")}</span>
-      </span>
-      <Button onclick={leave}>{t("Від'єднати")}</Button>
-    </div>
-    <p class="muted">
-      {core.web.level === "full"
-        ? t("Небезпечні завдання, токен Telegram і керування доступом — лише у вікні застосунку на комп'ютері {host}.", { host: core.web.host })
-        : core.web.can_act
-          ? t("Розмови й термінал агентів цьому пристрою закриті. Дати повний рівень можна у вікні застосунку на комп'ютері {host}: Налаштування → Доступ із мережі.", { host: core.web.host })
-          : t("Дозволити дії з цього пристрою можна у вікні застосунку на комп'ютері {host}: Налаштування → Доступ із мережі.", { host: core.web.host })}
-    </p>
-  </article>
-{:else if info}
+{#if info}
   <article class="card glass-2 rise form" style:--i={3}>
     <h3>{t("Доступ із мережі")}</h3>
     <div class="field"><span>{t("Відкривати Mozok у браузері з інших пристроїв удома")}</span>
@@ -228,7 +211,8 @@
                   <span class="selectable">{s.name}</span>
                   <span class="muted num">{s.ip} · {t("востаннє {t}", { t: when(s.seen) })}{s.secure === false ? " · " + t("без шифрування") : ""}{s.push ? " · " + t("отримує сповіщення") : ""}</span>
                 </div>
-                <Seg value={levelOf(s)} label={t("Права пристрою")} options={LEVELS} onchange={(v: Level) => allow(s, v)} />
+                {#if s.owner}<span class="muted">{t("пристрій власника")}</span>
+                {:else}<Seg value={levelOf(s)} label={t("Права пристрою")} options={LEVELS} onchange={(v: Level) => allow(s, v)} />{/if}
                 <Button kind="ghost" onclick={() => revoke(s)}>{t("Відкликати")}</Button>
               </li>
             {/each}
@@ -243,10 +227,12 @@
               <span class="num selectable">{info.tls.key}</span>
             </div>
           {/if}
+          {#if !isWeb || info.tls.plain}
           <div class="field"><span>{t("З'єднання без шифрування")}
               <span class="muted hint">{info.tls.plain ? t("Приймаються разом із зашифрованими. Їх може прочитати кожен, хто слухає домашню мережу.") : t("Не приймаються: сторінка сама переходить на https.")}</span></span>
             <Seg value={info.tls.plain} label={t("З'єднання без шифрування")} options={[[true, t("Дозволено")], [false, t("Заборонено")]]} onchange={plain} />
           </div>
+          {/if}
           {#if info.tls.on}
             <div class="field"><span>{t("Попередження браузера")}<span class="muted hint">{t("Браузер не знає цього сертифіката й попереджає, доки ви не додасте його на пристрій.")}</span></span>
               <Button kind="ghost" onclick={() => (certHelp = !certHelp)}>{certHelp ? t("Згорнути") : t("Як додати")}</Button>

@@ -44,7 +44,10 @@ def routes(facade: ServiceFacade, g) -> list:
         return await _voice(facade.voice.describe)
 
     async def voice_set(r):
-        return await _voice(facade.voice.save, await _body(r), not lan)
+        b = await _body(r)
+        if "key" in b and (no := g.local_only(r)) is not None:      # ключ сервісу вводить лише власник
+            return no
+        return await _voice(facade.voice.save, b, "key" in b or not lan)
 
     async def voice_turn_new(r):
         """Нове звернення: тіло audio/wav (запис) або JSON {text} чи {say}. Параметр device — назва комп'ютера."""
@@ -77,7 +80,7 @@ def routes(facade: ServiceFacade, g) -> list:
         d = await run_in_threadpool(facade.setup.describe)
         if level_of(r) != "full":            # назви антивірусів, місце на диску й порти — не для пристрою з рівнем «перегляд» чи «дії»
             d = {k: v for k, v in d.items() if k != "preflight"}
-        return _Json(d)
+        return _Json(g.hide_code(r, d))
 
     async def setup_post(r):
         """{"action", "params"?} або {"telegram": {…}}. Лише з вікна застосунку: натискання людини — це і є згода."""

@@ -3,7 +3,7 @@
   // «Готово» ставить лише ядро після перевірки; ця сторінка показує стан і передає натискання людини.
   import { onMount } from "svelte";
   import { slide } from "svelte/transition";
-  import { agents, chatPost, core, home, isWeb, setup, setupDo, setupTelegram, why } from "$lib/core.svelte";
+  import { ApiError, agents, chatPost, core, home, remote, setup, setupDo, setupTelegram, why } from "$lib/core.svelte";
   import { lang, t } from "$lib/i18n.svelte";
   import { prefs } from "$lib/prefs.svelte";
   import type { ActionDef, PreflightItem, SetupInfo, SetupStep, SetupVm } from "$lib/types";
@@ -47,7 +47,7 @@
     else if (was && !settled(was) && settled(now)) opened = next.next;                              // крок щойно завершився
     seenFocus = next.focus;
     const ready2 = readyIn(next), had = data ? readyIn(data) : ready2;      // агент увійшов — його термінал більше не потрібен; чужого не чіпаємо
-    if (next.terminal && next.terminal_for && signingIn && ready2.includes(next.terminal_for) && !had.includes(next.terminal_for)) setupDo("terminal_close").catch(() => {});
+    if (next.terminal && next.terminal_for && signingIn && ready2.includes(next.terminal_for) && !had.includes(next.terminal_for)) setupDo("terminal_close", {}, true).catch(() => {});
     data = next;
   }
   let gen = 0; // відповідь, що запізнилась після дії, не повертає старий стан
@@ -96,7 +96,7 @@
     const f = it.fix;
     if (!f) return;
     if (f.step) { opened = f.step; side = "steps"; }
-    if (isWeb) return;                               // дії — лише у вікні на сервері; тут кнопка тільки відкриває крок
+    if (remote()) return;                               // дії — лише у вікні на сервері; тут кнопка тільки відкриває крок
     if (f.action === "terminal") await terminal(f.step ?? "agent", String(f.params?.what ?? ""));
     else if (f.action) await go(null, f.action, f.params ?? {});
   }
@@ -149,13 +149,14 @@
     refresh();
     const a = setInterval(refresh, 4000);
     const b = setInterval(async () => {         // чекаємо на код у Telegram
-      if (!data?.pair || data.pair.found || busy || isWeb) return;
+      if (!data?.pair?.code || data.pair.found || busy || remote()) return;
       const mine = gen;
       try {
-        const next = await setupTelegram({});
+        const next = await setupTelegram({}, true);
         if (mine === gen) apply(next);
       } catch (e) {
         if (mine !== gen || !data) return;
+        if (e instanceof ApiError && e.code === "pin") return void (data = { ...data, pair: data.pair && { ...data.pair, code: "" } });
         failed[data.pair?.private ? "assistant" : "alerts"] = why(e, t("Ядро не відповіло."));
         data = { ...data, pair: null };
       }
@@ -167,6 +168,11 @@
   });
 </script>
 
+{#snippet closedCode(show: () => unknown, wait: boolean)}
+  <p>{t("Код для бота чекає. Щоб побачити його й продовжити, введіть PIN власника.")}</p>
+  <div class="row"><Button kind="accent" busy={wait} onclick={show}>{t("Показати код")}</Button></div>
+{/snippet}
+
 {#snippet botForm(id: "alerts" | "assistant")}
   {const p = $derived(pairOf(id))}
   {#if p?.found}
@@ -175,6 +181,9 @@
       <Button kind="accent" busy={busy === "save"} disabled={id === "assistant" && !name.trim()} onclick={() => saveBot(id)}>{t("Зберегти")}</Button>
       <Button kind="ghost" onclick={() => act(id, "cancel", () => setupTelegram({ cancel: true }), true)}>{t("Скасувати")}</Button>
     </div>
+  {:else if p && !p.code}
+    {@render closedCode(() => act(id, "pair", () => setupTelegram({}), true), busy === "pair")}
+    <div class="row bare"><Button kind="ghost" onclick={() => act(id, "cancel", () => setupTelegram({ cancel: true }), true)}>{t("Скасувати")}</Button></div>
   {:else if p}
     <p>{id === "assistant" ? t("Надішліть боту {bot} особистим повідомленням цей код:", { bot: p.bot }) : t("Надішліть цей код боту {bot}, у групу з ним або в канал, де він адміністратор:", { bot: p.bot })}</p>
     <div class="row"><code class="code num selectable">{p.code}</code><span class="muted">{t("Чекаю на код…")}</span></div>
@@ -198,7 +207,7 @@
 {/snippet}
 
 {#snippet body(s: SetupStep)}
-  {#if isWeb}
+  {#if remote()}
     <p class="muted">{t("Кроки виконують у вікні Mozok на сервері; тут видно лише їхній стан.")}</p>
   {:else if (s.id === "agent" || s.id === "assistant") && !withAgent}
     <p class="muted">{t("Агентів вимкнено в config.yaml ядра (agents → enabled: false). Решта Mozok працює й без них.")}</p>
@@ -292,9 +301,9 @@
     {/if}
   {/if}
   {#if failed[s.id]}<p class="error" role="alert">{failed[s.id]}</p>{/if}
-  {#if !isWeb && s.id !== "agent" && (s.state === "todo" || s.state === "wait")}
+  {#if !remote() && s.id !== "agent" && (s.state === "todo" || s.state === "wait")}
     <div class="row bare"><Button kind="ghost" onclick={() => go(s.id, "skip", { step: s.id }, true)}>{t("Пропустити")}</Button></div>
-  {:else if !isWeb && s.state === "skipped"}
+  {:else if !remote() && s.state === "skipped"}
     <div class="row"><Button onclick={() => go(s.id, "unskip", { step: s.id }, true)}>{t("Повернути крок")}</Button></div>
   {/if}
 {/snippet}
@@ -310,15 +319,15 @@
           <h2>{data.left ? t("Налаштуймо ваш дім") : t("Усе налаштовано")}</h2>
           <p class="muted">{data.left ? t("Готово кроків: {a} з {b}. Перервати можна будь-коли: Mozok пам'ятає, де ви зупинились.", { a: ready, b: data.steps.length }) : t("Надішліть пробне сповіщення, щоб переконатись, що воно доходить.")}</p>
         </div>
-        {#if !isWeb}
+        {#if !remote()}
           <div class="row">
             {#if !data.left}<Button kind="accent" busy={busy === "test"} onclick={() => go(null, "test", { lang: lang() })}>{t("Надіслати пробне")}</Button>{/if}
             <Button kind="ghost" onclick={async () => { if (data?.left || (await go(null, "hide", {}, true))) onclose(); }}>{data.left ? t("Закінчити пізніше") : t("Закрити майстер")}</Button>
           </div>
         {/if}
       </div>
-      {#if (data.fresh || data.moving) && !isWeb}<Profile {toast} bring moving={data.moving} cancelled={data.cancelled} />{/if}
-      {#if data.demo && !isWeb && (step("home")?.state !== "done" || data.demo.state !== "off")}
+      {#if (data.fresh || data.moving) && !remote()}<Profile {toast} bring moving={data.moving} cancelled={data.cancelled} />{/if}
+      {#if data.demo && !remote() && (step("home")?.state !== "done" || data.demo.state !== "off")}
         <SetupDemo demo={data.demo} onchange={(next) => { if (!next) return refresh(); gen++; apply(next); }} />
       {/if}
       {#if pre}
@@ -336,8 +345,8 @@
                   <span class="it"><b>{it.title}<span class="sr">{": " + (it.state === "bad" ? t("проблема") : it.state === "warn" ? t("увага") : it.state === "ok" ? t("гаразд") : t("до відома"))}</span></b>
                     <span class="muted selectable">{it.detail}</span>
                     {#if it.note}<span class="muted selectable">{it.note}</span>{/if}</span>
-                  {#if it.fix && (!isWeb || it.fix.step)}
-                    <Button kind={it.state === "bad" || it.state === "warn" ? "accent" : "ghost"} busy={!!it.fix.action && busy === it.fix.action} onclick={() => fix(it)}>{isWeb && it.fix.action ? t("Відкрити крок") : it.fix.label}</Button>
+                  {#if it.fix && (!remote() || it.fix.step)}
+                    <Button kind={it.state === "bad" || it.state === "warn" ? "accent" : "ghost"} busy={!!it.fix.action && busy === it.fix.action} onclick={() => fix(it)}>{remote() && it.fix.action ? t("Відкрити крок") : it.fix.label}</Button>
                   {/if}
                 </li>
               {/each}
@@ -363,16 +372,16 @@
     </div>
     {#if withAgent}
     <div class={["agent", { away: side !== "agent" }]}>
-      {#if data.chat && !isWeb}
+      {#if data.chat && !remote()}
         {#key data.chat}<Chats {toast} lock={data.chat} />{/key}
       {:else}
         <div class="invite glass-2 rise" style:--i={2}>
           <Mark kind="random3d" size={180} steady />
           <h3>{t("Агент проведе вас по кроках")}</h3>
           <p class="muted">{agentReady ? t("Він бачить, що вже готово, шукає Home Assistant у мережі, пояснює незрозуміле. Кожну зміну підтверджуєте ви.") : t("Спершу підготуйте агента: це перший крок ліворуч. Решту кроків можна пройти й без нього.")}</p>
-          {#if !isWeb && who.length > 1}
+          {#if !remote() && who.length > 1}
             <div class="row">{#each who as p (p)}<Button kind={p === "claude" ? "accent" : "plain"} disabled={!!starting} busy={starting === p} onclick={() => startChat(p)}>{t("Почати з {name}", { name: cli(p) })}</Button>{/each}</div>
-          {:else if !isWeb}<Button kind="accent" disabled={!agentReady} busy={!!starting} onclick={() => startChat(who[0] ?? "")}>{t("Почати з агентом")}</Button>{/if}
+          {:else if !remote()}<Button kind="accent" disabled={!agentReady} busy={!!starting} onclick={() => startChat(who[0] ?? "")}>{t("Почати з агентом")}</Button>{/if}
         </div>
       {/if}
     </div>

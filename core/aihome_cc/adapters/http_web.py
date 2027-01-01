@@ -19,8 +19,11 @@ def routes(facade: ServiceFacade, g) -> list:
     lang_of, v1, web = g.lang_of, g.v1, g.web
 
     # ---- доступ із мережі: керування (лише вікно застосунку) ----
-    async def web_get(_r):
-        return _Json(await run_in_threadpool(web.describe))
+    async def web_get(r):
+        got = await run_in_threadpool(web.describe)
+        if not g.sees_codes(r):      # код під'єднання — це вже право, а не стан
+            got["code"] = None
+        return _Json(got)
 
     async def web_set(r):
         try:
@@ -28,6 +31,8 @@ def routes(facade: ServiceFacade, g) -> list:
         except ValueError:
             body = {}
         enabled, port = body.get("enabled"), body.get("port")
+        if g.lan and (body.get("plain") is True or port is not None):      # власник у браузері (AH-317): з'єднання, яким він сам іде, так не міняють
+            return _Json({"error": "Порт і з'єднання без шифрування з браузера не змінюються."}, status_code=400)
         if body.get("accept") in ("sessions", "settings", "tls"):      # «змінено не через Mozok» прочитано: лишити, як є зараз (AH-287)
             try:
                 await run_in_threadpool(web.accept, body["accept"])
@@ -171,7 +176,8 @@ def device_routes(facade: ServiceFacade, g) -> list:
         sess = session_of(r)
         if sess is None:
             return _Json({"error": "unauthorized"}, status_code=401)
-        resp = _Json({"name": sess["name"], "can_act": sess["can_act"], "level": sess["level"], "host": socket.gethostname()})
+        resp = _Json({"name": sess["name"], "can_act": sess["can_act"], "level": sess["level"], "host": socket.gethostname(),
+                      "owner": bool(sess.get("owner")) and getattr(facade, "owner", None) is not None})
         if is_tls(r) and not web.plain_ok and session_key(r) == r.cookies.get(COOKIE):
             # Ключ, що досі ходив мережею відкрито, могли підслухати: доки HTTP вимкнено, міняємо його на новий.
             fresh = await run_in_threadpool(web.rotate, r.cookies[COOKIE])

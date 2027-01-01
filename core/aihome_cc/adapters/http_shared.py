@@ -13,7 +13,7 @@ from .. import OWNER_KEY, i18n, owner as owner_mod, state as state_mod
 from ..facade import ServiceFacade
 from ..home import link
 from ..web_access import joined
-from .http_base import (ASK_ONLY, COOKIE, COOKIE_AGE, COOKIE_TLS, DEVICE_KEY, LOCAL_ONLY, NO_AGENTS, OPEN_READ_DAYS, OWNER_ONLY, VIEW_ONLY, WS_NAME, _Json,
+from .http_base import (ASK_ONLY, COOKIE, COOKIE_AGE, COOKIE_TLS, DEVICE_KEY, LOCAL_ONLY, NEED_PIN, NO_AGENTS, OPEN_READ_DAYS, OWNER_DEVICE, OWNER_ONLY, OWNER_OPEN, POLL, VIEW_ONLY, WS_NAME, _Json,
                         agents_off, agent_path)
 
 
@@ -88,13 +88,34 @@ def shared(facade: ServiceFacade, token: str, lan: bool, static_dir: pathlib.Pat
         """Огляд для того, хто питає: пристрій без повного рівня отримує його без розмов агентів."""
         return state_mod.trim(state_mod.build(facade), level_of(r))
 
+    def local_only(r):
+        """Відмова тому, хто не власник за своїм вікном; None — можна. Там, де вікна застосунку немає (AH-317), його заступає
+        пристрій власника: дивитись йому можна завжди, змінювати — доки відкрито PIN-ом. Дію, доступну іншим лише частково,
+        обробник перевіряє цим самим викликом."""
+        if not lan:
+            return None
+        if not getattr(r.state, "owner", False):
+            return deny(i18n.tr(LOCAL_ONLY if getattr(facade, "owner", None) is None else OWNER_DEVICE, lang_of(r)), "local_only")
+        if r.method in ("GET", "HEAD") or facade.owner.opened(r.state.session, r.headers.get(OWNER_OPEN, ""), use=POLL not in r.headers):
+            return None
+        return deny(i18n.tr(NEED_PIN, lang_of(r)), "pin")
+
+    def sees_codes(r) -> bool:
+        """Чи показувати одноразові коди (під'єднати пристрій, бота): хто бачить код, той може ним скористатись. Вікно — так,
+        власник у браузері — доки права відкрито."""
+        return not lan or bool(getattr(r.state, "owner", False)) and facade.owner.opened(r.state.session, r.headers.get(OWNER_OPEN, ""), use=False)
+
+    def hide_code(r, got: dict) -> dict:
+        """Стан під'єднання бота: код — лише тому, хто має право його бачити; сам факт, що на нього чекають, видно всім."""
+        return got if not got.get("pair") or sees_codes(r) else {**got, "pair": {**got["pair"], "code": ""}}
+
     def v1(handler, need: str = "read", unsigned: bool = False):
         """need: read — будь-який під'єднаний; act — пристрій із дозволом на дії;
         agents — пристрій із повним рівнем: розмови, доручення й термінал агентів (AH-257); agents-read — те саме для
         читання (чужі розмови «перегляду» не показуємо; для вікна це звичайне читання);
         ask — запитання до агента: повний рівень і рівень «запитання» (AH-325). Останньому закрито все інше, і читання теж:
         новий маршрут без цієї позначки він не отримає;
-        local — лише вікно застосунку на самому комп'ютері. unsigned — обробник сам вирішує, коли потрібен
+        local — лише вікно застосунку на самому комп'ютері або пристрій власника (local_only). unsigned — обробник сам вирішує, коли потрібен
         підпис власника (лише перезапуск ядра)."""
         async def wrapped(request):
             if lan:
@@ -102,8 +123,10 @@ def shared(facade: ServiceFacade, token: str, lan: bool, static_dir: pathlib.Pat
                 if sess is None:
                     return _Json({"error": "unauthorized"}, status_code=401)
                 lang = lang_of(request)
-                if need == "local":
-                    return deny(i18n.tr(LOCAL_ONLY, lang), "local_only")
+                request.state.owner = bool(sess.get("owner")) and getattr(facade, "owner", None) is not None
+                request.state.session = sess["id"]
+                if need == "local" and (no := local_only(request)) is not None:
+                    return no
                 if sess["level"] == "ask" and need != "ask":
                     return deny(i18n.tr(ASK_ONLY, lang), "ask_only")
                 need_now = "agents" if need == "ask" and sess["level"] != "ask" else need
@@ -113,7 +136,6 @@ def shared(facade: ServiceFacade, token: str, lan: bool, static_dir: pathlib.Pat
                     return deny(i18n.tr(NO_AGENTS, lang), "no_agents")
                 request.state.actor = "web:" + sess["name"]
                 request.state.level = sess["level"]
-                request.state.session = sess["id"]
             else:
                 if not authed(request):
                     return _Json({"error": "unauthorized"}, status_code=401)
@@ -191,5 +213,5 @@ def shared(facade: ServiceFacade, token: str, lan: bool, static_dir: pathlib.Pat
         lan=lan, token=token, static_dir=static_dir, log=log, web=web, verifier=verifier,
         authed=authed, owner_ok=owner_ok, owner_ok_ws=owner_ok_ws, client_ip=client_ip, session_of=session_of, greet=greet,
         is_tls=is_tls, session_key=session_key, give_key=give_key, drop_key=drop_key, deny=deny,
-        lang_of=lang_of, level_of=level_of, state_for=state_for, v1=v1, v0=v0,
+        lang_of=lang_of, level_of=level_of, state_for=state_for, local_only=local_only, sees_codes=sees_codes, hide_code=hide_code, v1=v1, v0=v0,
         agent_authed=agent_authed, _body=_body, _chat_err=_chat_err, features=features)

@@ -7,11 +7,11 @@ from .. import i18n, state as state_mod
 from ..actions import ORIGIN
 from ..approval_origin import origin_of
 from ..facade import ServiceFacade
-from .http_base import DISK_FAILED, FULL_ONLY, LOCAL_ONLY, _Json, agents_off
+from .http_base import DISK_FAILED, FULL_ONLY, _Json, agents_off
 
 
 def routes(facade: ServiceFacade, g) -> list:
-    deny, lan, lang_of, level_of, v1 = g.deny, g.lan, g.lang_of, g.level_of, g.v1
+    deny, lang_of, level_of, local_only, v1 = g.deny, g.lang_of, g.level_of, g.local_only, g.v1
 
     # ---- запити на схвалення: рішення власника ----
     def approvals_for(r, decided=None) -> dict:
@@ -100,9 +100,9 @@ def routes(facade: ServiceFacade, g) -> list:
         except AdaptError as e:
             return _Json({"error": str(e)}, status_code=400)
 
-    async def approval_tg_get(_r):
+    async def approval_tg_get(r):
         tg = getattr(facade, "tg_approve", None)
-        return _Json(await run_in_threadpool(tg.describe) if tg is not None else {})
+        return _Json(g.hide_code(r, await run_in_threadpool(tg.describe)) if tg is not None else {})
 
     async def approval_tg_set(r):
         """Бот для схвалень (AH-170): токен, код, затримка. Лише з вікна: хто тут власник, вирішує людина за комп'ютером."""
@@ -133,8 +133,8 @@ def routes(facade: ServiceFacade, g) -> list:
                 return _Json({"error": i18n.tr(DISK_FAILED, lang_of(r))}, status_code=503)
             return _Json(await run_in_threadpool(facade.gateway.describe))
         if isinstance(body, dict) and body.get("accept") is True:      # «змінено не через Mozok» прочитано: перелік лишається порожнім (AH-287)
-            if lan:                                # позначка — свідчення для власника: знімає її лише він, у вікні
-                return deny(i18n.tr(LOCAL_ONLY, lang_of(r)), "local_only")
+            if (no := local_only(r)) is not None:  # позначка — свідчення для власника: знімає її лише він
+                return no
             try:
                 await run_in_threadpool(facade.gateway.accept_rules, r.state.actor)
             except OSError:

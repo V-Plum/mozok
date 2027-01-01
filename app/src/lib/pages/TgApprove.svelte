@@ -21,11 +21,11 @@
   });
   // Поки показано код, питаємо, чи він уже прийшов ботові.
   $effect(() => {
-    if (!info?.pair || info.pair.found) return;
+    if (!info?.pair?.code || info.pair.found) return; // без коду: права власника закрито, далі — кнопкою
     const id = setInterval(async () => {
       if (busy) return;
       try {
-        const next = await tgApprove({});
+        const next = await tgApprove({}, true);
         if (!busy) info = next;
       } catch (e) {
         // Один збій мережі коду не скасовує: питаємо ядро, чи він ще чекає.
@@ -70,6 +70,10 @@
         <div class="field"><span>{t("Код прийшов від «{name}». Це ви?", { name: info.pair.found })}</span>
           <span class="acts"><Button kind="ghost" disabled={!!busy} onclick={() => act("cancel", { cancel: true })}>{t("Ні, скасувати")}</Button>
             <Button kind="accent" busy={busy === "save"} disabled={!!busy} onclick={save}>{t("Так, під'єднати")}</Button></span></div>
+      {:else if !info.pair.code}
+        <p>{t("Код для бота чекає. Щоб побачити його й продовжити, введіть PIN власника.")}</p>
+        <div class="field"><Button kind="ghost" disabled={!!busy} onclick={() => act("cancel", { cancel: true })}>{t("Скасувати")}</Button>
+          <Button kind="accent" busy={busy === "show"} disabled={!!busy} onclick={() => act("show", {})}>{t("Показати код")}</Button></div>
       {:else}
         <p>{t("Відкрийте в Telegram чат із {bot}, натисніть «Start» і надішліть цей код:", { bot: info.pair.bot })} <b class="code num selectable">{info.pair.code}</b></p>
         <p class="muted" role="status">{t("Чекаю на код…")}</p>

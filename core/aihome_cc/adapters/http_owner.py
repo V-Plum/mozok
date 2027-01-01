@@ -1,4 +1,4 @@
-"""Вхід власника з браузера (AH-317): маршрути мережевого порту, які працюють до входу. Самі правила — в owner_access.py."""
+"""Власник у браузері (AH-317): вхід за посиланням (працює до входу) і PIN, що відкриває зміни. Самі правила — в owner_access.py."""
 from __future__ import annotations
 import secrets
 
@@ -7,6 +7,7 @@ from starlette.routing import Route
 
 from .. import i18n
 from ..facade import ServiceFacade
+from ..owner_access import BAD_PIN, OwnerError
 from ..web_access import WebAccessError
 from .http_base import DISK_FAILED, _Json
 
@@ -42,4 +43,25 @@ def device_routes(facade: ServiceFacade, g) -> list:
         g.give_key(resp, tok, True)
         return resp
 
-    return [Route("/api/v1/web/owner", enter, methods=["POST"])]
+    async def pin(r):
+        """{"pin"} — відкрити цьому сеансу права власника: у відповідь ключ, із ним приходять зміни. {"close": true} — закрити."""
+        if not r.state.owner:
+            return g.local_only(r)
+        owner, body = facade.owner, await g._body(r)
+        if body.get("close") is True:
+            owner.close(r.state.session)
+            return _Json({"ok": True})
+        try:
+            key = await run_in_threadpool(owner.unlock, r.state.session, str(body.get("pin") or ""))
+        except OwnerError as e:
+            if str(e) == BAD_PIN:                # відмови на паузі журнал не заповнюють
+                facade.journal.add(r.state.actor, "web.owner", False, "PIN власника не підійшов")
+            return _Json({"error": str(e), "code": "bad_pin", "wait": e.wait}, status_code=403)
+        except WebAccessError as e:
+            return _Json({"error": str(e)}, status_code=403)
+        except OSError:
+            return _Json({"error": DISK_FAILED}, status_code=503)
+        facade.journal.add(r.state.actor, "web.owner", True, "Права власника відкрито PIN-ом")
+        return _Json({"key": key})
+
+    return [Route("/api/v1/web/owner", enter, methods=["POST"]), Route("/api/v1/web/owner/pin", g.v1(pin), methods=["POST"])]
