@@ -75,7 +75,7 @@ def run_cli(args: list[str], data: str, place=None) -> str:
 
 def parse(out: str) -> dict:
     """Думка з відповіді CLI. Усе, що не схоже на думку, — помилка, а не «заперечень немає»."""
-    from .tg_approve import visible
+    from .tg_text import visible
     res = safe_json.loads(out)
     if not isinstance(res, dict) or res.get("is_error"):
         raise ValueError(f"CLI повернув помилку: {_cut(res.get('result') if isinstance(res, dict) else '', 200)}")
@@ -225,7 +225,7 @@ class SecondOpinion:
     def _talk(self, chat: str) -> tuple[dict, str]:
         """Останні слова власника й агента з розмови, що просить, і модель для другої думки — інша, ніж у першого, якщо
         його модель відома (агент поза Mozok її не каже)."""
-        from .tg_approve import visible
+        from .tg_text import visible
         c = self.facade.chats.chats.get(chat) if chat and getattr(self.facade, "chats", None) is not None else None
         if c is None:
             return {}, "sonnet"

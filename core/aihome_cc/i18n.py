@@ -51,6 +51,8 @@ EN = {
     "адреса": "address",
     "перейменувати на": "rename to",
     "(порожньо)": "(empty)",
+    "Параметри": "Parameters",
+    "Параметри дії задовгі: власник не зміг би прочитати їх у запиті.": "The action's parameters are too long: the owner could not read them in the request.",
     "Такий файл уже є: його вміст буде замінено.": "This file already exists: its content will be replaced.",
     "Тека розмови": "Chat folder",
     "можна кілька": "several can be chosen",
@@ -1976,7 +1978,7 @@ def tr(s, lang: str = "uk", plugins: bool = True):
     return s
 
 
-_RAW = ("records", "input")   # налаштування копій (їх редагують) і дані інструмента агента (їх схвалюють): як є
+_RAW = ("records", "input", "shown_params")   # налаштування копій (їх редагують) і дані, які агент дав дії чи інструменту (їх схвалюють): як є
 _FIELDS = ("title", "detail", "label", "summary", "target", "result", "error", "schedule", "note", "keeps", "reason", "hint")
 
 

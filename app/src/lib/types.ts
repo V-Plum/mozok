@@ -224,7 +224,7 @@ export interface Approval {
   title: string;
   target: string;
   summary: string;
-  chat?: string; chat_title?: string; effects?: { note: string }[]; opinion?: import("$lib/approvals/opinion").Opinion; // AH-232: що сталося б, за станом на created; AH-236: друга думка
+  shown_params?: { name: string; value: string; hidden?: boolean }[]; chat?: string; chat_title?: string; effects?: { note: string }[]; opinion?: import("$lib/approvals/opinion").Opinion; // AH-232: що сталося б, за станом на created; AH-236: друга думка
   risk: Risk;
   rule?: { key: string; title: string; target: string } | null;
   state: "pending" | "approved" | "done" | "failed" | "denied" | "expired" | "unknown";

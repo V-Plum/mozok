@@ -9,6 +9,7 @@
   import { questionsOf } from "$lib/types";
   import type { InboxItem } from "$lib/types";
   import SecondOpinion from "$lib/approvals/SecondOpinion.svelte";
+  import Params from "$lib/approvals/Params.svelte";
   import { steady } from "$lib/approvals/steady";
   import Button from "$lib/ui/Button.svelte";
   import Diff from "$lib/ui/Diff.svelte";
@@ -102,6 +103,7 @@
             <div class="sum code selectable">{#each a.summary.split("\n") as l, i (i)}<div class={l.startsWith("+") ? "add" : l.startsWith("-") && diff(a.summary) ? "del" : l.startsWith("⚠") ? "warn" : ""}>{l || " "}</div>{/each}</div>
           {:else}<p class="sum selectable">{a.summary}</p>{/if}
         {/if}
+        {#if a.shown_params}<Params rows={a.shown_params} />{/if}
         {#if a.effects?.length}
           <div class="effects selectable"><span class="muted">{t("Якщо дозволити (стан на {t}):", { t: new Date(a.created * 1000).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }) })}</span>
             <ul>{#each a.effects as e, i (i)}<li>{e.note}</li>{/each}</ul></div>

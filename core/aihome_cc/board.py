@@ -23,7 +23,7 @@ import time
 
 from . import paths
 from .agents import AgentError
-from .tg_approve import visible
+from .tg_text import visible
 
 _FILE = paths.STATE / "board.json"
 STATES = ("proposed", "open", "taken", "waiting", "done", "failed", "cancelled")

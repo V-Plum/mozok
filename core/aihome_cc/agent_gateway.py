@@ -26,7 +26,7 @@ from . import paths
 from . import data as data_mod
 from . import eyes as eyes_mod
 from .approval_origin import named
-from . import approval_origin, foresee
+from . import approval_origin, approval_params, foresee
 from . import gateway_parts as parts
 from . import ha_tools as ha_mod
 from . import network as net_mod
@@ -123,7 +123,7 @@ class Approvals:
             self._save()
 
     def request(self, actor: str, tool: str, args: dict, title: str, target: str, summary: str,
-                risk: str, rule: dict | None = None) -> tuple[dict, bool]:
+                risk: str, rule: dict | None = None, params: list[dict] | None = None) -> tuple[dict, bool]:
         """Повертає (запис, чи він новий)."""
         # Розмова, що просила, — у самому записі: власник може вирішити ще до кінця виклику, а ядро — перезапуститись. Зображення
         # дістане лише вона, а решта дій однакові для всіх: дві розмови просять той самий перезапуск — запит один (першої).
@@ -138,7 +138,7 @@ class Approvals:
                 raise GatewayError("Забагато запитів чекає на схвалення. Дочекайтеся рішення власника.")
             now = self._now()
             rec = {"id": "ap_" + secrets.token_hex(6), "created": now, "expires": now + self.ttl, "actor": actor, "chat": chat,
-                   "tool": tool, "args": args, "title": title, "target": target, "summary": summary, "risk": risk,
+                   "tool": tool, "args": args, "title": title, "target": target, "summary": summary, "risk": risk, **({"shown_params": params} if params else {}),      # параметри дії, як їх бачить людина
                    "rule": rule,       # сталий дозвіл, який можна дати на цю дію; None — лише разовий
                    "state": "pending", "decided_by": None, "decided_at": None, "ok": None, "result": None}
             self._items.append(rec)
@@ -307,8 +307,10 @@ class AgentGateway:
             return net_mod.rule(tool, clean, title, target)
         if tool in eyes_mod.MCP_TOOLS:
             return eyes_mod.mcp_rule(tool, clean, title, target)
-        if tool in ("action_run", "job_run"):
-            return {"key": f"{tool}:{clean['id']}", "title": title, "target": target}
+        if tool == "action_run":             # дозвіл діє рівно на ті параметри, які власник бачив (AH-335)
+            return approval_params.rule(clean["id"], clean["params"], title, target)
+        if tool == "job_run":
+            return {"key": f"job_run:{clean['id']}", "title": title, "target": target}
         if tool == "job_pause" and clean["paused"]:
             return {"key": f"job_pause:{clean['id']}", "title": title, "target": target}
         if tool == "check_set" and not clean["enabled"]:
@@ -358,6 +360,8 @@ class AgentGateway:
             params = args.get("params") or {}
             if not isinstance(params, dict):
                 raise GatewayError("Параметр «params»: потрібен об'єкт.")
+            if approval_params.too_long(params):
+                raise GatewayError("Параметри дії задовгі: власник не зміг би прочитати їх у запиті.")
             return {"id": a["id"], "params": params}, a["risk"], a["title"], a.get("target") or a["id"], a["summary"]
         if tool == "job_run":
             j = self._job(_str(args, "id"))
@@ -579,7 +583,7 @@ class AgentGateway:
             except Exception as e:       # noqa: BLE001
                 raise GatewayError(str(e) or repr(e)) from e
             return {"status": "ok", "result": result}
-        rec, new = self.approvals.request(actor, tool, clean, title, target, summary, risk, rule)
+        rec, new = self.approvals.request(actor, tool, clean, title, target, summary, risk, rule, approval_params.rows(self.facade, tool, clean))
         if new:
             self.facade.journal.add(actor, "mcp.request", True, f"Запит на схвалення: {title} — {target}")
             if opinions := getattr(self.facade, "opinions", None):

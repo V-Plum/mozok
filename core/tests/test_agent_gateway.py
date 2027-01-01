@@ -257,13 +257,13 @@ check("history trimmed", len(ap3.recent(999)) == g.KEEP_DECIDED and ap3.recent(1
 f.telegram.send = lambda t: None
 clock[0] += 901
 n = len(ran)
-r = gw.call("action_run", {"id": "plex.restart", "params": {"x": 2}}, "mcp:Jarvis")
+r = gw.call("action_run", {"id": "plex.restart"}, "mcp:Jarvis")
 check("request carries a rule", ap.get(r["approval_id"])["rule"]["key"] == "action_run:plex.restart")
 check("always needs approve", refused(gw.decide, r["approval_id"], False, "ui", True) and ap.get(r["approval_id"])["state"] == "pending" and rules.list() == [])
 rec = gw.decide(r["approval_id"], True, "ui", True)
 check("always: runs this request and stores the rule", rec["state"] == "done" and len(ran) == n + 1 and [x["key"] for x in rules.list()] == ["action_run:plex.restart"])
 r = gw.call("action_run", {"id": "plex.restart"}, "mcp:other")
-check("rule: runs at once for any agent and args", r == {"status": "ok", "result": "готово"} and "сталий дозвіл" in ran[-1][3] and ap.pending() == [])
+check("rule: runs at once for any agent", r == {"status": "ok", "result": "готово"} and "сталий дозвіл" in ran[-1][3] and ap.pending() == [])
 check("rule does not cover other actions", gw.call("job_run", {"id": "j.conf"}, "mcp:a")["status"] == "approval_required")
 f.actions.A[1]["risk"] = "dangerous"
 check("rule never opens a dangerous action", refused(gw.call, "action_run", {"id": "plex.restart"}, "mcp:a", part="небезпечна"))

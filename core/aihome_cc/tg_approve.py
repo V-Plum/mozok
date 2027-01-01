@@ -29,7 +29,8 @@ from .telegram import TelegramError, TelegramSettings, _keyring
 from .tg_chats import ChatAsks, PREFIX as ASK
 from .tg_opinion import CODE as OPINION, THERE, TgOpinion
 from .tg_pair import Pairing, same_bot
-from .tg_text import cut, line as _line, units as _units, visible
+from .tg_request import MozokAsks
+from .tg_text import cut, visible
 
 NAME = "tg_approve"
 SEAL = "tg_approve"
@@ -37,7 +38,6 @@ DELAYS = (0, 60, 300)            # с: доки запит можна встиг
 LONG_POLL = 4
 RETRY = 60
 EFFECTS_WAIT = 8                 # с: «що сталося б» рахується вже після появи запиту
-MAX_TEXT = 3500                  # межа Telegram — 4096 знаків UTF-16; решта — запас на підсумок
 MAX_RESULT = 400
 _SERVICE, _ACCOUNT = "Mozok", "approvals-bot-token"
 _STATE = paths.STATE / "tg_approve.json"
@@ -83,6 +83,7 @@ class TgApprove(Engine):
         self._offset = 0
         self._open: dict[str, dict] = {}     # запит → {message, chat, shown, body, key, allow}; ключі — лише в пам'яті
         self.chats = ChatAsks(facade, self._tr)      # дозволи й питання розмов (AH-305)
+        self.asks = MozokAsks(facade, self._tr, lambda: self._conf.get("lang") or "uk", self.chats._lines)
         self.opinion = TgOpinion(facade, self._tr, now)      # друга думка про запит (AH-328)
         self._gaveup: set[str] = set()       # Telegram не прийняв саме це повідомлення: вдруге не шлемо
         self._conf, self.changed = self._load()
@@ -299,25 +300,8 @@ class TgApprove(Engine):
 
     def render(self, rec: dict) -> tuple[str, bool]:
         """Текст запиту, друга думка про нього, якщо є, і чи можна дозволити його звідси."""
-        text, allow = self._request(rec)
+        text, allow = self.chats.render(rec) if rec.get("ask") else self.asks.render(rec)
         return self.opinion.add(rec, text, self._conf.get("lang") or "uk", allow), allow
-
-    def _request(self, rec: dict) -> tuple[str, bool]:
-        """Рівно те саме, що на картці у вікні."""
-        if rec.get("ask"):
-            return self.chats.render(rec)
-        tr = self._tr
-        who = _line(i18n.tr_actor(rec["actor"], self._conf.get("lang") or "uk")).removeprefix("mcp:")
-        text = tr("Агент просить дозволу") + f": {who}\n\n{_line(tr(rec['title']))}: {_line(tr(rec['target']))}"
-        if rec.get("summary"):                # тут бувають слова агента: кожен рядок із рискою, порожні підряд — один
-            text += "\n\n" + "\n".join("│ " + x for x in re.sub(r"\n\s*\n+", "\n\n", "\n".join(str(tr(rec["summary"])).splitlines()).strip()).split("\n"))
-        notes = [_line(tr(e["note"])) for e in rec.get("effects") or [] if e.get("note")]
-        if notes:
-            text += "\n\n" + tr("Якщо дозволити") + f" ({tr('стан на')} {time.strftime('%H:%M', time.localtime(rec['created']))}):" + "".join(f"\n• {n}" for n in notes)
-        text = visible(text).strip()
-        if _units(text) <= MAX_TEXT:
-            return text, True
-        return text[:MAX_TEXT // 2 - 200].rstrip() + "…\n\n" + tr("Запит задовгий, щоб показати його тут повністю. Прочитайте й дозвольте його у вікні Mozok."), False
 
     def _due(self, rec: dict) -> bool:
         age = self._now() - rec["created"]

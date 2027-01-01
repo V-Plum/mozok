@@ -18,7 +18,8 @@ import threading
 
 from . import i18n
 from .telegram import TelegramError
-from .tg_approve import NO_VAULT as SEAL_OFF, _line, visible
+from .tg_approve import NO_VAULT as SEAL_OFF
+from .tg_text import line as _line, visible
 
 MAX_TEXT = 1200                # знаків відповіді агента: решту читають у вікні
 RETRY, RETRY_MAX = 120, 3600   # с між спробами: щоразу вдвічі довше
