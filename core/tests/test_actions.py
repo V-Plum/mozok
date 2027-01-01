@@ -123,4 +123,25 @@ check("two actions at once: each has its own mark, and each removes only its own
       sorted(seen) == ["x.fast", "x.slow"] and list(mid) == ["x.slow"] and json.loads(m6.read_text(encoding="utf-8")) == {})
 a.time.sleep = real_sleep
 
+# ---- AH-270 ----
+from aihome_cc import unknowns as u
+m7, j7 = tmp / "m7.json", a.Journal(tmp / "j7.jsonl"); box = u.Unknowns(log, tmp / "u.json"); j7.on_unknown = box.add
+r10 = a.ActionRegistry(j7, log, m7)
+with r10.begun("mcp.call", "mcp:A", {"title": "Пауза", "target": "світло"}): mid = json.loads(m7.read_text(encoding="utf-8"))
+check("an action outside the registry is marked while it runs", [x["id"] for x in mid.values()] == ["mcp.call"] and json.loads(m7.read_text(encoding="utf-8")) == {})
+m7.write_text(json.dumps(mid), encoding="utf-8"); r11 = a.ActionRegistry(j7, log, m7); row = j7.tail(1)[0]
+check("after a crash its name is in the row, in both languages", row["ok"] is None and row["result"].startswith("Пауза — світло. Ядро") and "unknown" in i18n.tr(row["result"], "en") and r11.recovered == ["mcp.call"])
+check("the unknown outcome waits in the inbox, also after a restart", [x["text"] for x in u.Unknowns(log, tmp / "u.json").rows()] == [row["result"]])
+j7.add("ui", "profile.import", None, "скасовано"); j7.add("ui", "x", True, "ok"); check("a cancelled import and a success are not unknown", len(box.rows()) == 1)
+rid = box.rows()[0]["id"]; check("checked by a person: gone for good", box.done("nope") is None and box.done(rid)["action"] == "mcp.call" and box.rows() == [] and u.Unknowns(log, tmp / "u.json").rows() == [])
+(tmp / "u.json").write_text("{", encoding="utf-8"); check("a spoiled list is an empty one", u.Unknowns(log, tmp / "u.json").rows() == [])
+r11.register(a.Action("x.last", "Остання", "safe", "", lambda p: (seen.update(on=r11.running()), "ok")[1])); write_, late = r11._write_intents, []
+def no_clear():
+    if not r11._intents: raise PermissionError("busy")
+    write_()
+r11._write_intents = no_clear; r11._later = late.append; r11.run("x.last", "ui")
+check("the running action has a name for the exit window", seen["on"] == ["Остання"] and r11.running() == [])
+check("the mark could not be removed: it is tried again later", late == [0] and json.loads(m7.read_text(encoding="utf-8")) != {})
+r11._write_intents = write_; r11._clean(1); check("…and then no false «unknown» is left", json.loads(m7.read_text(encoding="utf-8")) == {} and not r11._retry)
+
 print(f"{ok} ok, {fail} fail"); raise SystemExit(bool(fail))

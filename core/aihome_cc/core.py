@@ -126,6 +126,9 @@ class AppCore:
         self.facade.mcp = McpRegistry(self.log)
         self.notifier = Notifier(self.log, self.config, self.facade.mute_until, self.facade.telegram)
         self.facade.journal = Journal()
+        from .unknowns import Unknowns
+        self.facade.unknowns = Unknowns(self.log)                              # AH-270
+        self.facade.journal.on_unknown = self.facade.unknowns.add
         if brought:
             self.facade.journal.add("ядро", "profile.import", brought.startswith("Налаштування перенесено"), brought)
         jobs_state.tell(self.facade, self.log)       # AH-260, AH-311

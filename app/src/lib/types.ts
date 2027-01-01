@@ -20,7 +20,7 @@ export interface Group {
 /** Рядок вхідної скриньки (AH-209). name і body — чужий вміст (назва розмови, слова агента), без перекладу. */
 export interface InboxItem {
   id: string;
-  kind: "approval" | "ask" | "done" | "failed" | "alert" | "board"; ask?: boolean; who?: string; // board — дошка доручень (AH-234): ask — агент питає, інакше пропозиція
+  kind: "approval" | "ask" | "done" | "failed" | "alert" | "board" | "unknown"; action?: string; ask?: boolean; who?: string; // board — дошка доручень (AH-234): ask — агент питає, інакше пропозиція
   since?: number;
   approval?: string;
   chat?: string; req?: string; seq?: number; name?: string; body?: string; tool?: string; input?: unknown; question?: boolean; plan?: boolean; diff?: FileDiff; budget?: BudgetStop;
@@ -147,7 +147,7 @@ export interface BackupArchive {
 }
 /** Остання перевірка сховища restic (AH-171). */
 export interface BackupCheck {
-  state: "running" | "done" | "failed";
+  state: "running" | "done" | "failed" | "unknown";
   started: number;
   finished: number | null;
   ok: boolean | null;
@@ -163,7 +163,7 @@ export interface BackupSnapshot {
   paths: string[];
 }
 export interface BackupRestore {
-  state: "running" | "done" | "failed";
+  state: "running" | "done" | "failed" | "unknown";
   snapshot: string;
   snapshot_time: number;
   path: string;

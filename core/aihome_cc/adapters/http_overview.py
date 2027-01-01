@@ -61,6 +61,13 @@ def routes(facade: ServiceFacade, g) -> list:
             return dict(e, params=p)
         return _Json({"entries": [slim(e) for e in rows if not str(e.get("action", "")).startswith(AGENT_ROWS)][:limit]})      # tail віддає найновіше першим
 
+    async def unknown_done(r):
+        """Людина перевірила, чим скінчилась дія з невідомим підсумком (AH-270)."""
+        got = await run_in_threadpool(facade.unknowns.done, str((await r.json()).get("id") or ""))
+        if got is not None:
+            await run_in_threadpool(facade.journal.add, r.state.actor, "unknown.checked", True, got["text"])
+        return _Json({"ok": got is not None})
+
     async def incidents_get(r):
         """Інциденти (AH-202): найновіші перші, з хронологією. Тексти — ті самі, що в перевірках огляду."""
         inc = getattr(facade, "incidents", None)
@@ -307,6 +314,7 @@ def routes(facade: ServiceFacade, g) -> list:
         Route("/api/v1/actions", v1(get_actions)),
         Route("/api/v1/actions/{action_id}/run", v1(run_action, "act"), methods=["POST"]),
         Route("/api/v1/journal", v1(get_journal)),
+        Route("/api/v1/unknown", v1(unknown_done, "act"), methods=["POST"]),
         Route("/api/v1/incidents", v1(incidents_get)),
         Route("/api/v1/notifications/mute", v1(set_mute, "act"), methods=["POST"]),
         Route("/api/v1/jobs", v1(jobs_get)),

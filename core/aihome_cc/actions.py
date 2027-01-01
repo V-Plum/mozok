@@ -9,8 +9,10 @@
 Кожен запуск пишеться в журнал (state/journal.jsonl): хто, що, з якими параметрами, результат.
 """
 from __future__ import annotations
-import dataclasses
+import contextlib
 import contextvars
+import dataclasses
+import itertools
 import json
 import os
 import pathlib
@@ -42,6 +44,12 @@ def interrupted(started=None) -> str:
     return INTERRUPTED.replace("цієї дії:", f"цієї дії (розпочато о {at}):") if at else INTERRUPTED
 
 
+def _what(r: dict) -> str:
+    """Дія поза реєстром своєї назви в журналі не має: називаємо її в самому рядку."""
+    p = r.get("params") if isinstance(r.get("params"), dict) else {}
+    return f"{p['title']} — {p.get('target', '')}. " if r.get("id") == "mcp.call" and isinstance(p.get("title"), str) else ""
+
+
 class ActionError(Exception):
     """Дія відмовилась виконуватись; текст показується користувачеві як є."""
 
@@ -70,6 +78,7 @@ class Journal:
     def __init__(self, path: pathlib.Path = _JOURNAL):
         self.path = path
         self._lock = threading.Lock()
+        self.on_unknown = None              # unknowns.Unknowns.add: рядки з невідомим підсумком — ще й у «Вхідні» (AH-270)
 
     def add(self, actor: str, action: str, ok: bool | None, result: str, params: dict | None = None):
         """ok: True — виконано, False — не вдалося, None — невідомо (ядро зупинилось посеред дії)."""
@@ -87,6 +96,11 @@ class Journal:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             with self.path.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        if ok is None and self.on_unknown is not None:
+            try:
+                self.on_unknown(rec)
+            except Exception:                # noqa: BLE001 — рядок уже в журналі; через «Вхідні» дія не падає
+                pass
         return rec
 
     def tail(self, limit: int = 100) -> list[dict]:
@@ -127,6 +141,9 @@ class ActionRegistry:
         self._running: set[str] = set()
         self._lock = threading.Lock()
         self._intents_path, self._intents = intents, {}
+        self._n = itertools.count(1)
+        self._retry = False                   # позначка не знялась: спробуємо ще
+        self.recovered: list[str] = []        # дії, які застав минулий збій: про них рядок у журналі вже є
         self._unread = False                  # перелік розпочатого не прочитався: перезаписувати його не можна
         try:
             self._recover()
@@ -152,7 +169,8 @@ class ActionRegistry:
             self.log.warning("дію %s (%s) застав перезапуск ядра: %s", r["id"], r.get("actor"),
                              "підсумок дописано в журнал" if known else "чи виконалась — невідомо")
             try:
-                self.journal.add(str(r.get("actor") or "ядро"), r["id"], ok, (r["result"] + " (запис дописано після перезапуску ядра)") if known else interrupted(r.get("started")), params)
+                self.recovered.append(r["id"])
+                self.journal.add(str(r.get("actor") or "ядро"), r["id"], ok, (r["result"] + " (запис дописано після перезапуску ядра)") if known else _what(r) + interrupted(r.get("started")), params)
             except Exception as e:                        # noqa: BLE001 — журнал зайнятий: позначка лишається до наступного старту
                 self.log.warning("дії: запис про перервану дію %s не потрапив у журнал (%r)", r["id"], e)
                 self._intents.setdefault("~" + str(key).lstrip("~"), r)
@@ -219,7 +237,41 @@ class ActionRegistry:
             except Exception as e:                        # noqa: BLE001
                 if rec is not None:
                     self._intents.pop(key, None)          # запис, що не лягає на диск, не має ламати наступні
+                elif not self._retry:                     # інакше наступний старт сказав би «невідомо» про дію, що закінчилась
+                    self._retry = True
+                    self._later(0)
                 self.log.warning("дії: позначку «почато» не записано (%r)", e)
+
+    def _later(self, n: int) -> None:
+        t = threading.Timer((2, 10, 60, 300)[min(n, 3)], self._clean, args=(n + 1,))
+        t.daemon = True
+        t.start()
+
+    def _clean(self, n: int = 0) -> None:
+        """Дописати на диск, що дії закінчились (коли того разу файл був зайнятий)."""
+        with self._lock:
+            if not self._retry or self._unread:
+                return
+            try:
+                self._write_intents()
+                self._retry = False
+            except Exception:                             # noqa: BLE001
+                self._later(n)
+
+    @contextlib.contextmanager
+    def begun(self, action: str, actor: str, params: dict | None = None):
+        """Позначка «почато» для дії поза реєстром: після збою ядра в журналі буде «невідомо», а не тиша (AH-270)."""
+        key = f"{action}:{next(self._n)}"
+        self._mark(key, {"id": action, "actor": actor, "params": params or {}, "started": time.time()})
+        try:
+            yield
+        finally:
+            self._mark(key, None)
+
+    def running(self) -> list[str]:
+        """Назви дій, які виконуються зараз."""
+        with self._lock:
+            return [self._actions[i].title for i in self._running if i in self._actions]
 
     def register(self, action: Action):
         if action.risk not in RISKS:

@@ -626,6 +626,11 @@ export async function incidents(limit = 10): Promise<import("./types").Incident[
   return (await call<{ items: import("./types").Incident[] }>(`/api/v1/incidents?limit=${limit}`)).items;
 }
 
+/** AH-270: людина перевірила, чим скінчилась дія, яку застав перезапуск ядра. */
+export async function unknownDone(id: string): Promise<void> {
+  await call("/api/v1/unknown", { id });
+  if (core.state?.inbox) core.state.inbox = core.state.inbox.filter((i) => i.id !== "unknown:" + id);
+}
 export async function journal(limit = 200): Promise<JournalEntry[]> {
   return (await call<{ entries: JournalEntry[] }>(`/api/v1/journal?limit=${limit}`)).entries;
 }

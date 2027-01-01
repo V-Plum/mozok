@@ -200,9 +200,23 @@ checks.update(code=0, err="")
 st = bk2.run_check("розклад")
 check("check from the schedule: same file, actor recorded", st["ok"] and st["by"] == "розклад" and json.loads(cf.read_text(encoding="utf-8"))["by"] == "розклад" and journal[-1][0] == "розклад")
 cf.write_text(json.dumps({"state": "running", "started": NOW - b.CHECK_TIMEOUT - 400, "ok": None, "result": "", "by": "розклад"}), encoding="utf-8")
-check("check: a run that vanished is shown as interrupted, and a new one may start", bk2.check_state()["state"] == "failed" and "перервано" in bk2.check_state()["result"])
+check("check: a run that vanished is shown as interrupted, and a new one may start", bk2.check_state()["state"] == "unknown" and bk2.check_state()["ok"] is None and "перервано" in bk2.check_state()["result"])
 cf.write_text(json.dumps({"state": "running", "started": NOW - 60, "ok": None, "result": "", "by": "розклад"}), encoding="utf-8")
 check("check: another process is checking → refused", refused(bk2.start_check, "ui", part="вже виконується") and refused(bk2.run_check, "розклад", part="вже виконується"))
+GONE = {"pid": 4, "born": 1}
+cf.write_text(json.dumps({"state": "running", "started": NOW - 60, "ok": None, "result": "", "by": "розклад", "owner": b.os_child.mark()}), encoding="utf-8")
+check("check: its process is alive → still running, and its marks do not leave the core", bk2.check_state()["state"] == "running" and "owner" not in bk2.check_state())
+cf.write_text(json.dumps({"state": "running", "started": NOW - 60, "ok": None, "result": "", "by": "розклад", "owner": GONE}), encoding="utf-8")
+check("check: its process is gone → the outcome is unknown at once, not after two hours", bk2.check_state()["state"] == "unknown")
+cf.with_name("restore_running.json").write_text(json.dumps({"state": "running", "snapshot": "aaaa1111", "path": "docs", "target": "X", "started": NOW, "owner": GONE}), encoding="utf-8")
+n = len(journal)
+def again(): return b.Backups(bk2.facade, bk2.log, targets=bk2._fixed, restore_root=root, runner=bk2._run, now=lambda: NOW, check_file=cf)
+bk5 = again(); new = journal[n:]
+check("the core stopped during a check and a restore: both are journalled as unknown, once", sorted(x[1] for x in new) == ["backups.restic_check", "backups.restore"] and all(x[2] is None for x in new)
+      and bk5.restore["state"] == "unknown" and bk5.check_state()["state"] == "unknown" and "owner" not in bk5.restore and (again(), len(journal))[1] == n + 2)
+bk5.restore = None; bk5.restore_root = tmp / "restore5"; seen = {}; run_, bk5._run = bk5._run, lambda c, a_, t_: (seen.update(json.loads(cf.with_name("restore_running.json").read_text(encoding="utf-8"))) if cf.with_name("restore_running.json").exists() else None, run_(c, a_, t_))[1]
+bk5.start_restore("aaaa1111", "docs"); [time.sleep(0.02) for _ in range(300) if bk5.restore["state"] == "running" or cf.with_name("restore_running.json").exists()]
+check("a restore is marked on the disk while it runs and not after it", (seen.get("owner") or {}).get("pid") == os.getpid() and not cf.with_name("restore_running.json").exists())
 check("describe still has no paths to secrets", "password" not in json.dumps(bk2.describe()))
 
 # ---- англійська (AH-171) ----

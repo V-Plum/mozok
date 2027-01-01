@@ -26,7 +26,13 @@ def write(path: pathlib.Path, text: str) -> None:
         f.write(text)
         f.flush()
         os.fsync(f.fileno())
-    tmp.replace(path)
+    for n in range(6):                   # Windows: файл на мить тримає антивірус чи той, хто його саме читає
+        try:
+            return tmp.replace(path) and None
+        except PermissionError:
+            if n == 5:
+                raise
+            time.sleep(0.05)
 
 
 def _read(path: pathlib.Path) -> dict | None:
@@ -97,7 +103,7 @@ class Copy:
         if what == self._what and 0 <= self._now() - self._at < KEEP_EVERY:
             return
         # «виконується зараз» — лише про цю мить: у копії воно стало б звітом про збій, якого не було
-        write(self.path, json.dumps({j: {k: x for k, x in v.items() if k not in ("running_since", "catching")} for j, v in st.items()}, ensure_ascii=False))
+        write(self.path, json.dumps({j: {k: x for k, x in v.items() if k not in ("running_since", "child", "catching")} for j, v in st.items()}, ensure_ascii=False))
         self._what, self._at = what, self._now()
 
 

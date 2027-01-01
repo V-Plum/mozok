@@ -2,6 +2,7 @@
 import sys, json, logging, pathlib, tempfile, time, types, datetime
 import _env  # noqa: F401 — ізольована тека даних
 from aihome_cc import ha_ops as o, i18n
+o.os_child.booted = lambda: None      # справжній час завантаження цього комп'ютера до вигаданого годинника стосунку не має
 
 ok = fail = 0
 def check(name, cond):
@@ -295,6 +296,10 @@ ops2, r, j = reopen(ha, x)
 check("this PC is never resumed: the outcome is unknown, nothing is sent again", r["state"] == "unknown" and x.pc == [])
 check("and the text speaks about the computer, not Home Assistant", "комп'ютера" in r["result"] and "Home Assistant" not in r["result"])
 check("the journal row of an interrupted run has an English form", j[-1][2] is None and not any("а" <= ch.lower() <= "я" for ch in i18n.tr(j[-1][3].replace(r["title"], "T").replace(r["target"], "X"), "en")))
+
+o.os_child.booted = lambda: 9e12
+ha, x, rec, calls = crashed(upd, "act", "running", mutate=as_pc); ops2, r, j = reopen(ha, x); o.os_child.booted = lambda: None
+check("the computer has started since then: the restart did happen, nobody has to check", r["state"] == "done" and j[-1][2] is True and "перезапустився" in r["result"] and x.pc == [] and not any(s_ in ("running", "pending", "unknown") for _, s_ in steps(r)))
 
 # ---- інструменти для агентів через шлюз (AH-171) ----
 from aihome_cc import agent_gateway as g

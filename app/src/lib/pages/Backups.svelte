@@ -241,7 +241,7 @@
       <div class="row">
         {#if info.restore.state === "running"}<span class="live"></span>{:else}<Dot state={info.restore.ok ? "ok" : "warn"} size="s" />{/if}
         <div class="it">
-          <span>{info.restore.state === "running" ? t("Відновлюю знімок {id}…", { id: info.restore.snapshot }) : info.restore.ok ? t("Знімок {id} відновлено", { id: info.restore.snapshot }) : t("Знімок {id} відновити не вдалося", { id: info.restore.snapshot })}
+          <span>{info.restore.state === "running" ? t("Відновлюю знімок {id}…", { id: info.restore.snapshot }) : info.restore.ok ? t("Знімок {id} відновлено", { id: info.restore.snapshot }) : info.restore.state === "unknown" ? t("Знімок {id}: підсумок відновлення невідомий", { id: info.restore.snapshot }) : t("Знімок {id} відновити не вдалося", { id: info.restore.snapshot })}
             {#if info.restore.path}<span class="muted">· {info.restore.path}</span>{/if}</span>
           <span class="muted selectable">{info.restore.state === "running" || info.restore.ok ? info.restore.target : info.restore.result}</span>
           {#if info.restore.ok}<span class="muted">{info.restore.result}</span>{/if}
@@ -295,7 +295,7 @@
           <span class="muted num">{meta(x)}</span>
           <span class="muted selectable">{x.where} · {x.keeps}</span>
           {#if x.checkable && x.check}
-            <span class={["check", x.check.state === "running" ? "muted" : x.check.ok ? "good" : "bad"]}>
+            <span class={["check", x.check.state === "running" || x.check.state === "unknown" ? "muted" : x.check.ok ? "good" : "bad"]}>
               {#if x.check.state === "running"}{t("Перевірка сховища триває з {t}…", { t: when(x.check.started) })}
               {:else}{t("Перевірка сховища {t}: {r}", { t: when(x.check.finished ?? x.check.started), r: x.check.result })}{/if}
             </span>

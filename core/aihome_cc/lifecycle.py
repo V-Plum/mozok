@@ -113,8 +113,15 @@ class Lifecycle:
             if (b.check_state() or {}).get("state") == "running":
                 busy.append({"kind": "backup", "title": "Перевірка сховища restic"})
 
+        def acts():
+            busy.extend({"kind": "action", "title": x} for x in f.actions.running())
+
+        def approved():                 # власник дозволив, агентова дія виконується (дії з реєстру вже названо вище)
+            busy.extend({"kind": "action", "title": f"{r['title']} — {r['target']}"} for r in f.gateway.approvals.executing() if r["tool"] != "action_run")
+
         for what, fn, attr in (("розмови", chats, "chats"), ("термінали", terminals, "agents"), ("завдання", jobs, "jobs"),
-                               ("прогони", runs, "ops"), ("бекапи", backup_extra, "backups")):
+                               ("прогони", runs, "ops"), ("бекапи", backup_extra, "backups"),
+                               ("дії", acts, "actions"), ("схвалені запити", approved, "gateway")):
             if getattr(f, attr, None) is not None:
                 collect(what, fn)
         return {"busy": busy, "hold_until": self.hold_until()}

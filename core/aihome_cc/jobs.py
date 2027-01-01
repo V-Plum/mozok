@@ -31,12 +31,12 @@ import time
 import yaml
 
 from . import jobs_state, paths
+from .jobs_run import INTERRUPTED, JobRun
 from .os_process import NO_WINDOW
 
 _DEFS = paths.JOBS
 _STATE = paths.STATE / "jobs.json"
 _LOGS = paths.LOGS / "jobs"
-_LOG_KEEP = 256 * 1024          # байт журналу на завдання
 _WIN_REFRESH = 120              # с між опитуваннями Планувальника
 KICK_GRACE = 30                 # с після «запустити» / «перезапустити» / зняття паузи: служба ще піднімається
 STARTUP_GRACE = 300             # с після старту ядра: те, що ще не піднялось, — «запускається», а не збій
@@ -47,9 +47,6 @@ CATEGORIES = ("trap", "schedule", "service")
 RISKS = ("safe", "confirm", "dangerous")
 # Коди Планувальника, що не є збоєм: успіх, виконується, ще не запускалась, екземпляр уже працює.
 _WIN_OK = {0, 0x41301, 0x41303, 0x41325, 0x800710E0}
-
-
-INTERRUPTED = "ядро перезапустилось під час запуску: підсумок невідомий"
 
 
 class JobError(Exception):
@@ -167,7 +164,7 @@ ConvertTo-Json @($out) -Depth 4 -Compress
 """
 
 
-class JobRegistry:
+class JobRegistry(JobRun):
     def __init__(self, log, defs: pathlib.Path = _DEFS, state: pathlib.Path = _STATE,
                  logs: pathlib.Path = _LOGS, now=time.time):
         self.log = log
@@ -225,7 +222,12 @@ class JobRegistry:
         # Завдання, яке застав збій ядра (AH-260): підсумок невідомий — так і показуємо, а не мовчимо.
         for jid, st in self._st.items():
             since = st.pop("running_since", None) if isinstance(st, dict) else None
+            child = st.pop("child", None) if isinstance(st, dict) else None
             if isinstance(since, (int, float)) and not isinstance(since, bool):
+                if self._adopt(jid, since, child):      # процес пережив ядро й досі працює: другого не запускаємо (AH-270)
+                    st.update(running_since=since, child=child)
+                    continue
+                self._leftover(jid, since, child)
                 st.update(last_start=since, last_end=None, last_code=None, last_ms=None, last_note=INTERRUPTED, last_unknown=True)
                 st.pop("catching", None)                # надолуження теж обірвалось: наступний запуск — звичайний
                 self._interrupted.append((jid, since))
@@ -545,63 +547,6 @@ class JobRegistry:
                 self.log.warning("завдання '%s': позначку «почато» не записано: %r", jid, e)
         threading.Thread(target=self._run, args=(jid, d), daemon=True, name=f"job-{jid}").start()
 
-    def _run(self, jid: str, d: dict) -> None:
-        t0 = time.time()
-        exe = pathlib.Path(sys.executable)
-        swap = {"python": exe.with_name("python.exe"), "pythonw": exe.with_name("pythonw.exe")}
-        cmd = [str(swap[a] if a in swap and swap[a].exists() else sys.executable if a in swap else a) for a in d["command"]]
-        code, note = None, ""
-        try:
-            r = subprocess.run(cmd, capture_output=True, timeout=float(d.get("timeout_sec", 600)),
-                               creationflags=NO_WINDOW, cwd=d.get("cwd") or None,
-                               env=dict(os.environ, PYTHONIOENCODING="utf-8"), stdin=subprocess.DEVNULL)
-            code = r.returncode
-            text = (r.stdout + r.stderr).decode("utf-8", errors="replace")
-        except subprocess.TimeoutExpired as e:
-            note, text = "таймаут", ((e.stdout or b"") + (e.stderr or b"")).decode("utf-8", errors="replace")
-        except Exception as e:
-            note, text = f"не запустилось: {e!r}"[:200], ""
-        dur = time.time() - t0
-        self._append_log(jid, t0, code, note, dur, text)
-        with self._lock:
-            self._running.pop(jid, None)
-            st = self._s(jid)
-            st.pop("running_since", None)
-            st.pop("last_unknown", None)
-            st.update(last_start=t0, last_end=time.time(), last_code=code, last_note=note, last_ms=int(dur * 1000))
-            if st.pop("catching", None):
-                self._catchup_after = max(self._catchup_after, self._now() + 60)   # перепочинок між надолуженнями
-            if code == 0:
-                st["last_ok"] = t0
-            st["runs"] = st.get("runs", 0) + 1
-            if code != 0:
-                st["fails"] = st.get("fails", 0) + 1
-                st["last_fail"] = t0
-            if not d.get("every_sec"):
-                self._copy.stale()                  # за старою копією добовий запуск «надолужили» б удруге
-            self._save()
-        if code != 0:
-            self.log.warning("завдання '%s': %s", jid, note or f"код {code}")
-
-    def _append_log(self, jid, t0, code, note, dur, text) -> None:
-        try:
-            self._logs.mkdir(parents=True, exist_ok=True)
-            p = self._logs / f"{jid}.log"
-            head = f"--- {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(t0))} · {dur:.1f} с · " \
-                   f"{note or ('ok' if code == 0 else f'код {code}')}\n"
-            old = p.read_bytes()[-_LOG_KEEP:] if p.exists() else b""
-            p.write_bytes(old + (head + (text.rstrip() + "\n" if text.strip() else "")).encode("utf-8"))
-        except Exception as e:
-            self.log.warning("завдання '%s': журнал не записано: %r", jid, e)
-
-    def log_tail(self, jid: str, lines: int = 200) -> str:
-        if jid not in self._defs:
-            raise KeyError(jid)
-        p = self._logs / f"{jid}.log"
-        if not p.exists():
-            return ""
-        return "\n".join(p.read_bytes()[-_LOG_KEEP:].decode("utf-8", errors="replace").splitlines()[-lines:])
-
     # ---- задачі Windows ----
     def refresh_windows(self, force: bool = False) -> None:
         names = sorted({d["task"] for d in self._defs.values() if d["kind"] == "wintask"})
@@ -744,7 +689,7 @@ class JobRegistry:
                             running=running, last=st.get("last_start"), last_ms=st.get("last_ms"),
                             next=None if st.get("paused") or d.get("manual") else st.get("next"),
                             catch_up=bool(st.get("catchup") or st.get("catching")),
-                            state="unknown" if st.get("paused") or "last_start" not in st or st.get("last_unknown") else "warn" if failed else "ok",
+                            state="unknown" if st.get("paused") or "last_start" not in st else "warn" if failed else "ok",
                             result=("" if "last_start" not in st else st.get("last_note") or
                                     ("ok" if code == 0 else f"код {code}")),
                             runs=st.get("runs", 0), fails=st.get("fails", 0), has_log=True)

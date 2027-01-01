@@ -1,8 +1,9 @@
 <script lang="ts">
   // Вхідна скринька (AH-209): усе, що чекає на людину, в одному місці. Список збирає ядро (state.inbox).
-  import { chatPost, core, isWeb, why } from "$lib/core.svelte";
+  import { chatPost, core, isWeb, unknownDone, why } from "$lib/core.svelte";
   import { locale, t } from "$lib/i18n.svelte";
   import type { InboxItem } from "$lib/types";
+  import { actionName } from "$lib/journalNames";
   import { budgetWhy } from "$lib/budget";
   import Approvals from "$lib/pages/Approvals.svelte";
   import Button from "$lib/ui/Button.svelte";
@@ -18,6 +19,7 @@
   const news = $derived(items.filter((i) => i.kind === "done" || i.kind === "failed"));
   const board = $derived(items.filter((i) => i.kind === "board")); // питання агентів і пропозиції з дошки доручень (AH-234)
   const alerts = $derived(items.filter((i) => i.kind === "alert"));
+  const unknown = $derived(items.filter((i) => i.kind === "unknown")); // дія, чий підсумок ніхто не бачив (AH-270)
   const canAct = $derived(!isWeb || core.web.can_act);
   const full = $derived(!isWeb || core.web.level === "full"); // розмова з агентом — лише повний рівень
 
@@ -26,6 +28,13 @@
     const d = new Date(ts * 1000);
     const day = d.toDateString() === new Date().toDateString() ? "" : d.toLocaleDateString(locale(), { day: "numeric", month: "short" }) + ", ";
     return day + d.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
+  }
+  async function checked(id: string) {
+    try {
+      await unknownDone(id.slice(8));
+    } catch (e) {
+      toast(false, why(e, t("Ядро не відповіло.")));
+    }
   }
   async function read(list: InboxItem[]) {
     try {
@@ -39,13 +48,31 @@
 {#if !items.length}
   <article class="card glass-2 rise empty">
     <h3>{t("Нічого не чекає на вас")}</h3>
-    <p class="muted">{t("Тут з'являються запити агентів на дозвіл, завершені ходи розмов, яких ви ще не бачили, і проблеми в домі.")}</p>
+    <p class="muted">{t("Тут з'являються запити агентів на дозвіл, завершені ходи розмов, яких ви ще не бачили, дії з невідомим підсумком і проблеми в домі.")}</p>
   </article>
 {/if}
 
 {#if blocking.length}
   <h4 class="rise">{t("Чекає на ваше рішення")} <span class="muted num">{blocking.length}</span></h4>
   <Approvals {toast} inline {onchat} />
+{/if}
+
+{#if unknown.length}
+  <div class="head rise"><h4>{t("Підсумок невідомий")} <span class="muted num">{unknown.length}</span></h4></div>
+  <article class="card glass-2 rise">
+    <ul>
+      {#each unknown as i (i.id)}
+        <li>
+          <Dot state="warn" size="s" />
+          <div class="it">
+            <span><b>{actionName(i.action ?? "", core.actions[i.action ?? ""]?.title)}</b> <span class="muted num">· {when(i.since)}</span></span>
+            <span class="muted selectable">{i.detail}</span>
+          </div>
+          {#if canAct}<Button onclick={() => checked(i.id)}>{t("Перевірено")}</Button>{/if}
+        </li>
+      {/each}
+    </ul>
+  </article>
 {/if}
 
 {#if board.length}

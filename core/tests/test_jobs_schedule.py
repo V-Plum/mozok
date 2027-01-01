@@ -1,5 +1,5 @@
 """Тести розкладу власних завдань (AH-171): щотижневий запуск і «нове завдання стартує на паузі»."""
-import sys, logging, pathlib, tempfile, time
+import os, sys, logging, pathlib, tempfile, time
 import _env  # noqa: F401 — ізольована тека даних
 from aihome_cc import jobs as j, i18n as j_i18n
 
@@ -49,7 +49,7 @@ s5.write_text(json.dumps({"d": {"running_since": 1700000000.0, "runs": 3, "last_
 reg5 = j.JobRegistry(logging.getLogger("t"), defs, s5, tmp / "logs")
 row = {r["id"]: r for r in reg5.list()}["d"]
 check("a job caught by a core crash is shown as unknown, with its start time, not as failed or fine",
-      row["state"] == "unknown" and "невідомий" in row["result"] and row["last"] == 1700000000.0 and row["fails"] == 0 and not row["running"])
+      row["state"] == "warn" and "невідомий" in row["result"] and row["last"] == 1700000000.0 and row["fails"] == 0 and not row["running"])
 check("it is handed to the journal once", reg5.interrupted() == [{"id": "d", "title": "D", "started": 1700000000.0}] and reg5.interrupted() == [])
 check("the result has an English form", "unknown" in j_i18n.tr(row["result"], "en"))
 on5 = json.loads(s5.read_text(encoding="utf-8"))["d"]
@@ -68,6 +68,33 @@ check("a finished job clears the mark and the unknown state", "running_since" no
 check("a later start reports nothing", j.JobRegistry(logging.getLogger("t"), defs, s5, tmp / "logs").interrupted() == [])
 s6 = tmp / "s6.json"; s6.write_text(json.dumps({"d": {"running_since": "давно"}, "w": {"running_since": True}}), encoding="utf-8")
 check("a spoiled mark is dropped quietly", j.JobRegistry(logging.getLogger("t"), defs, s6, tmp / "logs").interrupted() == [])
+
+# ---- AH-270: завдання переживає ядро ----
+import subprocess
+d9 = tmp / "d9.yaml"; go9, l9 = tmp / "go9", tmp / "l9"
+d9.write_text(json.dumps({"jobs": [{"id": "long", "title": "Довге", "kind": "native", "category": "schedule", "risk": "safe", "every_sec": 1, "timeout_sec": 60,
+              "command": ["python", "-c", f"import time, pathlib, sys; print('перша', flush=True); g = pathlib.Path({str(go9)!r})\nwhile not g.exists(): time.sleep(0.05)\nprint('остання'); sys.exit(3)"]}]}), encoding="utf-8")
+core9 = f"""import sys, logging, pathlib, os, json, time; sys.path[:0] = {[str(_env.CORE), str(_env.CORE / 'tests')]!r}
+import _env; from aihome_cc import jobs as j; p = pathlib.Path({str(tmp)!r})
+r = j.JobRegistry(logging.getLogger('t'), p / 'd9.yaml', p / 's9.json', p / 'l9'); r.start('long')
+end = time.time() + 20
+while time.time() < end and not (list((p / 'l9').glob('*.out')) and 'child' in json.loads((p / 's9.json').read_text(encoding='utf-8'))['long']): time.sleep(0.02)
+os._exit(0)"""
+subprocess.run([sys.executable, "-X", "utf8", "-c", core9], timeout=60, check=True)
+r9 = j.JobRegistry(logging.getLogger("t"), d9, tmp / "s9.json", l9); row = r9.list()[0]
+check("the core died, the job did not: it is still running, and a second one is not started", row["running"] and r9.interrupted() == [] and r9.due(time.time() + 10) == [] and (l9 / "long.log").exists() is False)
+go9.write_text("x")
+for _ in range(400):
+    if not r9._running: break
+    time.sleep(0.05)
+row = r9.list()[0]; log9 = r9.log_tail("long")
+check("its real exit code and everything it said are there", row["state"] == "warn" and row["result"] == "код 3" and "перша" in log9 and "остання" in log9 and not list(l9.glob("*.out")) and "child" not in r9._st["long"]) if os.name == "nt" else None
+(l9 / "long.55.out").write_text("половина", encoding="utf-8")
+(tmp / "s9.json").write_text(json.dumps({"long": {"running_since": time.time() - 5, "child": {"pid": 4, "born": 1, "out": "long.55.out"}}}), encoding="utf-8")
+r9 = j.JobRegistry(logging.getLogger("t"), d9, tmp / "s9.json", l9)
+check("the job died too: the outcome is unknown, what it had said is kept", r9.interrupted()[0]["id"] == "long" and "половина" in r9.log_tail("long") and not r9._running)
+(l9 / "long.log").unlink(); (tmp / "s9.json").write_text(json.dumps({"long": {"running_since": time.time() - 5, "child": {"pid": os.getpid(), "born": 1, "out": "..\\s9.json"}}}), encoding="utf-8")
+r9 = j.JobRegistry(logging.getLogger("t"), d9, tmp / "s9.json", l9); check("another process with that number is not ours, a foreign file name is not read", not r9._running and not (l9 / "long.log").exists())
 
 # a busy jobs.json is not an empty one: whose pause it holds is unknown, so nothing runs and nothing is written over it
 s7 = tmp / "s7.json"; s7.write_text('{"d": {"paused": true}}', encoding="utf-8"); real_read = pathlib.Path.read_text

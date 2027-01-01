@@ -15,12 +15,12 @@ import threading
 import time
 import urllib.error
 
-from . import paths
+from . import os_child, paths
 from . import quiet as quiet_mod
 from . import updates as updates_mod
 from .home import HomeError, link
 from .ha_compare import diff, shrink, snapshot
-from .ha_ops_base import (AFTER, EXTERNAL_LOST, EXTERNAL_TITLE, INTERRUPTED_NOT_SENT, INTERRUPTED_PC, INTERRUPTED_UNKNOWN, KEEP_RUNS,
+from .ha_ops_base import (AFTER, EXTERNAL_LOST, EXTERNAL_TITLE, INTERRUPTED_NOT_SENT, INTERRUPTED_PC, INTERRUPTED_UNKNOWN, PC_DONE, KEEP_RUNS,
                           KEEP_TIMES, OUTAGE_TITLE, OpsError, OpsUnknown, QUIET, STEP_TITLES, WAIT)
 from .ha_ops_mcp import MCP_TOOLS, mcp_execute, mcp_plan, mcp_read
 from .ha_ops_settle import Settle
@@ -147,7 +147,11 @@ class HaOps(Watch, Settle):
             if point is None:
                 sent = any(s["id"] == "act" and s["state"] in ("running", "done") for s in r["steps"])
                 text = ((INTERRUPTED_PC if "pc" in (r.get("kind"), (r.get("plan") or {}).get("kind")) else INTERRUPTED_UNKNOWN) if sent else INTERRUPTED_NOT_SENT)
-                how = "unknown" if sent else "failed"       # команду надіслано — «не вдалося» було б неправдою (AH-260)
+                asked = next((s.get("at") for s in r["steps"] if s["id"] == "act"), None) or r.get("started")
+                up = os_child.booted() if text == INTERRUPTED_PC else None
+                back = isinstance(up, float) and isinstance(asked, (int, float)) and up > asked      # AH-270: комп'ютер справді перезапустився
+                text = PC_DONE if back else text
+                how = "done" if back else "unknown" if sent else "failed"       # команду надіслано — «не вдалося» було б неправдою (AH-260)
                 for s in r["steps"]:
                     if s["state"] == "running":
                         s.update(state=how, note=text)
@@ -157,7 +161,7 @@ class HaOps(Watch, Settle):
                 journal = getattr(facade, "journal", None)
                 if journal is not None:
                     try:
-                        journal.add("ядро", "ops." + str(r.get("op")), None if sent else False, f"{r.get('title')} — {r.get('target')}: {text}")
+                        journal.add("ядро", "ops." + str(r.get("op")), True if back else None if sent else False, f"{r.get('title')} — {r.get('target')}: {text}")
                     except Exception as e:           # noqa: BLE001 — старт ядра від журналу не залежить
                         log.warning("прогони: запис про перерваний прогін не потрапив у журнал: %r", e)
                 self._save()

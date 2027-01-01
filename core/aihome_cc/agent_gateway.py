@@ -26,7 +26,7 @@ from . import paths
 from . import data as data_mod
 from . import eyes as eyes_mod
 from .approval_origin import named
-from . import foresee
+from . import approval_origin, foresee
 from . import gateway_parts as parts
 from . import ha_tools as ha_mod
 from . import network as net_mod
@@ -106,6 +106,11 @@ class Approvals:
             f.flush()
             os.fsync(f.fileno())            # «дозволено» й «почато» мають пережити вимкнення живлення (AH-260)
         tmp.replace(self.path)
+
+    def executing(self) -> list[dict]:
+        """Дозволені запити, дія яких саме виконується."""
+        with self._lock:
+            return [dict(r) for r in self._items if r["state"] == "approved"]
 
     def _sweep(self) -> None:
         now, changed = self._now(), False
@@ -470,14 +475,7 @@ class AgentGateway:
                 self.log.warning("сталі дозволи: рядок журналу не записано: %r", e)
         if hasattr(self.rules, "notes"):
             self.rules.notes = []
-        for r in getattr(self.approvals, "interrupted", ()):     # що застав перезапуск ядра — у журнал, і чесно: «не розпочато» чи «невідомо»
-            try:
-                self.facade.journal.add("ядро", "mcp.interrupted", None if r["state"] == "unknown" else False,
-                                        f"Запит {r['actor']}: {r['title']} — {r['target']}. {r['result']}")
-            except Exception as e:                # noqa: BLE001
-                self.log.warning("схвалення: запис про перерваний запит не потрапив у журнал: %r", e)
-        if hasattr(self.approvals, "interrupted"):
-            self.approvals.interrupted = []
+        approval_origin.interrupted(facade, self.approvals, log)
 
     @staticmethod
     def _rule(tool: str, clean: dict, title: str, target: str) -> dict | None:
@@ -749,7 +747,8 @@ class AgentGateway:
             risk = "confirm"
         if risk == "safe":
             try:
-                return {"status": "ok", "result": self._perform(tool, clean, actor, title, target)}
+                with approval_origin.begun(self.facade, tool, actor, title, target):
+                    return {"status": "ok", "result": self._perform(tool, clean, actor, title, target)}
             except (ActionError, GatewayError) as e:
                 raise GatewayError(str(e)) from e
             except Exception as e:       # noqa: BLE001 — текст помилки завдання/хоста має дійти до агента
@@ -757,7 +756,8 @@ class AgentGateway:
         rule = None if roles_mod.asks_always(role) else self._rule(tool, clean, title, target)
         if rule and self.rules.has(rule["key"], errand):  # власник дозволив цю дію: назавжди або на час
             try:
-                result = self._perform(tool, clean, f"{actor} ({'тимчасовий' if self.rules.temporary(rule['key']) else 'сталий'} дозвіл)", title, target)
+                with approval_origin.begun(self.facade, tool, actor, title, target):
+                    result = self._perform(tool, clean, f"{actor} ({'тимчасовий' if self.rules.temporary(rule['key']) else 'сталий'} дозвіл)", title, target)
             except Exception as e:       # noqa: BLE001
                 raise GatewayError(str(e) or repr(e)) from e
             return {"status": "ok", "result": result}

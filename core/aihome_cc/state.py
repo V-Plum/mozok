@@ -279,6 +279,8 @@ def badges(facade, groups: list, box: list, restart_wanted=(), reach: bool = Tru
             note("agents", "warn" if i["ask"] else "info")
         elif i["kind"] in ("done", "failed"):      # хід, зупинений межею витрат, теж чекає на рішення
             note("inbox", "warn" if i["kind"] == "failed" or i.get("budget") else "info")
+        elif i["kind"] == "unknown":
+            note("inbox", "warn")
     try:
         ups = facade.updates.waiting(warm=reach) if getattr(facade, "updates", None) else None
     except Exception:                              # noqa: BLE001 — бейдж не має зірвати огляд
@@ -315,9 +317,9 @@ def trim(state: dict, level: str) -> dict:
     не бачить. Запити агентів на схвалення лишаються рівню «дії» (він їх і схвалює) і видні «перегляду» як стан."""
     if level == "full":
         return state
-    box = [_no_errand(i, "alert:errand:") for i in state.get("inbox") or [] if i.get("kind") in ("approval", "alert")]
+    box = [_no_errand(i, "alert:errand:") for i in state.get("inbox") or [] if i.get("kind") in ("approval", "alert") or i.get("kind") == "unknown" and not str(i.get("action")).startswith("mcp.")]
     marks = {k: v for k, v in (state.get("badges") or {}).items() if k not in ("inbox", "agents")}
-    waits = sum(1 for i in box if i["kind"] == "approval")
+    waits = sum(1 for i in box if i["kind"] in ("approval", "unknown"))
     if waits:
         marks["inbox"] = {"n": waits, "level": "warn"}
     groups = [dict(g, items=[_no_errand(it, "errand:") for it in g.get("items") or []]) for g in state.get("groups") or []]
@@ -358,6 +360,8 @@ def inbox(facade, groups: list, approvals: list) -> list[dict]:
     rename = {"title": "name", "text": "body"}
     talk = [{rename.get(k, k): v for k, v in i.items()} for i in talk]
     out += [i for i in talk if i["kind"] == "ask"] + [i for i in talk if i["kind"] != "ask"]
+    unknown = getattr(facade, "unknowns", None)                 # AH-270: дія, чий підсумок ніхто не бачив
+    out += [{"id": "unknown:" + r["id"], "kind": "unknown", "action": r["action"], "since": r["ts"], "detail": r["text"]} for r in (unknown.rows() if unknown is not None else [])]
     board = getattr(facade, "board", None)
     out += board.inbox() if board is not None else []          # AH-234: питання агентів і пропозиції на дошці
     out += [{"id": "alert:" + it["id"], "kind": "alert", "state": it["state"], "title": it["title"], "detail": it.get("detail", ""),
