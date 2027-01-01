@@ -1,7 +1,7 @@
 """Майстер першого запуску (AH-183): кроки, VMware, серцебиття, Telegram, помічник. Усе зовнішнє — заступники."""
 import hashlib, io, json, logging, pathlib, subprocess, time, types, zipfile
 import _env
-from aihome_cc import onboarding as o, vmware as v, beat as b, tg_pair, assistant as asst, agent_gateway as g, home, i18n, paths, skills
+from aihome_cc import onboarding as o, setup_mcp as sm, setup_preflight as prf, vmware as v, beat as b, tg_pair, assistant as asst, agent_gateway as g, home, i18n, paths, skills
 from aihome_cc.telegram import TelegramError
 
 ok = fail = 0
@@ -87,7 +87,7 @@ class HA:
         self.posts.append((m, p, body))
         if p == "/api/services": return [{"domain": "notify", "services": {"mobile_app_x": {}, "send_message": {}, "persistent_notification": {}}}]
         return {}
-ha = HA(); b.link = o.link = ha
+ha = HA(); b.link = o.link = prf.link = ha
 bt = b.Beat(conf, log)
 check("вимкнене серцебиття мовчить", (bt.close("stopped"), ha.posts)[1] == [])
 check("сигнал", bt.send("running") and bt.fresh() and ha.posts[-1][1] == "/api/states/sensor.mozok_state")
@@ -150,7 +150,7 @@ f.kit = skills.AgentKit(types.SimpleNamespace(get=lambda k, d=None: d), log, "ht
 kr = Kr(); f.assistant = asst.Assistant(f, log, lambda: kr)
 o._claude_exe = asst._claude_exe = lambda: r"C:\claude.exe"
 o.codex_exe = lambda wrapper=False: None
-o.WINDOWS = True               # заступники нижче — для Windows; на Linux ці кроки зникають (перевірка — наприкінці)
+o.WINDOWS = prf.WINDOWS = True               # заступники нижче — для Windows; на Linux ці кроки зникають (перевірка — наприкінці)
 f.setup = s = o.Onboarding(f, log, v.Vmware(vm_dir, vmrun, str(T / "ad")), run, T / "state" / "setup.json"); s.pair = tg_pair.Pairing(api, lambda: clock[0])
 st = lambda i: next(x for x in s.describe()["steps"] if x["id"] == i)
 do = lambda a, **p: s.do(a, p, "ui")
@@ -242,7 +242,7 @@ gw = g.AgentGateway(f, log, g.Approvals(T / "ap.json"), g.Rules(T / "ru.json"))
 out = gw._read("setup_status", {}); check("стан для агента без коду бота", "pair" not in out and len(out["steps"]) == 8 and "protect" in [x["id"] for x in out["steps"]])
 check("показати крок", "відкрито" in gw._read("setup_open", {"step": "home"})["result"] and s.describe()["focus"] == "home")
 check("журнал машини", len(gw._read("setup_vm", {"vm": "Home Assistant"})["log"]) == 80)
-P = lambda a, **p: o.mcp_plan(f, "setup_do", {"action": a, "params": p})
+P = lambda a, **p: sm.mcp_plan(f, "setup_do", {"action": a, "params": p})
 check("дія — лише зі схваленням", P("vm_restart", vm="Home Assistant")[1] == "confirm" and P("vm_restart", vm="Home Assistant")[0]["params"]["vm"] == ha_vm)
 check("агент не відкриває терміналів і не ховає майстра", all(refused(P, x) for x in ("terminal", "hide", "chat", "telegram")))
 check("агент не вигадає службу", refused(P, "heartbeat", notify=["notify.zzz"]))
@@ -353,7 +353,7 @@ av(json.dumps({"products": ["Windows Defender"], "realtime": True})); n_av = len
 check("preflight: PowerShell is not started again by polls or clicks", len(av_runs) == n_av and "UTF8" in av_runs[-1][-1])
 tot = s.preflight()
 check("preflight: the summary counts only real problems; it is part of the wizard's state", tot["state"] == "ok" and tot["problems"] == 0 and s.describe()["preflight"]["items"][0]["id"] == "agent"
-      and [x["id"] for x in tot["items"]] == [x for x in o.PREFLIGHT if x not in ("machine", "sandbox")])      # ті два — лише там, де агенти є окремою службою
+      and [x["id"] for x in tot["items"]] == [x for x in prf.PREFLIGHT if x not in ("machine", "sandbox")])      # ті два — лише там, де агенти є окремою службою
 s._disk = lambda p: types.SimpleNamespace(free=3 << 30); ha.on, ha.down = True, True; reset(); tot = s.preflight()
 check("preflight: the worst state wins", tot["state"] == "bad" and tot["problems"] == 2)
 ha.on, ha.down = was_on, was_down; s._disk = lambda p: types.SimpleNamespace(free=80 << 30); reset()
@@ -369,14 +369,14 @@ s._open = None; s._disk = lambda p: types.SimpleNamespace(free=3 << 30)
 check("not on Windows: no button that could only fail", refused(do, "open_protection", part="лише у Windows") and "fix" not in pf("disk") and "fix" not in av(json.dumps({"products": [], "realtime": True})))
 s._disk = lambda p: types.SimpleNamespace(free=80 << 30)
 check("an agent cannot press these buttons", all(refused(P, x) for x in ("host_start", "open_storage", "open_protection", "open_folder")))
-seen_uk += list(o.PREFLIGHT.values())
+seen_uk += list(prf.PREFLIGHT.values())
 lost = sorted({x for x in seen_uk if x != "Claude Code" and i18n.tr(x, "en") == x})
 check("preflight: every text shown above — titles, details, second lines, buttons — has English", len(seen_uk) > 40 and not lost or print("  ", lost))
 s._run = run0
-o.WINDOWS = False; reset()
+o.WINDOWS = prf.WINDOWS = False; reset()
 check("on Linux: no 'start with Windows', no Windows antivirus, installers of Linux", st("autostart")["state"] == "na" and "antivirus" not in [x["id"] for x in s.preflight()["items"]] and refused(do, "autostart", part="лише у Windows")
       and bool(do("terminal", what="claude_install")) and "install.sh" in terms[-1]["command"] and "powershell" not in terms[-1]["command"] and bool(do("terminal", what="claude_login")) and terms[-1]["command"].endswith(" auth login"))
-o.WINDOWS = True
-miss = [x for t in o.STEPS.values() for x in t[:2] if i18n.tr(x, "en") == x and x not in ("Home Assistant",)] + [x for x in o._DO.values() if i18n.tr(x, "en") == x]
+o.WINDOWS = prf.WINDOWS = True
+miss = [x for t in o.STEPS.values() for x in t[:2] if i18n.tr(x, "en") == x and x not in ("Home Assistant",)] + [x for x in sm._DO.values() if i18n.tr(x, "en") == x]
 check("назви й пояснення перекладено", not miss or print("  ", miss))
 print(f"{ok} ok, {fail} fail"); raise SystemExit(fail > 0)

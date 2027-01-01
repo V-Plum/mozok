@@ -273,9 +273,9 @@ check("unprotected ones are not touched by this guard", h._object_guard(f4, "aut
 class NoStore: config = Cfg({"ha.protected": ["Switch.Legacy"]})
 check("without the store the old config list still works", h._protected(NoStore()) == ["switch.legacy"])
 import inspect
-from aihome_cc import agent_gateway as gw, onboarding as ob
+from aihome_cc import agent_gateway as gw, onboarding as ob, setup_mcp as sm
 check("there is no agents' tool that mentions the list, and no setup tool can mark it reviewed",
-      not any("protect" in n for n in gw.TOOLS) and "protect" not in inspect.getsource(ob.mcp_execute) and "do_protect" not in inspect.getsource(ob.Onboarding))
+      not any("protect" in n for n in gw.TOOLS) and "protect" not in inspect.getsource(sm.mcp_execute) and "do_protect" not in inspect.getsource(ob.Onboarding))
 check("the list file is guarded from agents like the tokens", "ha_protected" in agent_guard.STATE_FILES)
 
 # ---- маршрути ----

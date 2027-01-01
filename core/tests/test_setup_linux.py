@@ -1,7 +1,7 @@
 """Чи придатний сервер Linux для агентів (AH-317): процесор, пам'ять, пісочниця — і як майстер показує це."""
 import json, types
 import _env  # noqa: F401
-from aihome_cc import i18n, onboarding as o, setup_agent as sa, setup_linux as sl
+from aihome_cc import i18n, onboarding as o, setup_agent as sa, setup_linux as sl, setup_preflight as pf
 
 ok = fail = 0
 def check(name, cond, extra=""):
@@ -47,7 +47,7 @@ def wizard(where, off=False):
     w._place, w._no_agents = lambda: where, lambda: off
     w._login = lambda *a: {"installed": True, "signed_in": False, "plan": ""}
     w._codex = lambda: {"installed": False, "signed_in": False}
-    for p in o.PREFLIGHT: setattr(w, "_pf_" + p, lambda p=p: {"state": "ok", "detail": p})
+    for p in pf.PREFLIGHT: setattr(w, "_pf_" + p, lambda p=p: {"state": "ok", "detail": p})
     return w
 ids = lambda w: [x["id"] for x in w.preflight()["items"]]
 check("with the agents' service the computer and the sandbox come first", ids(wizard(place))[:3] == ["machine", "sandbox", "agent"], ids(wizard(place)))

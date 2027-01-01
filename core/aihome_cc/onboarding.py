@@ -20,7 +20,7 @@ import time
 from xml.sax.saxutils import escape
 
 from . import beat as beat_mod
-from . import ha_tools, paths, safe_json, setup_agent, setup_linux
+from . import ha_tools, paths, safe_json, setup_agent
 from .agent_cli import codex_exe
 from .agents import AgentError, _claude_exe
 from .assistant import AssistantError, FOLDER
@@ -32,6 +32,7 @@ from .os_process import NO_WINDOW
 from .telegram import TelegramError
 from .tg_pair import Pairing, same_bot
 from .vmware import VmError, Vmware
+from .setup_preflight import Preflight
 
 STATE = paths.STATE / "setup.json"
 TASK = "Mozok"
@@ -48,14 +49,6 @@ STEPS = {
     "alerts": ("Сповіщення в Telegram", "Окремий чат або канал для проблем удома. Без нього вони приходять у Home Assistant.", True),
     "assistant": ("Помічник у Telegram", "З ним можна говорити з телефону. Ім'я обираєте ви.", True),
 }
-# Передстартова перевірка (AH-216): те, без чого кроки майстра впираються в незрозумілу помилку.
-PREFLIGHT = {"machine": "Комп'ютер", "sandbox": "Пісочниця агентів", "agent": "Агент", "ports": "Порти Mozok", "home": "Зв'язок із Home Assistant", "disk": "Місце на диску", "antivirus": "Антивірус"}
-DISK_BAD, DISK_WARN = 1 << 30, 5 << 30          # вільного місця на диску з даними, байт
-_RANK = {"ok": 0, "info": 0, "warn": 1, "bad": 2}
-_AV_SCRIPT = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
-              "$p=@(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction SilentlyContinue | ForEach-Object { $_.displayName });"
-              "$r=$null; try { $r=[bool](Get-MpComputerStatus -ErrorAction Stop).RealTimeProtectionEnabled } catch {};"
-              "@{products=$p; realtime=$r} | ConvertTo-Json -Compress")
 STORAGE_PAGE = "ms-settings:storagesense"              # «Сховище»: що займає місце на дисках
 PROTECTION_PAGE = "windowsdefender://threatsettings"   # сторінка «Захист від вірусів і загроз» у «Безпеці Windows»
 
@@ -98,7 +91,7 @@ def task_xml(exe: str, user: str) -> str:
 </Task>"""
 
 
-class Onboarding:
+class Onboarding(Preflight):
     def __init__(self, facade, log, vm: Vmware | None = None, run=subprocess.run, path: pathlib.Path = STATE):
         self.facade, self.log, self._run, self._path = facade, log, run, path
         self._port_open, self._open, self._disk = _port_open, getattr(os, "startfile", None), shutil.disk_usage
@@ -198,149 +191,6 @@ class Onboarding:
         if d["admin"] is False:
             return {"state": "error", "detail": "Mozok увійшов як звичайний користувач: автоматизації й оновлення недоступні. Увійдіть адміністратором."}
         return {"state": "done", "detail": " · ".join(x for x in (d["kind_title"] or "Home Assistant", d["version"]) if x)}
-
-    # ---- передстартова перевірка (AH-216) ----
-    def _slowly(self, key: str, ttl, fn):
-        """Повільна перевірка (мережа, PowerShell) рахується у фоні, а майстер бере останній результат і не чекає.
-        Повертає (значення, чи воно вже є). Одночасно — один запуск на ключ, скільки б разів стан не питали."""
-        with self._slow_lock:
-            hit = self._slow.setdefault(key, {"has": False, "busy": False, "until": 0.0, "value": None})
-            due = not hit["busy"] and (not hit["has"] or time.time() >= hit["until"])
-            if due:
-                hit["busy"] = True
-
-        def work():
-            try:
-                v = fn()
-            except Exception as e:               # noqa: BLE001
-                self.log.warning("майстер: перевірка %s: %r", key, e)
-                v = None
-            with self._slow_lock:
-                hit.update(has=True, busy=False, value=v, until=time.time() + (ttl(v) if callable(ttl) else ttl))
-        if due:
-            self._bg(work)                       # поза замком: у тестах «фон» виконується тут же
-        with self._slow_lock:
-            return hit["value"], hit["has"]
-
-    def _pf_machine(self) -> dict:
-        return self._cached("machine", 600, setup_linux.computer)
-
-    def _pf_sandbox(self) -> dict:
-        v, known = self._slowly("sandbox", lambda v: 600 if v and v["state"] == "ok" else 15, lambda: setup_linux.sandbox(self._place().run))
-        return dict(v) if v else {"state": "info", "detail": "Не вдалося перевірити" if known else "Перевіряю…"}
-
-    def _pf_agent(self) -> dict:
-        return setup_agent.preflight(self._login(), self._codex(), self._place() is not None)
-
-    def _pf_ports(self) -> dict:
-        agents, bad, fix, used, starting = self.facade.agents, [], None, ["ядро"], time.time() - self._born < 90
-        port = None if self._no_agents() else getattr(agents, "port", None)      # без агентів служба терміналів і не має працювати
-        if port:
-            if self._cached("host", 10, agents.host_info):
-                used.append(f"термінали агентів ({port})")
-            elif starting:                       # ядро щойно піднялось: служба терміналів стартує слідом
-                return {"state": "info", "detail": "Служба терміналів агентів ще запускається."}
-            elif self._port_open(port):
-                bad.append(f"Порт {port} зайнятий, але служба терміналів агентів на ньому не відповідає: його тримає інша програма або служба зависла. "
-                           "Перезапустіть Mozok; не допоможе — закрийте програму, що тримає порт.")
-            else:
-                bad.append("Службу терміналів агентів не запущено.")
-                fix = {"label": "Запустити", "action": "host_start", "params": {}}
-        web = getattr(self.facade, "web", None)
-        d = web.describe() if web is not None else {}
-        if d.get("enabled") and d.get("listening"):
-            used.append(f"доступ із мережі ({d.get('port')})")
-        elif d.get("enabled") and d.get("error"):
-            bad.append(f"Порт {d.get('port')} для доступу з мережі не відкрився: його тримає інша програма або його зарезервувала система. "
-                       "Змініть порт у налаштуваннях доступу з мережі.")
-        if bad:                                  # друга проблема — окремим полем: кожен текст перекладається цілим
-            return {"state": "bad", "detail": bad[0], **({"note": bad[1]} if len(bad) > 1 else {}), **({"fix": fix} if fix else {})}
-        return {"state": "ok", "detail": "Працюють: " + ", ".join(used)}
-
-    def _pf_home(self) -> dict:
-        open_step = {"label": "Відкрити крок", "step": "home"}
-        if not link.configured():
-            return {"state": "info", "detail": "Ще не під'єднано: це другий крок майстра.", "fix": open_step}
-        def ping():
-            try:
-                link.request("GET", "/api/", timeout=4)
-                return True
-            except Exception:               # noqa: BLE001 — мережа, відмова, зіпсована відповідь: для людини це одне й те саме
-                return False
-        url = link.describe().get("url") or ""
-        alive, known = self._slowly("ha_alive:" + url, 15, ping)      # нова адреса — нова перевірка, а не відповідь про стару
-        if not known:
-            return {"state": "info", "detail": "Перевіряю зв'язок…"}
-        if alive:
-            return {"state": "ok", "detail": f"Відповідає: {url}"}
-        return {"state": "bad", "detail": f"Не відповідає або відмовляє за адресою {url}. Перевірте, чи працює Home Assistant, чи не змінилась адреса й чи чинний вхід або токен.", "fix": open_step}
-
-    def _pf_disk(self) -> dict:
-        try:
-            free = self._disk(str(paths.DATA)).free
-        except OSError:
-            return {"state": "info", "detail": "Не вдалося дізнатись, скільки місця на диску з даними Mozok."}
-        gb = f"{free / (1 << 30):.1f}".replace(".", ",")
-        fix = {"fix": {"label": "Відкрити «Сховище» Windows", "action": "open_storage", "params": {}}} if self._open else {}
-        if free < DISK_BAD:
-            return {"state": "bad", "detail": f"На диску з даними Mozok вільно {gb} ГБ: журнали й налаштування можуть не записатись. Звільніть місце.", **fix}
-        if free < DISK_WARN:
-            return {"state": "warn", "detail": f"На диску з даними Mozok вільно {gb} ГБ: цього мало для копій і журналів. Звільніть місце.", **fix}
-        return {"state": "ok", "detail": f"Вільно {gb} ГБ"}
-
-    def _antivirus(self) -> dict | None:
-        """Які антивіруси зареєстровані у Windows і чи ввімкнено захист Захисника в реальному часі. None — дізнатись не вдалося."""
-        try:
-            r = self._run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", _AV_SCRIPT], capture_output=True, text=True,
-                          encoding="utf-8", errors="replace", timeout=25, creationflags=NO_WINDOW)
-            d = json.loads(r.stdout or "null")
-        except (OSError, ValueError, subprocess.TimeoutExpired):
-            return None
-        if not isinstance(d, dict):
-            return None
-        raw = d.get("products")
-        names = [raw] if isinstance(raw, str) else raw if isinstance(raw, list) else []
-        # назви дає система (їх пише встановлена програма): лише друковані знаки, коротко, без повторів
-        clean = list(dict.fromkeys("".join(ch for ch in str(n) if ch.isprintable() and ch != "\ufffd")[:60].strip() for n in names if isinstance(n, str)))
-        return {"products": [n for n in clean if n][:5], "realtime": d.get("realtime") if isinstance(d.get("realtime"), bool) else None}
-
-    def _pf_antivirus(self) -> dict:
-        v, known = self._slowly("antivirus", lambda v: 900 if v else 60, self._antivirus)
-        if not known:
-            return {"state": "info", "detail": "Перевіряю, який антивірус зареєстровано у Windows…"}
-        advice = ("Якщо антивірус блокує Mozok чи агента, додайте теку програми у винятки самі: "
-                  "Mozok цього не робить, бо виняток послаблює захист комп'ютера.")
-        if not v or (not v["products"] and v["realtime"] is None):
-            return {"state": "info", "detail": "Не вдалося дізнатись, який антивірус зареєстровано у Windows. " + advice}
-        own = all("defender" in n.lower() for n in v["products"])      # винятки стороннього антивіруса — у його власному вікні
-        fix = {"fix": {"label": "Відкрити «Безпека Windows»", "action": "open_protection", "params": {}}} if own and (v["products"] or v["realtime"]) and self._open else {}
-        if v["products"]:
-            head = "У Windows зареєстровано: " + ", ".join(f"«{n}»" for n in v["products"]) + "."
-            if own and v["realtime"] is False:
-                head += " Захист у реальному часі вимкнено."
-        else:
-            head = "Захист Windows у реальному часі ввімкнено." if v["realtime"] else "Windows не показує жодного ввімкненого антивіруса."
-        return {"state": "info", "detail": head + " " + advice, **fix}
-
-    def preflight(self) -> dict:
-        """Перевірка перед налаштуванням: що завадить крокам майстра. Кожен рядок — стан, пояснення й, де є, виправлення.
-        Виправлення лише відкривають крок або запускають дію, яку натиснула людина; нічого не ставиться саме."""
-        rows = []
-        for pid, title in PREFLIGHT.items():
-            if pid == "antivirus" and not WINDOWS:      # перевірка питає Центр безпеки Windows
-                continue
-            if pid in ("machine", "sandbox") and self._place() is None:      # лише там, де агенти — окрема служба Linux
-                continue
-            if pid in ("machine", "sandbox", "agent") and self._no_agents():
-                continue
-            try:
-                r = getattr(self, "_pf_" + pid)()
-            except Exception as e:               # noqa: BLE001 — одна перевірка не ховає решту
-                self.log.warning("майстер: перевірка %s: %r", pid, e)
-                r = {"state": "info", "detail": "Не вдалося перевірити"}
-            rows.append({"id": pid, "title": title, **r})
-        worst = max(rows, key=lambda r: _RANK[r["state"]])["state"]
-        return {"state": worst if _RANK[worst] else "ok", "items": rows, "problems": sum(1 for r in rows if _RANK[r["state"]])}
 
     def _vms(self) -> list[dict]:
         def ask():
@@ -715,77 +565,3 @@ class Onboarding:
         else:
             self.pair.poll()
         return self.describe()
-
-
-# ---- інструменти агента ----
-_DO = {"heartbeat": "Налаштувати серцебиття в Home Assistant", "autostart": "Запускати Mozok разом із Windows", "vm_pick": "Запам'ятати віртуальну машину Home Assistant",
-       "vm_start": "Запустити віртуальну машину", "vm_restart": "Перезапустити віртуальну машину", "vm_console": "Відкрити консоль віртуальної машини",
-       "vm_create": "Створити віртуальну машину з Home Assistant OS", "assistant_plugin": "Встановити плагін Telegram для Claude Code",
-       "test": "Надіслати пробне сповіщення", "skip": "Пропустити крок майстра"}
-MCP_TOOLS: dict[str, dict] = {
-    "setup_status": {"read": True, "description": "Майстер налаштування Mozok: кроки, їхній справжній стан (перевіряє ядро) і що лишилось. find=true — ще й пошукати Home Assistant у мережі.",
-                     "params": {"find": "boolean?"}},
-    "setup_vm": {"read": True, "description": "Віртуальні машини VMware на цьому комп'ютері: стан, пам'ять, мережа; з параметром vm — ще й кінець журналу vmware.log.",
-                 "params": {"vm": "string?"}},
-    "setup_open": {"read": True, "description": "Показати людині крок майстра у вікні Mozok (step: " + ", ".join(STEPS) + "). Токени вона вводить лише там.",
-                   "params": {"step": "string"}},
-    "setup_do": {"description": "Дія майстра (потрібна згода людини). action: " + ", ".join(_DO) + ". params: heartbeat — {notify: [служби notify.*]}; "
-                                "vm_* — {vm: назва}; vm_create — {folder: порожня тека}; skip — {step}. Решта без параметрів.",
-                 "params": {"action": "string", "params": "object?"}},
-}
-
-
-def _guard(fn, *a):
-    try:
-        return fn(*a)
-    except ERRORS as e:
-        raise SetupError(str(e)) from None
-
-
-def mcp_read(facade, tool: str, args: dict):
-    ob: Onboarding = facade.setup
-    if tool == "setup_status":
-        out = ob.describe()
-        out.pop("pair", None)                    # код для бота — справа людини
-        if args.get("find"):
-            from .home import find
-            out["found_in_network"] = find()
-        return out
-    if tool == "setup_vm":
-        return _guard(ob.vm.log, args["vm"]) if args.get("vm") else {"vmware": ob.vm.folder is not None, "machines": _guard(ob.vm.list)}
-    return {"result": _guard(ob.do_open, {"step": args.get("step")}, "agent")}
-
-
-def mcp_plan(facade, tool: str, args: dict) -> tuple[dict, str, str, str, str]:
-    ob: Onboarding = facade.setup
-    action, p = args.get("action"), args.get("params") or {}
-    if action not in _DO:
-        raise SetupError("action: " + ", ".join(_DO))
-    if not isinstance(p, dict):
-        raise SetupError("params: потрібен об'єкт.")
-    target, note, clean = "Mozok", "", {}
-    if action.startswith("vm_") and action != "vm_create":
-        m = _guard(ob.vm.find, str(p.get("vm") or ""))
-        clean, target, note = {"vm": m["path"]}, m["name"], m["path"]
-        if action == "vm_restart":
-            note += "\nHome Assistant не працюватиме кілька хвилин."
-    elif action == "vm_create":
-        plan = _guard(ob.vm.plan_create, str(p.get("folder") or ""))
-        clean, target = {"folder": plan["folder"]}, plan["folder"]
-        note = f"Завантажить близько 550 МБ із сайту Home Assistant, створить машину ({plan['cpus']} ядра, {plan['memory_mb'] >> 10} ГБ пам'яті, диск до 32 ГБ) і запустить її."
-    elif action == "heartbeat":
-        n = p.get("notify") or []
-        if not isinstance(n, list) or any(x not in ob._notify_options() for x in n):
-            raise SetupError("notify: служби з options кроку heartbeat.")
-        clean, target = {"notify": n}, "Home Assistant"
-        note = "Створить автоматизацію «Mozok: серцебиття». Попередження: у Home Assistant" + "".join(", " + x for x in n) + "."
-    elif action == "skip":
-        clean = {"step": _guard(ob._step, p)}
-        target = STEPS[clean["step"]][0]
-    elif action == "assistant_plugin":
-        target, note = "Claude Code", "Офіційний плагін Anthropic. Для інших сесій він лишиться вимкненим."
-    return {"action": action, "params": clean}, "confirm", _DO[action], target, note
-
-
-def mcp_execute(facade, tool: str, args: dict, actor: str) -> str:
-    return _guard(facade.setup.do, args["action"], args["params"], actor)
