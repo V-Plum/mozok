@@ -83,7 +83,7 @@ def routes(facade: ServiceFacade, g) -> list:
         except ValueError:
             body = {}
         try:
-            web.new_code(body.get("level") if isinstance(body, dict) else None)
+            await run_in_threadpool(web.new_code, body.get("level") if isinstance(body, dict) else None)
         except WebAccessError as e:
             return _Json({"error": str(e)}, status_code=400)
         return _Json(await run_in_threadpool(web.describe))
@@ -96,13 +96,13 @@ def routes(facade: ServiceFacade, g) -> list:
         sid = r.path_params["session_id"]
         try:
             if body.get("revoke"):
-                name = web.revoke(sid)
+                name = await run_in_threadpool(web.revoke, sid)
                 facade.journal.add(r.state.actor, "web.session", True, f"Пристрій «{name}» відкликано")
             elif isinstance(body.get("level"), str):
-                name = web.set_level(sid, body["level"])
+                name = await run_in_threadpool(web.set_level, sid, body["level"])
                 facade.journal.add(r.state.actor, "web.session", True, f"Пристрій «{name}»: " + LEVEL_TEXT[body["level"]])
             elif isinstance(body.get("can_act"), bool):      # вікно старішої версії
-                name = web.set_can_act(sid, body["can_act"])
+                name = await run_in_threadpool(web.set_can_act, sid, body["can_act"])
                 facade.journal.add(r.state.actor, "web.session", True, f"Пристрій «{name}»: " + LEVEL_TEXT["full" if body["can_act"] else "view"])
             else:
                 return _Json({"error": "revoke або level"}, status_code=400)

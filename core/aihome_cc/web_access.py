@@ -30,6 +30,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import math
 import pathlib
 import secrets
 import socket
@@ -145,12 +146,20 @@ def _read(path: pathlib.Path):
         return None, True
 
 
+def _number(v) -> bool:
+    """Звичайне скінченне число: JSON у Python приймає й Infinity з NaN, а далі на них падає арифметика."""
+    try:
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    except OverflowError:                         # ціле, більше за будь-яке дробове
+        return False
+
+
 def _sessions_payload(items, legacy: bool = False) -> bytes:
     """Те, що покриває печатка сеансів: хто під'єднаний і з яким рівнем, і доба, коли пристрій востаннє бачили
     (від неї залежить, чи сеанс іще чинний: давно не бачений зникає сам). Точний час і адреса змінюються щохвилини
     й прав не дають."""
     def day(v):
-        return int(v // 86400) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+        return int(v // 86400) if _number(v) else None
     rows = [{**{k: s.get(k) for k in ("id", "hash", "level", "can_act", "name", "created")}, **({"owner": s["owner"]} if "owner" in s else {}), **({} if legacy else {"seen_day": day(s.get("seen"))})}
             for s in items if isinstance(s, dict)]      # legacy — вигляд перших збірок із печаткою, без доби
     return json.dumps(sorted(rows, key=lambda r: str(r.get("id"))), ensure_ascii=False, sort_keys=True).encode("utf-8")
@@ -164,7 +173,7 @@ def _settings_payload(data) -> bytes:
 def _sound(s) -> bool:
     """Чи схожий запис на сеанс: один зіпсований рядок не має зірвати старт ядра чи вхід решти пристроїв."""
     return isinstance(s, dict) and all(isinstance(s.get(k), str) and s[k] for k in ("id", "hash")) \
-        and all(isinstance(s.get(k, 0), (int, float)) for k in ("seen", "created"))
+        and all(_number(s.get(k, 0)) for k in ("seen", "created"))
 
 
 def _save(path: pathlib.Path, data) -> None:
@@ -355,6 +364,14 @@ class WebAccess:
         self._sessions = sessions
         self._settled(part)
 
+    def verify_first(self) -> None:
+        """Перед дією з кількох кроків (запрошення власника з консолі): якщо саме зараз з'ясувалось, що файл змінено не
+        через Mozok, сказати про це й не робити нічого — інакше наступні кроки тієї ж дії прибрали б попередження."""
+        with self._lock:
+            self._verify(True)
+            if self._just:
+                raise WebAccessError(SETTINGS_CHANGED if "settings" in self._just else SESSIONS_CHANGED)
+
     def accept(self, part: str) -> None:
         """Власник прочитав «змінено не через Mozok» і лишає те, що Mozok має зараз (зі зміненого файла не взято
         нічого): запечатати це й прибрати позначку."""
@@ -468,8 +485,10 @@ class WebAccess:
     def admit_owner(self, name: str, ip: str, agent: str, key: str, instead: str | None = None) -> tuple[str, dict]:
         """Сеанс власника (AH-317): хто його заслужив, вирішує owner_access. Лише з другою половиною ключа.
         instead — попередній сеанс того самого браузера: його місце й займаємо."""
-        if not key or not self._enabled:
+        if not key:
             raise WebAccessError(OLD_CLIENT)
+        if not self._enabled:
+            raise WebAccessError("Спершу ввімкніть доступ із мережі.")
         with self._lock:
             return self._enter(name, ip, agent, key, "full", {"owner": True}, instead)
 
@@ -494,7 +513,7 @@ class WebAccess:
         name = " ".join(str(name or "").split())[:40] or "Пристрій"
         sess = {"id": secrets.token_hex(6), "hash": _hash(joined(token, key)), "name": name, "created": now,
                 "seen": now, "ip": ip, "agent": str(agent or "")[:200], "level": level, "can_act": level == "full", **(more or {})}
-        self._commit([*live, sess])
+        self._commit([*live, sess])               # і знімає позначку «змінено не через Mozok»: вона сама радить під'єднати пристрої заново
         self.log.info("доступ із мережі: під'єднано пристрій «%s» (%s), рівень %s", name, ip, level)
         return token, {**self._public(sess), **({"instead": gone["name"]} if gone else {})}
 

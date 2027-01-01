@@ -131,6 +131,7 @@ class OwnerAccess:
     # ---- консоль ----
     def invite(self, pin: str | None = None, reset: bool = False) -> str:
         """Нове посилання (секрет із нього); попереднє більше не діє. reset — відкликати всіх власників, PIN задати новий."""
+        self.web.verify_first()
         if pin is not None:
             self.set_pin(pin)
         elif reset or not self.has_pin():

@@ -149,9 +149,16 @@ except wa.WebAccessError: entered = False
 check("web: a code given out under a planted setting lets nobody in", not entered and rows(h.ss)[0]["name"] == "Свій" and len(rows(h.ss)) == 1)
 h = web_home("w10"); put(h.s, rows(h.s) | {"default_level": "full"}); h.ring.down = True; w = h.start(); h.ring.down = False; w.configure(port=8799)
 check("web: the change that uncovered it does not hide the warning", w.changed == ["settings"] and w.port == 8799 and (w.configure(port=8800) or w.changed == []))
-h = web_home("w11"); put(h.ss, rows(h.ss) + [{"id": ["x"], "hash": "h"}, {"id": "a", "hash": 5}, {"id": "b", "hash": "h", "seen": "x"}, 7])
+h = web_home("w11"); put(h.ss, rows(h.ss) + [{"id": ["x"], "hash": "h"}, {"id": "a", "hash": 5}, {"id": "b", "hash": "h", "seen": "x"}, 7,
+      *({"id": f"n{i}", "hash": "h", k: v} for i, (k, v) in enumerate([("seen", float("inf")), ("seen", float("nan")), ("created", float("-inf")), ("seen", 10 ** 400)]))])
 ok_up = h.start().changed == ["sessions"]; h.ring.down = True; w = h.start()
 check("web: rows that make no sense stop nobody from starting or coming in", ok_up and w.auth(h.tok) is not None and len(w.describe()["sessions"]) == 1)
+h = web_home("w15"); w = h.start(); w.configure(enabled=False); put(h.s, rows(h.s) | {"enabled": True}); h.ring.down = True; w = h.start(); h.ring.down = False
+told = []
+for _ in range(2):
+    try: w.verify_first(); told.append("")
+    except wa.WebAccessError as e: told.append(str(e))
+check("web: a command of several steps says it first and does nothing, the next one goes through", told == [wa.SETTINGS_CHANGED, ""] and w.changed == ["settings"] and not w._enabled)
 h = web_home("w12"); h.ring.down = True; w = h.start(); h.ring.down = False; w.seal.macs(); w.revoke_token(h.tok)
 check("web: leaving works at the moment the store wakes up", w.auth(h.tok) is None and h.start().describe()["sessions"] == [] and w.changed == [])
 h = web_home("w13"); h.ring.down = True; w = h.start(); w.configure(port=8799); h.ring.down = False; back = deaf(h.s); w.enabled; w.enabled; back()

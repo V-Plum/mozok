@@ -30,7 +30,7 @@ import yaml
 from . import paths, plugin_early, plugin_settings, plugin_shelf
 from . import seal as sl
 from .extensions import Helper, ext
-from .file_seal import REDO, FileSeal
+from .file_seal import FileSeal
 from .home import HomeError, link
 from .plugin_checks import entity_problems, http_problem, tcp_problem
 
