@@ -1,2 +1,2 @@
-# A shell script with CRLF does not run, and git on Windows (the release runner too) would make it so
+# Not every sh takes a script with CRLF, and git on Windows (the release runner too) would make it so
 *.sh text eol=lf

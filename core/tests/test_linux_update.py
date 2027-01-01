@@ -58,6 +58,10 @@ f.write_bytes(b"hi\n")
 check("a signature made by Tauri itself", signature.comment(SIG, PUB)["version"] == "1.2.3" and signature.check(f, SIG, PUB) is None)
 live = json.loads((ROOT / "app/src-tauri/tauri.conf.json").read_text(encoding="utf-8"))["plugins"]["updater"]["pubkey"]
 check("the key of the releases is of the same kind, and does not take a stranger's signature", base64.b64decode(base64.b64decode(live).splitlines()[1])[:2] == b"Ed" and refused(lambda: signature.comment(SIG, live)))
+units = ROOT / "packaging/linux"
+core = {k: set(v.split()) for k, _, v in (x.partition("=") for x in (units / "mozok.service").read_text(encoding="utf-8").splitlines()) if k in ("Wants", "Requires", "After")}
+all_ = {p.name for p in units.glob("*.socket")}
+check("the core's unit opens every socket and waits for each: an update relies on that", len(all_) >= 4 and all_ <= core["After"] and all_ <= core["Wants"] | core["Requires"])
 shown = base64.b64decode(live).split()[-1].decode()
 check("the instructions name that very key", all(shown in (ROOT / "docs" / n).read_text(encoding="utf-8") for n in ("LINUX.md", "LINUX.uk.md")))
 

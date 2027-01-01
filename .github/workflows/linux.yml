@@ -35,7 +35,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Core tests before a release is built
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
         run: |
           python -m pip install --no-deps --require-hashes --only-binary=":all:" -r core/requirements-linux.lock
           python -X utf8 core/tests/run_all.py
