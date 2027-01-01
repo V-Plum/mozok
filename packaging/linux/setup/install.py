@@ -31,6 +31,7 @@ def install(argv: list[str]) -> int:
     vault_key.ensure(sys.stdin.isatty())
     place = layout.put(src)
     layout.switch(place)
+    layout.link(layout.RECOVER, place)
     units.put(place)
     units.enable(place)
     run = layout.run("systemctl", "start", "mozok.service", ok=True)

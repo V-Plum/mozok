@@ -143,6 +143,7 @@ def install():
     shutil.copytree(REPO / "core/tests/linux", OPT / "probes")
     must(PYTHON, "-m", "venv", str(OPT / "python"))
     must(str(OPT / "python/bin/python3"), "-m", "pip", "install", "-q", "--no-deps", "--require-hashes", "--only-binary=:all:", "-r", str(REPO / "core/requirements-linux.lock"))
+    (OPT.parent / "recover").symlink_to("current")
     must("chown", "-R", "root:root", str(OPT.parent))
     must("chmod", "-R", "u=rwX,go=rX", str(OPT.parent))
     base = pathlib.Path(sh(PYTHON, "-c", "import sys; print(sys.base_prefix)").stdout.strip()).resolve()      # Python машини CI належить її користувачеві: ядро такому не вірить

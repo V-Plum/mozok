@@ -58,6 +58,8 @@ f.write_bytes(b"hi\n")
 check("a signature made by Tauri itself", signature.comment(SIG, PUB)["version"] == "1.2.3" and signature.check(f, SIG, PUB) is None)
 live = json.loads((ROOT / "app/src-tauri/tauri.conf.json").read_text(encoding="utf-8"))["plugins"]["updater"]["pubkey"]
 check("the key of the releases is of the same kind, and does not take a stranger's signature", base64.b64decode(base64.b64decode(live).splitlines()[1])[:2] == b"Ed" and refused(lambda: signature.comment(SIG, live)))
+shown = base64.b64decode(live).split()[-1].decode()
+check("the instructions name that very key", all(shown in (ROOT / "docs" / n).read_text(encoding="utf-8") for n in ("LINUX.md", "LINUX.uk.md")))
 
 print(f"{ok} ok, {fail} fail")
 raise SystemExit(1 if fail else 0)

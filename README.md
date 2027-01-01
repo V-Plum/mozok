@@ -60,6 +60,8 @@ The screenshots show a made-up home from the demo mode (see [Try it without Home
 
 ## Requirements
 
+For a Linux server (Ubuntu, Debian; releases after 0.4.0) see [docs/LINUX.md](docs/LINUX.md). On Windows:
+
 - Windows 11 (or Windows 10 1809+), 64-bit. No administrator rights and no separate Python are needed: the
   installer carries its own. On Windows 10 the installer downloads Microsoft WebView2 if it is missing.
 - Home Assistant reachable from this PC on your home network. If you do not have one yet, the setup wizard can

@@ -1,6 +1,6 @@
 name: Release
-# A tag v1.2.3 builds the signed Windows installer and publishes a GitHub release
-# with latest.json, which the app's updater reads.
+# A tag v1.2.3 builds the signed Windows installer and the archive for a Linux server, tries both, and publishes
+# a GitHub release with latest.json (the updater of the app) and the archive's signature (`sudo mozok update`).
 on:
   push:
     tags: ["v*"]
@@ -91,6 +91,48 @@ jobs:
           path: clean-run
           if-no-files-found: ignore
           retention-days: 14
+  linux:
+    uses: ./.github/workflows/linux.yml
+    permissions:
+      contents: read
+  # Apart from the builds: the key never meets the code and the packages that a build runs
+  publish:
+    needs: [windows, linux]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - name: Tauri's signing command
+        working-directory: app
+        run: bun install --frozen-lockfile --ignore-scripts
+      - name: The archive that was built and tried
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" -n mozok-linux -D linux
+      - name: Sign
+        working-directory: app
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: bun run tauri signer sign --app-version "${GITHUB_REF_NAME#v}" ../linux/mozok-linux-x86_64.tar.gz > /dev/null
+      - name: The signature is one that an installed Mozok takes
+        run: |
+          mkdir try && tar -xzf linux/mozok-linux-x86_64.tar.gz -C try --strip-components=1
+          try/python/bin/python3 -I -X utf8 - "${GITHUB_REF_NAME#v}" <<'PY'
+          import json, pathlib, sys
+          sys.path.insert(0, "try/setup")
+          import signature
+          file = pathlib.Path("linux/mozok-linux-x86_64.tar.gz")
+          sig, key = pathlib.Path(f"{file}.sig").read_bytes().strip(), json.load(open("try/setup/source.json"))["key"]
+          signature.check(file, sig, key)
+          assert signature.comment(sig, key)["file"] == file.name and signature.comment(sig, key)["version"] == sys.argv[1] == json.load(open("try/release.json"))["version"]
+          PY
+          # the same signature as the minisign command reads it
+          base64 -d linux/mozok-linux-x86_64.tar.gz.sig > linux/mozok-linux-x86_64.tar.gz.minisig
+      - name: Add it to the draft
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$GITHUB_REF_NAME" linux/mozok-linux-x86_64.tar.gz* --clobber
       - name: Publish
         shell: bash
         env:
