@@ -208,7 +208,7 @@
                  onchange={(v) => saveLocal((s) => { s.hotkey.mode = v; })} />
           </span>
         </div>
-        {#if local.hotkey_error}<p class="error">{t("Ці клавіші не вдалося зайняти: ймовірно, їх уже використовує інша програма. Оберіть інші.")}</p>{/if}
+        {#if local.hotkey_error}<p class="error">{local.hotkey_error === "wayland" ? t("У сеансі Wayland програма не чує клавіш, натиснутих в інших вікнах. Працює сеанс Xorg (вибирають на екрані входу) або слово-активатор.") : t("Ці клавіші не вдалося зайняти: ймовірно, їх уже використовує інша програма. Оберіть інші.")}</p>{/if}
       {/if}
       <div class="field"><span>{t("Слово-активатор")}
           <span class="muted block">{local.wake_available

@@ -17,6 +17,9 @@
   "bundle": {
     "targets": ["deb"],
     "createUpdaterArtifacts": false,
+    "resources": {
+      "resources/kws/": "kws/"
+    },
     "linux": {
       "deb": {
         "depends": ["libayatana-appindicator3-1", "libasound2", "pkexec | policykit-1", "ca-certificates"],
