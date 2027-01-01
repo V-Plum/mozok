@@ -25,9 +25,18 @@ pub fn tray() -> bool {
 
 /// Чому програма не почує клавіш, натиснутих в інших вікнах; порожньо — почує. Додаток global-shortcut про Wayland мовчить:
 /// він чіпляється до XWayland і каже «готово», хоча туди потрапляють лише клавіші програм X11.
-pub fn deaf() -> &'static str {
+fn deaf() -> &'static str {
     let var = |k: &str| std::env::var(k).unwrap_or_default();
     if cfg!(target_os = "linux") { deaf_in(&var("XDG_SESSION_TYPE"), &var("WAYLAND_DISPLAY"), &var("DISPLAY")) } else { "" }
+}
+
+/// Зайняти гарячу клавішу; помилка — чому не вийде.
+pub fn hear(app: &tauri::AppHandle, keys: &str) -> Result<(), String> {
+    use tauri_plugin_global_shortcut::GlobalShortcutExt;
+    match deaf() {
+        "" => app.global_shortcut().register(keys).map_err(|e| e.to_string()),
+        why => Err(why.into()),
+    }
 }
 
 fn deaf_in(kind: &str, wayland: &str, x11: &str) -> &'static str {

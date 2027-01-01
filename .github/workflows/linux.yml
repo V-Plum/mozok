@@ -23,10 +23,15 @@ on:
       - core/aihome_cc/web_access.py
       - core/aihome_cc/web_tls.py
       - core/aihome_cc/owner_*.py
+      - core/aihome_cc/adapters/http_*.py
       - app/src-tauri/**
       - app/src/lib/here.svelte.ts
       - app/src/lib/pages/Here.svelte
       - app/src/lib/pages/Connect.svelte
+      - app/src/lib/pages/OwnerEntry.svelte
+      - app/src/lib/pages/Pair.svelte
+      - app/src/lib/owner.svelte.ts
+      - app/src/lib/shell.svelte.ts
 permissions:
   contents: read
   actions: read      # the jobs hand the archive over through the run

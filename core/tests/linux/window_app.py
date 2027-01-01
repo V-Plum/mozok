@@ -19,7 +19,7 @@ import window_update
 
 if os.environ.get("GITHUB_ACTIONS") != "true" or os.getuid() != 0:
     raise SystemExit("Лише для одноразової машини CI, від root.")
-WHO, PIN = "person", "123456"
+WHO, OTHER, PIN = "person", "other", "123456"
 RULES = {
     "/etc/polkit-1/rules.d/49-mozok-ci.rules": 'polkit.addRule(function(a, s) { if (a.id.indexOf("app.mozok.") == 0 && s.user == "%s") return polkit.Result.YES; });\n' % WHO,
     "/etc/polkit-1/localauthority/50-local.d/49-mozok-ci.pkla": "[Mozok]\nIdentity=unix-user:%s\nAction=app.mozok.*\nResultAny=yes\nResultInactive=yes\nResultActive=yes\n" % WHO,
@@ -136,6 +136,9 @@ def prepare(deb):
     check("the service is not there yet", not service() and not os.path.exists("/opt/mozok"))
     os.chmod("/opt", 0o755)          # на машинах GitHub туди може писати кожен, і установник такого не приймає
     sh("useradd", "--create-home", WHO)
+    sh("useradd", "--create-home", OTHER)
+    r = person("pkexec", "/usr/lib/mozok-desktop/install")
+    check("without an administrator's password nothing is installed", r.returncode in (126, 127) and not os.path.exists("/opt/mozok"), (r.returncode, r.stdout))
     for path, text in RULES.items():
         if os.path.isdir(os.path.dirname(path)) or "rules.d" in path:
             os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -176,6 +179,8 @@ def main():
     time.sleep(4)
     shot("4-in")
     check("the window is the owner's device, and nothing was typed in a console", got and len(got) == 1 and got[0]["ip"] == "127.0.0.1" and socket.gethostname() in got[0]["name"], got)
+    r = sh("runuser", "-u", OTHER, "--", "pkexec", "/usr/lib/mozok-desktop/owner")
+    check("another person here gets no link", r.returncode in (126, 127) and "secret" not in r.stdout, (r.returncode, r.stdout))
     check("access from the network stayed off", owners()["access"] is False)
     check("the page keeps its live channel over the service's own certificate", live())
     saved = json.loads((pathlib.Path(env()["HOME"]) / ".local/share/mozok-desktop/shell.json").read_text())
@@ -210,8 +215,13 @@ def main():
     window_update.update(check, sys.argv[1])
     check("the open window goes on with the new service", live(150) and app.poll() is None)
     before = os.stat("/proc/%d/exe" % app.pid).st_ino
-    person("xdotool", "key", "--clearmodifiers", "alt+F4")       # тут трея немає, тож воно згортається: у цю мить нікому не заважаючи, воно переходить на нову програму
+    person("xdotool", "windowminimize", window()[0])             # згорнуте нікому не заважає: у цю мить воно переходить на нову програму
     check("once it is out of sight, the window starts its new version in the same place", until(lambda: app.poll() is None and os.stat("/proc/%d/exe" % app.pid).st_ino != before, 90) and live(90))
+    start("mozok-desktop").wait(20)                              # другий запуск показує те саме вікно
+    check("the new one comes back into sight", window() and app.poll() is None)
+    shot("7-new-version")
+    person("xdotool", "key", "--clearmodifiers", "alt+F4")
+    check("there is no tray here: closing the window quits it, and the service works on", until(lambda: app.poll() is not None, 20) and service())
 
 
 try:

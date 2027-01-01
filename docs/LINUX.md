@@ -27,7 +27,7 @@ recovery key outside this computer.
 - The same window can also open Mozok on another computer in your network.
 - A hotkey for the voice works in an Xorg session. In a Wayland session programs do not hear keys pressed in other windows; the wake word
   works in both.
-- Without a tray, as in plain GNOME, closing the window minimizes it.
+- Without a tray, as in plain GNOME, closing the window quits it; the service works on, but there are no notifications from the window until you open it again.
 
 ## A server
 
@@ -78,8 +78,8 @@ sudo mozok update
 It takes the newest release, checks its signature and puts it next to the present one. If the new version does not start, the
 present one comes back by itself; the same happens if the power goes out halfway. The agents' work is interrupted.
 
-The same command then updates the window, if it is installed here. An open window moves to its new version once you close it to the tray or
-minimize it. If only the window is installed, and Mozok is on another computer, install the new `.deb` over the old one.
+The same command then updates the window, if it is installed here. An open window moves to its new version once you close it to the tray,
+minimize it or open it again. If only the window is installed, and Mozok is on another computer, install the new `.deb` over the old one.
 
 `apt upgrade` does not update Mozok: it comes from no repository. Nothing is updated without your command.
 

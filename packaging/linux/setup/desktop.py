@@ -39,7 +39,12 @@ def follow(service: str, work: pathlib.Path) -> None:
         return
     try:
         file = fetch.file(NAME, service, fetch.signed(NAME, service), fetch.empty(work))
-        r = subprocess.run([*APT, str(file)], capture_output=True, text=True, stdin=subprocess.DEVNULL, env={**os.environ, **QUIET})
+        def apt(*argv):
+            return subprocess.run(argv, capture_output=True, text=True, stdin=subprocess.DEVNULL, env={**os.environ, **QUIET})
+        r = apt(*APT, str(file))
+        if r.returncode:             # a new dependency, and the lists of packages are old
+            apt("apt-get", "update", "-q")
+            r = apt(*APT, str(file))
         if r.returncode or installed() != service:
             raise Fail((r.stderr or r.stdout).strip()[-600:])
     except Exception as e:           # noqa: BLE001 - whatever it was, the service works and the update counts

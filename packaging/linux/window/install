@@ -3,6 +3,7 @@
 # then makes the window the owner's device. --uk: words in Ukrainian.
 umask 077
 work=$(mktemp -d /var/tmp/mozok-install.XXXXXXXX) || exit 1
+umask 022
 trap 'rm -rf "$work"' EXIT
 trap '' HUP PIPE
 tar -xzf /usr/lib/mozok-desktop/mozok-linux-x86_64.tar.gz --no-same-owner -C "$work" || { echo '{"error": "tar"}'; exit 1; }

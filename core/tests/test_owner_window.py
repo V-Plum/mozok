@@ -42,11 +42,12 @@ s = own.invite(window=True); own.cancel(s); check("the window went away: the lin
 web.configure(enabled=True); s = own.invite(); c = own.claim(s, "n", "127.0.0.1", "")
 check("the console's own link still wants its digits, from here as well", len(c["check"]) == 4 and own.take(c["ticket"], K) is None); own.cancel(s)
 web.configure(enabled=False)
-for i in range(30): no(web.pair, "000000", "agent", "127.0.0.1", key=K)
 code = web.new_code("view")["code"]
-check("somebody's wrong codes on this computer do not shut its window out", web.pair(code, "Desk 2", "127.0.0.1", key=K)[1]["level"] == "view")
-code = web.new_code("view")["code"]; [no(web.pair, "x", "agent", "127.0.0.1", key=K) for _ in range(wa.CODE_TRIES)]
-check("...and a code still dies after a few", no(web.pair, code, "n", "127.0.0.1", key=K))
+check("a code works here too", web.pair(code, "Desk 2", "127.0.0.1", key=K)[1]["level"] == "view")
+for i in range(30): no(web.pair, "000000", "agent", "127.0.0.1", key=K)
+code = web.new_code("view")["code"]; [no(web.pair, "x", "agent", "127.0.0.1", key=K) for _ in range(30)]
+check("somebody guessing on this computer is stopped, and cannot spoil the next code", no(web.pair, code, "n", "127.0.0.1", key=K, part="Забагато") and web._code["tries"] == 0)
+s = own.invite(window=True); c = own.claim(s, "Desk 3", "127.0.0.1", ""); check("...nor shut the owner's window out", own.take(c["ticket"], K)[1]["owner"])
 code = web.new_code("view")["code"]; check("a code is not taken from the network", no(web.pair, code, "n", LAN, key=K, part="ввімкніть"))
 again = mkweb(); check("nothing new in the sealed file", not again.changed and again.owners() and set(json.loads((tmp / "s.json").read_text(encoding="utf-8"))) == {"enabled", "port", "default_level"})
 win = mkweb(near=False); check("on Windows everything is as it was", not win.lets_in("127.0.0.1") and no(win.new_code, part="ввімкніть"))
