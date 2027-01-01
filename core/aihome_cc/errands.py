@@ -33,7 +33,7 @@ import threading
 import time
 import uuid
 
-from . import agent_roles, chat_rules, errand_agent, errand_telegram, paths
+from . import agent_roles, chat_rules, errand_agent, errand_telegram, own_roles, paths
 from .agents import DEFAULT_CWD, EFFORTS, MODELS, AgentError
 from .chats import MAX_CHATS, ChatError, budget_of
 from .jobs import _DAYS, _DAYS_UK, _next_run, _weekly
@@ -468,7 +468,7 @@ class Errands:
         """Доручення, чий останній запуск не відбувся: рядки для стану системи (звідти — у «Вхідні»). Не довше доби."""
         now = self._now()
         with self._lock:
-            lost = [{"id": "errand:" + r["id"], "title": f"Доручення «{r['title']}» не запускається", "detail": ROLE_LOST}
+            lost = [{"id": "errand:" + r["id"], "title": f"Доручення «{r['title']}» не запускається", "detail": own_roles.LOST if own_roles.lost(r) else ROLE_LOST}
                     for r in self._items if agent_roles.role_of(r) == "?" and not r.get("paused")]
             lost += [{"id": "errand:" + r["id"], "title": f"Доручення «{r['title']}» не запускається", "detail": "Mozok не знає агента, якому його доручено. Відкрийте доручення й виберіть агента."}
                      for r in self._items if (r.get("provider") or "claude") not in errand_agent.PROVIDERS and agent_roles.role_of(r) != "?" and not r.get("paused")]
@@ -524,6 +524,15 @@ class Errands:
         """Скільки доручень мають цю роль (AH-302)."""
         with self._lock:
             return sum(r.get("role") == role for r in self._items)
+
+    def role_changed(self, role: str) -> None:
+        """Можливості власної ролі змінюють: сталі дозволи доручень із нею знімаються, як і тоді, коли вибирають іншу роль."""
+        with self._lock:
+            if any(r.get("role") == role and r.get("allow") for r in self._items):
+                with self._change():
+                    for r in self._items:
+                        if r.get("role") == role:
+                            r.pop("allow", None)
 
     def set_paused(self, eid: str, paused: bool) -> str:
         with self._change():
@@ -708,7 +717,7 @@ class Errands:
             try:
                 role = agent_roles.role_of(r)
                 if not agent_roles.known(role):
-                    raise ErrandError(ROLE_LOST)
+                    raise ErrandError(own_roles.LOST if own_roles.lost(r) else ROLE_LOST)
                 note = self._make_room(r)
                 if note:
                     ok = None

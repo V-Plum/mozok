@@ -8,7 +8,7 @@
 
 <div class="seg" role="radiogroup" aria-label={label}>
   {#each options as [id, text] (id)}
-    <button role="radio" aria-checked={value === id} class={{ on: value === id }} {disabled}
+    <button type="button" role="radio" aria-checked={value === id} class={{ on: value === id }} {disabled}
             onclick={() => (onchange ? onchange(id) : (value = id))}>{text}</button>
   {/each}
 </div>

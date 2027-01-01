@@ -10,10 +10,11 @@ import json
 import os
 import pathlib
 import secrets
+import shutil
 import threading
 import time
 
-from . import agent_roles, own_roles, paths
+from . import agent_roles, own_roles, paths, safe_json
 from .agents import AgentError
 from .file_seal import DOWN, EVERY, FileSeal
 from .seal import OFF, OK
@@ -22,6 +23,7 @@ FILE = paths.STATE / "agent_roles.json"
 SEAL = "agent_roles"
 MAX = 30
 CHANGED = "Власні ролі агентів змінено не через Mozok: жодна з них не діє, розмови й доручення з ними не запускаються."
+BUSY = "Файл із власними ролями зараз не читається: доки це так, вони не діють. Mozok спробує ще раз сам."
 SILENT = "Сховище паролів зараз не відповідає, тож власні ролі агентів ще не звірено: доки це так, вони не діють."
 
 
@@ -64,24 +66,37 @@ class RoleStore:
         self.seal = FileSeal(seal, SEAL)
         self.problem = ""
         self._rows: list[dict] = []          # прочитане з файла; діє лише опубліковане
-        there, raw = True, None
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            there, raw = False, []
-        except (OSError, ValueError) as e:
-            log.warning("ролі агентів: файл не читається (%s)", type(e).__name__)
-        good = isinstance(raw, list) and all(own_roles.shape(r) and own_roles.ID.fullmatch(str(r.get("id"))) for r in raw)
-        self._rows = raw if good else []
-        self._readable = good
+        self._readable = False
         own_roles.publish([])
-        st = self.seal.check(self._payload(raw if isinstance(raw, list) else [{"?": "зіпсований файл"}]))
-        self._settle(st, there)
-        if self.problem == SILENT:           # розмова з роллю питати сховище не може: звіряємо самі, щойно воно відповість
+        self._load()
+        if self.problem in (SILENT, BUSY):   # розмова з роллю сама сховище не розбудить: звіряємо, щойно воно відповість
             threading.Thread(target=self._wait_for_seal, name="roles-seal", daemon=True).start()
 
+    def _load(self) -> None:
+        raw = None
+        for left in (2, 1, 0):               # файл, зайнятий на мить (антивірус, копія), — ще не підміна
+            try:
+                raw = safe_json.loads(self.path.read_text(encoding="utf-8"))
+                break
+            except FileNotFoundError:
+                raw = []
+                break
+            except ValueError as e:
+                self.log.warning("ролі агентів: файл зіпсовано (%s)", type(e).__name__)
+                break
+            except OSError as e:
+                if not left:
+                    self.log.warning("ролі агентів: файл не читається (%s)", type(e).__name__)
+                    self.problem = BUSY
+                    return
+                time.sleep(0.2)
+        good = isinstance(raw, list) and all(own_roles.shape(r) and own_roles.ID.fullmatch(str(r.get("id"))) and isinstance(r.get("note"), str) and isinstance(r.get("text"), str) for r in raw)
+        self._rows = raw if good else []
+        self._readable = good
+        self._settle(self.seal.check(self._payload(raw if isinstance(raw, list) else [{"?": "зіпсований файл"}])), self.path.exists())
+
     def _wait_for_seal(self) -> None:
-        while self.seal.waiting:
+        while self.seal.waiting or self.problem == BUSY:
             time.sleep(EVERY)
             self.verify()
 
@@ -105,20 +120,23 @@ class RoleStore:
     def verify(self, force: bool = False) -> None:
         """Сховище мовчало на старті: щойно відповість, звірити прочитане."""
         with self._lock:
+            if self.problem == BUSY:
+                self._load()
+                return
             st = self.seal.again(force)
             if st is not None:
                 self._settle(st)
 
     @staticmethod
     def _payload(rows) -> bytes:
-        return json.dumps(rows, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        return json.dumps(rows, sort_keys=True).encode("ascii")
 
     # ---- для вікна ----
     def describe(self) -> dict:
         self.verify()
         with self._lock:
             # own — слова людини: переклад їх не чіпає (i18n._RAW)
-            return {"own": [dict(r, used=self._used(r["id"])) for r in own_roles.listed()], "detail": self.problem, "changed": self.problem == CHANGED, "max": MAX,
+            return {"own_roles": [dict(r, used=self._used(r["id"])) for r in own_roles.listed()], "detail": self.problem, "changed": self.problem == CHANGED, "max": MAX,
                     "builtin": [r for r in agent_roles.describe() if not r.get("own") and not r.get("hidden")],
                     "areas": [{"id": k, "title": t, "note": n} for k, (t, n, _names) in own_roles.AREAS.items()],
                     "cli": [{"id": k, "title": t, "note": n} for k, (t, n) in own_roles.CLI.items()],
@@ -152,6 +170,8 @@ class RoleStore:
                 if row == rows[at]:
                     return row
                 self._idle(rid)
+                if any(row[k] != rows[at][k] for k in ("areas", "cli", "ask")):      # «завжди» давали ролі з іншими можливостями
+                    self._revoke(rid)
                 rows[at] = row
             self._write(rows)
             self._restart(row["id"])
@@ -174,6 +194,10 @@ class RoleStore:
         with self._lock:
             self.verify(True)
             if self.problem == CHANGED:
+                try:                         # відкинуте лишається поруч: людина може звідти переписати
+                    shutil.copyfile(self.path, self.path.with_suffix(".bad"))
+                except OSError as e:
+                    self.log.warning("ролі агентів: копії відкинутого файла немає (%s)", type(e).__name__)
                 self._write([])
 
     def _ready(self) -> None:
@@ -190,10 +214,23 @@ class RoleStore:
         if busy:
             raise RoleError(f"Зараз працює розмова з цією роллю: «{busy[0]}». Дочекайтесь кінця ходу або зупиніть його.")
 
+    def _revoke(self, rid: str) -> None:
+        """Сталі дозволи розмов і доручень із цією роллю. До запису ролі: не вдалося — роль лишається, якою була."""
+        try:
+            for part in (getattr(self.facade, "chats", None), getattr(self.facade, "errands", None)):
+                if part is not None:
+                    part.role_changed(rid)
+        except (AgentError, OSError) as e:
+            raise RoleError("Сталі дозволи розмов і доручень із цією роллю не знято, тож роль не змінено. Спробуйте ще раз.") from e
+
     def _restart(self, rid: str) -> None:
         for c in self._chats(rid):           # CLI отримав роль на старті: з новою він запуститься на наступне повідомлення
             if c.alive():
-                c.stop("Роль розмови змінено: агент продовжить із новою з наступного повідомлення.")
+                if not c.busy:
+                    c.stop()
+                    c.emit("note", text="Роль розмови змінено: агент продовжить із новою з наступного повідомлення.")
+                else:                        # хід почався щойно, зі старою роллю: далі вона діяти не має
+                    c.stop("Роль розмови щойно змінено, тож хід зупинено. Надішліть повідомлення ще раз.")
 
     def _write(self, rows: list[dict]) -> None:
         """Відбиток, потім файл. Не вдалося — діє те, що діяло."""

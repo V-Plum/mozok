@@ -16,10 +16,10 @@ LANGS = ("uk", "en")
 
 EN = {
     "Дім": "Home",
-    "Пристрої, історія, автоматизації, камери, дашборди, модель дому": "Devices, history, automations, cameras, dashboards, the home model",
+    "Пристрої, історія, автоматизації, модель дому; кадри камер і дашбордів — щоразу за вашою згодою": "Devices, history, automations, the home model; pictures from cameras and dashboards — each with your consent",
     "Оновлення та перезапуски Home Assistant": "Home Assistant updates and restarts",
     "Роутер, точки доступу, пристрої в мережі": "Router, access points, devices on the network",
-    "Огляд, журнал, завдання, дії, сповіщення, сесії агентів, налаштування": "Overview, journal, jobs, actions, notifications, agent sessions, setup",
+    "Огляд і журнал усього Mozok, зокрема дому й мережі; завдання, дії, перевірки, сповіщення, налаштування. Зі змінами — ще й повідомлення іншим агентам, які цієї ролі не мають": "Overview and journal of all of Mozok, the home and the network included; jobs, actions, checks, notifications, setup. With changes — also messages to other agents, which do not have this role",
     "Дошка": "Board",
     "Задачі для агентів": "Tasks for agents",
     "Читати файли": "Read files",
@@ -32,6 +32,10 @@ EN = {
     "Пошук і читання сторінок": "Searching and reading pages",
     "Власні ролі агентів змінено не через Mozok: жодна з них не діє, розмови й доручення з ними не запускаються.": "Your own agent roles were changed outside Mozok: none of them works, and chats and errands with them do not start.",
     "Сховище паролів зараз не відповідає, тож власні ролі агентів ще не звірено: доки це так, вони не діють.": "The password store is not responding, so your own agent roles are not verified yet: until then they do not work.",
+    "Власної ролі немає: її вилучено або переліку ролей ще не звірено. Подивіться «Агенти → Ролі».": "The role of your own is missing: it was removed, or the list of roles is not verified yet. See “Agents → Roles”.",
+    "Файл із власними ролями зараз не читається: доки це так, вони не діють. Mozok спробує ще раз сам.": "The file with your own roles cannot be read right now: until then they do not work. Mozok will try again by itself.",
+    "Сталі дозволи розмов і доручень із цією роллю не знято, тож роль не змінено. Спробуйте ще раз.": "The standing permissions of chats and errands with this role were not removed, so the role was not changed. Try again.",
+    "Роль розмови щойно змінено, тож хід зупинено. Надішліть повідомлення ще раз.": "The chat's role was just changed, so the turn was stopped. Send the message again.",
     "Дайте ролі назву.": "Give the role a name.",
     "Опис ролі неповний.": "The role's description is incomplete.",
     "Роль без жодної можливості нічого не зробить: виберіть хоч одну.": "A role with no capabilities can do nothing: choose at least one.",
@@ -2110,7 +2114,7 @@ def tr(s, lang: str = "uk", plugins: bool = True):
     return s
 
 
-_RAW = ("records", "input", "shown_params", "args", "own")   # налаштування копій і власні ролі (їх редагують) і дані, які агент дав дії чи інструменту (їх схвалюють): як є
+_RAW = ("records", "input", "shown_params", "args", "own_roles")   # налаштування копій і власні ролі (їх редагують) і дані, які агент дав дії чи інструменту (їх схвалюють): як є
 _FIELDS = ("title", "detail", "label", "summary", "target", "result", "error", "schedule", "note", "keeps", "reason", "hint")
 
 
@@ -2127,6 +2131,8 @@ def localize(obj, lang: str = "uk", plugins: bool = True):
     if lang == "uk":
         return obj
     if isinstance(obj, dict):
+        if obj.get("own") is True and "snapshot" in obj:      # власна роль у списку вибору: назву й пояснення писала людина
+            return obj
         ours = plugins and not {"tool", "risk"} <= obj.keys()       # запит агента на дозвіл
         return {k: (v if k in _RAW else [tr_log(x, lang) if isinstance(x, str) else localize(x, lang, ours) for x in v] if k == "lines" and isinstance(v, list)
                     else [_ROLE_IN.sub(lambda m: f"{m[1]} (role: {tr(m[2], lang)}){m[3]}", x) if isinstance(x, str) else localize(x, lang, ours) for x in v] if k == "errands" and isinstance(v, list)

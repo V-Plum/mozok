@@ -18,14 +18,15 @@ MAX_TITLE, MAX_NOTE, MAX_TEXT = 40, 200, 4000
 
 # Розділи Mozok: (назва, пояснення, інструменти — повні назви або початок із «_» у кінці). Інструмент без розділу власна роль не має.
 AREAS: dict[str, tuple[str, str, tuple[str, ...]]] = {
-    "home": ("Дім", "Пристрої, історія, автоматизації, камери, дашборди, модель дому", ("ha_", "data_", "camera_look", "dashboard_look", "checks_list", "check_set")),
+    "home": ("Дім", "Пристрої, історія, автоматизації, модель дому; кадри камер і дашбордів — щоразу за вашою згодою", ("ha_", "data_", "camera_look", "dashboard_look", "checks_list")),
     "updates": ("Оновлення й перезапуски", "Оновлення та перезапуски Home Assistant", ("updates_list", "update_install", "update_review", "restart", "restart_targets", "ops_status")),
     "network": ("Мережа", "Роутер, точки доступу, пристрої в мережі", ("net_",)),
-    "mozok": ("Mozok", "Огляд, журнал, завдання, дії, сповіщення, сесії агентів, налаштування", ("state", "journal", "actions_list", "action_run", "job_", "jobs_list", "agents_list", "agent_send",
+    "mozok": ("Mozok", "Огляд і журнал усього Mozok, зокрема дому й мережі; завдання, дії, перевірки, сповіщення, налаштування. Зі змінами — ще й повідомлення іншим агентам, які цієї ролі не мають", ("state", "journal", "actions_list", "action_run", "check_set", "job_", "jobs_list", "agents_list", "agent_send",
                                                                                  "notifications_mute", "window_look", "setup_", "adapt_")),
     "board": ("Дошка", "Задачі для агентів", ("board_",)),
 }
 ALWAYS = ("guide", "dry_run", "approval_status")      # довідник і стан власних запитів: самі нічого не роблять
+LOOKS = ("camera_look", "dashboard_look", "window_look")      # нічого не міняють, але про кожен кадр шлюз питає людину: є й у рівні «читати»
 LEVELS = ("read", "act")
 
 CLI: dict[str, tuple[str, str]] = {
@@ -49,6 +50,25 @@ def listed() -> list[dict]:
 
 def known(role: str) -> bool:
     return role in _rows
+
+
+def version(role: str) -> str:
+    """Роль разом з усім її вмістом: чи та це роль, з якою щойно готували запуск."""
+    return json.dumps([role, _rows.get(role)], sort_keys=True)
+
+
+def brief(r: dict) -> str:
+    """Можливості ролі одним рядком, назвами з коду: для журналу."""
+    return " ".join([*(f"{a}:{v}" for a, v in r["areas"].items()), *r["cli"], *(["ask"] if r["ask"] else [])])
+
+
+LOST = "Власної ролі немає: її вилучено або переліку ролей ще не звірено. Подивіться «Агенти → Ролі»."
+
+
+def lost(row: dict) -> bool:
+    """Чи це id власної ролі, якої зараз немає (на відміну від зіпсованого поля чи ролі іншої версії)."""
+    role = row.get("role")
+    return isinstance(role, str) and bool(ID.fullmatch(role)) and role not in _rows
 
 
 def find(role: str) -> dict | None:
@@ -88,7 +108,7 @@ def has_tool(r: dict, tool: str, read: bool) -> bool:
     if tool in ALWAYS:
         return True
     area = area_of(tool)
-    return area in r["areas"] and (read or r["areas"][area] == "act")
+    return area in r["areas"] and (read or tool in LOOKS or r["areas"][area] == "act")
 
 
 def area_of(tool: str) -> str:

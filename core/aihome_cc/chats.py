@@ -422,6 +422,16 @@ class ChatRegistry:
             **extra}})
         return self.private_file(p.name, text)
 
+    def role_changed(self, role: str) -> None:
+        """Можливості власної ролі змінюють (AH-302): дозволи, дані їй у розмовах, знімаються."""
+        hit = False
+        for c in list(self.chats.values()):
+            with self.perms.lock, c.lock:
+                if c.meta.get("role") == role and (c.meta.get("allow") or c.meta.get("allow_until")):
+                    c.meta["allow"], c.meta["allow_until"], hit = [], {}, True
+        if hit:
+            self.save()
+
     def private_file(self, name: str, text: str) -> pathlib.Path | str:
         """Файл для запуску CLI в теці, закритій від агентів."""
         if self.place is not None:

@@ -3,7 +3,7 @@ from __future__ import annotations
 import pathlib
 import time
 
-from . import agent_roles, snapshot, turn_undo
+from . import agent_roles, own_roles, snapshot, turn_undo
 from .chat_base import (BRANCH_CHARS, BRANCH_CLOSE, BRANCH_HEAD, BRANCH_MSG, BRANCH_OPEN, ChatError, IMAGE_EXT, IMAGE_TYPES, MAX_FILES,
                         MAX_FILE_BYTES, MAX_IMAGE_BYTES, SHELL_TOOLS, _quote)
 
@@ -84,6 +84,8 @@ class ChatSend:
             if self.meta.get("unsure"):
                 raise ChatError("Роль цієї розмови не підтверджено, тож агент не запускається. Відкрийте розмову й підтвердьте її.")
         if not agent_roles.known(agent_roles.role_of(self.meta)):
+            if own_roles.lost(self.meta):
+                raise ChatError(own_roles.LOST)
             raise ChatError("Роль цієї розмови невідома цій версії Mozok, тож вона не запускається. Створіть нову розмову.")
 
     def send(self, text: str, by: str, files: list | None = None, context: str = ""):
@@ -112,7 +114,7 @@ class ChatSend:
         # Знімок стану дому (AH-229) — раз, разом із першим повідомленням розмови; збирається до запуску ходу.
         # Спроба одна на розмову: не вийшло зібрати за кілька секунд — розмова йде без знімка, а не чекає щоразу.
         with self.lock:
-            first = (not self.meta.get("snapped") and not self.snapping and self.meta.get("snapshot") is True
+            first = (not self.meta.get("snapped") and not self.snapping and self.meta.get("snapshot") is True and agent_roles.sees_home(agent_roles.role_of(self.meta))
                      and not self.busy and self.reg.snapshot_fn is not None)
             if first:
                 self.snapping = True      # другий одночасний відправник знімка не бере

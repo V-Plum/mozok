@@ -6,6 +6,6 @@ export interface OwnRole {
   used?: { chats: number; errands: number };
 }
 export interface RolesInfo {
-  own: OwnRole[]; builtin: AgentRole[]; detail: string; changed: boolean; max: number; limits: { title: number; note: number; text: number };
+  own_roles: OwnRole[]; builtin: AgentRole[]; detail: string; changed: boolean; max: number; limits: { title: number; note: number; text: number };
   areas: { id: string; title: string; note: string }[]; cli: { id: string; title: string; note: string }[];
 }

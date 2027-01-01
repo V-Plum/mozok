@@ -44,7 +44,7 @@ r = S.save(BASE); R = r["id"]
 check("saved with an id of its own; foreign fields do not stay", own.ID.fullmatch(R) and "x" not in S.save({**BASE, "title": "Друга", "x": 1}))
 check("the same name twice", refused(S.save, {**BASE, "title": "світло"}, part="вже є"))
 check("editing includes reading; asking is the default", (lambda x: x["cli"] == ["files", "edit"] and x["ask"] is True)(rs.clean({**BASE, "cli": ["edit"], "ask": None})))
-check("the file is read back", [x["id"] for x in rs.RoleStore(facade(), log, path=tmp / "a.json").describe()["own"]] == [x["id"] for x in S.describe()["own"]])
+check("the file is read back", [x["id"] for x in rs.RoleStore(facade(), log, path=tmp / "a.json").describe()["own_roles"]] == [x["id"] for x in S.describe()["own_roles"]])
 
 # ---- що роль має: за id у ядрі й за назвою у хуку ----
 W = ro.wire(R); READ = {k for k, v in gw.TOOLS.items() if v.get("read")}
@@ -95,7 +95,7 @@ check("a working chat holds its role", refused(S.save, {**BASE, "id": R, "areas"
 c._b = False; S.save(dict(BASE, id=R)); same = not said; S.save({**BASE, "id": R, "areas": {"home": "read"}})
 check("an idle one is stopped, to start with the new role; saving without a change touches nobody", same and len(said) == 1 and "ha_call" not in {t["name"].removeprefix("mozok_") for t in mh.tool_list(R)} and ro.wire(R) != W)
 e = f.errands = er.Errands(f, log, path=tmp / "e.json"); row = e.save({"title": "Ніч", "prompt": "п", "daily": "07:00", "cwd": cwd, "role": ask}, "ui")
-check("a role in use cannot be removed: by a chat, by an errand", refused(S.remove, R, part="розмов — 1") and refused(S.remove, ask, part="доручень — 1") and [x["used"] for x in S.describe()["own"] if x["id"] == ask] == [{"chats": 0, "errands": 1}])
+check("a role in use cannot be removed: by a chat, by an errand", refused(S.remove, R, part="розмов — 1") and refused(S.remove, ask, part="доручень — 1") and [x["used"] for x in S.describe()["own_roles"] if x["id"] == ask] == [{"chats": 0, "errands": 1}])
 del c.stop, c.alive; c.__class__ = c.__class__.__mro__[1]; reg.close(c.meta["id"]); check("closing the chat takes the words away", not words.exists())
 check("a free one can", S.remove(R) == "Світло" and not ro.known(R) and refused(S.remove, R, part="немає") and refused(S.save, dict(BASE, id=R), part="немає"))
 
@@ -108,7 +108,7 @@ path, ring, seal = home("s1"); A, _ = start(path, seal()); rid = A.save({**BASE,
 B, x = start(path, seal()); check("its own file works after a restart", ro.known(rid) and not B.problem and not x.journal.rows)
 path.write_text(path.read_text(encoding="utf-8").replace('"read"', '"act"'), encoding="utf-8"); B, x = start(path, seal())
 check("a role widened in the file works no more, nor does any other; the journal says so", not own.listed() and B.describe()["changed"] and x.journal.rows[0][:2] == ("roles.unsigned", False) and refused(B.save, BASE, part="не через Mozok"))
-B.accept(); check("the owner starts the list over", not B.describe()["detail"] and B.save(BASE) and start(path, seal())[0].describe()["own"][0]["title"] == "Світло")
+B.accept(); check("the owner starts the list over", not B.describe()["detail"] and B.save(BASE) and start(path, seal())[0].describe()["own_roles"][0]["title"] == "Світло")
 path.unlink(); check("a file that vanished is not an empty list", start(path, seal())[0].describe()["changed"])
 path, ring, seal = home("s2"); path.write_text(json.dumps([dict(rs.clean(BASE), id="own-0000000a")]), encoding="utf-8")
 check("roles in a file nobody ever sealed", start(path, seal())[0].describe()["changed"] and not own.listed())
@@ -129,14 +129,14 @@ f = facade(); f.roles = rs.RoleStore(f, log, path=tmp / "h.json"); H = {"Authori
 api = TestClient(http_api.build_app(f, "T" * 40), base_url="http://127.0.0.1:8787"); url = "/api/v1/roles"
 post = lambda body: api.post(url, json=body, headers=H)      # noqa: E731
 check("the routes need the key", api.get(url).status_code == 401 and api.post(url, json={"save": BASE}).status_code == 401)
-got = post({"save": {**BASE, "title": "Мережа"}}); rows = got.json()["own"]
+got = post({"save": {**BASE, "title": "Мережа"}}); rows = got.json()["own_roles"]
 check("saving answers with the list and writes to the journal", got.status_code == 200 and rows[0]["title"] == "Мережа" and ("roles.save", True, "Роль агентів «Мережа»: збережено") in f.journal.rows)
 en = api.get(url, headers={**H, "X-Mozok-Lang": "en", "Accept-Language": "en"}).json(); loc = i18n.localize(f.roles.describe(), "en")
-check("in English: areas are translated, the owner's words are not", loc["areas"][0]["title"] == "Home" and loc["own"][0]["title"] == "Мережа" and "own" in en)
+check("in English: areas are translated, the owner's words are not", loc["areas"][0]["title"] == "Home" and loc["own_roles"][0]["title"] == "Мережа" and "own_roles" in en)
 cyr = lambda s: any("а" <= ch_ <= "я" for ch_ in s.lower())      # noqa: E731
 check("every word of the window has English", not [v for k in ("areas", "cli", "builtin") for r in loc[k] for v in (r["title"], r["note"]) if cyr(v)] and not [s for s in (rs.CHANGED, rs.SILENT, "Дайте ролі назву.", "Назва: не більше 40 знаків.", "Роль агентів «Х»: вилучено".replace("Х", "X")) if cyr(i18n.tr(s, "en"))])
 check("a bad role, a bad body, an unknown action — 400 with a reason", all(post(b).status_code == 400 and post(b).json()["error"] for b in ({"save": {"title": ""}}, [], {"remove": 5}, {"accept": "так"}, {"remove": "own-00000000"})))
-check("removing", post({"remove": rows[0]["id"]}).json()["own"] == [] and f.journal.rows[-1][0] == "roles.remove")
+check("removing", post({"remove": rows[0]["id"]}).json()["own_roles"] == [] and f.journal.rows[-1][0] == "roles.remove")
 f.agents_on = False; check("agents are switched off: no changes", post({"save": BASE}).status_code in (403, 404, 409) and not own.listed())
 print(f"{ok} ok, {fail} fail")
 raise SystemExit(1 if fail else 0)

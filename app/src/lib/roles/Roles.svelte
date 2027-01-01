@@ -72,7 +72,7 @@
         <p class="muted">{t("Роль звужує те, що агент може в розмові чи дорученні. Ширших прав, ніж у звичайного агента, вона не дає.")}</p>
       </div>
       {#if canAct && !info.detail}
-        <Button kind="accent" disabled={info.own.length >= info.max} onclick={() => (form = { title: "", note: "", text: "", areas: { home: "read" }, cli: [], ask: true })}>{t("Нова роль")}</Button>
+        <Button kind="accent" disabled={info.own_roles.length >= info.max} onclick={() => (form = { title: "", note: "", text: "", areas: { home: "read" }, cli: [], ask: true })}>{t("Нова роль")}</Button>
       {/if}
     </header>
     {#if info.detail}
@@ -81,7 +81,7 @@
         {#if canAct && info.changed}<Button {busy} onclick={() => post({ accept: true }, t("Перелік власних ролей почато заново."))}>{t("Почати перелік заново")}</Button>{/if}
       </div>
     {/if}
-    {#each info.own as r (r.id)}
+    {#each info.own_roles as r (r.id)}
       <section>
         <div class="grow">
           <strong class="selectable">{r.title}</strong>

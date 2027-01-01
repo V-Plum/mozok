@@ -4,6 +4,7 @@ from __future__ import annotations
 from starlette.concurrency import run_in_threadpool
 from starlette.routing import Route
 
+from .. import own_roles
 from ..facade import ServiceFacade
 from ..role_store import RoleError
 from .http_base import _Json
@@ -23,8 +24,10 @@ def routes(facade: ServiceFacade, g) -> list:
         store, who = facade.roles, r.state.actor
         try:
             if isinstance(body.get("save"), dict):
+                was = own_roles.find(str(body["save"].get("id")))
                 row = await run_in_threadpool(store.save, body["save"])
-                facade.journal.add(who, "roles.save", True, f"Роль агентів «{row['title']}»: збережено")
+                facade.journal.add(who, "roles.save", True, f"Роль агентів «{row['title']}»: збережено",
+                                   {**({"was": own_roles.brief(was)} if was else {}), "now": own_roles.brief(row)})
             elif isinstance(body.get("remove"), str):
                 title = await run_in_threadpool(store.remove, body["remove"])
                 facade.journal.add(who, "roles.remove", True, f"Роль агентів «{title}»: вилучено")

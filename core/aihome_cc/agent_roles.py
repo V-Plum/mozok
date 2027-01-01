@@ -52,6 +52,7 @@ ROLES: dict[str, dict] = {
 }
 _GROUPS = {"files": _READ, "edit": _READ | frozenset(_EDIT), "web": frozenset({"WebFetch", "WebSearch"}),
            "shell": frozenset({"Bash", "PowerShell", "Monitor", "BashOutput", "KillShell", "TaskOutput", "TaskStop"})}
+_WATCH = frozenset({"BashOutput", "TaskOutput", "KillShell", "TaskStop"})      # вивід і зупинка вже дозволеної команди: питати нема про що
 NETWORK_TOPICS = ("network", "safety")
 # Перелік того, що роль «голос» має, а не чого не має: новий інструмент сам до неї не потрапить. Немає журналу, сесій агентів,
 # дошки й огляду (state): там назви й слова інших розмов.
@@ -95,6 +96,11 @@ def tools_arg(role: str) -> list[str]:
 def settings(role: str) -> dict:
     """Чим роль доповнює файл налаштувань CLI, крім правил дозволу."""
     return dict((get(role) or {}).get("settings") or {})
+
+
+def sees_home(role: str) -> bool:
+    """Чи можна дати розмові знімок стану дому."""
+    return not role or bool((get(role) or {}).get("snapshot"))
 
 
 def reads_files(role: str) -> bool:
@@ -159,7 +165,7 @@ def cli_refusal(role: str, tool: str, own_skill: bool = False) -> str | None:
 
 def cli_asks(role: str, tool: str, own_skill: bool = False) -> bool:
     """Чи питати власника про цей виклик, навіть коли він дозволив його у своїх налаштуваннях CLI."""
-    return asks_always(role) and tool not in _READ | _OWN and not (tool == "Skill" and own_skill)
+    return asks_always(role) and tool not in _READ | _OWN | _WATCH and not (tool == "Skill" and own_skill)
 
 
 def permissions(role: str) -> dict:

@@ -6,7 +6,7 @@ import os
 import secrets
 import threading
 
-from . import agent_roles, difftext, safe_json
+from . import agent_roles, own_roles, difftext, safe_json
 from .agents import DEFAULT_CWD
 from .chat_base import ChatError, LIMIT_FRESH, ROLE_MODES, _ARG_DROP
 
@@ -56,7 +56,8 @@ class ChatProcess:
         if self.alive():
             return
         self._known_role()                   # разом зі звіркою: режим і дозволи з файла — лише підтверджені (AH-326)
-        began = self.meta.get("mode"), self.meta.get("role")
+        state = lambda: (self.meta.get("mode"), self.meta.get("role"), own_roles.version(self.meta.get("role")))      # noqa: E731
+        began = state()
         self.key = secrets.token_urlsafe(24)
         # Процес, запущений як доручення, лишається ним до свого кінця: власник, що написав у розмову посеред ходу,
         # знімає позначку з розмови, але вже запущений хід не має від цього отримати ширші права.
@@ -73,7 +74,7 @@ class ChatProcess:
             self.proc = self.reg.spawn(argv, cwd)
         except OSError as e:
             raise ChatError(f"Не вдалося запустити {self.CLI}: {e}") from e
-        if self.meta.get("unsure") or began != (self.meta.get("mode"), self.meta.get("role")):      # печатка відкинула їх, поки процес запускався
+        if self.meta.get("unsure") or began != state():      # печатка їх відкинула або людина змінила роль, поки процес запускався
             self.stop()
             raise ChatError("Дозволи розмови щойно змінились. Надішліть повідомлення ще раз.")
         self.last_io = self.reg.now()
