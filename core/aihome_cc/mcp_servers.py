@@ -86,6 +86,7 @@ class McpRegistry:
         self._failed: tuple[float, float, str] | None = None      # (коли скінчилось, те саме за perf_counter, чому)
         self._last: list[dict] = []            # рядки останнього читання: за ними показуємо перелік одразу після зміни
         self._gen = 0                          # скільки було змін
+        self._gone: dict[str, int] = {}        # що вилучено й на якій зміні
         self._logins: dict[str, dict] = {}
 
     # ---- CLI ----
@@ -201,7 +202,7 @@ class McpRegistry:
         with self._lock:
             if gen != self._gen:                 # доки читали, щось змінили: вилученого не показуємо й прочитаного не запам'ятовуємо
                 defs = self._definitions()
-                rows = [r for r in rows if self._plugin(r) or r["name"] in defs]
+                rows = [r for r in rows if self._gone.get(r["name"], 0) <= gen or r["name"] in defs]
             self._last = rows
             cache = {"rows": rows, "checked": time.time(), "begun": begun, "note": self._note}
             if gen == self._gen:
@@ -209,11 +210,14 @@ class McpRegistry:
             return cache
 
     def quick(self) -> dict:
-        """Перелік одразу після зміни, без запиту до самих серверів: стан — з останнього читання, у змінених — «не перевірено»."""
+        """Перелік одразу, без запиту до самих серверів: стан — з останнього читання, у нових і змінених — «не перевірено»."""
+        if not self.exe() and self._runner == self._run_cli:
+            return dict(self._answer([], None), available=False)
         with self._lock:
+            if not self._last:
+                self._fresh()
             defs, had = self._definitions(), {r["name"] for r in self._last}
-            rows = [r for r in self._last if self._plugin(r) or r["name"] in defs]
-            rows += [{"name": n, "target": "", "transport": self._transport(d), "state": "unknown", "status": "Not checked"} for n, (_s, d) in defs.items() if n not in had]
+            rows = self._last + [{"name": n, "target": "", "transport": self._transport(d), "state": "unknown", "status": "Not checked"} for n, (_s, d) in defs.items() if n not in had]
             return self._answer(rows, None)
 
     def _answer(self, rows: list[dict], checked: float | None, note: str = "") -> dict:
@@ -227,13 +231,16 @@ class McpRegistry:
         return bool(row.get("plugin")) or row["name"].startswith("plugin:")
 
     def _changed(self, name: str) -> None:
-        """Після зміни: прочитане раніше вже не те."""
+        """Після спроби зміни, вдалої чи ні (CLI міг записати й не встигти відповісти): прочитане раніше вже не те."""
         with self._lock:
             try:
                 self._fresh()
             except McpError:      # зміна вже відбулась (чи ні — тоді про це скаже вона сама); перелік поправить наступне читання
                 pass
             self._cache, self._failed, self._gen = None, None, self._gen + 1
+            if name not in self._definitions():
+                self._gone[name] = self._gen
+                self._last = [r for r in self._last if r["name"] != name]
             self._last = [dict(r, state="unknown", status="Not checked") if r["name"] == name else r for r in self._last]
 
     def _rows(self) -> list[dict]:
@@ -313,8 +320,11 @@ class McpRegistry:
             raise McpError("Codex не має серверів для одного проєкту: вони спільні для всіх." if scope in SCOPES else "Невідома область.")
         with self._lock:
             self.free(name)
-            self._add(name, scope, self._build(body))
-            self._changed(name)
+            d = self._build(body)
+            try:
+                self._add(name, scope, d)
+            finally:
+                self._changed(name)
         return {"name": name, "scope": scope}
 
     def update(self, name: str, body: dict) -> dict:
@@ -356,8 +366,10 @@ class McpRegistry:
             if scope == "project":
                 raise McpError("Сервер записано у файлі проєкту .mcp.json — правте його там." if self.NAME == "Claude Code" else
                                "Сервер записано у файлі проєкту .codex/config.toml — правте його там.")
-            self._drop(name, scope)
-            self._changed(name)
+            try:
+                self._drop(name, scope)
+            finally:
+                self._changed(name)
             self._logins.pop(name, None)
         return {"name": name, "scope": scope}
 

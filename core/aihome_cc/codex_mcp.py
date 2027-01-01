@@ -138,7 +138,7 @@ class CodexMcp(McpRegistry):
     def _swap(self, name: str, scope: str, old: dict, new: dict) -> None:
         """Лише змінені поля: решта (тайм-аути, вимкнені інструменти, режим дозволів) належить людині й лишається."""
         if old["type"] != new["type"]:
-            kept = {k: v for k, v in self._defs[name][1].items() if k in _KEEP}
+            kept = {k: v for k, v in self._defs[name][1].items() if k in _KEEP and v is not None}
             return self._write([{"keyPath": f"mcp_servers.{name}", "mergeStrategy": "replace", "value": {**_theirs(new), **kept}}])
         was, now = _theirs(old), _theirs(new)
         self._write([{"keyPath": f"mcp_servers.{name}.{k}", "mergeStrategy": "replace", "value": now.get(k)} for k in {**was, **now} if was.get(k) != now.get(k)])

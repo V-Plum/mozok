@@ -25,7 +25,7 @@
 
   let info = $state<McpLists>({});
   let chosen = $state<McpAgent | null>(null);
-  let error = $state("");
+  let errors = $state<Record<McpAgent, string>>({ claude: "", codex: "" });
   let loading = $state<Record<McpAgent, number>>({ claude: 0, codex: 0 });      // скільки читань триває
   let busy = $state(false);
   let form = $state<Form | null>(null);
@@ -36,6 +36,7 @@
   const agent = $derived<McpAgent>(chosen && agents.includes(chosen) ? chosen : info.claude === undefined ? "claude" : (agents[0] ?? "claude"));
   const known = $derived(info.claude !== undefined && info.codex !== undefined);      // обох уже спитали
   const shown = $derived<McpInfo | null>(info[agent] ?? null);      // сервери вибраного агента
+  const error = $derived(errors[agent] || (info[agent] === undefined ? errors.claude || errors.codex : ""));
   const own = $derived(shown?.servers.filter((s) => s.scope !== "plugin") ?? []);
   const plugins = $derived(shown?.servers.filter((s) => s.scope === "plugin") ?? []);
   const signing = (who: McpAgent) => !!info[who]?.servers.some((s) => s.login && !s.login.done);
@@ -71,10 +72,14 @@
     const n = ++asked[who];
     loading[who]++;
     try {
-      const got = await mcpList(who, refresh);
-      if (n === asked[who]) { info[who] = got; error = ""; }      // повільна стара відповідь не заступає новішої
+      if (info[who] === undefined) {      // спершу — що записано: стану самих серверів можна чекати й хвилину
+        const first = await mcpList(who, "quick").catch(() => undefined);
+        if (first !== undefined && n === asked[who]) info[who] = first;
+      }
+      const got = await mcpList(who, refresh ? "refresh" : "");
+      if (n === asked[who]) { info[who] = got; errors[who] = ""; }      // повільна стара відповідь не заступає новішої
     } catch (e) {
-      error = why(e, t("Ядро не відповіло."));
+      if (n === asked[who]) errors[who] = why(e, t("Ядро не відповіло."));
     } finally {
       loading[who]--;
     }
@@ -161,14 +166,14 @@
     const timer = setInterval(() => { for (const who of BOTH) if (signing(who) && !loading[who]) load(who); }, 3000);
     return () => clearInterval(timer);
   });
-  let seen: Record<string, number> = {};
+  let begun: Record<string, number> = {};      // входи, які тут бачили незавершеними
   $effect(() => {
     for (const [key, s] of BOTH.flatMap((who) => (info[who]?.servers ?? []).map((s) => [who + ":" + s.name, s] as const))) {
-      if (s.login?.done && seen[key] !== s.login.done) {
-        if (seen[key] !== undefined || Date.now() / 1000 - s.login.done < 10) {
-          toast(!!s.login.ok, s.login.ok ? t("Вхід на «{n}» виконано.", { n: s.name }) : t("Вхід на «{n}» не вдався: {e}", { n: s.name, e: s.login.text }));
-        }
-        seen[key] = s.login.done;
+      if (!s.login) continue;
+      if (!s.login.done) { begun[key] = s.login.started; continue; }
+      if (begun[key] === s.login.started) {
+        delete begun[key];
+        toast(!!s.login.ok, s.login.ok ? t("Вхід на «{n}» виконано.", { n: s.name }) : t("Вхід на «{n}» не вдався: {e}", { n: s.name, e: s.login.text }));
       }
     }
   });

@@ -1,6 +1,6 @@
 """Сторонні сервери MCP агентів: /api/v1/mcp (AH-165, для Codex — AH-346).
 
-Кожного агента питають окремо (`?agent=claude|codex`): той, чий сервер завис, не має гальмувати іншого. Зміна теж називає агента
+Кожного агента питають окремо (`?agent=claude|codex`): той, чий сервер завис, не має гальмувати іншого; `quick=1` — без стану самих серверів. Зміна теж називає агента
 (`agent`: claude, codex, а при додаванні ще й both) і відповідає переліком лише тих, кого зачепила, — {"claude": …, "codex": …} — одразу,
 не питаючи самих серверів. Без `agent` відповідь така, як до Codex: сервери Claude Code на верхньому рівні."""
 from __future__ import annotations
@@ -35,7 +35,7 @@ def routes(facade: ServiceFacade, g) -> list:
         who = r.query_params.get("agent")
         if who not in (None, "claude", "codex"):
             return _Json({"error": "agent: claude або codex"}, status_code=400)
-        got = await run_in_threadpool(safe, who or "claude", lambda reg: reg.list(r.query_params.get("refresh") == "1"))
+        got = await run_in_threadpool(safe, who or "claude", lambda reg: reg.quick() if r.query_params.get("quick") == "1" else reg.list(r.query_params.get("refresh") == "1"))
         return _Json(got, status_code=502 if got["error"] and who is None else 200)      # старе вікно поля error не знає
 
     def add(body: dict, whom: list[str], actor: str) -> None:
@@ -83,7 +83,8 @@ def routes(facade: ServiceFacade, g) -> list:
         except McpError as e:
             return _Json({"error": str(e)}, status_code=400)
         if "agent" not in body:
-            return _Json(await run_in_threadpool(safe, "claude", lambda reg: reg.list(not body.get("login"))))
+            got = await run_in_threadpool(safe, "claude", lambda reg: reg.list(not body.get("login")))
+            return _Json(got, status_code=400 if got["error"] else 200)
         return _Json({who: await run_in_threadpool(safe, who, lambda reg: reg.quick()) for who in whom})
 
     return [

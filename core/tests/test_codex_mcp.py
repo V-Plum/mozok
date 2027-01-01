@@ -30,7 +30,7 @@ class Codex(Server):
         q = json.loads(s); me, i, p = q["method"], q.get("id"), q.get("params") or {}
         Codex.kinds.append((me, tuple(self.argv)))
         if me == "config/read":
-            return self.put({"id": i, "result": {"config": {"mcp_servers": {**Codex.user, **(Codex.project if p.get("cwd") else {})}}}})
+            return self.put({"id": i, "result": {"config": {"mcp_servers": {n: {"tool_timeout_sec": None, "enabled_tools": None, **d} for n, d in {**Codex.user, **(Codex.project if p.get("cwd") else {})}.items()}}}})
         if me == "mcpServerStatus/list":
             if Codex.hung: return Codex.hung(self)
             return self.put({"id": i, "result": STATUS})
@@ -41,6 +41,7 @@ class Codex(Server):
             for e in p["edits"]:
                 *way, last = e["keyPath"].split("."); at = Codex.user
                 for k in way[1:]: at = at[k]
+                if isinstance(e["value"], dict) and None in e["value"].values(): return self.put({"id": i, "error": {"code": -32600, "message": "invalid type: null"}})
                 if e["value"] is None: at.pop(last, None)
                 else: at[last] = e["value"]
             return self.put({"id": i, "result": {"status": "ok"}})
@@ -175,11 +176,18 @@ Codex.write, Codex.hung = write, hang; res = []
 ts = [threading.Thread(target=lambda: res.append(reg.list(refresh=True))) for _ in range(4)]; k = sum(1 for m_, _a in Codex.kinds if m_ == "mcpServerStatus/list")
 [t.start() for t in ts]; inside.wait(5); time.sleep(0.2); t0 = time.time(); reg.remove("gh"); took = time.time() - t0
 check("a server is removed while the state is being read", took < 3 and "gh" not in Codex.user and "gh" not in {s["name"] for s in reg.quick()["servers"]})
+code, got = api("GET", agent="codex", quick="1"); check("the list is there at once, whatever the state is doing", code == 200 and "tool" in {s["name"] for s in got["servers"]})
 go.set(); [t.join(10) for t in ts]
 check("what was read before the change does not bring it back", len(res) == 4 and all("gh" not in {s["name"] for s in r["servers"]} for r in res))
 check("requests that waited share one reading", sum(1 for m_, _a in Codex.kinds if m_ == "mcpServerStatus/list") - k <= 2); Codex.hung = None
 
 # ---- решта ----
+claude["fail"] = "біда"; check("an old window hears that the list did not come", api("POST", body={"name": "w1", "command": "x"}) == (400, {**api("GET", agent="claude")[1]})); claude["fail"] = ""
+facade.mcp._rows = lambda: [{"name": n, "state": "ok", "status": "", "transport": "http", "target": ""} for n in ("claude.ai Notes", *facade.mcp.defs)]; facade.mcp.list(True)
+facade.mcp._drop = lambda name, scope: facade.mcp.defs.pop(name); facade.mcp.remove("w1")
+check("a server the file does not know stays after a change, the removed one goes", "claude.ai Notes" in (q := {s["name"] for s in facade.mcp.quick()["servers"]}) and "w1" not in q)
+facade.mcp.list(); facade.mcp._drop = lambda *a: (_ for _ in ()).throw(m.McpError("x")); said(lambda: facade.mcp.remove("solo")); check("a failed change is not trusted to have changed nothing", facade.mcp._cache is None)
+new = c.CodexMcp(log, cli, runner=runner); check("the first quick list reads the definitions", "tool" in {s["name"] for s in new.quick()["servers"]})
 Codex.project = {"tool": {**Codex.user["tool"], "tool_timeout_sec": 5}}
 check("a project that adds to the user's server does not take it over", {s["name"]: s for s in reg.list(refresh=True)["servers"]}["tool"]["removable"])
 apart = c.CodexMcp(log, cli, runner=runner, own_login=False).list(); check("no sign-in button where it cannot work", not any(s["can_login"] for s in apart["servers"]) and apart["own_login"] is False)

@@ -37,8 +37,8 @@ export interface McpInfo {
 export type McpLists = { claude?: McpInfo | null; codex?: McpInfo | null };
 
 // Кожного агента питаємо окремо: той, чий сервер завис, не має ховати іншого.
-export const mcpList = async (agent: McpAgent, refresh = false): Promise<McpInfo | null> => {
-  const got = await call<McpInfo>(`/api/v1/mcp?agent=${agent}${refresh ? "&refresh=1" : ""}`);
+export const mcpList = async (agent: McpAgent, how: "" | "quick" | "refresh" = ""): Promise<McpInfo | null> => {
+  const got = await call<McpInfo>(`/api/v1/mcp?agent=${agent}${how ? `&${how}=1` : ""}`);
   return agent === "claude" || got.agent === agent ? got : null;
 };
 const lists = (got: McpInfo | McpLists): McpLists => ("servers" in got ? { claude: got } : (got as McpLists));
