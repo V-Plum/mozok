@@ -269,9 +269,9 @@ class AppCore:
             generic_watch.register(self.facade.checks, free=True)                    # перевірок плагіна немає — хоча б загальні
         self.engines += self.facade.plugins.engines
         if ext.helper is None:                                                   # власного наглядача помічника дім не має
-            helper = self.facade.assistant.conf
-            self.facade.agents.helper_name = lambda: helper().get("name") if helper().get("enabled") and place is None else None
-            if self.facade.agents_on and place is None:                                            # без агентів помічника нема кому запускати
+            a = self.facade.assistant                                            # ім'я — лише в сесії з терміналом: туди ж іде й голос (voice.py)
+            self.facade.agents.helper_name = lambda: a.conf().get("name") if a.conf().get("enabled") and a.via() == "session" else None
+            if self.facade.agents_on:                                            # без агентів помічника нема кому запускати
                 self.engines.append(AssistantEngine(self.facade, self.log))
 
         for e in self.engines:

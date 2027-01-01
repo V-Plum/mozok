@@ -3,7 +3,7 @@
   // «Готово» ставить лише ядро після перевірки; ця сторінка показує стан і передає натискання людини.
   import { onMount } from "svelte";
   import { slide } from "svelte/transition";
-  import { ApiError, agents, chatPost, core, home, remote, setup, setupDo, setupTelegram, why } from "$lib/core.svelte";
+  import { ApiError, agentAction, agents, chatPost, core, home, remote, setup, setupDo, setupTelegram, why } from "$lib/core.svelte";
   import { lang, t } from "$lib/i18n.svelte";
   import { prefs } from "$lib/prefs.svelte";
   import type { ActionDef, PreflightItem, SetupInfo, SetupStep, SetupVm } from "$lib/types";
@@ -131,11 +131,13 @@
   // ---- Telegram ----
   let token = $state("");
   let name = $state("");
+  let rebind = $state(false);                     // помічник уже має бота, а людина дає іншого
+  const holdHelper = (paused: boolean) => act("assistant", "hold", async () => { await agentAction("jarvis", { paused }); return setup(); }, true);
   async function begin(id: "alerts" | "assistant") {
     if (await act(id, "pair", () => setupTelegram({ token: token.trim(), purpose: id }), true)) token = "";
   }
   async function saveBot(id: "alerts" | "assistant") {
-    if (await act(id, "save", () => setupTelegram({ save: true, name: name.trim() || undefined }), true)) toast(true, t("Збережено."));
+    if (await act(id, "save", () => setupTelegram({ save: true, name: name.trim() || undefined }), true)) { rebind = false; toast(true, t("Збережено.")); }
   }
   const pairOf = (id: Id) => (data?.pair && data.pair.private === (id === "assistant") ? data.pair : null);
 
@@ -279,14 +281,32 @@
   {:else if s.id === "alerts"}
     {#if s.state !== "done"}{@render botForm("alerts")}{/if}
   {:else if s.id === "assistant"}
-    {#if s.ready && s.state !== "done"}
+    {#if s.via === "chat"}
+      {#if s.ready}
+        <p class="muted">{s.paused ? t("Помічник не читає й не виконує повідомлень, доки ви його не ввімкнете.") : t("Напишіть боту в Telegram. Розмову видно й у розділі «Агенти».")}</p>
+        <div class="row">
+          <Button kind={s.paused ? "accent" : "plain"} busy={busy === "hold"} onclick={() => holdHelper(!s.paused)}>{s.paused ? t("Увімкнути") : t("Зупинити")}</Button>
+          {#if !rebind}<Button kind="ghost" onclick={() => { name = s.name ?? ""; rebind = true; }}>{t("Інший бот або ім'я")}</Button>{/if}
+        </div>
+      {:else}
+        <p class="muted">{t("Бере інформацію про дім і просить змін так само, як агент у вікні: змінює щось лише після вашого схвалення. Потрібен окремий бот, не той, що надсилає сповіщення.")}</p>
+      {/if}
+      {#if s.missing?.includes("agent")}
+        <p>{t("Спершу ввійдіть у Claude Code або Codex: це перший крок майстра.")}</p>
+        <div class="row"><Button kind="accent" onclick={() => (opened = "agent")}>{t("Відкрити крок")}</Button></div>
+      {:else if !s.ready || rebind}
+        <label class="field"><span>{t("Ім'я помічника")}</span>
+          <input type="text" bind:value={name} maxlength="24" autocomplete="off" spellcheck="false" placeholder={t("Домовик")} /></label>
+        {@render botForm("assistant")}
+      {/if}
+    {:else if s.ready && s.state !== "done"}
       <p>{t("Першого разу Claude Code питає, чи довіряти теці помічника. Відкрийте термінал і дайте відповідь.")}</p>
       <div class="row"><Button kind={showTerm ? "plain" : "accent"} onclick={helperTerm}>{showTerm ? t("Сховати термінал") : t("Відкрити термінал")}</Button></div>
       {#if showTerm && host && s.state !== "error"}<div class="term"><Term id="jarvis" url={host} onexit={refresh} /></div>{/if}
     {:else if s.state !== "done"}
       <p class="muted">{t("Бере інформацію про дім і просить змін так само, як агент у вікні: змінює щось лише після вашого схвалення. Потрібен окремий бот, не той, що надсилає сповіщення.")}</p>
       {#if s.missing?.includes("claude") || s.missing?.includes("login")}
-        <div class="field"><span>{t("Помічник працює лише через Claude Code, під вашою підпискою Claude")}</span><Button kind="accent" busy={busy === "terminal"} onclick={() => terminal("assistant", s.missing?.includes("claude") ? "claude_install" : "claude_login")}>{s.missing.includes("claude") ? t("Встановити Claude Code") : t("Увійти в Claude Code")}</Button></div>
+        <div class="field"><span>{t("Помічника веде Claude Code, під вашою підпискою Claude")}</span><Button kind="accent" busy={busy === "terminal"} onclick={() => terminal("assistant", s.missing?.includes("claude") ? "claude_install" : "claude_login")}>{s.missing.includes("claude") ? t("Встановити Claude Code") : t("Увійти в Claude Code")}</Button></div>
       {/if}
       {#if s.missing?.includes("bun")}
         <div class="field"><span>{t("Для зв'язку з Telegram потрібен Bun")}</span><Button busy={busy === "terminal"} onclick={() => terminal("assistant", "bun_install")}>{t("Встановити Bun")}</Button></div>
@@ -303,7 +323,7 @@
     {/if}
   {/if}
   {#if failed[s.id]}<p class="error" role="alert">{failed[s.id]}</p>{/if}
-  {#if !remote() && s.id !== "agent" && (s.state === "todo" || s.state === "wait")}
+  {#if !remote() && s.id !== "agent" && (s.state === "todo" || s.state === "wait") && !(s.via === "chat" && s.ready)}
     <div class="row bare"><Button kind="ghost" onclick={() => go(s.id, "skip", { step: s.id }, true)}>{t("Пропустити")}</Button></div>
   {:else if !remote() && s.state === "skipped"}
     <div class="row"><Button onclick={() => go(s.id, "unskip", { step: s.id }, true)}>{t("Повернути крок")}</Button></div>

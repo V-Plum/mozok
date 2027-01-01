@@ -20,7 +20,7 @@ SHELL, PATCH = "Bash", "apply_patch"     # так їх називає хукам
 _CALM = frozenset({"update_plan", "request_user_input", "clockcurr_time"})      # власні списки, питання людині, годинник
 ERRAND = "errand"                        # доручення без ролі (AH-345): межі ті самі, що в «Майстра», але сталі дозволи доручення діють
 TOOLS: dict[str, frozenset] = {"watcher": _CALM, "network": _CALM, "maker": _CALM | {SHELL, PATCH}, ERRAND: _CALM | {SHELL, PATCH},
-                               "voice": _CALM - {"request_user_input"}}
+                               "voice": _CALM - {"request_user_input"}, "assistant": _CALM - {"request_user_input"}}
 SEARCH = "web_search"                    # виконує сам Codex: хука не кличе, тож його або вимкнено, або роль його має
 _OWN = {"shell": SHELL, "edit": PATCH, "web": SEARCH}
 BARE = ("voice",)                        # розмова з чужим пристроєм: ні AGENTS.md, ні вмінь користувача вона не бачить

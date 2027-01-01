@@ -585,7 +585,27 @@ EN = {
     "Немає bubblewrap: у ньому Codex запускає команди, не даючи їм зайвого. На сервері: sudo apt install bubblewrap": "There is no bubblewrap: Codex runs commands inside it so that they get nothing extra. On the server: sudo apt install bubblewrap",
     "bubblewrap встановлено, але система не дає йому працювати, тож Codex не зможе запускати команди в пісочниці. В Ubuntu 24.04 його спиняє AppArmor, потрібен профіль. На сервері: sudo apt install apparmor-profiles && sudo cp /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/ && sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict": "bubblewrap is installed, but the system does not let it work, so Codex cannot run commands in a sandbox. On Ubuntu 24.04 AppArmor stops it and a profile is needed. On the server: sudo apt install apparmor-profiles && sudo cp /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/ && sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict",
     "Служба агентів не відповідає, тож пісочницю не перевірити. Подробиці — journalctl -u mozok-agent.": "The agents' service does not answer, so the sandbox cannot be checked. Details: journalctl -u mozok-agent.",
-    "Помічник поки працює лише з Mozok на Windows": "The assistant works only with Mozok on Windows for now",
+    "Помічник": "Assistant",
+    "Відповідає вам у Telegram. Бачить дім і просить змін, як звичайний агент, але не має ні команд, ні файлів.":
+        "Answers you in Telegram. Sees the home and asks for changes like any agent, but has neither commands nor files.",
+    "Помічника зупинено": "The assistant is stopped",
+    "Помічник запускається": "The assistant is starting",
+    "Жоден агент не ввійшов за підпискою": "No agent is signed in with a subscription",
+    "Для помічника бракує агента: встановіть Claude Code або Codex.": "The assistant needs an agent: install Claude Code or Codex.",
+    "Вітаю, я {name}. Питайте про дім або просіть щось змінити. /new — почати розмову спочатку, /stop — зупинити відповідь.":
+        "Hello, I am {name}. Ask about your home or ask me to change something. /new starts the conversation over, /stop stops the answer.",
+    "Поки що я розумію лише текст.": "For now I understand only text.",
+    "Mozok якийсь час не працював, і попередні повідомлення я не виконував. Якщо вони ще потрібні, надішліть їх знову.":
+        "Mozok was not running for a while, and I did not act on the earlier messages. If you still need them, send them again.",
+    "Я ще відповідаю на попередні повідомлення. Зачекайте трохи або надішліть /stop.": "I am still answering the earlier messages. Wait a little or send /stop.",
+    "Почнімо спочатку: попередню розмову закрито.": "Let's start over: the previous conversation is closed.",
+    "Зупинено.": "Stopped.",
+    "Зараз я нічого не роблю.": "I am not doing anything right now.",
+    "Чекаю на ваше рішення у вікні Mozok.": "Waiting for your decision in the Mozok window.",
+    "Відповіді не вийшло. Спробуйте запитати інакше.": "No answer came out. Try asking differently.",
+    "Решта відповіді — у вікні Mozok, у розмові «{title}».": "The rest of the answer is in the Mozok window, in the conversation “{title}”.",
+    "Цього бота слухає хтось інший: інша програма або інший комп'ютер. Дайте помічникові окремого бота.":
+        "Someone else is listening to this bot: another program or another computer. Give the assistant a bot of its own.",
     "Працює: команди Codex ізольовано": "Works: Codex's commands are isolated",
     "Встановлено, лишилось увійти: це перший крок майстра. Термінал дасть посилання: відкрийте його у своєму браузері й увійдіть самі.": "Installed, sign-in is left: it is the wizard's first step. The terminal gives a link: open it in your browser and sign in yourself.",
     "Комп'ютер": "Computer",

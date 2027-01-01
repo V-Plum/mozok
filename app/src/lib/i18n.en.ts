@@ -2175,7 +2175,11 @@ export const EN: Record<string, string> = {
   "Встановити Claude Code": "Install Claude Code",
   "Увійти в Claude Code": "Sign in to Claude Code",
   "перевіряю…": "checking…",
-  "Помічник працює лише через Claude Code, під вашою підпискою Claude": "The assistant works only through Claude Code, under your Claude subscription",
+  "Помічника веде Claude Code, під вашою підпискою Claude": "The assistant is run by Claude Code, under your Claude subscription",
+  "Помічник не читає й не виконує повідомлень, доки ви його не ввімкнете.": "The assistant does not read or act on messages until you turn it on.",
+  "Напишіть боту в Telegram. Розмову видно й у розділі «Агенти».": "Write to the bot in Telegram. The conversation is also shown in the Agents section.",
+  "Інший бот або ім'я": "Another bot or name",
+  "Спершу ввійдіть у Claude Code або Codex: це перший крок майстра.": "First sign in to Claude Code or Codex: it is the first step of the wizard.",
   "Запитання": "Questions",
   "Для Home Assistant: стан Mozok для сенсорів і запитання до агента. Агент відповідає в окремій розмові: бачить дім, але не має ні команд, ні файлів, і про кожну дію питає у вікні Mozok. Сторінок Mozok такий пристрій не відкриває.":
     "For Home Assistant: the state of Mozok for sensors, and questions to the agent. The agent answers in a separate conversation: it sees the home, but has no commands and no files, and asks about every action in the Mozok window. Such a device cannot open the pages of Mozok.",

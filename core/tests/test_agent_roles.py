@@ -21,7 +21,7 @@ check("…and no commands or files at all", all(ro.cli_refusal("voice", t) for t
       and set(ro.permissions("voice")) == {"deny"} and set(ro._EDIT + ro._REACH) <= set(ro.permissions("voice")["deny"]) and not ro.reads_files("voice"))
 cfg = json.loads(pathlib.Path(agents.guard_settings(pathlib.Path(tempfile.mkdtemp()), chat="v", role="voice")).read_text(encoding="utf-8"))
 check("…without the memory and git state of the house", cfg["autoMemoryEnabled"] is False and cfg["includeGitInstructions"] is False and cfg["hooks"]["PreToolUse"])
-check("…given by Mozok itself, not offered in the lists", [r["id"] for r in ro.describe() if r.get("hidden")] == ["voice"])
+check("…given by Mozok itself, not offered in the lists", [r["id"] for r in ro.describe() if r.get("hidden")] == ["voice", "assistant"])
 check("the maker sees everything", names("maker") == names(""))
 check("an unknown role sees nothing and may do nothing", names("nope") == set() and all(ro.tool_refusal("nope", k, True) for k in gw.TOOLS) and ro.cli_refusal("nope", "Read") and ro.asks_always("nope"))
 check("the role text goes into a command line: plain ASCII, one line, no shell signs", all(r["prompt"].isascii() and not set(r["prompt"]) & set("\"&|^%!<>`\r\n") for r in ro.ROLES.values()))

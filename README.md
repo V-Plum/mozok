@@ -111,8 +111,8 @@ The **Setup** page opens by itself until Home Assistant is connected, and is alw
 7. **Notifications in Telegram** (optional): your own bot and a chat or channel for problems at home. Without it
    they appear in Home Assistant's own notification panel, and a failure of Home Assistant itself cannot be
    reported.
-8. **Assistant in Telegram** (optional): talk to your home from the phone. Needs Claude Code and Bun; the wizard
-   offers to install them.
+8. **Assistant in Telegram** (optional): talk to your home from the phone. With Codex
+   nothing else is needed; with Claude Code it also needs Bun, which the wizard offers to install.
 
 **Moving to another computer.** Settings → Move to another computer saves one file under a password: connections with
 their keys, backups, jobs, errands, permissions and plugins. On the new computer open it at the top of the Setup page

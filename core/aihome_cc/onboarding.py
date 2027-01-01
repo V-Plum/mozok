@@ -50,7 +50,6 @@ STEPS = {
 }
 # Передстартова перевірка (AH-216): те, без чого кроки майстра впираються в незрозумілу помилку.
 PREFLIGHT = {"machine": "Комп'ютер", "sandbox": "Пісочниця агентів", "agent": "Агент", "ports": "Порти Mozok", "home": "Зв'язок із Home Assistant", "disk": "Місце на диску", "antivirus": "Антивірус"}
-NO_HELPER = "Помічник поки працює лише з Mozok на Windows"
 DISK_BAD, DISK_WARN = 1 << 30, 5 << 30          # вільного місця на диску з даними, байт
 _RANK = {"ok": 0, "info": 0, "warn": 1, "bad": 2}
 _AV_SCRIPT = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
@@ -439,20 +438,8 @@ class Onboarding:
             return {"state": "done" if up else "error", "detail": f"{ext.helper.name} працює" if up else f"{ext.helper.name} не запущений", "missing": []}
         if self._no_agents():
             return {"state": "na", "detail": "Агентів вимкнено", "missing": []}
-        if self._place() is not None:            # його сесію ядро запускає саме, своїм користувачем, а claude стоїть в агентів
-            return {"state": "na", "detail": NO_HELPER, "missing": []}
-        a = self.facade.assistant
-        lack = a.missing()
-        if "claude" not in lack and not self._login()["signed_in"]:      # помічник живе лише в Claude Code, навіть коли майстра веде Codex
-            lack = ["login", *lack]
-        if not a.ready():
-            return {"state": "todo", "detail": "Ще не налаштовано", "missing": lack}
-        name, extra = a.conf()["name"], {"missing": lack, "name": a.conf()["name"], "ready": True}
-        if not a.alive():
-            return {"state": "error", "detail": "Сесія помічника не запущена", **extra}
-        if not a.connected():                    # перший запуск: Claude Code питає в терміналі, чи довіряти теці
-            return {"state": "todo", "detail": "Чекає вашої відповіді в терміналі", **extra}
-        return {"state": "done", "detail": f"{name} працює", **extra}
+        claude = self._login()["signed_in"]
+        return self.facade.assistant.step(claude, claude or self._codex()["signed_in"])
 
     def describe(self) -> dict:
         skipped, rows = self.saved.get("skipped") or [], []
@@ -693,8 +680,6 @@ class Onboarding:
         elif isinstance(body.get("token"), str):
             if body.get("purpose") == "assistant" and self._no_agents():
                 raise SetupError("Агентів вимкнено")
-            if body.get("purpose") == "assistant" and self._place() is not None:
-                raise SetupError(NO_HELPER)
             if body.get("purpose") == "assistant" and self.facade.assistant is not None:
                 self.facade.assistant.refuse(body["token"])
             self.pair.begin(body["token"], private=body.get("purpose") == "assistant")
@@ -705,7 +690,7 @@ class Onboarding:
                 from .assistant import clean_name
                 clean_name(name)                 # хибне ім'я не має з'їсти вже отриманий код
                 c = self.pair.take()
-                self.facade.assistant.save(name, c["token"], c["chat"]["id"])
+                self.facade.assistant.save(name, c["token"], c["chat"]["id"], c["offset"])
                 self.facade.run_engine_now("assistant")
                 self.facade.journal.add(actor, "setup.assistant", True, f"Помічника «{name}» під'єднано до бота {c['bot']}")
             else:

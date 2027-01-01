@@ -1,7 +1,11 @@
 """Помічник із власним ім'ям, з яким говорять у Telegram (AH-183). У домі з власним наглядачем (extensions.helper) його роль виконує той;
 тут — варіант для будь-якого дому.
 
-Це жива сесія Claude Code у хості терміналів Mozok з офіційним плагіном telegram. Навмисно вузька:
+Два способи зв'язку (`via`, обирається, коли бота під'єднують):
+  • session — жива сесія Claude Code у хості терміналів Mozok з офіційним плагіном telegram; про неї — цей модуль;
+  • chat — бота слухає сам Mozok і веде повідомлення у звичайну розмову (assistant_chat.py, AH-348): так працює Codex і агенти під
+    власним користувачем ОС, а Bun і плагін не потрібні.
+Сесія навмисно вузька:
   • інструменти — лише Mozok, скіли й відповідь у Telegram; термінала, файлів і мережі вона не має;
   • зміни йдуть через запити на схвалення Mozok, як у будь-якого агента;
   • писати їй може тільки власник (access.json, політика allowlist);
@@ -18,6 +22,7 @@ import pathlib
 
 from . import os_process, paths
 from .agents import AgentError, _claude_exe
+from .assistant_chat import TgTalk
 from .engines.base import Engine
 from .skills import bridge, build
 
@@ -62,7 +67,7 @@ def plugin_installed(config_dir: str | None = None) -> bool:
 
 class Assistant:
     def __init__(self, facade, log, keyring_fn=_keyring):
-        self.facade, self.log, self._kr = facade, log, keyring_fn
+        self.facade, self.log, self._kr, self.talk = facade, log, keyring_fn, TgTalk(facade, log)
 
     def conf(self) -> dict:
         return self.facade.config.get("assistant", {}) or {}
@@ -77,8 +82,25 @@ class Assistant:
         c = self.conf()
         return bool(c.get("enabled") and c.get("owner") and self.token())
 
+    def _codex(self) -> bool:
+        codex = getattr(self.facade.chats, "codex", None)
+        return codex is not None and bool(codex.describe()["available"])
+
+    def via(self, fresh: bool = False) -> str:
+        """Як говорити з Telegram: session чи chat. fresh — як під'єднали б зараз, без огляду на те, що було."""
+        if getattr(self.facade.chats, "place", None) is not None or not _claude_exe():      # сесію вести нема кому
+            return "chat"
+        c = {} if fresh else self.conf()
+        if c.get("enabled"):
+            return "chat" if c.get("via") == "chat" else "session"
+        choice = getattr(self.facade.chats, "choice", None)
+        return "chat" if choice is not None and self._codex() and choice.shown() == "codex" else "session"
+
     def missing(self) -> list[str]:
-        """Чого бракує для запуску: claude, bun, plugin."""
+        """Чого бракує для запуску: agent — жодного агента; для сесії — claude, bun, plugin."""
+        if self.via() == "chat":
+            reg = self.facade.chats
+            return [] if self._codex() or getattr(reg, "exe", lambda: None)() else ["agent"]
         return [n for n, ok in (("claude", bool(_claude_exe())), ("bun", bool(shutil.which("bun") or pathlib.Path.home().joinpath(".bun/bin/bun.exe").is_file())),
                                 ("plugin", plugin_installed())) if not ok]
 
@@ -89,7 +111,7 @@ class Assistant:
         if tg is not None and same_bot(token, tg.token()):
             raise AssistantError("Цей бот схвалює запити агентів, помічникові його дати не можна. Створіть окремого бота в @BotFather.")
 
-    def save(self, name: str, token: str, owner: str) -> None:
+    def save(self, name: str, token: str, owner: str, offset: int = 0) -> None:
         name = clean_name(name)
         if not re.fullmatch(r"\d{4,20}", str(owner)):
             raise AssistantError("Код треба надіслати боту особистим повідомленням.")
@@ -98,9 +120,14 @@ class Assistant:
             self._kr().set_password(_SERVICE, _ACCOUNT, token)
         except Exception:                       # noqa: BLE001
             raise AssistantError("Не вдалося зберегти токен у сховищі паролів.") from None
-        CHANNEL.mkdir(parents=True, exist_ok=True)
-        (CHANNEL / "access.json").write_text(json.dumps({"dmPolicy": "allowlist", "allowFrom": [str(owner)], "groups": {}, "pending": {}}), encoding="utf-8")
-        self.facade.config.set("assistant", {"enabled": True, "name": name, "owner": str(owner)})
+        via = self.via(fresh=True)
+        if via == "session":                       # хто може писати сесії, вирішує плагін — за цим файлом
+            CHANNEL.mkdir(parents=True, exist_ok=True)
+            (CHANNEL / "access.json").write_text(json.dumps({"dmPolicy": "allowlist", "allowFrom": [str(owner)], "groups": {}, "pending": {}}), encoding="utf-8")
+        if offset:
+            self.talk.remember(token, offset)      # код під'єднання вже прочитано: агентові він не повідомлення
+        self.talk.stop()                           # бот чи власник могли змінитись
+        self.facade.config.set("assistant", {"enabled": True, "name": name, "owner": str(owner), "via": via})
 
     def install_plugin(self, run=subprocess.run) -> None:
         """Офіційний плагін: встановити й вимкнути для решти сесій. Уже встановлений не чіпаємо."""
@@ -152,7 +179,11 @@ class Assistant:
     def ensure(self) -> bool:
         """Сесія має працювати. True — працює або щойно запущена."""
         if not self.ready() or self.facade.agents.jarvis_paused():
+            self.talk.halt()
             return False
+        if self.via() == "chat":
+            return self._ensure_talk()
+        self.talk.stop()                           # двох слухачів Telegram не терпить
         if self.alive():
             return True
         lack = self.missing()
@@ -161,6 +192,43 @@ class Assistant:
         argv, env, cwd = self.launch_args()
         self.facade.agents.launch_jarvis(argv, env, cwd, title=self.conf()["name"])
         return True
+
+
+    def _ensure_talk(self) -> bool:
+        if self.alive():                           # лишилась сесія з плагіном: два слухачі забирали б повідомлення одне в одного
+            self.facade.agents.stop_jarvis()
+        lack = self.missing()
+        if lack:
+            self.talk.stop()
+            raise AssistantError("Для помічника бракує агента: встановіть Claude Code або Codex.")
+        self.talk.start(self.token() or "", str(self.conf()["owner"]))
+        if self.talk.error:
+            raise AssistantError(self.talk.error)
+        return True
+
+    def step(self, claude_in: bool, any_in: bool) -> dict:
+        """Крок майстра. claude_in — у Claude Code ввійшли; any_in — ввійшли хоч в одного агента."""
+        via, lack = self.via(), self.missing()
+        if via == "chat":
+            lack = [] if any_in else ["agent"]
+        elif "claude" not in lack and not claude_in:
+            lack = ["login", *lack]
+        out = {"via": via, "missing": lack, "paused": self.facade.agents.jarvis_paused()}
+        if not self.ready():
+            return {"state": "todo", "detail": "Ще не налаштовано", **out}
+        name = self.conf()["name"]
+        out.update(name=name, ready=True)
+        if via == "chat":
+            if out["paused"]:
+                return {"state": "done", "detail": "Помічника зупинено", **out}      # налаштовано; зупинила його людина
+            if lack or self.talk.error:
+                return {"state": "error", "detail": self.talk.error or "Жоден агент не ввійшов за підпискою", **out}
+            return {"state": "done" if self.talk.on else "todo", "detail": f"{name} працює" if self.talk.on else "Помічник запускається", **out}
+        if not self.alive():
+            return {"state": "error", "detail": "Сесія помічника не запущена", **out}
+        if not self.connected():                 # перший запуск: Claude Code питає в терміналі, чи довіряти теці
+            return {"state": "todo", "detail": "Чекає вашої відповіді в терміналі", **out}
+        return {"state": "done", "detail": f"{name} працює", **out}
 
 
 class AssistantEngine(Engine):

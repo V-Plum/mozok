@@ -54,14 +54,15 @@ check("with the agents' service the computer and the sandbox come first", ids(wi
 check("without it they are not shown", not {"machine", "sandbox"} & set(ids(wizard(None))))
 check("nor with the agents off", not {"machine", "sandbox", "agent"} & set(ids(wizard(place, off=True))))
 check("signing in by a link is told to the page", wizard(place)._agent().get("by_link") is True and "by_link" not in wizard(None)._agent())
-check("no dead end: the assistant is not offered where it cannot be installed", wizard(place)._assistant()["state"] == "na", wizard(place)._assistant())
-try: wizard(place).telegram({"token": "1:x", "purpose": "assistant"}, "t"); said = ""
-except o.SetupError as e: said = str(e)
-check("nor taken from a page that still shows the form", said == o.NO_HELPER, said)
+asked = []
+w = wizard(place); w.facade = types.SimpleNamespace(assistant=types.SimpleNamespace(step=lambda *a: asked.append(a) or {"state": "todo", "detail": "x", "missing": []}))
+check("the assistant is offered here too, and is told who is signed in", w._assistant()["state"] == "todo" and asked == [(False, False)], asked)
+w._codex = lambda: {"installed": True, "signed_in": True}; w._assistant()
+check("…Codex counts", asked[-1] == (False, True), asked)
 login, none = {"installed": True, "signed_in": False}, {"installed": False, "signed_in": False}
 a, b = sa.preflight(login, none, True), sa.preflight(login, none)
 check("and in the words of the check", "посилання" in a["detail"] and "посилання" not in b["detail"] and a["fix"] == b["fix"], [a, b])
 
-for x in (sl.NO_AVX, sl.NO_BWRAP, sl.SHUT_BWRAP, sl.DOWN, a["detail"], pc()["detail"], pc(total=2 * GB)["detail"], "Працює: команди Codex ізольовано", "Комп'ютер", "Пісочниця агентів", "Помічник поки працює лише з Mozok на Windows"):
+for x in (sl.NO_AVX, sl.NO_BWRAP, sl.SHUT_BWRAP, sl.DOWN, a["detail"], pc()["detail"], pc(total=2 * GB)["detail"], "Працює: команди Codex ізольовано", "Комп'ютер", "Пісочниця агентів"):
     check("has English: " + x[:36], i18n.tr(x, "en") != x)
 print(f"{ok} ok, {fail} fail"); raise SystemExit(1 if fail else 0)

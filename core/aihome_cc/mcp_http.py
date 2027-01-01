@@ -122,10 +122,10 @@ def tool_list(role: str = "") -> list[dict]:
     for name, t in TOOLS.items():
         if agent_roles.tool_refusal(role, name, bool(t.get("read"))):
             continue
-        out.append({"name": "mozok_" + name, "description": "Mozok: " + t["description"] + ("" if t.get("read") or role == "voice" else _HINT),
+        out.append({"name": "mozok_" + name, "description": "Mozok: " + t["description"] + ("" if t.get("read") or role in ("voice", "assistant") else _HINT),
                     "inputSchema": _schema(t["params"]),
                     "annotations": {"readOnlyHint": bool(t.get("read"))}})
-    if role in ("watcher", "voice") or not agent_roles.known(role):      # запитів не створює або (голос) на рішення не чекає: людина слухає
+    if role in ("watcher", "voice", "assistant") or not agent_roles.known(role):      # запитів не створює або (голос, помічник у Telegram) на рішення не чекає: людина слухає
         return out
     out.append({"name": "mozok_approval_wait",
                 "description": "Mozok: дочекатися рішення власника щодо запиту (до timeout_sec, не більше 110 с). "
