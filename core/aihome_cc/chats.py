@@ -166,7 +166,7 @@ class Chat(ChatProcess, ChatStream, ChatSend, ChatAsk):
             out = [{"id": f"ask:{cid}:{p['req']}", "kind": "ask", "chat": cid, "req": p["req"], "title": title,
                     "tool": p.get("tool") or "", "input": p.get("input"), "since": p.get("t"),
                     **({"question": True} if p.get("question") else {}), **({"once": True} if p.get("once") else {}), **({"cut": True} if p.get("cut") else {}), **({"diff": p["diff"]} if p.get("diff") else {}),
-                    **({"plan": True, "text": p.get("plan_text") or ""} if p.get("plan") else {})}
+                    **({"plan": True, "text": p.get("plan_text") or ""} if p.get("plan") else {}), **({"opinion": p["opinion"]} if p.get("opinion") else {})}
                    for p in self.pending.values() if not p["done"]]
             res = self._unread()
             if res is not None:
@@ -196,7 +196,8 @@ class Chat(ChatProcess, ChatStream, ChatSend, ChatAsk):
                     "phase": dict(self.phase) if self.busy else {}, "turn_since": self.turn_since if self.busy else 0,
                     "now": round(self.reg.now(), 1),
                     "events": [e for e in self.events if e["seq"] > after],
-                    "pending": [p["req"] for p in self.pending.values() if not p["done"]]}
+                    "pending": [p["req"] for p in self.pending.values() if not p["done"]],
+                    "opinions": {p["req"]: p["opinion"] for p in self.pending.values() if not p["done"] and p.get("opinion")}}      # AH-328
 
     def wait(self, after: int, rev: int, timeout: float) -> dict:
         end = time.monotonic() + timeout

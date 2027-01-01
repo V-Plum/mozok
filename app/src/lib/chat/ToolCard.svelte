@@ -4,6 +4,8 @@
   import { t } from "$lib/i18n.svelte";
   import { prefs } from "$lib/prefs.svelte";
   import { toolName } from "$lib/tool";
+  import type { Opinion } from "$lib/approvals/opinion";
+  import SecondOpinion from "$lib/approvals/SecondOpinion.svelte";
   import { questionsOf } from "$lib/types";
   import type { AgentQuestion } from "$lib/types";
   import Button from "$lib/ui/Button.svelte";
@@ -13,9 +15,9 @@
   import { num } from "./names";
 
   // open і replies живуть у сторінці: розгорнуте й недописане лишаються, коли перемикають розмови.
-  let { b, waiting, busy, canAct, open = $bindable(), replies = $bindable(), post }: {
+  let { b, waiting, busy, canAct, open = $bindable(), replies = $bindable(), post, toast, chat, opinion }: {
     b: ToolBlock; waiting: boolean; busy: boolean; canAct: boolean; open: Record<string, boolean>; replies: Replies;
-    post: (body: Record<string, unknown>) => Promise<boolean>;
+    post: (body: Record<string, unknown>) => Promise<boolean>; toast: (ok: boolean, text: string) => void; chat: string; opinion?: Opinion;
   } = $props();
 
   // Правка файла: показуємо «було / стало», а не дані інструмента. Поки чекаємо на рішення — диф самого запиту: він про всі файли.
@@ -57,6 +59,8 @@
   }
 </script>
 
+{#snippet second()}<SecondOpinion id={`ask:${chat}:${b.ask?.req ?? ""}`} {opinion} {toast} />{/snippet}
+
 <div data-seq={b.ev.seq} class={["tool", { waiting: waiting, bad: b.result && !b.result.ok, sub: isAgent(b) }]}>
   <button class="thead" onclick={() => (open[tid(b)] = !open[tid(b)])} aria-expanded={!!open[tid(b)]}>
     <span class="mark">{#if waiting}?{:else if !b.result}<i class="spin"></i>{:else if b.result.ok}✓{:else}!{/if}</span>
@@ -85,6 +89,7 @@
       {:else}<span class="muted">{t("Агент просить вийти з режиму плану, але тексту плану не подав.")}</span>{/if}
       {#if waiting}
         {#if canAct}
+          {@render second()}
           <textarea class="qown" rows="2" maxlength="2000" placeholder={t("Зауваження до плану (якщо повертаєте на доопрацювання)")} bind:value={replies.remarks[b.ask.req ?? ""]}></textarea>
           <div class="row">
             <span title={t("Агент вийде з режиму плану й почне роботу. Про кожну правку файла чи команду він далі питатиме дозволу.")}>
@@ -135,6 +140,7 @@
       {#if diffOf(b)}<Diff diff={diffOf(b)!} limit={40} />{/if}
       {#if !diffOf(b) || rawToo(b)}<pre class="selectable">{pretty(b.ask?.input)}</pre>{/if}
       {#if canAct}
+        {@render second()}
         <div class="row">
           <Button kind="accent" onclick={() => post({ answer: { req: b.ask?.req, allow: true } })}>{t("Дозволити")}</Button>
           <Button onclick={() => post({ answer: { req: b.ask?.req, allow: false } })}>{t("Відмовити")}</Button>

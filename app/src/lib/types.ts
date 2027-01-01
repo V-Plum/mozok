@@ -23,7 +23,7 @@ export interface InboxItem {
   kind: "approval" | "ask" | "done" | "failed" | "alert" | "board" | "unknown"; action?: string; ask?: boolean; who?: string; // board — дошка доручень (AH-234): ask — агент питає, інакше пропозиція
   since?: number;
   approval?: string;
-  chat?: string; req?: string; seq?: number; name?: string; body?: string; tool?: string; input?: unknown; question?: boolean; plan?: boolean; diff?: FileDiff; budget?: BudgetStop;
+  chat?: string; req?: string; seq?: number; name?: string; body?: string; tool?: string; input?: unknown; question?: boolean; plan?: boolean; diff?: FileDiff; budget?: BudgetStop; opinion?: import("$lib/approvals/opinion").Opinion;
   cut?: boolean; // картка показує не весь запит: погодитись можна лише в розмові
   state?: Health; title?: string; detail?: string; group?: string;
 }
@@ -758,7 +758,7 @@ export interface ChatsInfo {
             models: { id: string; title: string; efforts: string[]; default: boolean }[] };
 }
 export interface ChatView {
-  chat: ChatMeta; rev: number; partial: string; events: ChatEvent[]; pending: string[];
+  chat: ChatMeta; rev: number; partial: string; events: ChatEvent[]; pending: string[]; opinions?: Record<string, import("$lib/approvals/opinion").Opinion>; // AH-328: за номером запиту
   phase?: { what?: "waiting" | "thinking" | "writing" | "tool" | "stopping" | "compacting"; since?: number; name?: string; tokens?: number };
   turn_since?: number; now?: number;
   info: { model?: string; mode?: string; version?: string; commands?: string[]; context_tokens?: number; context_window?: number;

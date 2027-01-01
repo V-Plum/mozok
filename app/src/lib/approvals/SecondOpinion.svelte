@@ -6,28 +6,32 @@
 </script>
 
 <script lang="ts">
-  // На картці запиту: слова агента, що просить, і думка другого (AH-236). Це думка, а не дозвіл: рішення — кнопками нижче.
+  // На картці запиту: слова агента, що просить, і думка другого (AH-236). Це думка, а не дозвіл: рішення — кнопками поруч.
+  // Запит на дію Mozok або дозвіл усередині розмови (AH-328): для нього id — «ask:розмова:запит».
   import { onMount } from "svelte";
   import { why } from "$lib/core.svelte";
   import { lang, t } from "$lib/i18n.svelte";
-  import { opinionAsk } from "$lib/approvals/opinion";
-  import type { Approval } from "$lib/types";
+  import { opinionAsk, type Opinion } from "$lib/approvals/opinion";
   import Button from "$lib/ui/Button.svelte";
 
-  let { approval, now, toast }: { approval: Approval; now: number; toast: (ok: boolean, text: string) => void } = $props();
+  let { id, opinion: op, toast }: { id: string; opinion?: Opinion; toast: (ok: boolean, text: string) => void } = $props();
 
   const STALE = 90; // с: довше другий агент не думає — ядро перезапускалось
   let busy = $state(false);
-  const op = $derived(approval.opinion);
+  let now = $state(Date.now() / 1000);
   const thinking = $derived(op?.state === "running" && now - op.at < STALE);
   const canAsk = $derived(!!info?.available && info.mode !== "off" && !thinking && op?.state !== "done");
   const text = $derived((lang() === "en" ? op?.en : op?.uk) ?? "");
-  onMount(() => { opinionInfo().then((v) => (info = v)).catch(() => {}); });
+  onMount(() => {
+    opinionInfo().then((v) => (info = v)).catch(() => {});
+    const timer = setInterval(() => (now = Date.now() / 1000), 5000);
+    return () => clearInterval(timer);
+  });
 
   async function ask() {
     busy = true;
     try {
-      await opinionAsk(approval.id);
+      await opinionAsk(id);
     } catch (e) {
       toast(false, why(e, t("Ядро не відповіло.")));
     } finally {

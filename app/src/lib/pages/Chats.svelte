@@ -599,7 +599,7 @@
           {/if}
           {#each blocks as b (b.ev.seq)}
             {#if b.kind === "tool"}
-              <ToolCard {b} waiting={isWaiting(b)} {busy} {canAct} bind:open bind:replies {post} />
+              <ToolCard {b} waiting={isWaiting(b)} {busy} {canAct} bind:open bind:replies {post} {toast} chat={active ?? ""} opinion={view?.opinions?.[b.ask?.req ?? ""]} />
             {:else}
               <Message {b} {busy} locked={!!lock} {thumb} onzoom={(src) => (zoom = src)} onundo={undoFrom} onbranch={branchFrom} />
             {/if}

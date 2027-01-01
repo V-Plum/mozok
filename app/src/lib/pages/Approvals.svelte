@@ -106,7 +106,7 @@
           <div class="effects selectable"><span class="muted">{t("Якщо дозволити (стан на {t}):", { t: new Date(a.created * 1000).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }) })}</span>
             <ul>{#each a.effects as e, i (i)}<li>{e.note}</li>{/each}</ul></div>
         {/if}
-        {#if full}<SecondOpinion approval={a} {now} {toast} />{/if}
+        {#if full}<SecondOpinion id={a.id} opinion={a.opinion} {toast} />{/if}
         {#if canAct && (full || a.tool !== "agent_send")}
           <div class="row">
             <Button onclick={() => decide(a.id, false)} disabled={busy !== null}>{t("Відхилити")}</Button>
@@ -142,6 +142,7 @@
         {#if a.diff}<div class="dbox"><Diff diff={a.diff} limit={14} /></div>{/if}
         {#if a.diff ? a.diff.cut || a.diff.more : a.input != null}<div class="sum code selectable">{pretty(a.input)}</div>{/if}
         {#if a.cut}<p class="note">{t("Запит завеликий для картки: частину тут не видно. Прочитайте його в розмові й дозвольте там.")}</p>{/if}
+        {#if full}<SecondOpinion id={a.id} opinion={a.opinion} {toast} />{/if}
         {#if canAct}
           <div class="row">
             {#if onchat}<Button kind={a.cut ? "accent" : "ghost"} disabled={busy !== null} onclick={() => onchat?.(a.chat ?? "")}>{t("Відкрити розмову")}</Button>{/if}

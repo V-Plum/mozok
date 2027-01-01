@@ -27,6 +27,7 @@ from .approval_origin import origin_of
 from .engines.base import Engine
 from .telegram import TelegramError, TelegramSettings, _keyring
 from .tg_chats import ChatAsks, PREFIX as ASK
+from .tg_opinion import CODE as OPINION, TgOpinion
 from .tg_pair import Pairing, same_bot
 from .tg_text import line as _line, units as _units, visible
 
@@ -82,6 +83,7 @@ class TgApprove(Engine):
         self._offset = 0
         self._open: dict[str, dict] = {}     # запит → {message, chat, shown, body, key, allow}; ключі — лише в пам'яті
         self.chats = ChatAsks(facade, self._tr)      # дозволи й питання розмов (AH-305)
+        self.opinion = TgOpinion(facade, self._tr, now)      # друга думка про запит (AH-328)
         self._gaveup: set[str] = set()       # Telegram не прийняв саме це повідомлення: вдруге не шлемо
         self._conf, self.changed = self._load()
         self._again = now() + AGAIN          # сховище мовчало на старті: коли спитати ще раз
@@ -296,7 +298,12 @@ class TgApprove(Engine):
         self.request_run()
 
     def render(self, rec: dict) -> tuple[str, bool]:
-        """Текст запиту й чи можна дозволити його звідси: рівно те саме, що на картці у вікні."""
+        """Текст запиту, друга думка про нього, якщо є, і чи можна дозволити його звідси."""
+        text, allow = self._request(rec)
+        return self.opinion.add(rec, text, self._conf.get("lang") or "uk"), allow
+
+    def _request(self, rec: dict) -> tuple[str, bool]:
+        """Рівно те саме, що на картці у вікні."""
         if rec.get("ask"):
             return self.chats.render(rec)
         tr = self._tr
@@ -324,6 +331,8 @@ class TgApprove(Engine):
         if allow:
             row.append({"text": self._tr("Дозволити"), "callback_data": key + ":y"})
         rows = self.chats.rows(rec, key, allow) if rec.get("ask") else [row]
+        if allow and (ask := self.opinion.button(rec, key)):
+            rows = [*rows, ask]
         p = {"chat_id": self._conf["chat"], "text": body, "link_preview_options": '{"is_disabled": true}', "reply_markup": json.dumps({"inline_keyboard": rows})}
         if o:
             o["next"] = body                  # відповідь на зміну може загубитись, а людина вже бачитиме новий текст
@@ -335,7 +344,7 @@ class TgApprove(Engine):
         if o:
             o.pop("next", None)
             o["codes"] = codes
-            o.update(was=o["shown"], shown=shown, body=body, allow=allow)
+            o.update(was=[*o.get("was", []), o["shown"]][-12:], shown=shown, body=body, allow=allow)      # людина могла натиснути й на давнішому вигляді
             return
         self._open[rec["id"]] = {"message": got["message_id"], "chat": self._conf["chat"], "shown": shown, "body": body, "key": key, "allow": allow, "codes": codes}
         self._save_open()
@@ -521,13 +530,15 @@ class TgApprove(Engine):
             return DEAD, None
         shown = _shown(m)
         if shown != o["shown"]:
-            if shown == o.get("was") or o.get("next") and str(shown[0]).strip() == o["next"].strip():      # ми самі саме доповнювали текст, коли людина натискала
+            if shown in o.get("was", []) or o.get("next") and str(shown[0]).strip() == o["next"].strip():      # ми самі саме доповнювали текст, коли людина натискала
                 if verdict != "n":
                     return "Запит щойно доповнено. Прочитайте його ще раз.", None
             else:
                 self._note("telegram", "Повідомлення із запитом у Telegram змінено не ядром: відкличте токен бота в @BotFather")
                 if verdict != "n":
                     return "Це повідомлення хтось змінив. Вирішіть запит у вікні Mozok.", None
+        if verdict == OPINION:
+            return self.opinion.press(rid) or DEAD, None
         if rid.startswith(ASK):
             say, act = self.chats.press(rec, verdict)
             o["pressed"] = act is not None    # варіанти ще вибирають: кнопки живі
