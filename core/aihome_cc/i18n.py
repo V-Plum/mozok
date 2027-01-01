@@ -490,6 +490,7 @@ EN = {
     "Сховище паролів Windows зараз не відповідає: сповіщення не ввімкнено. Спробуйте ще раз.": "The Windows password store is not answering: notifications were not turned on. Try again.",
     "Не вдалося записати налаштування сповіщень. Спробуйте ще раз.": "The notification settings could not be saved. Try again.",
     "Доступ із мережі вимкнено": "Network access turned off",
+    "Доступ із мережі вимкнено: порт не відкрився": "Network access turned off: the port did not open",
     "Доступ із мережі: з'єднання без шифрування дозволено": "Network access: unencrypted connections allowed",
     "Доступ із мережі: приймаються лише зашифровані з'єднання": "Network access: only encrypted connections are accepted",
     "Файл доступу з мережі, змінений не через Mozok, переглянуто: без шифрування не приймаємо":

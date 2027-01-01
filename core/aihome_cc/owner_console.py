@@ -26,6 +26,16 @@ def peer_uid(sock) -> int:
     return struct.unpack("3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))[1]
 
 
+def is_here(ip: str) -> bool:
+    """Чи це адреса самого сервера — будь-якого його інтерфейсу, зокрема моста Docker: лише до своєї адреси можна прив'язатись."""
+    try:
+        with socket.socket(socket.AF_INET6 if ":" in ip else socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.bind((ip, 0))
+        return True
+    except OSError:
+        return False
+
+
 class OwnerConsole:
     def __init__(self, owner: OwnerAccess, journal, log, addresses=lan_addresses, uid=peer_uid):
         self.owner, self.journal, self.log, self._addresses, self._uid = owner, journal, log, addresses, uid
@@ -86,14 +96,14 @@ class OwnerConsole:
                 if not owner.mine(mine):          # інша консоль видала своє: показувати її гостя тут не можна
                     return {"state": "gone"}
             if got["state"] == "claim":
-                got["here"] = got["ip"].startswith("127.") or got["ip"] in self._addresses()
+                got["here"] = is_here(got["ip"])
             return got
         return {"error": "do"}
 
     async def _invite(self, ask: dict) -> tuple[dict, str | None]:
         owner, web = self.owner, self.owner.web
         was, reset = web.enabled, ask.get("reset") is True
-        ips = self._addresses()
+        ips = await asyncio.to_thread(self._addresses)             # питає й ім'я комп'ютера, а домашній DNS буває повільний
         if not ips:
             raise OwnerError("У цього комп'ютера немає адреси в домашній мережі: посиланню нікуди вести.")
         secret = await asyncio.to_thread(owner.invite, ask.get("pin"), reset)
@@ -109,6 +119,7 @@ class OwnerConsole:
                 owner.cancel(secret)
                 if not was:                       # ввімкнули лише заради цього посилання
                     await asyncio.to_thread(web.configure, False)
+                    self.journal.add("консоль", "web.access", True, "Доступ із мережі вимкнено: порт не відкрився")
                 raise OwnerError(web.listen_error or (web.tls.error if web.tls is not None else "") or "Мережевий порт не відкрився. Причина — у журналі служби: journalctl -u mozok.")
             await asyncio.sleep(0.2)
         self.journal.add("консоль", "web.owner", True, "Видано посилання для входу власника")
