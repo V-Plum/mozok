@@ -90,7 +90,8 @@ _CD_OPTION = re.compile(r"\b(?:cd|pushd|chdir|sl|(?:set|push)-location)\s+(?:-[\
 LONG_TOKEN = 4000                       # довших шляхів не буває, а звіряти такий шаблон довго
 _CD = frozenset({"cd", "pushd", "chdir", "set-location", "sl", "push-location"})
 _WILD = re.compile(r"[*?\[{]")
-_SELF = frozenset(posixpath.normpath(str(pathlib.Path(__file__).resolve().with_name(n)).replace("\\", "/").lower()) for n in ("agent_guard.py", "agent_guard_posix.py", "agent_guard_wild.py", "codex_guard.py", "agent_roles.py"))
+_SELF = frozenset(posixpath.normpath(str(pathlib.Path(__file__).resolve().with_name(n)).replace("\\", "/").lower()) for n in ("agent_guard.py", "agent_guard_posix.py", "agent_guard_wild.py", "codex_guard.py", "agent_roles.py",
+                                                                                                                          "codex_roles.py", "chat_perm.py", "mcp_bridge.py"))
 
 
 def _resolve(text: str, cwd: str = "") -> str:

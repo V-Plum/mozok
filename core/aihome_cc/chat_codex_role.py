@@ -7,14 +7,15 @@
   * події ходу (`_role_watch`): почалось те, чого роль не має, або команда без згоди людини — процес зупиняється.
 
 Про команду «Майстра» питають двічі: наш хук і сам Codex. Людина бачить одну картку: згоду, дану хукові, зараховано й
-Codex, коли він просить рівно те саме — ту саму дію, у теці розмови, без ширших прав і без повтору поза пісочницею.
+Codex, коли він просить рівно те саме — ту саму команду дослівно, у звичайній оболонці системи, у теці розмови, без ширших прав
+і без повтору поза пісочницею. Хук теки й оболонки не бачить, тож будь-яка розбіжність — ще одна картка, вже з ними.
 """
 from __future__ import annotations
 import os
 import pathlib
 import re
 
-from . import agent_roles, codex_roles
+from . import agent_roles, codex_roles, codex_shell
 from .agents import DEFAULT_CWD
 from .chat_base import ROLE_MODES, ChatError
 
@@ -32,7 +33,7 @@ class CodexRole:
         role = self._role()
         if role and not codex_roles.known(role):
             raise ChatError("Цієї ролі розмова з Codex не має. Створіть нову розмову.")
-        self._agreed: dict[str, bool] = {}      # команда, на яку людина погодилась у відповідь хукові → чи питав про неї й сам Codex
+        self._agreed: dict[str, tuple[str, bool]] = {}      # номер дії → (команда, на яку людина погодилась у відповідь хукові; чи питав про неї й сам Codex)
         self._denied: set[str] = set()          # відмовлені команди: у стрічці вже є картка з відповіддю
         self._granted: set[str] = set()         # правки, дозволені людиною
 
@@ -48,7 +49,14 @@ class CodexRole:
             return ""
         import base64
         path = base64.urlsafe_b64encode(str(self.reg.perm_config(self)).encode("utf-8")).decode("ascii")
-        return f" --role {role} --ask {path}"
+        return f" --role {role}{' --plan' if self._role_mode() == 'plan' else ''} --ask {path}"
+
+    def _role_hooks(self, rows: list[dict]) -> dict:
+        """Власні хуки користувача: один міг би переписати команду після згоди людини, інший — погодитись за неї. У розмові з роллю їх вимкнено."""
+        rows = [h for h in rows if self._role() and h.get("eventName") in ("preToolUse", "permissionRequest") and h.get("enabled") is not False]
+        if any(h.get("isManaged") or not h.get("key") for h in rows):
+            raise ChatError("У Codex є хук організації, який може відповідати на запити замість вас, і вимкнути його не можна; розмову з роллю не почато.")
+        return {h["key"]: {"enabled": False} for h in rows}
 
     def _role_bridge(self) -> dict | None:
         """Mozok для розмови з роллю — завжди наш місток, навіть коли скіли вимкнено; ключ він отримає окремо (`_role_thread`).
@@ -83,13 +91,14 @@ class CodexRole:
             return False
         if kind == "commandExecution":
             with self.lock:
-                native = self._agreed.pop(tid, None) if over else self._agreed.get(tid)
-            if native is None:
+                got = self._agreed.pop(tid, None) if over else self._agreed.get(tid)
+            if got is None:
                 self._halt_unsafe("Codex почав команду без вашої згоди, тож розмову зупинено.")
                 return False
-            if over and not native and it.get("status") in ("completed", "failed") and not self._same_folder(it.get("cwd")):
-                self.emit("note", text=f"Команду виконано в іншій теці, ніж тека розмови: {str(it.get('cwd') or '')[:300]}")
-        elif kind == "fileChange" and over and it.get("status") == "completed":
+            if over and not got[1] and it.get("status") != "declined" and not (self._same_command(it.get("command"), got[0]) and self._same_folder(it.get("cwd"))):
+                self._halt_unsafe("Codex виконав не ту команду або не в тій теці, на які ви погодились, тож розмову зупинено.")
+                return False
+        elif kind == "fileChange" and over and it.get("status") != "declined":
             with self.lock:
                 fine = tid in self._granted
                 self._granted.discard(tid)
@@ -101,6 +110,16 @@ class CodexRole:
         """Ввід у запущену програму: хука він не кличе, тож не має його бути в жодній розмові (AH-341). Ctrl+C — не ввід: так агент зупиняє своє."""
         if str(p.get("stdin") or "").strip("\x03"):
             self._halt_unsafe("Codex вводив текст у запущену програму без вашої згоди, тож розмову зупинено.")
+
+    @staticmethod
+    def _same_command(line, agreed: str) -> bool:
+        """Чи це рівно та команда, яку людина бачила, у звичайній оболонці системи — і з позначкою, яку поставив хук."""
+        return codex_shell.exact(line) == (codex_shell.DEFAULT, codex_roles.MARK + agreed)
+
+    def _role_shown(self, line) -> tuple[str, str] | None:
+        """Команда для стрічки й картки — без позначки хука. None — показати рядок запуску як є."""
+        got = codex_shell.exact(line) if self._role() else None
+        return (got[0], got[1].removeprefix(codex_roles.MARK)) if got else None
 
     def _same_folder(self, cwd) -> bool:
         home = self.meta.get("cwd") or DEFAULT_CWD
@@ -118,7 +137,7 @@ class CodexRole:
         if self._role() and isinstance(tool_id, str) and tool_id:
             with self.lock:
                 if got.get("allow"):
-                    self._agreed[tool_id] = False
+                    self._agreed[tool_id] = (str(data.get("command") if isinstance(data, dict) else ""), False)
                 else:
                     self._denied.add(tool_id)
         return got
@@ -131,10 +150,11 @@ class CodexRole:
         plain = p.get("kind") in (None, "command") and p.get("environmentId") in (None, "local") and self._same_folder(p.get("cwd")) \
             and not any(p.get(k) for k in ("approvalId", "networkApprovalContext", "additionalPermissions", "reason"))
         with self.lock:
-            if self._agreed.get(tid) is not False:
+            agreed, asked = self._agreed.get(tid, ("", True))
+            if asked:
                 return False
-            self._agreed[tid] = True
-        return plain
+            self._agreed[tid] = (agreed, True)
+        return plain and self._same_command(p.get("command"), agreed)
 
     def _role_granted(self, tid) -> None:
         if self._role() and tid:

@@ -16,7 +16,7 @@ Codex кличе хук «після» й тоді, коли дію відхил
 чекає на відповідь. Codex питає не про все: «безпечні» команди й ті, що людина колись дозволила у власному Codex, він
 виконує мовчки, — а хук кличе щоразу.
 
-Запуск: python codex_guard.py <тека стану> [--undo <тека в base64> | --undo-after <тека в base64>] [--role <роль> --ask <файл містка в base64>]
+Запуск: python codex_guard.py <тека стану> [--undo <тека в base64> | --undo-after <тека в base64>] [--role <роль> [--plan] --ask <файл містка в base64>]
 """
 from __future__ import annotations
 import json
@@ -128,6 +128,8 @@ def _agreed(argv: list[str], event: dict, data) -> str | None:
     if not isinstance(data, dict) or not isinstance(tid, str) or not tid:
         return UNREAD
     env = json.loads(pathlib.Path(guard._b64_arg(argv, "--ask") or "").read_text(encoding="utf-8"))["mcpServers"]["mozok_ask"]["env"]
+    if not isinstance(data.get("command"), str):
+        return UNREAD
     os.environ.update({k: env[k] for k in ("MOZOK_CORE", "MOZOK_CHAT", "MOZOK_CHAT_KEY")})
     got = ask_core({"tool_name": "PowerShell" if os.name == "nt" else "Bash", "input": _views(data)[0], "tool_use_id": tid})
     return None if got.get("behavior") == "allow" else got.get("message") or UNREAD
@@ -144,7 +146,7 @@ def main(argv=None) -> int:
     if not isinstance(tool, str) or not tool:
         return 0 if after is not None else _say(UNREAD)
     role = (argv[argv.index("--role") + 1:] or ["?"])[0] or "?" if "--role" in argv else ""
-    if role and after is None and (why := codex_roles.refusal(role, tool)):
+    if role and after is None and (why := codex_roles.refusal(role, tool, "--plan" in argv)):
         return _say(why)
     if tool.startswith(guard.OWN_TOOLS):
         return 0
@@ -170,8 +172,12 @@ def main(argv=None) -> int:
         where = [cwd, *(str(data[k]) for k in ("workdir", "cwd") if isinstance(data, dict) and isinstance(data.get(k), str) and data[k])]
         if any(guard.blocked(v, state, w if w == cwd else guard._folder(w, cwd), tool, look) for v in _views(data) for w in where):
             return _say(guard.REASON)
-    if role and codex_roles.asks(role, tool) and (why := _agreed(argv, event, data)):
-        return _say(why)
+    if role and codex_roles.asks(role, tool):
+        if why := _agreed(argv, event, data):
+            return _say(why)
+        # Дозволено: далі Codex має спитати й сам, з текою та оболонкою (codex_roles.MARK).
+        sys.stdout.buffer.write(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
+                                                                   "updatedInput": {**data, "command": codex_roles.MARK + data["command"]}}}).encode("utf-8"))
     undo = guard._b64_arg(argv, "--undo")
     for path in (paths or []) if undo else []:
         guard.keep_before(undo, "Edit", {"file_path": path}, cwd)

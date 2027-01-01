@@ -1098,6 +1098,24 @@ EN = {
     "Розмови з роллю веде лише Claude Code.": "Only Claude Code holds conversations with a role.",
     "Правка стосувалась файлів із ключами Mozok, тож розмову зупинено.": "The edit touched files with Mozok's keys, so the conversation was stopped.",
     "Codex не прийняв режим дозволів Mozok (його змінюють власні налаштування Codex); розмову не почато.": "Codex did not accept the Mozok permission mode (its own settings change it); the conversation was not started.",
+    "Цієї ролі розмова з Codex не має. Створіть нову розмову.":
+        "A conversation with Codex does not have this role. Create a new conversation.",
+    "Не вдалося вимкнути чужі сервери MCP для розмови з роллю; розмову не почато.":
+        "Could not switch off other MCP servers for a conversation with a role; the conversation was not started.",
+    "У Codex є хук організації, який може відповідати на запити замість вас, і вимкнути його не можна; розмову з роллю не почато.":
+        "Codex has an organization hook that can answer requests instead of you, and it cannot be switched off; the conversation with a role was not started.",
+    "Codex почав дію, якої роль цієї розмови не має, тож розмову зупинено.":
+        "Codex started an action that this conversation's role does not have, so the conversation was stopped.",
+    "Codex почав команду без вашої згоди, тож розмову зупинено.":
+        "Codex started a command without your approval, so the conversation was stopped.",
+    "Codex виконав не ту команду або не в тій теці, на які ви погодились, тож розмову зупинено.":
+        "Codex ran a different command, or in a different folder, than you approved, so the conversation was stopped.",
+    "Codex змінив файли без вашої згоди, тож розмову зупинено.":
+        "Codex changed files without your approval, so the conversation was stopped.",
+    "Codex вводив текст у запущену програму без вашої згоди, тож розмову зупинено.":
+        "Codex typed into a running program without your approval, so the conversation was stopped.",
+    "Відколи запит створено, нова версія змінилась: дозволяли іншу. Попросіть ще раз.":
+        "The new version has changed since the request was made: a different one was approved. Ask again.",
     "Codex не прийняв запобіжник Mozok (файли з ключами були б відкриті агентові); розмову не почато. Можливо, хуки вимкнено в налаштуваннях Codex.": "Codex did not accept the Mozok guard (files with keys would be open to the agent); the conversation was not started. Hooks may be turned off in the Codex settings.",
     "Цієї проблеми вже немає в стані системи.": "This problem is no longer in the system state.",
     "Такої картки стану немає.": "There is no such status card.",

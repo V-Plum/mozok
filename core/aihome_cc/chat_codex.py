@@ -34,6 +34,7 @@ from .agents import DEFAULT_CWD, _py
 from .chats import QUESTION_TOOL, TEXT_CAP, Chat, ChatError, _count, brief, result_text
 from .chat_codex_role import HOOK_WAIT, CodexRole
 from .codex_cli import CLIENT, login_problem
+from .codex_shell import shell_of
 from .skills import codex_mcp
 
 HANDSHAKE = 40.0              # с на кожну відповідь під час запуску: Codex піднімає сервери MCP користувача
@@ -47,9 +48,6 @@ RULES = {                     # режим Mozok → (пісочниця, кол
 NETWORK_TOOL, FOLDER_TOOL, RIGHTS_TOOL, INPUT_TOOL = "CodexNetwork", "CodexFolderWrite", "CodexPermissions", "CodexInput"
 REMOVE_TOOL = "CodexRemove"    # вилучити чи перейменувати файл: згода «завжди правити» цього не означає
 REFUSED = "Власник відмовив у цій дії."
-_SHELL = re.compile(r'^\s*(?:"([^"]+)"|(\S+))(?:\s+-(?:NoProfile|NoLogo|NonInteractive))*\s+-(?:Command|c|lc)\s+(.+)$', re.S | re.I)
-_KNOWN_SHELL = re.compile(r"^(?:[a-z]:/windows/(?:system32|syswow64)/windowspowershell/v1\.0|[a-z]:/program files/powershell/\d+(?:-preview)?"
-                          r"|[a-z]:/program files/git/(?:usr/)?bin|/bin|/usr/bin|/usr/local/bin|/opt/homebrew/bin)$", re.I)
 _GONE = re.compile(r"no rollout found|(?:thread|conversation|session)\b.{0,80}\bnot found", re.I | re.S)
 _PLAN = {"inProgress": "in_progress", "completed": "completed", "pending": "pending"}
 
@@ -63,23 +61,6 @@ class _Edits(dict):
     diff: dict | None = None
     paths: tuple = ()
     blind = False             # файл правлять, а що саме — Codex не показав
-
-
-def shell_of(command) -> tuple[str, str]:
-    """(назва інструмента, сама команда) — без обгортки «powershell.exe -Command …», якщо її видно однозначно."""
-    text = command if isinstance(command, str) else " ".join(map(str, command)) if isinstance(command, list) else ""
-    m = _SHELL.match(text)
-    full = re.sub(r"[\\/]+", "/", m.group(1) or m.group(2)) if m else ""      # Codex подвоює «\\» у шляху
-    exe, folder = os.path.basename(full).lower(), os.path.dirname(full)
-    if folder and not _KNOWN_SHELL.match(folder):       # «powershell.exe» із чужої теки — не оболонка, а невідома програма: показуємо як є
-        m = None
-    name = "PowerShell" if exe in ("powershell.exe", "powershell", "pwsh.exe", "pwsh") else "Bash"
-    if not m or not (name == "PowerShell" or exe in ("bash", "sh", "zsh", "bash.exe", "sh.exe")):
-        return ("PowerShell" if os.name == "nt" else "Bash"), text
-    inner = m.group(3).strip()
-    if len(inner) > 1 and inner[0] == inner[-1] and inner[0] in "\"'" and inner[0] not in inner[1:-1]:
-        inner = inner[1:-1]
-    return name, inner
 
 
 def edits_of(item) -> list[dict]:
@@ -225,7 +206,7 @@ class CodexChat(CodexRole, Chat):
                 and h.get("enabled") is not False and h.get("key") and h.get("currentHash")]
         if not {"preToolUse", "postToolUse"} <= {h.get("eventName") for h in ours}:
             raise ChatError("Codex не прийняв запобіжник Mozok (файли з ключами були б відкриті агентові); розмову не почато. Можливо, хуки вимкнено в налаштуваннях Codex.")
-        return {h["key"]: {"trusted_hash": h["currentHash"]} for h in ours}
+        return {**{h["key"]: {"trusted_hash": h["currentHash"]} for h in ours}, **self._role_hooks([h for h in rows if h not in ours])}
 
     # ---- запити до Codex ----
     def _post(self, proc, method: str, params: dict, then=None, loose: bool = True) -> int:
@@ -553,7 +534,7 @@ class CodexChat(CodexRole, Chat):
             self.emit("thought", ms=round((self.reg.now() - ph["since"]) * 1000) if ph else None, **({"text": said[:TEXT_CAP]} if said else {}))
             self._phase("waiting")
         elif kind == "commandExecution":
-            name, command = shell_of(it.get("command"))
+            name, command = self._role_shown(it.get("command")) or shell_of(it.get("command"))
             if not over:
                 return self._tool(tid, name, {"command": command}, parent)
             code = it.get("exitCode")
@@ -674,7 +655,7 @@ class CodexChat(CodexRole, Chat):
                 return {"decision": "decline"}, ""
             if self._role_agreed(p):
                 return {"decision": "accept"}, ""
-            name, command = shell_of(p.get("command"))
+            name, command = self._role_shown(p.get("command")) or shell_of(p.get("command"))
             if isinstance(net, dict):
                 name, data = NETWORK_TOOL, {"host": str(net.get("host") or ""), "protocol": str(net.get("protocol") or ""), "command": command, **why}
             elif not command.strip():
