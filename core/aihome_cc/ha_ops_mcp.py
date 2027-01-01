@@ -89,7 +89,7 @@ def mcp_plan(facade, tool: str, args: dict) -> tuple[dict, str, str, str, str]:
             raise OpsError(str(e)) from None
     plan = _mcp_plan(facade, tool, args)
     if tool == "update_install":
-        clean = {"entity": plan["entity"]}
+        clean = {"entity": plan["entity"], "to": plan["to"]}      # дозволяють саме цю версію (AH-340)
         summary = (f"Оновлення {plan['from']} → {plan['to']} під наглядом: знімок стану, вікно тиші, встановлення"
                    + (" з бекапом перед ним" if plan.get("backup") else "") + ", очікування й порівняння «до» й «після».")
     else:
@@ -116,5 +116,7 @@ def mcp_execute(facade, tool: str, args: dict, actor: str) -> str:
     plan = _mcp_plan(facade, tool, args)
     if plan["risk"] == "dangerous":
         raise OpsError("Ця дія небезпечна й агентам недоступна: її виконує лише власник у Mozok.")
+    if tool == "update_install" and plan["to"] != args.get("to"):      # поки запит чекав, вийшла ще новіша: її власник не бачив
+        raise OpsError("Відколи запит створено, нова версія змінилась: дозволяли іншу. Попросіть ще раз.")
     run = facade.ops.start(plan, actor)
     return f"Прогін розпочато: {plan['title']} — {plan['target']} ({run['id']}). Перебіг і підсумок — ops_status."

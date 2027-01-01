@@ -19,7 +19,7 @@ import pathlib
 import threading
 import time
 
-from . import paths
+from . import action_params, paths
 from typing import Callable
 
 RISKS = ("safe", "confirm", "dangerous")
@@ -63,10 +63,11 @@ class Action:
     run: Callable[[dict], str]      # повертає короткий результат; ActionError → відмова
     target: str = ""                # назва цілі (для dangerous — її треба ввести)
     preview: Callable[[dict], list[str]] | None = None      # що сталося б (AH-232): лише читає; рядки для запиту власникові
+    params: dict[str, str] | None = None                    # які параметри приймає (action_params.py); {} — жодних, None — старий плагін не сказав
 
     def public(self) -> dict:
         return {"id": self.id, "title": self.title, "risk": self.risk,
-                "summary": self.summary, "target": self.target}
+                "summary": self.summary, "target": self.target, **({} if self.params is None else {"params": self.params})}
 
 
 # Звідки прийшла дія агента (AH-238): {"chat": розмова, "approval": запит на дозвіл, "rows": що вже записано}. Ставить вхід
@@ -134,8 +135,9 @@ class Journal:
 
 
 class ActionRegistry:
-    def __init__(self, journal: Journal, log, intents: pathlib.Path | None = _INTENTS):
-        self.journal = journal
+    def __init__(self, journal: Journal, log, intents: pathlib.Path | None = _INTENTS, mask: Callable[[dict], dict] = dict):
+        """mask — параметри дії такими, якими їх можна записати: схоже на секрет приховано (AH-340)."""
+        self.journal, self._mask = journal, mask
         self.log = log
         self._actions: dict[str, Action] = {}
         self._running: set[str] = set()
@@ -276,6 +278,7 @@ class ActionRegistry:
     def register(self, action: Action):
         if action.risk not in RISKS:
             raise ValueError(f"невідомий рівень ризику: {action.risk}")
+        action_params.check_spec(action.params)
         self._actions[action.id] = action
 
     def list(self) -> list[dict]:
@@ -297,11 +300,14 @@ class ActionRegistry:
         params = params or {}
         if action.risk != "safe" and not confirmed:
             raise PermissionError("дія потребує підтвердження")
+        if why := action_params.problem(action.params, params):
+            raise ActionError(why)
+        told = {"args": self._mask(params)} if params else {}      # окремо від полів самого журналу: назви параметрів обирає той, хто просить
         with self._lock:
             if action_id in self._running:
                 raise ActionError("Ця дія вже виконується.")
             self._running.add(action_id)
-        mark = {"id": action_id, "actor": actor, "params": params, "started": time.time()}
+        mark = {"id": action_id, "actor": actor, "params": told, "started": time.time()}
         self._mark(action_id, mark)
         try:
             result, ok = action.run(params), True
@@ -315,10 +321,10 @@ class ActionRegistry:
                 self._running.discard(action_id)
         self.log.info("дія %s (%s): %s — %s", action_id, actor, "ok" if ok else "відмова", result)
         try:
-            rec = self.journal.add(actor, action_id, ok, result, params)
+            rec = self.journal.add(actor, action_id, ok, result, told)
         except Exception as e:                 # noqa: BLE001 — журнал зайнятий чи диск повний: підсумок не має загубитись
             self.log.error("дія %s: запис у журнал не вдався (%r); підсумок допишеться після перезапуску ядра", action_id, e)
             self._mark(f"~{action_id}:{mark['started']}", dict(mark, ok=ok, result=result))
-            rec = {"ts": time.time(), "actor": actor, "action": action_id, "ok": ok, "result": result, "params": params}
+            rec = {"ts": time.time(), "actor": actor, "action": action_id, "ok": ok, "result": result, "params": told}
         self._mark(action_id, None)            # після запису в журнал: збій між ними дасть «невідомо», а не тишу
         return rec

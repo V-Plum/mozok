@@ -20,7 +20,7 @@ def work(params):
     return "готово"
 reg.register(a.Action("x.work", "Робота", "safe", "щось зробить", work))
 rec = reg.run("x.work", "ui", {"n": 1})
-check("the mark is on disk while the action runs and gone after it", during["x.work"]["actor"] == "ui" and during["x.work"]["params"] == {"n": 1} and json.loads(marks.read_text(encoding="utf-8")) == {})
+check("the mark is on disk while the action runs and gone after it", during["x.work"]["actor"] == "ui" and during["x.work"]["params"] == {"args": {"n": 1}} and json.loads(marks.read_text(encoding="utf-8")) == {})
 check("an ordinary run is journalled as before", rec["ok"] is True and rec["result"] == "готово")
 check("a refused run is a plain failure and leaves no mark", reg.run("x.work", "ui", {"boom": 1})["ok"] is False and json.loads(marks.read_text(encoding="utf-8")) == {})
 

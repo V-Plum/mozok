@@ -38,7 +38,7 @@ class RepoCheck:
             actions.register(Action(CHECK_ACTION, "Перевірити сховище restic", "confirm",
                                     "restic перечитає структуру сховища й перевірить, що знімки цілі. Нічого не змінює; "
                                     "триває кілька хвилин, копіювання в цей час не почнеться.",
-                                    check, target="Restic на NAS"))
+                                    check, target="Restic на NAS", params={"target": "string?"}))
 
     def _gone(self, st: dict) -> bool:
         """Чи скінчився процес, що вів цю перевірку. Не видно (запущена з вищими правами) — чекаємо не довше за її межу."""

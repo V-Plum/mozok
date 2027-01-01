@@ -31,6 +31,8 @@ class MozokAsks:
                 known = chat_text.known_secrets(self.facade)
                 words = [str(x) for x in (rec.get("target"), rec.get("summary"), *(e.get("note") for e in rec.get("effects") or [])) if x]
                 why = SECRET if any(r.get("hidden") for r in rec.get("shown_params") or []) or any(knows(x, known) for x in words) or holds_secret(rec.get("args"), known, *words) else ""
+                if rec.get("args") is None:      # вирішений запит, параметри якого вже стерто (AH-340): не перевірити
+                    return SECRET
             except TooBig:
                 why = LONG
             except Exception:             # noqa: BLE001 — не перевірили: вважаємо, що секрет є

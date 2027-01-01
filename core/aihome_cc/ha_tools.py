@@ -17,7 +17,7 @@ import time
 import urllib.error
 import urllib.parse
 
-from . import ha_replay, paths
+from . import approval_params, ha_replay, paths
 from .home import HomeError, link
 from .ha_base import HaToolError, KINDS, NotLoaded, Refused, Stale, Unsure, _cid, _dump, _hash, _kind, _name, _no, _slug, _title
 from .ha_check import _check_config, _entity_fields, _object_guard, _plan_call, call_problem, validate
@@ -227,7 +227,8 @@ def _deleted(kind: str) -> set[str]:
 def mcp_rule(tool: str, clean: dict, title: str, target: str) -> dict | None:
     """Сталий дозвіл — лише для буденного: та сама служба на ті самі світло, медіа чи клімат. Тексти автоматизацій — щоразу."""
     if tool == "ha_call" and clean["entities"] and all(e.split(".")[0] in ("light", "media_player", "fan", "climate", "input_boolean") for e in clean["entities"]):
-        return {"key": f"ha_call:{clean['service']}:{','.join(sorted(clean['entities']))}", "title": clean["service"], "target": target}
+        # З рівно тими самими даними (AH-340): «яскравість 10» не дозволяє «яскравість 100», а дозвіл без даних — виклику з даними.
+        return approval_params.rule(f"ha_call:{clean['service']}:{','.join(sorted(clean['entities']))}", clean["data"], clean["service"], target)
     return None
 
 

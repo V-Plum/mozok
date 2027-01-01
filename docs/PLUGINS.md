@@ -138,7 +138,7 @@ jobs:
 | `api.data_dir` | шлях для даних плагіна (теку створіть самі) |
 | `api.log` | журнал ядра |
 | `api.check(id, title, group, prefixes, ok_text, run, summary="")` | перевірка; `run(wd, memory, authoritative)` повертає `[(ключ, текст)]` або `None` |
-| `api.action(id, title, risk, summary, run, target="", preview=None)` | дія; `run(params)` повертає текст або кидає `ActionError`; `preview(params)` — рядки «що сталося б» для запиту власникові, лише читає |
+| `api.action(id, title, risk, summary, run, target="", preview=None, params=None)` | дія; `run(params)` повертає текст або кидає `ActionError`; `preview(params)` — рядки «що сталося б» для запиту власникові, лише читає; `params` — що дія приймає, напр. `{"force": "boolean?"}` (`string`, `integer`, `number`, `boolean`, `object`, `array`, `null`, через `\|`; `?` — необов'язковий), `{}` — нічого: решту ядро відхилить ще до запиту. Без `params` приймається все, тож перевіряйте самі: `bool("false")` — це `True` |
 | `api.job({...})` | завдання, як у YAML |
 | `api.engine(клас, title, interval_sec)` | двигун: клас від `api.Engine` із `name` і `tick()`, що повертає словник |
 | `api.status(group, fn)` | рядки огляду: `fn(телеметрія)` повертає `[{id, title, state, detail, actions}]` |

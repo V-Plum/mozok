@@ -1,0 +1,79 @@
+"""AH-340: дія каже, які параметри приймає; дозвіл на виклик знає дані; журнал, стан і файл запитів не тримають зайвого."""
+import json, logging, pathlib, tempfile, types
+import _env  # noqa: F401 — ізольована тека даних
+from aihome_cc import action_params as P, actions as A, agent_gateway as g, approval_params as ap, builtin_actions, ha_ops_mcp, ha_tools as h, state as st, terminal_text, tg_request
+from aihome_cc.standing_rules import Rules
+
+ok = fail = 0
+def check(name, cond):
+    global ok, fail
+    ok, fail = ok + bool(cond), fail + (not cond)
+    if not cond: print("FAIL", name)
+def no(fn, *a, **k):
+    try: fn(*a, **k)
+    except (g.GatewayError, A.ActionError, ValueError, ha_ops_mcp.OpsError) as e: return str(e)
+    return ""
+tmp, log, SEC = pathlib.Path(tempfile.mkdtemp()), logging.getLogger("t"), "Kalyna77" + "secret"; log.setLevel(logging.CRITICAL)
+sent, ran, clock = [], [], [1000.0]
+f = types.SimpleNamespace(journal=A.Journal(tmp / "j.jsonl"), telegram=types.SimpleNamespace(send=sent.append, _app_token=lambda: ""), config={"approvals.telegram": True})
+f.actions = A.ActionRegistry(f.journal, log, tmp / "i.json", mask=lambda p: ap.masked(f, p))
+def act(i, params=None, risk="confirm"): f.actions.register(A.Action(i, "Дія", risk, "опис", lambda p: ran.append(p) or "готово", target="Ціль", params=params))
+act("old"); act("none", {}); act("typed", {"force": "boolean?", "n": "integer|null?", "name": "string"}); act("safe", {"note": "string?"}, "safe")
+store = g.Approvals(tmp / "a.json", now=lambda: clock[0]); gw = f.gateway = g.AgentGateway(f, log, approvals=store, rules=Rules(tmp / "r.json"))
+call = lambda i, p=None: gw.call("action_run", {"id": i, "params": p or {}}, "mcp:a")      # noqa: E731
+
+# ---- опис параметрів ----
+S = {"force": "boolean?", "n": "integer|null?", "name": "string"}
+check("fits", not any(P.problem(S, p) for p in ({"name": ""}, {"name": "x", "force": False, "n": None}, {"name": "x", "n": 3})))
+check("does not fit", all(P.problem(S, p) for p in ({}, {"name": 1}, {"name": "x", "force": "false"}, {"name": "x", "force": 1}, {"name": "x", "n": True}, {"name": "x", "n": 1.5}, {"name": "x", "z": 1})))
+check("no description: everything, as before; an empty one: nothing", P.problem(None, {"x": 1}) == "" and P.problem({}, {}) == "" and "x" in P.problem({}, {"x": 1}))
+check("a bad description does not load", all(no(act, "bad", s) for s in ({"x": "bool"}, {"x": "string??"}, {"x": ""}, {"x": 5}, ["x"])) and "bad" not in {a["id"] for a in f.actions.list()})
+check("the agent sees what an action takes", {a["id"]: a.get("params") for a in gw.call("actions_list", {}, "mcp:a")["result"]["actions"]} == {"old": None, "none": {}, "typed": S, "safe": {"note": "string?"}})
+check("refused before the owner is asked", "force" in no(call, "typed", {"name": "x", "force": "false"}) and no(call, "none", {"x": 1}) and "force" in no(gw.call, "dry_run", {"tool": "action_run", "args": {"id": "typed", "params": {"name": "x", "force": 0}}}, "mcp:a") and not store.pending())
+check("…and from the window too", no(f.actions.run, "typed", "ui", {"name": 5}, True) and not ran and f.actions.running() == [])
+builtin_actions.register(types.SimpleNamespace(actions=types.SimpleNamespace(register=lambda a: ran.append(a.params)), telegram=None, run_engine_now=None)); check("the core's own actions take nothing", ran and all(p == {} for p in ran)); ran.clear()
+
+# ---- журнал і файли ----
+r = call("old", {"password": SEC, "mode": "швидко", "title": "підробка"}); gw.decide(r["approval_id"], True, "ui"); row = f.journal.tail(1)[0]
+check("the action got what the owner approved", ran == [{"password": SEC, "mode": "швидко", "title": "підробка"}])
+check("the journal: parameters apart, the secret hidden", row["params"]["args"] == {"password": "•••", "mode": "швидко", "title": "підробка"} and "title" not in row["params"] and SEC not in (tmp / "j.jsonl").read_text(encoding="utf-8"))
+check("agents read the journal without them", "швидко" not in json.dumps(gw.call("journal", {}, "mcp:b")["result"], ensure_ascii=False) and any(e["action"] == "old" for e in gw.call("journal", {}, "mcp:b")["result"]["entries"]))
+seen = []; f.actions.register(A.Action("peek", "Д", "safe", "", lambda p: seen.append((tmp / "i.json").read_text(encoding="utf-8")) or "ок")); f.actions.run("peek", "ui", {"password": SEC}); check("…nor does the mark of a running action hold it", seen and SEC not in seen[0])
+check("masked: the original stays, lists and pairs too", (lambda p: (ap.masked(f, p), p))({"l": ["a", {"name": "password", "value": SEC}], "k": 1}) == ({"l": ["•••", {"name": "•••", "value": "•••"}], "k": 1}, {"l": ["a", {"name": "password", "value": SEC}], "k": 1}) and ap.masked(f, {}) == {})
+keep = ap.chat_text.known_secrets; ap.chat_text.known_secrets = lambda _f=None: 1 / 0; check("could not check: all hidden", ap.masked(f, {"x": "y"}) == {"•••": "•••"}); ap.chat_text.known_secrets = lambda _f=None: ["abcdef123"]; check("a secret for a name: all hidden", ap.masked(f, {"abcdef123": 1}) == {"•••": "•••"}); ap.chat_text.known_secrets = keep
+disk = lambda: {x["id"]: x for x in json.loads((tmp / "a.json").read_text(encoding="utf-8"))}      # noqa: E731
+check("a decided request keeps its parameters for a while", "args" in disk()[r["approval_id"]])
+d = call("old", {"q": 1}); gw.decide(d["approval_id"], False, "ui"); e = call("old", {"q": 2}); clock[0] += 901; store.pending(); w = call("old", {"q": 3}); store.pending()
+check("…then not; the waiting one keeps them", "args" not in disk()[r["approval_id"]] and "args" not in disk()[d["approval_id"]] and disk()[w["approval_id"]]["args"]["params"] == {"q": 3} and disk()[r["approval_id"]]["shown_params"][0]["value"] == "•••")
+clock[0] += 901; store.pending(); clock[0] += 901; store.pending(); check("…an expired one as well", "args" not in disk()[e["approval_id"]] and "args" not in disk()[w["approval_id"]])
+asks = tg_request.MozokAsks(f, lambda s: s, "uk", lambda s: s.split("\n")); check("Telegram cannot check what is gone: not shown", asks._why_not(store.get(d["approval_id"])) == tg_request.SECRET)
+run1 = call("old", {"q": 9}); gw.approvals.decide(run1["approval_id"], True, "ui"); clock[0] += 5000; store.pending(); check("one still being carried out keeps them", "args" in disk()[run1["approval_id"]])
+
+# ---- стан для інших агентів ----
+p = call("old", {"note": "слова агента"}); keep_build, st.build = st.build, lambda _f: {"approvals": store.pending(), "inbox": [1], "x": 1}
+s = gw.call("state", {}, "mcp:b")["result"]; st.build = keep_build
+check("another agent sees that a request waits, not its words", "слова агента" not in json.dumps(s, ensure_ascii=False) and s["approvals"][-1]["title"] == "Дія" and s["x"] == 1 and "inbox" not in s)
+
+# ---- сталий дозвіл на виклик Home Assistant ----
+rule = lambda data, service="light.turn_on", ents=("light.hall",): h.mcp_rule("ha_call", {"service": service, "entities": list(ents), "data": data}, "", "Хол")      # noqa: E731
+check("no data: the same key as before", rule({}) == {"key": "ha_call:light.turn_on:light.hall", "title": "light.turn_on", "target": "Хол"})
+check("with data: for exactly those, and it says which", len({rule(x)["key"] for x in ({}, {"brightness_pct": 10}, {"brightness_pct": 100}, {"brightness_pct": "10"})}) == 4 and rule({"brightness_pct": 10})["target"] == "Хол (brightness_pct = 10)")
+check("the order does not matter; a secret or a long one: no permission", rule({"a": 1, "b": 2})["key"] == rule({"b": 2, "a": 1})["key"] and rule({"password": SEC}) is None and rule({"x": "я" * 400}) is None)
+long = rule({"text": "скажи\nщось"}); check("the journal names it without the agent's words", ap.journal_rule(long) == ("light.turn_on — Хол", {"rule": long["target"]}) and ap.journal_rule(rule({})) == ("light.turn_on — Хол", None) and ap.journal_rule({"key": "ha_call:x?{зіпсоване", "title": "t", "target": "слова"}) == ("t", {"rule": "слова"}))
+check("nor does a device without the full level see them", "щось" not in json.dumps(ap.slim_rules([long], "act"), ensure_ascii=False) and ap.slim_rules([long], "full") == [long] and ap.slim_row({"action": "mcp.rule", "params": {"rule": "x", "args": {}, "chat": "c"}})["params"] == {"chat": "c"} and ap.slim_row({"params": None}) == {"params": None})
+q = call("old", {"who": "той"}); gw.decide(q["approval_id"], True, "ui", True); gw.rule_errands(gw.rules.list()[-1]["key"], True, "ui"); gw.revoke(gw.rules.list()[-1]["key"], "ui")
+rows = [e for e in f.journal.tail(20) if e["action"] == "mcp.rule"]; check("given, allowed in errands, revoked: three rows, the words only in the parameters", len(rows) == 3 and not any("той" in e["result"] for e in rows) and all("той" in e["params"]["rule"] for e in rows))
+
+# ---- оновлення: рівно та версія; висновок видно ----
+plan = {"entity": "update.x", "from": "1", "to": "2", "risk": "confirm", "title": "Оновити X", "target": "X"}; started = []
+fo = types.SimpleNamespace(ops=types.SimpleNamespace(plan_update=lambda e: dict(plan), start=lambda p, by: started.append(p["to"]) or {"id": "op"}))
+clean = ha_ops_mcp.mcp_plan(fo, "update_install", {"entity": "update.x"})[0]; ha_ops_mcp.mcp_execute(fo, "update_install", clean, "a"); plan["to"] = "3"
+check("the approved version is installed, a newer one is not", clean == {"entity": "update.x", "to": "2"} and started == ["2"] and "версія змінилась" in no(ha_ops_mcp.mcp_execute, fo, "update_install", clean, "a") and started == ["2"])
+check("the verdict is on the card word for word", ap.rows(f, "update_review", {"entity": "update.x", "version": "2", "risk": "low", "why": "дрібне", "benefit": ""}) == [{"name": "version", "value": '"2"'}, {"name": "risk", "value": '"low"'}, {"name": "why", "value": '"дрібне"'}])
+
+# ---- сповіщення й текст у термінал ----
+mute = lambda m: gw.call("notifications_mute", {"minutes": m}, "mcp:a")      # noqa: E731
+check("minutes are whole: half a minute is not «until cancelled»", all(no(mute, m) for m in (0.5, 1.5, float("nan"), float("inf"), True, -1)) and store.get(mute(60.0)["approval_id"])["args"] == {"minutes": 60})
+check("nothing unseen is typed", terminal_text.one_line("a\x1b[2J\x9b31m\u202eb\u2028c\u200bd\U000e0041\ufe01") == "a [2J 31m b c d" and terminal_text.one_line("👨\u200d👩 ok\ufe0f") == "👨\u200d👩 ok\ufe0f" and terminal_text.one_line("\u200b\n") == "")
+check("a target that looks like a password does not go to the chat", SEC not in ap.for_chat(f, {"title": "Дія", "target": f"password={SEC}"}) and ap.for_chat(f, {"title": "Дія", "target": "Ціль"}) == "Дія: Ціль" and sent and sent[0].startswith("Mozok: mcp:a просить дозволу — Дія: Ціль."))
+print(f"{ok} ok, {fail} fail"); raise SystemExit(1 if fail else 0)

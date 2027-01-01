@@ -115,10 +115,11 @@ class Api:
         reg.register(Check(id, title, group, tuple(prefixes), ok_text, run, summary))
         self._rec["checks"] += 1
 
-    def action(self, id, title, risk, summary, run, target="", preview=None) -> None:
-        """preview(params) → рядки «що сталося б» для запиту власникові (AH-232): лише читає, нічого не виконує."""
+    def action(self, id, title, risk, summary, run, target="", preview=None, params=None) -> None:
+        """preview(params) → рядки «що сталося б» для запиту власникові (AH-232): лише читає, нічого не виконує.
+        params — які параметри приймає дія: {"назва": "boolean?"}, {} — жодних; решту ядро відхилить (AH-340)."""
         from .actions import Action
-        self.facade.actions.register(Action(id, title, risk, summary, run, target=target, preview=preview))
+        self.facade.actions.register(Action(id, title, risk, summary, run, target=target, preview=preview, params=params))
         self._rec["actions"] += 1
 
     def job(self, definition: dict) -> None:
@@ -533,7 +534,7 @@ class Plugins:
                 raise ActionError(f"Home Assistant не виконав дію: {e}") from None
             return str(a.get("done") or "Виконано.")
         api.action(f"{api.id}.{a['id']}", str(a["title"]), risk, str(a.get("summary") or f"Викличе {a['service']} у Home Assistant."),
-                   run, target=str(a.get("target_name") or ids or a["service"]), preview=preview)
+                   run, target=str(a.get("target_name") or ids or a["service"]), preview=preview, params={})
 
     # ---- рядки огляду ----
     def items(self, telemetry: dict) -> dict[str, list]:

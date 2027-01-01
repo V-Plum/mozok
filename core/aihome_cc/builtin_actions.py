@@ -21,7 +21,7 @@ def register(facade) -> None:
     reg(Action("telegram.test", "Надіслати тестове", "confirm",
                "У чат Telegram, куди йдуть сповіщення, прийде одне коротке тестове повідомлення. "
                "Його побачать усі учасники чату.",
-               telegram_test, target="чат сповіщень у Telegram"))
+               telegram_test, target="чат сповіщень у Telegram", params={}))
     reg(Action("watchdog.run_now", "Перевірити зараз", "safe",
                "Позачергова перевірка вартового: Home Assistant, інтеграції та решта ввімкнених перевірок.",
-               run_watchdog))
+               run_watchdog, params={}))

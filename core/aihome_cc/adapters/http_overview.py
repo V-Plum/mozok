@@ -7,7 +7,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocketDisconnect
 
-from .. import i18n, safe_json, state as state_mod
+from .. import approval_params, i18n, safe_json, state as state_mod
 from ..actions import ActionError
 from ..facade import ServiceFacade
 from .http_base import AGENT_ROWS, ORIGINS, OWNER_ONLY, PING_SEC, PUSH_SEC, _Json, _num
@@ -55,6 +55,7 @@ def routes(facade: ServiceFacade, g) -> list:
             return _Json({"entries": await run_in_threadpool(facade.journal.tail, limit)})
         rows = await run_in_threadpool(facade.journal.tail, 500)      # без рядків про розмови, доручення й сесії агентів
         def slim(e):                                                  # з якої розмови й запиту — не для цього пристрою; причину невдачі «лише перегляд» не бачить і в запитах
+            e = approval_params.slim_row(e)
             p = {k: v for k, v in (e.get("params") or {}).items() if k not in ("chat", "approval")}
             if str(e.get("action", "")).startswith("failed.") and level_of(r) == "view":
                 return dict(e, params={k: v for k, v in p.items() if k != "error"}, result=f"{p.get('title', '')} — {p.get('target', '')}")

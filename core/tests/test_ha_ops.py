@@ -338,7 +338,7 @@ check("mcp: bad params", denied(gw, "update_install", {}, "entity") and denied(g
 r = gw.call("update_install", {"entity": "update.zigbee2mqtt_update"}, "mcp:a")
 check("mcp: add-on update → approval, nothing sent yet", r["status"] == "approval_required" and r["title"] == "Оновити Zigbee2MQTT" and ha.calls == [] and ops.runs == [])
 ap = gw.approvals.pending()[0]
-check("mcp: approval is one-off (no standing rule), same level as the app", ap["rule"] is None and ap["risk"] == "confirm" and ap["args"] == {"entity": "update.zigbee2mqtt_update"} and "2.14.4 → 2.15.0" in ap["summary"])
+check("mcp: approval is one-off (no standing rule), same level as the app", ap["rule"] is None and ap["risk"] == "confirm" and ap["args"] == {"entity": "update.zigbee2mqtt_update", "to": "2.15.0"} and "2.14.4 → 2.15.0" in ap["summary"])
 done = gw.decide(ap["id"], True, "ui")
 run_ = settle(ops)
 check("mcp: after approval the supervised run starts and finishes", done["state"] == "done" and "ops_status" in done["result"] and run_["state"] == "done" and run_["by"].startswith("mcp:a")

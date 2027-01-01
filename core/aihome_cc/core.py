@@ -7,7 +7,7 @@ import sys
 import threading
 import time
 
-from . import jobs_state, owner, paths, startup, systemd_sockets
+from . import approval_params, jobs_state, owner, paths, startup, systemd_sockets
 from . import APP_NAME, OWNER_KEY, __version__
 from .config import Config
 from .logging_setup import setup as setup_log
@@ -135,7 +135,7 @@ class AppCore:
         if brought:
             self.facade.journal.add("ядро", "profile.import", brought.startswith("Налаштування перенесено"), brought)
         jobs_state.tell(self.facade, self.log)       # AH-260, AH-311
-        self.facade.actions = ActionRegistry(self.facade.journal, self.log)
+        self.facade.actions = ActionRegistry(self.facade.journal, self.log, mask=lambda p: approval_params.masked(self.facade, p))
         builtin_actions.register(self.facade)
         for action, ok, text in self.facade.web.notes:                         # що печатка сказала про файли доступу з мережі
             self.facade.journal.add("ядро", action, ok, text)
@@ -227,7 +227,7 @@ class AppCore:
             self.engines.append(collector)
             self.facade.actions.register(Action("collector.restart", "Перезапустити колектор", "confirm",
                                                 "Процес колектора запише буфер, завершиться й стартує знову. Пропущене за цей час він "
-                                                "дочитає з історії Home Assistant.", lambda _p: collector.restart(), target="Колектор подій"))
+                                                "дочитає з історії Home Assistant.", lambda _p: collector.restart(), target="Колектор подій", params={}))
         self.radio = radio.RadioWatch(self.facade, self.log)          # AH-180: ланцюг MQTT → Zigbee → Thread
         radio.register(self.facade.checks, self.radio)
         self.engines.append(self.radio)

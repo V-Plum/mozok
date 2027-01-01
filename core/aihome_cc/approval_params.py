@@ -101,9 +101,36 @@ def _secret(params: dict, found: list, known) -> list[bool]:
     return [True] * len(found) if holds_secret(left, known) else out
 
 
+def masked(facade, params: dict) -> dict:
+    """Параметри для журналу (AH-340): назви й значення як є, схоже на секрет — приховано. Не перевірили — приховано все."""
+    if not params:
+        return {}
+    try:
+        found, known = _leaves(params), chat_text.known_secrets(facade)
+        out = copy.deepcopy(params)
+        if any(chat_text.mask(n, known) != n for _p, _o, n, _v in found):
+            return {HIDDEN: HIDDEN}
+        for (path, *_), hide in zip(found, _secret(params, found, known)):
+            if hide:
+                at = out
+                for step in path[:-1]:
+                    at = at[step]
+                at[path[-1]] = HIDDEN
+        return out
+    except Exception:                 # noqa: BLE001
+        return {HIDDEN: HIDDEN}
+
+
+def _told(tool: str, args: dict) -> dict:
+    """Що з прохання агента не сказано назвою, ціллю й описом: параметри дії й висновок про оновлення (його слова)."""
+    if tool == "update_review":
+        return {k: v for k, v in args.items() if k != "entity" and v}
+    return (args.get("params") or {}) if tool == "action_run" else {}
+
+
 def rows(facade, tool: str, args: dict) -> list[dict]:
     """Перелік для картки: [{name, value, hidden?}]. Порожньо — дія без параметрів або інструмент описує свої сам."""
-    params = args.get("params") if tool == "action_run" else None
+    params = _told(tool, args)
     if not params:
         return []
     found = _leaves(params)
@@ -116,15 +143,45 @@ def rows(facade, tool: str, args: dict) -> list[dict]:
     return [{"name": n, "value": HIDDEN, "hidden": True} if s else {"name": n, "value": _text(row[3])} for n, row, s in zip(names, found, secret)]
 
 
-def rule(aid: str, params: dict, title: str, target: str) -> dict | None:
-    """Сталий дозвіл на дію. З параметрами — лише на рівно такі самі; None — такого дозволу дати не можна."""
+def _with(params: dict) -> str:
+    return " (" + ", ".join(f"{n} = {_text(v)}" for _p, _o, n, v in _leaves(params)).replace("\n", "\\n") + ")"
+
+
+def rule(base: str, params: dict, title: str, target: str) -> dict | None:
+    """Сталий дозвіл на дію чи виклик base. З параметрами — лише на рівно такі самі; None — такого дозволу дати не можна."""
     if not params:
-        return {"key": f"action_run:{aid}", "title": title, "target": target}
+        return {"key": base, "title": title, "target": target}
     text = json.dumps(params, ensure_ascii=False, sort_keys=True, default=str)
     if len(text) > MAX_KEY or holds_secret(params, (), text):
         return None
-    told = ", ".join(f"{n} = {_text(v)}" for _p, _o, n, v in _leaves(params)).replace("\n", "\\n")
-    return {"key": f"action_run:{aid}?{text}", "title": title, "target": f"{target} ({told})"}
+    return {"key": f"{base}?{text}", "title": title, "target": target + _with(params)}
+
+
+def for_chat(facade, rec: dict) -> str:
+    """Дія й ціль для звичайного сповіщення в Telegram: ціль інколи називає агент, тож схожого на пароль чат не отримує."""
+    text = f"{rec['title']}: {rec['target']}"
+    try:
+        return rec["title"] if holds_secret({"text": text}, chat_text.known_secrets(facade), text) else text
+    except Exception:                 # noqa: BLE001 — не перевірили: вважаємо, що секрет є
+        return rec["title"]
+
+
+def journal_rule(r: dict) -> tuple[str, dict | None]:
+    """Сталий дозвіл для журналу: (рядок, параметри запису). Слова агента — у параметрах: рядок бачать і ті, кому їх не показуємо."""
+    if "?" not in r["key"]:
+        return f"{r['title']} — {r['target']}", None
+    try:
+        tail = _with(json.loads(r["key"].split("?", 1)[1]))
+        target = r["target"][:-len(tail)] if r["target"].endswith(tail) else ""
+    except (ValueError, AttributeError, TypeError):
+        target = ""
+    return r["title"] + (f" — {target}" if target else ""), {"rule": r["target"]}
+
+
+def slim_row(row: dict) -> dict:
+    """Рядок журналу для агентів і пристроїв без повного рівня: без параметрів, які хтось дав дії (їх міг написати агент)."""
+    p = row.get("params")
+    return dict(row, params={k: v for k, v in p.items() if k not in ("args", "rule")}) if isinstance(p, dict) else row
 
 
 def unseen(rec: dict) -> bool:
@@ -134,5 +191,5 @@ def unseen(rec: dict) -> bool:
 
 def slim_rules(rules, level: str) -> list[dict]:
     """Перелік сталих дозволів для пристрою без повного рівня: параметри писав агент, тож тут лише назва."""
-    return [dict(r, key=f"{r['key'].split('?', 1)[0]}?{i}", target="") if r["key"].startswith("action_run:") and "?" in r["key"] else r
+    return [dict(r, key=f"{r['key'].split('?', 1)[0]}?{i}", target="") if r["key"].startswith(("action_run:", "ha_call:")) and "?" in r["key"] else r
             for i, r in enumerate(rules or [])] if level != "full" else rules

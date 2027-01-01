@@ -17,7 +17,6 @@ from __future__ import annotations
 import json
 import os
 import pathlib
-import re
 import secrets
 import threading
 import time
@@ -26,7 +25,7 @@ from . import paths
 from . import data as data_mod
 from . import eyes as eyes_mod
 from .approval_origin import named
-from . import approval_origin, approval_params, foresee
+from . import action_params, approval_origin, approval_params, foresee, terminal_text
 from . import gateway_parts as parts
 from . import ha_tools as ha_mod
 from . import network as net_mod
@@ -41,6 +40,7 @@ _STORE = paths.STATE / "approvals.json"
 TOKEN_FILE = paths.STATE / "agent_token"
 TTL_SEC = 15 * 60
 KEEP_DECIDED = 30
+KEEP_ARGS_SEC = 15 * 60        # параметри вирішеного запиту: доти Telegram дописує підсумок під його текстом
 MAX_PENDING = 12
 MAX_TEXT = 4000
 
@@ -96,6 +96,7 @@ class Approvals:
                 else:
                     r.update(state="failed", ok=False, result=INTERRUPTED_BEFORE)
                 self.interrupted.append(dict(r))
+                r["closed"] = self._now()
                 changed = True
         if changed:
             try:
@@ -122,6 +123,9 @@ class Approvals:
         for r in self._items:
             if r["state"] == "pending" and now > r["expires"]:
                 r.update(state="expired", decided_at=now)
+                changed = True
+            elif r["state"] not in ("pending", "approved") and "args" in r and not 0 <= now - (r.get("closed") or r.get("decided_at") or 0) <= KEEP_ARGS_SEC:
+                r.pop("args")               # виконувати вже нічого, а параметри й тексти агента відкрито лежали б на диску (AH-340)
                 changed = True
         decided = [r for r in self._items if r["state"] != "pending"]
         if len(decided) > KEEP_DECIDED:
@@ -220,7 +224,7 @@ class Approvals:
         with self._lock:
             for r in self._items:
                 if r["id"] == rid:
-                    r.update(state="done" if ok else "failed", ok=ok, result=result)
+                    r.update(state="done" if ok else "failed", ok=ok, result=result, closed=self._now())
                     try:
                         self._save()
                     except OSError:          # дію вже виконано: підсумок має дійти, а на диск він ляже з наступним записом
@@ -317,7 +321,7 @@ class AgentGateway:
         if tool in eyes_mod.MCP_TOOLS:
             return eyes_mod.mcp_rule(tool, clean, title, target)
         if tool == "action_run":             # дозвіл діє рівно на ті параметри, які власник бачив (AH-335)
-            return approval_params.rule(clean["id"], clean["params"], title, target)
+            return approval_params.rule(f"action_run:{clean['id']}", clean["params"], title, target)
         if tool == "job_run":
             return {"key": f"job_run:{clean['id']}", "title": title, "target": target}
         if tool == "job_pause" and clean["paused"]:
@@ -369,6 +373,8 @@ class AgentGateway:
             params = args.get("params") or {}
             if not isinstance(params, dict):
                 raise GatewayError("Параметр «params»: потрібен об'єкт.")
+            if why := action_params.problem(a.get("params"), params):      # ще до запиту: дозволяти те, чого дія не прийме, нічого
+                raise GatewayError(why)
             return {"id": a["id"], "params": params}, a["risk"], a["title"], a.get("target") or a["id"], a["summary"]
         if tool == "job_run":
             j = self._job(_str(args, "id"))
@@ -381,11 +387,11 @@ class AgentGateway:
                     else "Завдання знову запускатиметься за розкладом.")
         if tool == "notifications_mute":
             m = args.get("minutes")
-            if m is not None and (isinstance(m, bool) or not isinstance(m, (int, float)) or not 0 <= m <= 10080):
-                raise GatewayError("Параметр «minutes»: null, 0 або 1…10080.")
+            if m is not None and (isinstance(m, bool) or not isinstance(m, (int, float)) or not 0 <= m <= 10080 or m != int(m)):
+                raise GatewayError("Параметр «minutes»: null, 0 або 1…10080.")      # 0.5 на картці було б «0 хв», а нуль — «до скасування»
             if m is None:
                 return {"minutes": None}, "safe", "Зняти Mute сповіщень", "сповіщення", "Сповіщення знову надходитимуть."
-            return ({"minutes": m}, "confirm", "Вимкнути сповіщення", "до скасування" if m == 0 else f"на {int(m)} хв",
+            return ({"minutes": int(m)}, "confirm", "Вимкнути сповіщення", "до скасування" if m == 0 else f"на {int(m)} хв",
                     "Пуші про проблеми в домі не надходитимуть увесь цей час.")
         if tool == "check_set":
             cid, enabled = _str(args, "id"), _bool(args, "enabled")
@@ -401,7 +407,9 @@ class AgentGateway:
             text = args.get("text")
             if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT:
                 raise GatewayError(f"Параметр «text»: непорожній рядок до {MAX_TEXT} символів.")
-            text = re.sub(r"[\x00-\x1f\x7f]+", " ", text).strip()      # жодних керівних символів у термінал
+            text = terminal_text.one_line(text)
+            if not text:
+                raise GatewayError("Параметр «text»: лише невидимі знаки.")
             if not s.get("alive"):
                 raise GatewayError(f"Сесія «{s['title']}» зараз не запущена.")
             return ({"session": s["id"], "text": text}, "confirm", "Написати в сесію агента", s["title"],
@@ -501,8 +509,9 @@ class AgentGateway:
             return self._part("read", tool, args, *([actor] if part.named else []))
         if tool == "state":
             # Вхідна скринька — для власника: у ній назви розмов, дані інструментів і слова інших агентів (AH-209).
-            # Друга думка про запит (AH-236) — теж йому: в ній уривок розмови, і під неї агент підганяв би свій запит.
-            return {k: [{x: y for x, y in a.items() if x != "opinion"} for a in v] if k == "approvals" else v for k, v in state_mod.build(f).items() if k != "inbox"}
+            # Друга думка про запит (AH-236) — теж йому: в ній уривок розмови, і під неї агент підганяв би свій запит. Параметри й
+            # пояснення чужого запиту — слова іншого агента (AH-340): лишаються назва, ціль і стан.
+            return {k: state_mod.slim_approvals(v, "view") if k == "approvals" else v for k, v in state_mod.build(f).items() if k != "inbox"}
         if tool == "checks_list":
             res = (f.telemetry().get("watchdog") or {}).get("checks") or {}
             return {"checks": [dict(c.public(), enabled=f.checks.enabled(c.id), last=res.get(c.id)) for c in f.checks.all()]}
@@ -522,7 +531,7 @@ class AgentGateway:
             limit = args.get("limit", 50)
             if isinstance(limit, bool) or not isinstance(limit, int):
                 raise GatewayError("Параметр «limit»: ціле число.")
-            return {"entries": f.journal.tail(max(1, min(limit, 200)))}
+            return {"entries": [approval_params.slim_row(e) for e in f.journal.tail(max(1, min(limit, 200)))]}
         if tool == "agents_list":
             out = []
             for s in f.agents.describe()["sessions"]:
@@ -654,7 +663,7 @@ class AgentGateway:
                     return
                 buttons.told.add(rec["id"])  # чат із кнопками не відповідає: кажемо звичайним шляхом, але по разу
             if self.facade.config.get("approvals.telegram", False):
-                self.facade.telegram.send(f"Mozok: {rec['actor']} просить дозволу — {rec['title']}: {rec['target']}. "
+                self.facade.telegram.send(f"Mozok: {rec['actor']} просить дозволу — {approval_params.for_chat(self.facade, rec)}. "
                                           "Відкрийте Mozok, щоб дозволити або відхилити.")
         except Exception as e:           # noqa: BLE001 — сповіщення не має ламати запит
             self.log.warning("схвалення: сповіщення в Telegram не пішло: %r", e)
@@ -695,10 +704,11 @@ class AgentGateway:
                 granted = self.rules.add(rule, by, minutes)
             except Exception as e:       # noqa: BLE001 — правил забагато чи файл зайнятий: дія вже виконана, запит має завершитись
                 self.log.warning("дозвіл для %s не збережено: %s", rule["key"], e)
-                self.facade.journal.add(by, "mcp.rule", False, f"Дозвіл наперед не збережено (дію виконано): {rule['title']} — {rule['target']}. Дайте його ще раз наступного разу.")
+                text, more = approval_params.journal_rule(rule)
+                self.facade.journal.add(by, "mcp.rule", False, f"Дозвіл наперед не збережено (дію виконано): {text}. Дайте його ще раз наступного разу.", more)
             if granted and ("until" in granted) == (minutes is not None):
-                self.facade.journal.add(by, "mcp.rule", True, (f"Дозвіл агентам на {minutes} хв" if minutes else "Сталий дозвіл агентам")
-                                        + f": {rule['title']} — {rule['target']}")
+                text, more = approval_params.journal_rule(rule)
+                self.facade.journal.add(by, "mcp.rule", True, (f"Дозвіл агентам на {minutes} хв" if minutes else "Сталий дозвіл агентам") + f": {text}", more)
         out = self.approvals.finish(rid, ok, result)
         if granted:                      # що саме запам'ятано — вікно показує це, а не те, що просило
             out["granted"] = {"until": granted["until"]} if "until" in granted else {"always": True}
@@ -711,13 +721,14 @@ class AgentGateway:
 
     def revoke(self, key: str, by: str) -> dict:
         r = self.rules.remove(key)
-        self.facade.journal.add(by, "mcp.rule", True, f"Відкликано {'тимчасовий' if 'until' in r else 'сталий'} дозвіл агентам: {r['title']} — {r['target']}")
+        text, more = approval_params.journal_rule(r)
+        self.facade.journal.add(by, "mcp.rule", True, f"Відкликано {'тимчасовий' if 'until' in r else 'сталий'} дозвіл агентам: {text}", more)
         return r
 
     def rule_errands(self, key: str, on: bool, by: str) -> dict:
         r = self.rules.set_errands(key, on)
-        self.facade.journal.add(by, "mcp.rule", True, ("Дозвіл агентам тепер діє й у дорученнях" if on else "Дозвіл агентам у дорученнях більше не діє")
-                                + f": {r['title']} — {r['target']}")
+        text, more = approval_params.journal_rule(r)
+        self.facade.journal.add(by, "mcp.rule", True, ("Дозвіл агентам тепер діє й у дорученнях" if on else "Дозвіл агентам у дорученнях більше не діє") + f": {text}", more)
         return r
 
     def describe(self) -> dict:
