@@ -3,7 +3,7 @@ from __future__ import annotations
 from starlette.concurrency import run_in_threadpool
 from starlette.routing import Route
 
-from .. import i18n, state as state_mod
+from .. import approval_params, i18n, state as state_mod
 from ..actions import ORIGIN
 from ..approval_origin import origin_of
 from ..facade import ServiceFacade
@@ -18,7 +18,7 @@ def routes(facade: ServiceFacade, g) -> list:
         """Запити на схвалення для того, хто питає: без тексту агентів для пристрою без повного рівня (і у відповіді на рішення)."""
         out, lv = facade.gateway.describe(), level_of(r)
         if lv != "full":
-            out = dict(out, pending=state_mod.slim_approvals(out.get("pending"), lv), recent=state_mod.slim_approvals(out.get("recent"), lv))
+            out = dict(out, pending=state_mod.slim_approvals(out.get("pending"), lv), recent=state_mod.slim_approvals(out.get("recent"), lv), rules=approval_params.slim_rules(out.get("rules"), lv))
         if decided is not None:
             out = dict(out, decided=state_mod.slim_approvals([decided], lv)[0])
         return out

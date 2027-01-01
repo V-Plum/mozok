@@ -370,7 +370,7 @@ class TgApprove(Engine):
         if rec.get("ask"):
             return self.chats.outcome(rec) + self._where(rec)
         out = self._tr(OUTCOME.get(rec["state"], OUTCOME["expired"])) + self._where(rec)
-        res = visible(self._tr(rec.get("result") or "")).strip() if rec["state"] in ("done", "failed", "unknown") else ""
+        res = visible(self._tr(self.asks.result(rec))).strip() if rec["state"] in ("done", "failed", "unknown") else ""
         return out + (": " + cut(res, MAX_RESULT) if res else "")
 
     # ---- прохід ----

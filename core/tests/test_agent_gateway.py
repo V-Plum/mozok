@@ -65,6 +65,7 @@ class Agents:
     def _call(self, path, body=None, timeout=6.0): self.sent.append((path, body))
 
 class Tg:
+    def _app_token(self): return ""
     def __init__(self): self.msgs = []
     def send(self, text): self.msgs.append(text)
 

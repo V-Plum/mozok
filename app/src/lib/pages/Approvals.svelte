@@ -7,7 +7,7 @@
   import { locale, t } from "$lib/i18n.svelte";
   import { toolName } from "$lib/tool";
   import { questionsOf } from "$lib/types";
-  import type { InboxItem } from "$lib/types";
+  import type { Approval, InboxItem } from "$lib/types";
   import SecondOpinion from "$lib/approvals/SecondOpinion.svelte";
   import Params from "$lib/approvals/Params.svelte";
   import { steady } from "$lib/approvals/steady";
@@ -26,6 +26,8 @@
   // «Завжди» й «на годину» — сталий дозвіл агентам: це вирішує лише вікно або пристрій із повним рівнем (AH-257).
   const full = $derived(!isWeb || core.web.level === "full");
   let busy = $state<string | null>(null);
+  let opened = $state<Record<string, boolean>>({});      // запити, у яких людина відкрила приховані параметри
+  const unread = (a: Approval) => !opened[a.id] && !!a.shown_params?.some((p) => p.hidden);
   let now = $state(Date.now() / 1000);
   let seen = new Set<string>();
 
@@ -103,7 +105,7 @@
             <div class="sum code selectable">{#each a.summary.split("\n") as l, i (i)}<div class={l.startsWith("+") ? "add" : l.startsWith("-") && diff(a.summary) ? "del" : l.startsWith("⚠") ? "warn" : ""}>{l || " "}</div>{/each}</div>
           {:else}<p class="sum selectable">{a.summary}</p>{/if}
         {/if}
-        {#if a.shown_params}<Params rows={a.shown_params} />{/if}
+        {#if a.shown_params}<Params rows={a.shown_params} raw={a.args?.params} open={!!opened[a.id]} onopen={() => (opened[a.id] = true)} />{/if}
         {#if a.effects?.length}
           <div class="effects selectable"><span class="muted">{t("Якщо дозволити (стан на {t}):", { t: new Date(a.created * 1000).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }) })}</span>
             <ul>{#each a.effects as e, i (i)}<li>{e.note}</li>{/each}</ul></div>
@@ -114,7 +116,7 @@
             <Button onclick={() => decide(a.id, false)} disabled={busy !== null}>{t("Відхилити")}</Button>
             {#if a.rule && full}<Button disabled={busy !== null} onclick={() => decide(a.id, true, true)}>{t("Завжди дозволяти")}</Button>
               <span title={t("Дозволити зараз і годину виконувати цю дію без запиту. Потім агенти знову питатимуть.")}><Button disabled={busy !== null} onclick={() => decide(a.id, true, false, 60)}>{t("На годину")}</Button></span>{/if}
-            <Button kind="accent" busy={busy === a.id} disabled={busy !== null} onclick={() => decide(a.id, true)}>{t("Дозволити")}</Button>
+            <Button kind="accent" busy={busy === a.id} disabled={busy !== null || unread(a)} onclick={() => decide(a.id, true)}>{t("Дозволити")}</Button>
           </div>
         {:else}
           <p class="note">{canAct ? t("Це повідомлення одного агента іншому: вирішити запит можна у вікні Mozok або з пристрою з повним рівнем.") : t("Цей пристрій має лише перегляд. Вирішити запит можна на комп'ютері з Mozok.")}</p>

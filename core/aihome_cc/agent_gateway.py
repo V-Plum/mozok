@@ -64,6 +64,11 @@ INTERRUPTED_RUNNING = ("Ядро перезапустилось під час в
                        "повторно Mozok її не запускає.")
 
 
+def _same(a, b) -> bool:
+    """Ті самі дані дослівно: для Python true, 1 і 1.0 рівні, а дія розрізняє їх."""
+    return json.dumps(a, sort_keys=True, default=str) == json.dumps(b, sort_keys=True, default=str)
+
+
 class Approvals:
     """Запити на схвалення. Стан: pending → approved → done | failed; pending → denied | expired.
     unknown — ядро зупинилось, коли дію вже було розпочато (AH-260): виконалась вона чи ні, невідомо."""
@@ -78,6 +83,10 @@ class Approvals:
             self._items = []
         changed = False
         self.interrupted: list[dict] = []   # що застав перезапуск ядра — для журналу
+        for r in self._items:
+            if r.get("state") == "pending" and approval_params.unseen(r):      # запит зі старої версії: параметрів на картці не видно
+                r.update(state="expired", decided_at=self._now())
+                changed = True
         for r in self._items:               # ядро впало між «дозволено» й кінцем виконання — удруге не запускаємо ніколи
             if r.get("state") == "approved":
                 if r.get("started"):        # дію вже було розпочато: казати «не вдалося» було б неправдою
@@ -131,7 +140,7 @@ class Approvals:
         with self._lock:
             self._sweep()
             for r in self._items:           # той самий запит повторно — той самий запис, без дублів
-                if r["state"] == "pending" and (r["actor"], r["tool"], r["args"]) == (actor, tool, args) and (not own or (r.get("chat") or "") == chat) and (r.get("rule") is None) == (rule is None):      # запит майстра не позичає чужої кнопки «завжди»
+                if r["state"] == "pending" and (r["actor"], r["tool"]) == (actor, tool) and _same(r["args"], args) and (not own or (r.get("chat") or "") == chat) and (r.get("rule") is None) == (rule is None):      # запит майстра не позичає чужої кнопки «завжди»
                     if chat and not r.get("chat"): r["chat"] = chat; self._save()
                     return dict(r), False
             if sum(r["state"] == "pending" for r in self._items) >= MAX_PENDING:
@@ -360,8 +369,6 @@ class AgentGateway:
             params = args.get("params") or {}
             if not isinstance(params, dict):
                 raise GatewayError("Параметр «params»: потрібен об'єкт.")
-            if approval_params.too_long(params):
-                raise GatewayError("Параметри дії задовгі: власник не зміг би прочитати їх у запиті.")
             return {"id": a["id"], "params": params}, a["risk"], a["title"], a.get("target") or a["id"], a["summary"]
         if tool == "job_run":
             j = self._job(_str(args, "id"))
@@ -575,6 +582,8 @@ class AgentGateway:
                 raise GatewayError(str(e)) from e
             except Exception as e:       # noqa: BLE001 — текст помилки завдання/хоста має дійти до агента
                 raise GatewayError(str(e) or repr(e)) from e
+        if tool == "action_run":
+            approval_params.check_size(clean["params"])
         rule = None if roles_mod.asks_always(role) else self._rule(tool, clean, title, target)
         if rule and self.rules.has(rule["key"], errand):  # власник дозволив цю дію: назавжди або на час
             try:
@@ -583,7 +592,10 @@ class AgentGateway:
             except Exception as e:       # noqa: BLE001
                 raise GatewayError(str(e) or repr(e)) from e
             return {"status": "ok", "result": result}
-        rec, new = self.approvals.request(actor, tool, clean, title, target, summary, risk, rule, approval_params.rows(self.facade, tool, clean))
+        shown = approval_params.rows(self.facade, tool, clean)
+        if any(x.get("hidden") for x in shown):      # значення, схоже на секрет, у переліку дозволів лежало б відкрито
+            rule = None
+        rec, new = self.approvals.request(actor, tool, clean, title, target, summary, risk, rule, shown)
         if new:
             self.facade.journal.add(actor, "mcp.request", True, f"Запит на схвалення: {title} — {target}")
             if opinions := getattr(self.facade, "opinions", None):
@@ -623,6 +635,8 @@ class AgentGateway:
         clean, risk, title, target, summary = self._plan(tool, inner)
         if risk == "safe" and roles_mod.asks_always(role):
             risk = "confirm"
+        if tool == "action_run" and risk == "confirm":
+            approval_params.check_size(clean["params"])
         rule = self._rule(tool, clean, title, target) if risk == "confirm" and not roles_mod.asks_always(role) else None
         would = "refuse" if risk == "dangerous" else "run" if risk == "safe" or rule and self.rules.has(rule["key"], errand) else "ask"
         return {"would": would, "title": title, "target": target, "summary": summary, "effects": [] if risk == "dangerous" else self._effects(tool, clean),

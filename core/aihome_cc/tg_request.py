@@ -4,11 +4,12 @@
 лише назва, а кнопки «Дозволити» немає: вирішити, не прочитавши, не можна.
 """
 from __future__ import annotations
+import json
 import re
 import time
 
 from . import chat_text, i18n
-from .tg_secrets import holds_secret, knows
+from .tg_secrets import TooBig, holds_secret, knows
 from .tg_text import line, units, visible
 
 MAX_TEXT = 3500                  # межа Telegram — 4096 знаків UTF-16; решта — запас на підсумок
@@ -20,26 +21,38 @@ class MozokAsks:
     def __init__(self, facade, tr, lang, lines):
         """lines — як розкласти значення на рядки (спільне із запитами розмов: довга порожнеча — позначкою)."""
         self.facade, self._tr, self._lang, self._lines = facade, tr, lang, lines
-        self._safe: dict[str, tuple[bool, list]] = {}      # запит → чи немає в ньому секретів: дані запиту не міняються
+        self._seen: dict[tuple, str] = {}      # запит → чому його тут не показати: дані запиту не міняються, лише додаються наслідки
 
-    def _check(self, rec: dict) -> tuple[bool, list]:
-        rid = rec["id"]
-        if rid not in self._safe:
+    def _why_not(self, rec: dict) -> str:
+        """Чому запит не можна показати тут: SECRET, LONG або порожньо. Невдалої перевірки не запам'ятовуємо: наступного разу вона може вдатись."""
+        key = (rec["id"], json.dumps(rec.get("effects"), ensure_ascii=False, default=str))
+        if key not in self._seen:
             try:
                 known = chat_text.known_secrets(self.facade)
-                words = "\n".join(str(rec.get(k) or "") for k in ("target", "summary"))
-                ok = not (any(r.get("hidden") for r in rec.get("shown_params") or []) or knows(words, known) or holds_secret(rec.get("args"), known))
+                words = [str(x) for x in (rec.get("target"), rec.get("summary"), *(e.get("note") for e in rec.get("effects") or [])) if x]
+                why = SECRET if any(r.get("hidden") for r in rec.get("shown_params") or []) or any(knows(x, known) for x in words) or holds_secret(rec.get("args"), known, *words) else ""
+            except TooBig:
+                why = LONG
             except Exception:             # noqa: BLE001 — не перевірили: вважаємо, що секрет є
-                known, ok = [], False
-            while len(self._safe) > 60:
-                self._safe.pop(next(iter(self._safe)))
-            self._safe[rid] = (ok, known)
-        return self._safe[rid]
+                return SECRET
+            while len(self._seen) > 60:
+                self._seen.pop(next(iter(self._seen)))
+            self._seen[key] = why
+        return self._seen[key]
+
+    def result(self, rec: dict) -> str:
+        """Чим скінчилась дія — словами для Telegram; порожньо, якщо сам запит сюди не йшов або в підсумку щось схоже на секрет."""
+        text = str(rec.get("result") or "")
+        try:
+            known = chat_text.known_secrets(self.facade)
+            return "" if not text or self._why_not(rec) or knows(text, known) or holds_secret({"text": text}, known) else text
+        except Exception:                 # noqa: BLE001 — не перевірили: не показуємо
+            return ""
 
     def _params(self, rows: list[dict]) -> str:
         out = []
         for r in rows:
-            body = self._lines(str(r["value"])) if r["value"] else [self._tr("(порожньо)")]
+            body = self._lines(str(r["value"]))
             out += [f"│ {line(r['name'])}: {body[0]}"] if len(body) == 1 else [f"│ {line(r['name'])}:", *("│ │ " + x for x in body)]
         return "\n\n" + self._tr("Параметри") + ":\n" + "\n".join(out)
 
@@ -48,9 +61,12 @@ class MozokAsks:
         tr = self._tr
         who = line(i18n.tr_actor(rec["actor"], self._lang())).removeprefix("mcp:")
         text = tr("Агент просить дозволу") + f": {who}\n\n{line(tr(rec['title']))}"
-        ok, known = self._check(rec)
-        if not ok:
-            return visible(chat_text.mask(text, known)).strip() + "\n\n" + tr(SECRET), False
+        if why := self._why_not(rec):
+            try:
+                known = chat_text.known_secrets(self.facade)
+            except Exception:             # noqa: BLE001
+                known = ()
+            return visible(chat_text.mask(text, known)).strip() + "\n\n" + tr(why), False
         text += f": {line(tr(rec['target']))}"
         if rec.get("summary"):                # тут бувають слова агента: кожен рядок із рискою, порожні підряд — один
             text += "\n\n" + "\n".join("│ " + x for x in re.sub(r"\n\s*\n+", "\n\n", "\n".join(str(tr(rec["summary"])).splitlines()).strip()).split("\n"))
