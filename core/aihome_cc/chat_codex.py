@@ -12,7 +12,7 @@
 - назва інструмента, для якого власник натискає «завжди дозволяти», стала й означає рівно те, що на кнопці: мережа,
   запис у цілу теку й розширені права — окремі назви, а не «Bash» чи «Edit»;
 - незнайомий запит від Codex дістає відмову;
-- ролі (AH-235) тут не діють, тож розмова з роллю не починається, звідки б та роль не взялась.
+- розмова з роллю (AH-235, AH-301) додатково звужена: chat_codex_role.py.
 
 Режими: «питати» — пісочниця лише для читання, решта через запит; «правки без запиту» — запис у теці розмови без
 запиту, поза нею — запит; «план» — лише читання; «авто» — те саме, що правки без запиту, але дозволи розглядає сам Codex.
@@ -29,10 +29,12 @@ import secrets
 import threading
 import time
 
-from . import agent_guard, agent_roles, codex_guard, difftext, paths
+from . import agent_guard, codex_guard, codex_roles, difftext, paths
 from .agents import DEFAULT_CWD, _py
 from .chats import QUESTION_TOOL, TEXT_CAP, Chat, ChatError, _count, brief, result_text
+from .chat_codex_role import HOOK_WAIT, CodexRole
 from .codex_cli import CLIENT, login_problem
+from .skills import codex_mcp
 
 HANDSHAKE = 40.0              # с на кожну відповідь під час запуску: Codex піднімає сервери MCP користувача
 REPLY = 30.0
@@ -98,7 +100,7 @@ def _edit_input(e: dict) -> dict:
     return {"file_path": e["path"], **({"delete": True} if e["kind"] == "delete" else {}), **({"move_to": e["to"]} if e["to"] else {})}
 
 
-class CodexChat(Chat):
+class CodexChat(CodexRole, Chat):
     PROVIDER, CLI = "codex", "Codex"
 
     def __init__(self, reg, meta: dict):
@@ -126,11 +128,13 @@ class CodexChat(Chat):
         undo = base64.urlsafe_b64encode((str(self.undo_dir) if self.reg.place is None else self.reg.place.undo_folder(self.meta["id"])).encode("utf-8")).decode("ascii")
         # Codex виконує команду хука через PowerShell: без «&» шлях у лапках був би рядком, а не програмою.
         call = ("& " if os.name == "nt" else "") + " ".join(f'"{x}"' for x in (_py(), script, self.reg.agent_state))
-        out = [exe, "app-server"]
-        for event, flag in (("PreToolUse", "--undo"), ("PostToolUse", "--undo-after")):
-            out += ["-c", f'hooks.{event}=[{{matcher="*",hooks=[{{type="command",command={json.dumps(f"{call} {flag} {undo}")},timeout=15}}]}}]']
-        if self.reg.kit is not None:
-            mcp = self.reg.kit.codex_args()
+        out, role, more = [exe, "app-server"], self._role(), self._role_hook()
+        for event, flag, rest, wait in (("PreToolUse", "--undo", more, HOOK_WAIT if more else 15), ("PostToolUse", "--undo-after", "", 15)):
+            out += ["-c", f'hooks.{event}=[{{matcher="*",hooks=[{{type="command",command={json.dumps(f"{call} {flag} {undo}{rest}")},timeout={wait}}}]}}]']
+        out += codex_roles.flags(role) if role else []
+        bridge = self._role_bridge()
+        if bridge or self.reg.kit is not None:
+            mcp = codex_mcp(bridge) if bridge else self.reg.kit.codex_args()
             if mcp:                             # дії Mozok питають власника самі, у шлюзі: двічі питати не треба
                 out += mcp + ["-c", 'mcp_servers.mozok.default_tools_approval_mode="approve"']
         return out
@@ -141,8 +145,6 @@ class CodexChat(Chat):
                 return
             if self.meta.get("errand"):
                 raise ChatError("Доручення виконує лише Claude Code.")
-            if agent_roles.role_of(self.meta):
-                raise ChatError("Розмови з роллю веде лише Claude Code.")
             if self.alive():
                 self.stop()
             with self.lock:
@@ -151,6 +153,7 @@ class CodexChat(Chat):
                 self._sub_turns = {}
                 self._gone.clear()
                 self._guarded.clear()
+            self._role_start()
             super().start()
             self.replays = True                 # Codex підтверджує кожне взяте повідомлення: непідтверджене — не взяте
             proc = self.proc
@@ -177,10 +180,12 @@ class CodexChat(Chat):
         if problem:
             raise ChatError(problem)
         trust = self._trust(self._call(proc, "hooks/list", {"cwds": [cwd]}, HANDSHAKE))
-        sandbox, when, who = RULES.get(self.meta.get("mode") or "manual", RULES["manual"])
+        mode, role = self._role_mode(), self._role()
+        sandbox, when, who = codex_roles.rules(role, mode) if role else RULES.get(mode, RULES["manual"])
+        extra = self._role_thread(proc, cwd, HANDSHAKE)
         params = {"cwd": cwd, "sandbox": sandbox, "approvalPolicy": when, "approvalsReviewer": who, "modelProvider": "openai",
                   # мережу й зайві теки, дозволені у власних налаштуваннях Codex, розмова Mozok не успадковує
-                  "config": {"hooks.state": trust, "sandbox_workspace_write.network_access": False, "sandbox_workspace_write.writable_roots": []}, **({"model": self.meta["model"]} if self.meta.get("model") else {})}
+                  "config": {"hooks.state": trust, "sandbox_workspace_write.network_access": False, "sandbox_workspace_write.writable_roots": [], **extra.pop("config", {})}, **extra, **({"model": self.meta["model"]} if self.meta.get("model") else {})}
         old = self.meta.get("thread")
         if old:
             try:
@@ -458,14 +463,19 @@ class CodexChat(Chat):
             self._why = str((p.get("error") or {}).get("message") or "")[:TEXT_CAP]
         elif kind == "hook/completed":
             self._hooked(p.get("run") or {})
+        elif kind == "item/commandExecution/terminalInteraction":
+            self._role_typed(p)
 
     def _hooked(self, run: dict):
         """Наш хук перед викликом: відмовив — видно у стрічці; не спрацював — далі без запобіжника не йдемо."""
         if run.get("source") != "sessionFlags" or run.get("eventName") != "preToolUse":
             return
+        tid = str(run.get("id") or "").rpartition(":")[2]       # номер запуску хука закінчується номером виклику
         with self.lock:
-            self._guarded.append(str(run.get("id") or "").rpartition(":")[2])       # номер запуску хука закінчується номером виклику
+            self._guarded.append(tid)
         said = " ".join(str(e.get("text") or "") for e in run.get("entries") or [] if isinstance(e, dict)).strip()[:400]
+        if run.get("status") == "blocked" and self._role() and tid in self._denied:
+            return
         if run.get("status") == "blocked":
             self.emit("note", text="Запобіжник Mozok не дав виконати дію агента." + (f" {said}" if said else ""))
         elif run.get("status") in ("failed", "stopped"):
@@ -513,6 +523,8 @@ class CodexChat(Chat):
         kind, tid = it.get("type"), str(it.get("id") or "")
         if not over and kind in ("commandExecution", "fileChange"):
             self._checked(it)
+        if not self._role_watch(it, over):
+            return
         ok = it.get("status") in (None, "completed")
         if kind == "userMessage":
             seq = int(it["clientId"]) if str(it.get("clientId") or "").isdigit() else 0
@@ -660,6 +672,8 @@ class CodexChat(Chat):
             if self._closed(p.get("command"), p.get("cwd")):
                 self.emit("note", text="Запобіжник Mozok не дав виконати дію агента.")
                 return {"decision": "decline"}, ""
+            if self._role_agreed(p):
+                return {"decision": "accept"}, ""
             name, command = shell_of(p.get("command"))
             if isinstance(net, dict):
                 name, data = NETWORK_TOOL, {"host": str(net.get("host") or ""), "protocol": str(net.get("protocol") or ""), "command": command, **why}
@@ -696,7 +710,10 @@ class CodexChat(Chat):
             if data.diff and (set(data) - {"file_path"}):
                 data.diff["cut"] = True         # картка показує поруч із дифом і решту: причину, теку, перейменування
             name = FOLDER_TOOL if root else REMOVE_TOOL if any(e["to"] or e["kind"] == "delete" for e in rows) else "Edit"
-            return {"decision": self._verdict(name, data, tid, p)}, ""
+            said = self._verdict(name, data, tid, p)
+            if said == "accept":
+                self._role_granted(tid)
+            return {"decision": said}, ""
         if method == "item/permissions/requestApproval":
             asked = p.get("permissions") if isinstance(p.get("permissions"), dict) else {}
             ok = self._verdict(RIGHTS_TOOL, {**why, "permissions": asked}, tid, p) == "accept"

@@ -126,6 +126,13 @@ def bridge(core_url: str, agent: str, token_file: str = "") -> dict:
             "env": {"MOZOK_CORE": core_url, "MOZOK_AGENT": agent, "MOZOK_AGENT_TOKEN_FILE": token_file or str(paths.STATE / "agent_token")}}
 
 
+def codex_mcp(b: dict) -> list[str]:
+    """Сервер MCP Mozok прапорцями Codex; b — опис із bridge()."""
+    q = lambda v: json.dumps(v, ensure_ascii=True)       # рядок і список JSON — чинний TOML
+    env = "{" + ", ".join(f"{k} = {q(v)}" for k, v in b["env"].items()) + "}"
+    return ["-c", f"mcp_servers.mozok.command={q(b['command'])}", "-c", f"mcp_servers.mozok.args={q(b['args'])}", "-c", f"mcp_servers.mozok.env={env}"]
+
+
 def built_files() -> dict[str, bytes]:
     """Зібрана тека плагіна як {шлях: вміст} — для агентів, які живуть під іншим користувачем (AH-321)."""
     root = build()
@@ -186,10 +193,7 @@ class AgentKit:
 
     def codex_args(self) -> list[str]:
         """Codex не має прапорця для теки скілів: отримує сервер MCP, а тексти читає через mozok_guide."""
-        b = self.bridge("Codex")
-        q = lambda v: json.dumps(v, ensure_ascii=True)       # рядок і список JSON — чинний TOML
-        env = "{" + ", ".join(f"{k} = {q(v)}" for k, v in b["env"].items()) + "}"
-        return ["-c", f"mcp_servers.mozok.command={q(b['command'])}", "-c", f"mcp_servers.mozok.args={q(b['args'])}", "-c", f"mcp_servers.mozok.env={env}"]
+        return codex_mcp(self.bridge("Codex"))
 
     def describe(self) -> dict:
         rows = [{"id": r["id"], "title": TITLES[r["id"]][0] if r["id"] in TITLES else r["id"], "own": r["own"], "replaces": r["replaces"], "error": r["error"],

@@ -25,7 +25,7 @@ import threading
 import time
 import uuid
 
-from . import agent_roles, chat_rules, paths
+from . import agent_roles, chat_rules, codex_roles, paths
 from .chat_seal import ChatSeal
 from .agents import DEFAULT_CWD, EFFORTS, MODELS, MODES, AgentError, _claude_exe, _pick
 from . import agent_guard
@@ -406,13 +406,14 @@ class ChatRegistry:
     def perm_config(self, chat: Chat) -> pathlib.Path | str:
         """Файл `--mcp-config` для містка дозволів; ключ у ньому одноразовий, на час життя процесу."""
         p = self.dir / f"{chat.meta['id']}.mcp.json"
-        extra = self.kit.servers("Claude Code") if self.kit is not None else {}
         errand = chat.errand_run or chat.meta.get("errand")
         if errand or agent_roles.role_of(chat.meta):   # Mozok для доручення й розмови з роллю — завжди наш місток, і він називає ядру цю розмову
             from . import skills
             b = skills.bridge(self.core_url, "Доручення" if errand else "Claude Code", self.place.token_file if self.place is not None else "")
             b["env"].update(MOZOK_CHAT=chat.meta["id"], MOZOK_CHAT_KEY=chat.key)
             extra = {"mozok": b}
+        else:
+            extra = self.kit.servers("Claude Code") if self.kit is not None else {}
         text = json.dumps({"mcpServers": {"mozok_ask": {
             "command": sys.executable.replace("pythonw.exe", "python.exe"),
             "args": [str(pathlib.Path(__file__).with_name("chat_perm.py"))],
@@ -444,8 +445,8 @@ class ChatRegistry:
             raise ChatError("Невідомий провайдер.")
         if not agent_roles.known(role):
             raise ChatError("Такої ролі немає.")
-        if role and provider != "claude":        # роль тримає хук Claude Code; у Codex свої рубежі (хвіст AH-235)
-            raise ChatError("Ролі поки що мають лише розмови з Claude Code.")
+        if role and provider == "codex" and not codex_roles.known(role):
+            raise ChatError("Цієї ролі розмова з Codex не має. Створіть нову розмову.")
         if role and (_pick(mode, MODES) or "manual") not in ROLE_MODES:
             raise ChatError(ROLE_MODE)
         self.look()

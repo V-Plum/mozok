@@ -32,6 +32,10 @@ class ChatAsk:
                 self.asking -= 1
                 self.reg.asking -= 1
 
+    def ask_from_cli(self, tool: str, data, tool_id) -> dict:
+        """Запит, який прийшов від містка чи хука з ключем цієї розмови."""
+        return self.ask(tool, data, tool_id)
+
     def _ask(self, tool: str, data, tool_id: str | None) -> dict:
         role = agent_roles.role_of(self.meta)
         why = None if tool.startswith(agent_guard.OWN_TOOLS) else agent_roles.cli_refusal(role, tool)      # другий рубіж ролі (AH-235); перший — хук

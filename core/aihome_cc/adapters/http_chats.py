@@ -249,7 +249,7 @@ def routes(facade: ServiceFacade, g) -> list:
             body = {}
         if not isinstance(body, dict):
             body = {}
-        return _Json(await _in_chat_pool(chat.ask, str(body.get("tool") or ""), body.get("input"), body.get("tool_id")))
+        return _Json(await _in_chat_pool(chat.ask_from_cli, str(body.get("tool") or ""), body.get("input"), body.get("tool_id")))
 
     return [
         Route("/api/v1/errands", v1(errands_get, "agents-read"), methods=["GET"]),

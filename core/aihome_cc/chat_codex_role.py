@@ -1,0 +1,142 @@
+"""Розмова з Codex, що має роль (AH-301): запуск, нагляд за подіями й «питати про кожну команду».
+
+Рубежі, від найближчого до Codex:
+  * вимкнені можливості й чужі сервери MCP (codex_roles.flags / config): зайвого інструмента в розмові немає;
+  * хук codex_guard.py --role: білий перелік, невідоме — відмова; для «Майстра» він сам питає людину про кожну команду;
+  * шлюз Mozok: місток MCP цієї розмови називає її ядру, тож mozok_* обмежено роллю;
+  * події ходу (`_role_watch`): почалось те, чого роль не має, або команда без згоди людини — процес зупиняється.
+
+Про команду «Майстра» питають двічі: наш хук і сам Codex. Людина бачить одну картку: згоду, дану хукові, зараховано й
+Codex, коли він просить рівно те саме — ту саму дію, у теці розмови, без ширших прав і без повтору поза пісочницею.
+"""
+from __future__ import annotations
+import os
+import pathlib
+import re
+
+from . import agent_roles, codex_roles
+from .agents import DEFAULT_CWD
+from .chat_base import ROLE_MODES, ChatError
+
+HOOK_WAIT = 3700                         # с: довше, ніж людина може думати (3600). Не встиг би хук — Codex виконав би команду без нього
+_NAME = re.compile(r"[A-Za-z0-9_-]+")
+
+
+class CodexRole:
+    """Частина CodexChat: усе, що робить роль. Без ролі жоден метод нічого не змінює."""
+
+    def _role(self) -> str:
+        return agent_roles.role_of(self.meta)
+
+    def _role_start(self) -> None:
+        role = self._role()
+        if role and not codex_roles.known(role):
+            raise ChatError("Цієї ролі розмова з Codex не має. Створіть нову розмову.")
+        self._agreed: dict[str, bool] = {}      # команда, на яку людина погодилась у відповідь хукові → чи питав про неї й сам Codex
+        self._denied: set[str] = set()          # відмовлені команди: у стрічці вже є картка з відповіддю
+        self._granted: set[str] = set()         # правки, дозволені людиною
+
+    def _role_mode(self) -> str:
+        mode = self.meta.get("mode") or "manual"
+        return mode if not self._role() or mode in ROLE_MODES else "manual"
+
+    # ---- запуск ----
+    def _role_hook(self) -> str:
+        """Чим доповнити команду хука. Ключ розмови лежить у файлі, закритому від агента: у командному рядку його було б видно."""
+        role = self._role()
+        if not role:
+            return ""
+        import base64
+        path = base64.urlsafe_b64encode(str(self.reg.perm_config(self)).encode("utf-8")).decode("ascii")
+        return f" --role {role} --ask {path}"
+
+    def _role_bridge(self) -> dict | None:
+        """Mozok для розмови з роллю — завжди наш місток, навіть коли скіли вимкнено; ключ він отримає окремо (`_role_thread`).
+        Не отримає — ядро відмовить йому: розмова без ключа не стає «агентом без ролі»."""
+        if not self._role():
+            return None
+        from . import skills
+        b = skills.bridge(self.reg.core_url, "Codex", self.reg.place.token_file if self.reg.place is not None else "")
+        b["env"]["MOZOK_CHAT"] = self.meta["id"]
+        return b
+
+    def _role_thread(self, proc, cwd: str, wait: float) -> dict:
+        """Доповнення до запиту, що відкриває розмову: {config, developerInstructions}."""
+        role = self._role()
+        if not role:
+            return {}
+        got = self._call(proc, "config/read", {"cwd": cwd, "includeLayers": False}, wait)
+        have = ((got or {}).get("config") or {}).get("mcp_servers") or {}
+        if not isinstance(have, dict) or any(not _NAME.fullmatch(str(n)) for n in have):      # назву, яку не вписати в налаштування, не вимкнути
+            raise ChatError("Не вдалося вимкнути чужі сервери MCP для розмови з роллю; розмову не почато.")
+        return {"config": {**codex_roles.config(have), "mcp_servers.mozok.env.MOZOK_CHAT_KEY": self.key}, "developerInstructions": codex_roles.prompt(role, agent_roles.ROLES[role]["prompt"])}
+
+    # ---- нагляд ----
+    def _role_watch(self, it: dict, over: bool) -> bool:
+        """Чи йде подія далі. Ні — хід зупинено: сталося те, чого роль не має."""
+        role = self._role()
+        if not role:
+            return True
+        kind, tid = it.get("type"), str(it.get("id") or "")
+        if not codex_roles.item_ok(role, it):
+            self._halt_unsafe("Codex почав дію, якої роль цієї розмови не має, тож розмову зупинено.")
+            return False
+        if kind == "commandExecution":
+            with self.lock:
+                native = self._agreed.pop(tid, None) if over else self._agreed.get(tid)
+            if native is None:
+                self._halt_unsafe("Codex почав команду без вашої згоди, тож розмову зупинено.")
+                return False
+            if over and not native and it.get("status") in ("completed", "failed") and not self._same_folder(it.get("cwd")):
+                self.emit("note", text=f"Команду виконано в іншій теці, ніж тека розмови: {str(it.get('cwd') or '')[:300]}")
+        elif kind == "fileChange" and over and it.get("status") == "completed":
+            with self.lock:
+                fine = tid in self._granted
+                self._granted.discard(tid)
+            if not fine:
+                self._halt_unsafe("Codex змінив файли без вашої згоди, тож розмову зупинено.")
+        return True
+
+    def _role_typed(self, p: dict) -> None:
+        """Ввід у запущену програму: хука він не кличе, тож у розмові з роллю його не буває."""
+        if self._role() and str(p.get("stdin") or ""):
+            self._halt_unsafe("Codex вводив текст у запущену програму без вашої згоди, тож розмову зупинено.")
+
+    def _same_folder(self, cwd) -> bool:
+        home = self.meta.get("cwd") or DEFAULT_CWD
+        if not isinstance(cwd, str) or not cwd:
+            return False
+        if self.reg.place is not None:
+            return cwd.rstrip("/") == home.rstrip("/")
+        norm = lambda p: os.path.normcase(str(pathlib.Path(p).resolve()))      # noqa: E731
+        return norm(cwd) == norm(home)
+
+    # ---- згода ----
+    def ask_from_cli(self, tool: str, data, tool_id) -> dict:
+        """Запит хука про команду «Майстра»."""
+        got = super().ask_from_cli(tool, data, tool_id)
+        if self._role() and isinstance(tool_id, str) and tool_id:
+            with self.lock:
+                if got.get("allow"):
+                    self._agreed[tool_id] = False
+                else:
+                    self._denied.add(tool_id)
+        return got
+
+    def _role_agreed(self, p: dict) -> bool:
+        """Чи це той самий запит, на який людина щойно погодилась у відповідь хукові. Згода діє на один запит."""
+        if not self._role():
+            return False
+        tid = str(p.get("itemId") or "")
+        plain = p.get("kind") in (None, "command") and p.get("environmentId") in (None, "local") and self._same_folder(p.get("cwd")) \
+            and not any(p.get(k) for k in ("approvalId", "networkApprovalContext", "additionalPermissions", "reason"))
+        with self.lock:
+            if self._agreed.get(tid) is not False:
+                return False
+            self._agreed[tid] = True
+        return plain
+
+    def _role_granted(self, tid) -> None:
+        if self._role() and tid:
+            with self.lock:
+                self._granted.add(str(tid))

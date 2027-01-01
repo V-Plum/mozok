@@ -12,25 +12,32 @@ Codex кличе хук «після» й тоді, коли дію відхил
 Рядок, схожий на заголовок файла всередині вмісту латки, теж рахується за файл: зайва перевірка нікому не шкодить,
 а пропущений файл обійшов би запобіжник.
 
-Запуск: python codex_guard.py <тека стану> [--undo <тека в base64> | --undo-after <тека в base64>]
+Розмова з роллю (AH-301): інструмент, якого роль не має, — відмова, а про кожну команду «Майстра» хук сам питає людину й
+чекає на відповідь. Codex питає не про все: «безпечні» команди й ті, що людина колись дозволила у власному Codex, він
+виконує мовчки, — а хук кличе щоразу.
+
+Запуск: python codex_guard.py <тека стану> [--undo <тека в base64> | --undo-after <тека в base64>] [--role <роль> --ask <файл містка в base64>]
 """
 from __future__ import annotations
 import json
+import os
 import pathlib
 import re
 import sys
 
 try:
-    from . import agent_guard as guard
+    from . import agent_guard as guard, codex_roles
 except ImportError:                      # Codex запускає файл напряму
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
     import agent_guard as guard          # type: ignore[no-redef]
+    import codex_roles                   # type: ignore[no-redef]
 
 PATCH_TOOL = "apply_patch"
 WHERE = "Mozok: латку в команді оболонки не виконано: видно наперед лише «apply_patch <<'EOF' … EOF» без інших команд і з повними шляхами до файлів. Скористайтесь інструментом apply_patch."
 _FULL = re.compile(r"^(?:[a-z]:)?[\\/](?:[^$%`~*?\[{]|(?<=\w)~(?=\d))*$", re.I)      # і без того, що оболонка розгорнула б по-своєму
 # Єдина форма латки в оболонці, яку видно наперед: дослівний текст (лапки навколо мітки) і нічого до чи після нього.
 _SHELL = re.compile(r"""^\s*apply_patch\s*<<\s*(['"])(\w+)\1[ \t]*\r?\n(?P<body>.*?)\r?\n\2\s*$""", re.S)
+ROLE_PATCH = "Mozok: роль цієї розмови править файли лише інструментом apply_patch: тоді людина бачить зміни. Команду не виконано."
 UNREAD = "Mozok: виклик інструмента не вдалося розібрати, його не виконано."
 _SELF = guard._resolve(str(pathlib.Path(__file__).resolve()))
 _FILE = re.compile(r"^\s*\*\*\*\s*(?:Add File|Update File|Delete File|Move to)\s*:\s*(.*?)\s*$", re.I)
@@ -111,6 +118,21 @@ def _say(text: str) -> int:
     return 2
 
 
+def _agreed(argv: list[str], event: dict, data) -> str | None:
+    """Спитати людину про команду через ядро. Повертає, чому ні; None — дозволено. Не вдалося спитати — теж «ні»."""
+    try:
+        from .chat_perm import ask_core
+    except ImportError:
+        from chat_perm import ask_core   # type: ignore[no-redef]
+    tid = event.get("tool_use_id")
+    if not isinstance(data, dict) or not isinstance(tid, str) or not tid:
+        return UNREAD
+    env = json.loads(pathlib.Path(guard._b64_arg(argv, "--ask") or "").read_text(encoding="utf-8"))["mcpServers"]["mozok_ask"]["env"]
+    os.environ.update({k: env[k] for k in ("MOZOK_CORE", "MOZOK_CHAT", "MOZOK_CHAT_KEY")})
+    got = ask_core({"tool_name": "PowerShell" if os.name == "nt" else "Bash", "input": _views(data)[0], "tool_use_id": tid})
+    return None if got.get("behavior") == "allow" else got.get("message") or UNREAD
+
+
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     after = guard._b64_arg(argv, "--undo-after")
@@ -121,6 +143,9 @@ def main(argv=None) -> int:
     tool = event.get("tool_name") if isinstance(event, dict) else None
     if not isinstance(tool, str) or not tool:
         return 0 if after is not None else _say(UNREAD)
+    role = (argv[argv.index("--role") + 1:] or ["?"])[0] or "?" if "--role" in argv else ""
+    if role and after is None and (why := codex_roles.refusal(role, tool)):
+        return _say(why)
     if tool.startswith(guard.OWN_TOOLS):
         return 0
     data = event.get("tool_input")
@@ -133,6 +158,8 @@ def main(argv=None) -> int:
     if edits and paths is None:
         return _say(UNREAD)
     # Латка в команді оболонки: у якій теці її буде виконано, хук не знає («cd …», workdir), тож шлях має бути повним.
+    if role and edits and tool != PATCH_TOOL:
+        return _say(ROLE_PATCH)
     if edits and tool != PATCH_TOOL and not _shell_patch(data, paths or []):
         return _say(WHERE)
     state = argv[0] if argv else ""
@@ -143,6 +170,8 @@ def main(argv=None) -> int:
         where = [cwd, *(str(data[k]) for k in ("workdir", "cwd") if isinstance(data, dict) and isinstance(data.get(k), str) and data[k])]
         if any(guard.blocked(v, state, w if w == cwd else guard._folder(w, cwd), tool, look) for v in _views(data) for w in where):
             return _say(guard.REASON)
+    if role and codex_roles.asks(role, tool) and (why := _agreed(argv, event, data)):
+        return _say(why)
     undo = guard._b64_arg(argv, "--undo")
     for path in (paths or []) if undo else []:
         guard.keep_before(undo, "Edit", {"file_path": path}, cwd)

@@ -24,10 +24,12 @@
       <select value={fresh} onchange={(e) => { form.provider = e.currentTarget.value; form.model = form.effort = form.role = ""; }}>
         {#if info.available}<option value="claude">Claude Code</option>{/if}<option value="codex">Codex</option></select></label>
   {/if}
-  {#if info.roles?.length && fresh !== "codex"}
+  {#if info.roles?.length}
     <label><span class="muted">{t("Роль")}</span>
       <select bind:value={form.role} onchange={() => { if (!modesOf(form.role).includes(form.mode)) form.mode = "manual"; }}><option value="">{t("звичайний агент")}</option>{#each info.roles.filter((r) => !r.hidden) as r (r.id)}<option value={r.id}>{r.title}</option>{/each}</select></label>
     {#if form.role}<p class="muted">{roleOf(form.role)?.note ?? ""} {t("Змінити роль потім не можна: відкрийте нову розмову.")}</p>{/if}
+    {#if fresh === "codex" && form.role === "watcher"}<p class="hint">{t("Codex читає файли лише командами, а команд ця роль не має: наглядач у Codex бачить дім і журнали Mozok, але не файли на комп'ютері.")}</p>
+    {:else if fresh === "codex" && form.role === "maker"}<p class="hint">{t("Codex читає файли командами, тож майстер питатиме вас і про читання.")}</p>{/if}
   {/if}
   <label><span class="muted">{t("Модель")}</span>
     <select bind:value={form.model} onchange={() => { if (!offer(fresh, form.model).efforts.includes(form.effort)) form.effort = ""; }}><option value="">{t("типова")}</option>{#each offer(fresh, form.model).models as m (m.id)}<option value={m.id}>{m.title}</option>{/each}</select></label>
@@ -39,7 +41,7 @@
     <input type="checkbox" bind:checked={form.snapshot} /> <span>{t("Дати агентові знімок стану дому на початку")}</span></label>{/if}
   <div class="row"><Button kind="accent" onclick={oncreate}>{t("Почати")}</Button><Button kind="ghost" onclick={oncancel}>{t("Скасувати")}</Button></div>
   {#if fresh === "codex" && info.codex?.problem}<p class="hint" role="status">{info.codex.problem}</p>{/if}
-  <p class="muted">{form.role ? t("Агент працює через Claude Code під вашою підпискою; із серверів MCP має лише Mozok. Інструкції робочої теки (CLAUDE.md, пам'ять) він бачить.") : t("Агент працює через {cli} під вашою підпискою; правила й сервери MCP — ті самі, що в його терміналі.", { cli: cli(fresh) })}</p>
+  <p class="muted">{form.role ? t("Агент працює через {cli} під вашою підпискою; із серверів MCP має лише Mozok. Інструкції робочої теки ({files}) він бачить.", { cli: cli(fresh), files: fresh === "codex" ? "AGENTS.md" : t("CLAUDE.md, пам'ять") }) : t("Агент працює через {cli} під вашою підпискою; правила й сервери MCP — ті самі, що в його терміналі.", { cli: cli(fresh) })}</p>
 </div>
 
 <style>
