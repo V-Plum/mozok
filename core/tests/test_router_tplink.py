@@ -1,5 +1,5 @@
 """Провайдери TP-Link (AH-194) на підставному роутері: Archer (обидва входи), Deco, контролер Omada."""
-import ast, base64, hashlib, http.server, json, logging, pathlib, re, tempfile, threading, types, urllib.parse
+import ast, base64, hashlib, http.server, json, logging, pathlib, re, sys, tempfile, threading, types, urllib.parse
 import _env  # noqa: F401
 from cryptography.hazmat.primitives.asymmetric import padding as apad, rsa as arsa
 from aihome_cc import i18n, network as n, routers
@@ -149,7 +149,9 @@ def serve(w):
             if "form=login" in self.path and code == 200: self.send_header("Set-Cookie", "sysauth=abc; path=/")
             self.send_header("Content-Length", str(len(raw))); self.end_headers(); self.wfile.write(raw)
         do_GET = do_POST = go
-    s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H); s.handle_error = lambda *a: None; threading.Thread(target=s.serve_forever, daemon=True).start(); servers.append(s)
+    class S(http.server.ThreadingHTTPServer):
+        def handle_error(self, *a): isinstance(sys.exception(), ConnectionError) or super().handle_error(*a)      # клієнт уже закрився
+    s = S(("127.0.0.1", 0), H); threading.Thread(target=s.serve_forever, daemon=True).start(); servers.append(s)
     return f"http://127.0.0.1:{s.server_port}"
 clock = [1000.0]
 now = lambda: clock[0]
