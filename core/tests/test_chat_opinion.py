@@ -72,7 +72,7 @@ check("decided while the second agent was reading: nothing breaks, nothing comes
 reply[0] = OSError("no"); a = ask("Bash", {"command": "ls"}); op.ask(a[0]); check("a failure is not a consent", done(a[0]) and state(a[0]) == "failed")
 reply[0] = good(); op.ask(a[0]); check("…and can be asked again", settle(lambda: state(a[0]) == "done"))
 f.config.set(so.KEY, "off"); check("off means off here too", "вимкнено" in no(op.ask, a[0])); f.config.set(so.KEY, "ask"); close(a)
-from aihome_cc.chat_codex import _Edits
+from aihome_cc.chat_codex_ask import _Edits
 d = _Edits({"file_path": "b.txt"}); d.diff, d.blind = {"lines": ["-світло", "+темрява"], "more": 0}, True
 a = ask("Edit", {"file_path": "b.txt", "old_string": "x", "new_string": "y"}); chat.pending[a[1]]["data"] = d; rec = op._chats.get(a[0])
 check("a Codex edit: its diff goes along, and so does what it kept silent about", "+темрява" in json.dumps(rec["args"], ensure_ascii=False) and any("did not show" in x["note"] for x in rec["effects"])); close(a)

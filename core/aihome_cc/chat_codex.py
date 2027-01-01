@@ -27,40 +27,26 @@ import pathlib
 import re
 import secrets
 import threading
-import time
 
-from . import agent_guard, codex_guard, codex_roles, difftext, paths
+from . import agent_guard, codex_guard, codex_roles, difftext
 from .agents import DEFAULT_CWD, _py
-from .chats import QUESTION_TOOL, TEXT_CAP, Chat, ChatError, _count, brief, result_text
+from .chats import TEXT_CAP, Chat, ChatError, _count, brief, result_text
 from .chat_codex_role import HOOK_WAIT, CodexRole
 from .codex_cli import CLIENT, login_problem
 from .codex_shell import shell_of
 from .skills import codex_mcp
+from .chat_codex_ask import CodexAsk, _edit_input
+from .chat_codex_wire import CodexWire
 
 HANDSHAKE = 40.0              # с на кожну відповідь під час запуску: Codex піднімає сервери MCP користувача
-REPLY = 30.0
 RULES = {                     # режим Mozok → (пісочниця, коли питати, хто відповідає)
     "manual": ("read-only", "on-request", "user"),
     "acceptEdits": ("workspace-write", "on-request", "user"),
     "plan": ("read-only", "never", "user"),
     "auto": ("workspace-write", "on-request", "auto_review"),
 }
-NETWORK_TOOL, FOLDER_TOOL, RIGHTS_TOOL, INPUT_TOOL = "CodexNetwork", "CodexFolderWrite", "CodexPermissions", "CodexInput"
-REMOVE_TOOL = "CodexRemove"    # вилучити чи перейменувати файл: згода «завжди правити» цього не означає
-REFUSED = "Власник відмовив у цій дії."
 _GONE = re.compile(r"no rollout found|(?:thread|conversation|session)\b.{0,80}\bnot found", re.I | re.S)
 _PLAN = {"inProgress": "in_progress", "completed": "completed", "pending": "pending"}
-
-
-class Silent(ChatError):
-    """Codex не відповів вчасно: чи взяв він запит, невідомо — повторювати наосліп не можна."""
-
-
-class _Edits(dict):
-    """Дані правки для картки дозволу разом із готовим дифом усіх її файлів."""
-    diff: dict | None = None
-    paths: tuple = ()
-    blind = False             # файл правлять, а що саме — Codex не показав
 
 
 def edits_of(item) -> list[dict]:
@@ -77,11 +63,7 @@ def edits_of(item) -> list[dict]:
     return out
 
 
-def _edit_input(e: dict) -> dict:
-    return {"file_path": e["path"], **({"delete": True} if e["kind"] == "delete" else {}), **({"move_to": e["to"]} if e["to"] else {})}
-
-
-class CodexChat(CodexRole, Chat):
+class CodexChat(CodexRole, CodexAsk, CodexWire, Chat):
     PROVIDER, CLI = "codex", "Codex"
 
     def __init__(self, reg, meta: dict):
@@ -208,145 +190,6 @@ class CodexChat(CodexRole, Chat):
         if not {"preToolUse", "postToolUse"} <= {h.get("eventName") for h in ours}:
             raise ChatError("Codex не прийняв запобіжник Mozok (файли з ключами були б відкриті агентові); розмову не почато. Можливо, хуки вимкнено в налаштуваннях Codex.")
         return {**{h["key"]: {"trusted_hash": h["currentHash"]} for h in ours}, **self._role_hooks([h for h in rows if h not in ours])}
-
-    # ---- запити до Codex ----
-    def _post(self, proc, method: str, params: dict, then=None, loose: bool = True) -> int:
-        """loose — відповіді ніхто не чекає: запис про запит прибере читач потоку."""
-        n = next(self._ids)
-        with self.lock:
-            self._calls[n] = {"done": False, "then": then, "loose": loose}
-        try:
-            self._write(proc, {"method": method, "id": n, "params": params})
-        except BaseException:
-            with self.lock:
-                self._calls.pop(n, None)
-            raise
-        return n
-
-    def _call(self, proc, method: str, params: dict, timeout: float = REPLY, then=None):
-        """Запит із відповіддю; then(result) виконує читач потоку, у порядку подій. Не з потоку читача."""
-        if proc is None:
-            raise ChatError("Codex зупинено.")
-        n = self._post(proc, method, params, then, loose=False)
-        end = time.monotonic() + timeout
-        with self.lock:
-            c = self._calls[n]
-            while not c["done"] and time.monotonic() < end and proc.poll() is None:
-                self.lock.wait(timeout=0.2)
-            self._calls.pop(n, None)
-        if not c["done"]:
-            tail = " ".join(getattr(self, "_stderr", []))[-300:] if proc.poll() is not None else ""
-            raise Silent(f"Codex не відповів ({method})." + (f" {tail}" if tail else ""))
-        if c.get("error") is not None:
-            err = c["error"]
-            raise ChatError(str(err.get("message") if isinstance(err, dict) else err)[:400] or f"Codex відмовив ({method}).")
-        return c.get("result")
-
-    def _ask_halt(self, proc):
-        with self.lock:
-            thread, turn = self._thread, self._turn_id
-        if not turn:
-            raise ValueError("no turn to interrupt")        # хід ще не почався: базовий клас зупинить процес
-        self._halt_subs(proc)
-        self._post(proc, "turn/interrupt", {"threadId": thread, "turnId": turn})
-
-    def _halt_subs(self, proc) -> int:
-        """Перервати підагентів: хід розмови скінчився чи зупинено, а вони правили б файли далі без нагляду."""
-        with self.lock:
-            live, self._sub_turns = dict(self._sub_turns), {}
-        for thread, turn in live.items():
-            try:
-                self._post(proc, "turn/interrupt", {"threadId": thread, "turnId": turn})
-            except (OSError, AttributeError, ValueError):
-                break
-        return len(live)
-
-    def _goes_on(self, queued: bool) -> bool:
-        return bool(self._turn_id or self.owed)
-
-    def _limits(self) -> dict:
-        return (self.reg.codex.limits() if self.reg.codex is not None else None) or {}
-
-    def _deliver(self, seq: int, said: str, blocks: list[dict], shown: list[dict]):
-        rows = ([{"type": "text", "text": self._role_said(said), "text_elements": []}] if said else []) \
-            + [{"type": "localImage", "path": f["path"]} for f in shown if f.get("image")]
-        with self.lock:
-            self._said[seq] = {"input": rows, "turn": None, "opened": False}      # turn — кому віддано; opened — ним хід і почався
-        try:
-            self._hand(seq)
-        except BaseException:
-            with self.lock:
-                self._said.pop(seq, None)
-            raise
-
-    def _hand(self, seq: int):
-        """Віддати повідомлення: у хід, що триває, або новим ходом. По одному — тоді відомо, який хід почався."""
-        with self._hand_lock:
-            proc = self.proc
-            with self.lock:
-                row, turn, thread = self._said.get(seq), self._turn_id, self._thread
-                if row is None or (row["turn"] and row["turn"] not in self._gone):      # уже взято або вже віддано ходові, що триває
-                    return
-                row["turn"] = None
-            base = {"threadId": thread, "clientUserMessageId": str(seq), "input": row["input"]}
-
-            def steered(r):
-                row["turn"] = str((r or {}).get("turnId") or turn)
-
-            def begun(r):
-                row["opened"] = True
-                row["turn"] = str(((r or {}).get("turn") or {}).get("id") or "")
-                self._begin(row["turn"])
-            if turn:
-                try:
-                    self._call(proc, "turn/steer", {**base, "expectedTurnId": turn}, then=steered)
-                    with self.lock:
-                        if row["turn"] not in self._gone or self._said.get(seq) is not row:
-                            return
-                        row["turn"] = None       # відповідь спізнилась: того ходу вже немає, а повідомлення лишилось невзятим
-                except Silent:                   # чи взяв — скаже подія; не скаже до кінця ходу — поїде наступним
-                    if proc.poll() is not None:  # не мовчить, а помер
-                        raise
-                    with self.lock:
-                        row["turn"] = row["turn"] or turn
-                        if row["turn"] not in self._gone or self._said.get(seq) is not row:
-                            return
-                        row["turn"] = None       # хід скінчився, поки ми чекали: про це повідомлення він уже не згадає
-                except ChatError:                # хід саме скінчився — починаємо новий; процес помер — скаже наступний запит
-                    if proc is None or proc.poll() is not None:
-                        raise
-            effort = self.meta.get("effort")
-            try:
-                self._call(proc, "turn/start", {**base, **({"effort": effort} if effort else {})}, then=begun)
-            except Silent:                       # людині скажемо «не прийняв», тож і початись потім хід не має
-                self.stop()
-                raise
-            with self.lock:                      # хід скінчився раніше, ніж прийшла відповідь про його початок: чекати нічого
-                if row["turn"] in self._gone and self._said.get(seq) is row:
-                    self._forget([seq])
-
-    def _forget(self, seqs: list[int]) -> None:
-        """Повідомлень більше не чекаємо; нічого не лишилось — розмова вільна. Під замком."""
-        self.owed = [o for o in self.owed if o[0] not in seqs]
-        for s in seqs:
-            self._said.pop(s, None)
-        if not self.owed and not self._turn_id:
-            self.busy, self.phase = False, {}
-            self.rev += 1
-            self.lock.notify_all()
-
-    def _again(self, turn: str):
-        """Повідомлення, що прийшли під кінець ходу й лишились невзятими, — наступним ходом."""
-        with self.lock:
-            left = [s for s, _q in self.owed if (self._said.get(s) or {}).get("turn") == turn]
-        for seq in left:
-            try:
-                self._hand(seq)
-            except (OSError, AttributeError, ValueError, ChatError) as e:
-                self.reg.log.info("розмова %s: чергу не передано: %s", self.meta["id"], e)
-                with self.lock:
-                    self._forget([seq])
-                self.emit("dropped", of=[seq])
 
     # ---- події ходу ----
     def _take(self, proc, msg):
@@ -621,152 +464,3 @@ class CodexChat(CodexRole, Chat):
             self.emit("note", text="Хід скінчився, поки підагенти ще працювали: їх зупинено.")
         if left:
             threading.Thread(target=self._again, args=(tid,), daemon=True).start()
-
-    # ---- дозволи ----
-    def _diff(self, tool: str, data) -> dict:
-        if isinstance(data, _Edits):
-            return {"diff": data.diff} if data.diff else {}
-        return {}
-
-    def _touches(self, tool: str, data) -> list[str]:
-        return list(data.paths) if isinstance(data, _Edits) else []
-
-    def _reply(self, proc, rid, result=None, error: str = ""):
-        try:
-            if self.proc is proc:
-                self._write(proc, {"id": rid, **({"error": {"code": -32601, "message": error}} if error else {"result": result})})
-        except (OSError, AttributeError, ValueError):
-            pass                                # процес зник — відповідати нікому
-
-    def _decide(self, proc, rid, method: str, p: dict):
-        try:
-            result, error = self._decision(method, p)
-        except Exception as e:                  # noqa: BLE001 — не розібрали запит: відмова, а не мовчання
-            self.reg.log.warning("розмова %s: запит Codex %s не розібрано: %r", self.meta["id"], method, e)
-            result, error = None, "refused"
-        self._reply(proc, rid, result, error)
-
-    def _decision(self, method: str, p: dict) -> tuple[dict | None, str]:
-        tid = str(p.get("itemId") or "") or None
-        why = {"reason": str(p["reason"])[:500]} if p.get("reason") else {}
-        if method == "item/commandExecution/requestApproval":
-            net = p.get("networkApprovalContext")
-            if self._closed(p.get("command"), p.get("cwd")):
-                self.emit("note", text="Запобіжник Mozok не дав виконати дію агента.")
-                return {"decision": "decline"}, ""
-            if self._role_agreed(p):
-                return {"decision": "accept"}, ""
-            name, command = self._role_shown(p.get("command")) or shell_of(p.get("command"))
-            if isinstance(net, dict):
-                name, data = NETWORK_TOOL, {"host": str(net.get("host") or ""), "protocol": str(net.get("protocol") or ""), "command": command, **why}
-            elif not command.strip():
-                if self.is_errand():            # ширші права без названої команди: людини поруч може не бути, а доручення обходиться без них
-                    self.emit("note", text="Доручення просило ширших прав, не назвавши команди: відмовлено.")
-                    return {"decision": "decline"}, ""
-                name, data = RIGHTS_TOOL, {"kind": str(p.get("kind") or ""), **why}
-            else:
-                data = {"command": command, "cwd": str(p.get("cwd") or ""), **why}
-                # Повтор поза пісочницею, інше середовище, ширші права: на картці видно, і дозвіл на звичайний запуск їх не покриває.
-                data.update({name: p[k] if k != "approvalId" else True for k, name in (("approvalId", "retry"), ("environmentId", "environment"), ("additionalPermissions", "permissions"))
-                             if p.get(k) and not (k == "approvalId" and p.get("kind") == "writeStdin")})     # ввід завжди має свій номер запиту: це не повтор
-                if p.get("kind") == "writeStdin":       # ввід у вже запущену програму — не нова команда, і правило для команд його не покриває
-                    name = INPUT_TOOL
-            return {"decision": self._verdict(name, data, tid, p)}, ""
-        if method == "item/fileChange/requestApproval":
-            with self.lock:
-                rows = list((self._items.get(tid or "") or {}).get("edits") or [])
-            if not rows:                        # не видно, що саме зміниться, — показати власникові нічого
-                self.emit("note", text="Codex просив дозволу на правку, не назвавши файлів: відмовлено.")
-                return {"decision": "decline"}, ""
-            if self._locked(rows):
-                self.emit("note", text="Запобіжник Mozok не дав виконати дію агента.")
-                return {"decision": "decline"}, ""
-            rows.sort(key=lambda e: e["kind"] != "delete" and not e["to"])      # вилучення й перейменування — першими на картці
-            data = _Edits(_edit_input(rows[0]) if len(rows) == 1 else {"files": [_edit_input(e) for e in rows]}, **why)
-            root = p.get("grantRoot")
-            if root and self.is_errand():       # доручення не отримує цілої теки: перевірка «лише своя тека, не налаштування» йде за кожним файлом
-                self.emit("note", text="Доручення просило права писати в усю теку: відмовлено.")
-                return {"decision": "decline"}, ""
-            if root:                            # просять більше за саму правку: писати в усю теку до кінця сесії
-                data["folder"] = str(root)
-            data.paths = tuple(f for e in rows for f in (e["path"], e["to"]) if f)
-            data.diff = self._joined(rows)
-            data.blind = any(e["kind"] == "update" and not e["to"] and not str(e["diff"] or "").strip() for e in rows)      # AH-305: звідси такого не дозволити
-            dark = any(str(e["diff"] or "").strip() and difftext.from_patch(e["path"], e["kind"], e["diff"]) is None for e in rows if e["kind"] != "delete")
-            if dark or data.diff and (data.diff.get("cut") or data.diff.get("more")):      # диф показує не все: сам текст правки — поруч
-                data["patch"] = "\n".join((f"*** {e['path']}\n" if len(rows) > 1 else "") + str(e["diff"]) for e in rows if e["kind"] != "delete")
-            if data.diff and (set(data) - {"file_path"}):
-                data.diff["cut"] = True         # картка показує поруч із дифом і решту: причину, теку, перейменування
-            name = FOLDER_TOOL if root else REMOVE_TOOL if any(e["to"] or e["kind"] == "delete" for e in rows) else "Edit"
-            said = self._verdict(name, data, tid, p)
-            if said == "accept":
-                self._role_granted(tid)
-            return {"decision": said}, ""
-        if method == "item/permissions/requestApproval":
-            asked = p.get("permissions") if isinstance(p.get("permissions"), dict) else {}
-            ok = not self.is_errand() and self._verdict(RIGHTS_TOOL, {**why, "permissions": asked}, tid, p) == "accept"
-            return {"permissions": {k: v for k, v in asked.items() if v is not None} if ok else {}, "scope": "turn"}, ""
-        if method == "mcpServer/elicitation/request":
-            return self._elicit(p), ""
-        if method == "item/tool/requestUserInput":
-            return self._questions(p, tid), ""
-        return None, f"{method} is not supported by Mozok"
-
-    def _verdict(self, tool: str, data, tid, p: dict) -> str:
-        """Питання власникові через спільну картку. Його пояснення відмови їде агентові окремим рядком: у відповіді для нього немає місця."""
-        got = self.ask(tool, data, tid)
-        if got["allow"]:
-            return "accept"
-        said = got.get("message") or ""
-        if said == "Хід перервано.":
-            return "cancel"
-        with self.lock:
-            thread, turn, proc = str(p.get("threadId") or self._thread), str(p.get("turnId") or self._turn_id), self.proc      # питав, може, підагент
-        if said and said != REFUSED and turn and proc is not None:
-            text = f"[Mozok] Дію «{tool}» відхилено. Власник пояснив: {said}" if not said.startswith("Власник ") else f"[Mozok] {said}"
-            try:
-                self._post(proc, "turn/steer", {"threadId": thread, "expectedTurnId": turn, "input": [{"type": "text", "text": text, "text_elements": []}]})
-            except (OSError, AttributeError, ValueError):
-                pass
-        return "decline"
-
-    @staticmethod
-    def _joined(rows: list[dict]) -> dict | None:
-        """Один диф на всю правку: картка дозволу показує кожен файл, якого вона торкнеться."""
-        diffs = [(e, difftext.from_patch(e["path"], e["kind"], e["diff"])) for e in rows]
-        if len(rows) == 1:
-            return diffs[0][1]
-        lines: list[str] = []
-        for e, d in diffs:
-            tail = {"add": " (новий)", "delete": " (вилучити)"}.get(e["kind"], "")
-            lines += [f"@@ {e['path']}{tail}" + (f" → {e['to']}" if e["to"] else "") + " @@"] + (d["lines"] if d else [])
-        shown = [d for _e, d in diffs if d]
-        return {"path": f"{rows[0]['path']} (+{len(rows) - 1})", "lines": lines[:difftext.MAX_LINES], "new": False,
-                "added": sum(d["added"] for d in shown), "removed": sum(d["removed"] for d in shown),
-                "more": sum(d["more"] for d in shown) + max(0, len(lines) - difftext.MAX_LINES), **({"cut": True} if any(d.get("cut") for d in shown) else {})}
-
-    def _elicit(self, p: dict) -> dict:
-        no = {"action": "decline", "content": None, "_meta": None}
-        meta = p.get("_meta") if isinstance(p.get("_meta"), dict) else {}
-        server = str(p.get("serverName") or "")
-        if meta.get("codex_approval_kind") != "mcp_tool_call" or p.get("url") or p.get("mode") not in (None, "form"):
-            self.emit("note", text=f"Сервер MCP «{server[:80]}» хотів спитати власника власною формою; Mozok таких не показує, відмовлено.")
-            return no
-        with self.lock:
-            live = [i for i in self._items.values() if i.get("kind") == "mcpToolCall" and i.get("server") == server]
-        if len(live) == 1:
-            name, data = live[0]["name"], live[0]["input"] if isinstance(live[0]["input"], dict) else {}
-        else:                                   # не видно, котрий виклик: назва (і правило «завжди») — увесь сервер, як і написано на картці
-            name, data = f"mcp__{server}", {"message": str(p.get("message") or "")}
-        return {"action": "accept", "content": None, "_meta": None} if self._verdict(name, data, None, p) == "accept" else no
-
-    def _questions(self, p: dict, tid) -> dict:
-        qs = [q for q in p.get("questions") or [] if isinstance(q, dict) and q.get("id") and q.get("question")]
-        if not qs or any(q.get("isSecret") for q in qs):       # секрет у стрічку розмови не просимо
-            return {"answers": {}}
-        rows = [{"question": q["question"], "header": str(q.get("header") or ""), "multiSelect": False,
-                 "options": [{"label": str(o.get("label") or ""), "description": str(o.get("description") or "")} for o in q.get("options") or [] if isinstance(o, dict)]}
-                for q in qs]
-        got = self.ask(QUESTION_TOOL, {"questions": rows}, tid)
-        said = (got.get("input") or {}).get("answers") or {} if got["allow"] else {}
-        return {"answers": {q["id"]: {"answers": [said[q["question"]]]} for q in qs if said.get(q["question"])}}

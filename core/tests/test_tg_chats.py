@@ -105,7 +105,7 @@ a = ask("mcp__x__make", {"text": "\U0001f600" * 1760}); tick(); check("the lengt
 a = ask("Edit", {"file_path": str(tmp / "a.txt"), "old_string": "світло", "new_string": ""}); tick(); m = tg.last["text"]
 check("an edit: the file, what was and what will be; an empty text is seen", all(x in m for x in ("a.txt", "було: світло", "стане: (порожньо)")) and labels()[0][1] == "Дозволити" and "старий вміст" not in m); close(a)
 a = ask("Write", {"file_path": str(tmp / "a.txt"), "content": "нове"}); tick(); check("a file that exists will be replaced: said; its content on the disk is not sent", "його вміст буде замінено" in tg.last["text"] and "старий вміст" not in tg.last["text"]); close(a)
-from aihome_cc.chat_codex import _Edits
+from aihome_cc.chat_codex_ask import _Edits
 d = _Edits({"file_path": "b.txt"}); d.diff, d.paths = {"lines": ["-світло", "+темрява"], "more": 0}, []
 rec = lambda data, tool="Edit": {"id": "ask:x", "ask": {"req": "x", "tool": tool, "data": data, "done": False}, "chat": chat}      # noqa: E731
 check("a Codex edit shows its diff; an incomplete one goes with the whole patch instead", "│ │ -світло\n│ │ +темрява" in e.chats._call(rec(d)) and (d.update(patch="@@ усе"), "темрява" not in e.chats._call(rec(d)) and "@@ усе" in e.chats._call(rec(d)))[1])

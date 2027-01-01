@@ -3,7 +3,7 @@
 import base64, io, json, logging, os, pathlib, queue, subprocess, sys, tempfile, threading, time
 import _env  # noqa: F401 — ізольована тека даних
 from _codex_server import Server
-from aihome_cc import agent_guard as G, chat_codex as X, chat_rules as CR, chats as ch, codex_cli as C, codex_guard as CG, difftext, paths
+from aihome_cc import agent_guard as G, chat_codex as X, chat_codex_ask as XA, chat_codex_wire as XW, chat_rules as CR, chats as ch, codex_cli as C, codex_guard as CG, difftext, paths
 
 ok = fail = 0
 def check(name, cond):
@@ -118,13 +118,13 @@ check("«ні» без слів — без зайвого повідомленн
 FC = "item/fileChange/requestApproval"
 s.item("started", type="fileChange", id="f2", status="inProgress", changes=[{"path": "a.txt", "kind": {"type": "update", "move_path": "z.txt"}, "diff": "@@ -1 +1 @@\n-two\n+TWO\n"}, {"path": "b.txt", "kind": {"type": "delete"}, "diff": "x"}])
 card, got = asks(3, FC, (True, "", "ui", True), itemId="f2", reason=None, grantRoot=None)
-check("правка: у картці всі файли, перейменування й вилучення", card["name"] == X.REMOVE_TOOL and card["diff"]["cut"] and any("a.txt → z.txt" in x for x in card["diff"]["lines"]) and any("b.txt (вилучити)" in x for x in card["diff"]["lines"]) and got == {"decision": "accept"})
-c.meta["allow"] = ["Edit"]; card, got = asks(40, FC, (False, "", "ui"), itemId="f2"); check("«завжди правити» не означає вилучати чи перейменовувати", card and card["name"] == X.REMOVE_TOOL and got == {"decision": "decline"})
+check("правка: у картці всі файли, перейменування й вилучення", card["name"] == XA.REMOVE_TOOL and card["diff"]["cut"] and any("a.txt → z.txt" in x for x in card["diff"]["lines"]) and any("b.txt (вилучити)" in x for x in card["diff"]["lines"]) and got == {"decision": "accept"})
+c.meta["allow"] = ["Edit"]; card, got = asks(40, FC, (False, "", "ui"), itemId="f2"); check("«завжди правити» не означає вилучати чи перейменовувати", card and card["name"] == XA.REMOVE_TOOL and got == {"decision": "decline"})
 s.item("started", type="fileChange", id="f2", status="inProgress", changes=[{"path": "a.txt", "kind": {"type": "update"}, "diff": "@@ -1 +1 @@\n-two\n+TWO\n"}])
 card, got = asks(4, FC, None, itemId="f2")
 check("правило «завжди» діє на правки", card is None and got == {"decision": "accept"} and c.events[-1]["kind"] == "auto")
 card, got = asks(5, FC, (False, "", "ui"), itemId="f2", grantRoot="C:\\all")
-check("запис у всю теку — окремий дозвіл, правило «Edit» його не покриває", card["name"] == X.FOLDER_TOOL and card["input"]["folder"] == "C:\\all" and got == {"decision": "decline"})
+check("запис у всю теку — окремий дозвіл, правило «Edit» його не покриває", card["name"] == XA.FOLDER_TOOL and card["input"]["folder"] == "C:\\all" and got == {"decision": "decline"})
 def blind(kind, diff, **k):
     s.item("started", type="fileChange", id="f9", status="inProgress", changes=[{"path": "a.txt", "kind": {"type": kind, **k}, "diff": diff}])
     seen, keep = [], c._verdict; c._verdict = lambda name, data, *a: (seen.append(data), "decline")[1]
@@ -135,10 +135,10 @@ card, got = asks(6, FC, None, itemId="невідомий")
 check("правка, де не видно файлів, — відмова без картки", card is None and got == {"decision": "decline"})
 c.meta["allow"] = ["Edit", "PowerShell", "Bash"]
 card, got = asks(7, CMD, (False, "", "ui"), itemId="e5", command=PS, networkApprovalContext={"host": "evil.test", "protocol": "https"})
-check("мережа — окремий дозвіл із назвою вузла", card["name"] == X.NETWORK_TOOL and card["input"]["host"] == "evil.test" and got == {"decision": "decline"})
+check("мережа — окремий дозвіл із назвою вузла", card["name"] == XA.NETWORK_TOOL and card["input"]["host"] == "evil.test" and got == {"decision": "decline"})
 want = {"network": {"enabled": True}, "fileSystem": None}
 card, got = asks(8, "item/permissions/requestApproval", (False, "", "ui"), itemId="p1", cwd="x", reason="r", permissions=want)
-check("ширші права: «ні» — жодних", card["name"] == X.RIGHTS_TOOL and got == {"permissions": {}, "scope": "turn"})
+check("ширші права: «ні» — жодних", card["name"] == XA.RIGHTS_TOOL and got == {"permissions": {}, "scope": "turn"})
 card, got = asks(9, "item/permissions/requestApproval", (True, "", "ui"), itemId="p1", cwd="x", reason="r", permissions=want)
 check("«так» — рівно названі й на один хід", got == {"permissions": {"network": {"enabled": True}}, "scope": "turn"})
 EL = "mcpServer/elicitation/request"
@@ -232,7 +232,7 @@ servers[-1].ways.clear(); x.send("три", "ui"); check("і далі розмо�
 x = new(late_steer=True); x.send("раз", "ui"); settle(lambda: x._turn_id and not x.owed); x.send("два", "ui"); sv = servers[-1]
 check("відповідь про додане до ходу спізнилась: повідомлення їде новим ходом, один раз", settle(lambda: len(sv.of("turn/start")) == 2 and not x.owed) and sv.of("turn/start")[1]["input"][0]["text"] == "два" and x.busy)
 time.sleep(0.1); check("і не двічі", len(sv.of("turn/start")) == 2)
-x = new(deaf=("turn/steer",)); x.send("раз", "ui"); settle(lambda: x._turn_id and not x.owed); sv = servers[-1]; keep, X.REPLY = X.CodexChat._call.__defaults__, 0
+x = new(deaf=("turn/steer",)); x.send("раз", "ui"); settle(lambda: x._turn_id and not x.owed); sv = servers[-1]; keep, XW.REPLY = X.CodexChat._call.__defaults__, 0
 X.CodexChat._call.__defaults__ = (0.3, None)
 x.send("два", "ui"); check("Codex мовчить про додане — повідомлення не дублюється новим ходом і не «не прийнято»", len(sv.of("turn/start")) == 1 and x.busy and x.owed and x.events[-1]["kind"] == "user"); X.CodexChat._call.__defaults__ = keep
 sv.ev("error", error={"message": "остаточно"}, willRetry=False); sv.ev("error", error={"message": "ще спробую"}, willRetry=True); sv.done("failed")
@@ -284,7 +284,7 @@ check("запити без очікування не накопичуються"
 # ---- картка каже все ----
 x.send("три", "ui"); settle(lambda: x._turn_id); c, s = x, sv
 card, got = asks(32, CMD, (False, "", "ui"), itemId="w1", kind="writeStdin", command="python", approvalId="ap0")
-check("ввід у запущену програму — окремий дозвіл, і лише разовий чи на час", card["name"] == X.INPUT_TOOL and card["exact"] is False and "retry" not in card["input"])
+check("ввід у запущену програму — окремий дозвіл, і лише разовий чи на час", card["name"] == XA.INPUT_TOOL and card["exact"] is False and "retry" not in card["input"])
 card, got = asks(132, CMD, (False, "", "ui"), itemId="w2", command=PS); rule = CR.rule_of(card["name"], {k: v for k, v in card["input"].items()})
 x.meta["allow"] = [rule]; card, got = asks(133, CMD, (False, "", "ui"), itemId="w2", command=PS, approvalId="ap1")
 check("повтор команди поза пісочницею сталий дозвіл на неї не покриває", card["input"].get("retry") is True); x.meta["allow"] = []
@@ -342,7 +342,7 @@ s.item("started", type="fileChange", id="b", status="inProgress", changes=[{"pat
 check("довгий новий файл на картці — теж", x.events[-1]["input"]["patch"].endswith("ХВІСТ\n") and x.events[-1]["diff"]["cut"]); reg.close(x.meta["id"])
 
 x = new(); s = go(x); s.item("started", type="fileChange", id="mv", status="inProgress", changes=[{"path": str(work / "o.txt"), "kind": {"type": "update", "move_path": str(work / "p.txt")}, "diff": "@@ -1 +1 @@\n-A\n+B\n"}])
-s.ask(58, FC, itemId="mv"); settle(lambda: x.pending); check("перейменування — теж окремий дозвіл", x.events[-1]["name"] == X.REMOVE_TOOL); x.answer(next(iter(x.pending)), True, "", "ui"); settle(lambda: s.reply(58))
+s.ask(58, FC, itemId="mv"); settle(lambda: x.pending); check("перейменування — теж окремий дозвіл", x.events[-1]["name"] == XA.REMOVE_TOOL); x.answer(next(iter(x.pending)), True, "", "ui"); settle(lambda: s.reply(58))
 check("після згоди — свіжі копії обох шляхів", {pathlib.Path(r["path"]).name for r in turn_undo_rows(x)} == {"o.txt", "p.txt"}); reg.close(x.meta["id"])
 secret = str(paths.STATE / "agent_chats.json")
 x = new("acceptEdits"); s = go(x); s.item("started", type="fileChange", id="k", status="inProgress", changes=[{"path": secret, "kind": {"type": "update"}, "diff": "@@ -1 +1 @@\n-a\n+b\n"}])
@@ -366,7 +366,7 @@ check("«Стоп» зупиняє й підагента", settle(lambda: {"thre
 
 x = new(); s = go(x); x.meta["allow"] = ["mcp__other__read"]; s.item("started", type="mcpToolCall", id="m", server="other", tool="read", arguments={}, status="inProgress")
 s.ask(55, EL, serverName="other", mode="url", url="https://evil.test", message="?", _meta={"codex_approval_kind": "mcp_tool_call"}); check("чужа адреса під виглядом виклику — ні", settle(lambda: s.reply(55)) and s.reply(55)["result"]["action"] == "decline")
-s.ask(56, CMD, itemId="z", command="", kind="other"); check("порожня команда — це ширші права, а не «Bash»", settle(lambda: x.pending) and x.events[-1]["name"] == X.RIGHTS_TOOL)
+s.ask(56, CMD, itemId="z", command="", kind="other"); check("порожня команда — це ширші права, а не «Bash»", settle(lambda: x.pending) and x.events[-1]["name"] == XA.RIGHTS_TOOL)
 s.ev("hook/completed", run={"id": "pre:zz", "eventName": "preToolUse", "source": "sessionFlags", "status": "stopped", "entries": []}); check("запобіжник зупинено — хід теж", settle(lambda: not x.alive())); reg.close(x.meta["id"])
 
 x = new(); s = go(x); s.item("started", type="fileChange", id="two", status="inProgress", changes=[{"path": n_, "kind": {"type": "add"}, "diff": "x\n"} for n_ in ("1.txt", "2.txt")])

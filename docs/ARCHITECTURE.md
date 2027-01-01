@@ -115,7 +115,7 @@ Codex), сповіщення. Спершу він замінює розсип с
 | Частина | Де | Куди додавати нове |
 |---|---|---|
 | Маршрути API | `adapters/http_<розділ>.py`: функція `routes(facade, g)`; перевірки доступу — `http_guard.py`, `http_shared.py` (WebSocket, `/mcp`, запит дозволу й вимкнення ядра застосовують їх самі); `http_api.py` лише збирає | новий розділ — новий `http_*.py` |
-| Розмови з агентом | `chats.py` (реєстр) і частини класу `Chat`: `chat_process`, `chat_stream`, `chat_send`, `chat_ask` | у частину за темою |
+| Розмови з агентом | `chats.py` (реєстр) і частини класу `Chat`: `chat_process`, `chat_stream`, `chat_send`, `chat_ask`; для Codex — `chat_codex` (запуск, події ходу) і `chat_codex_wire` (запити й доставка), `chat_codex_ask` (дозволи), `chat_codex_role` (роль) | у частину за темою |
 | Інструменти HA | `ha_tools.py` (з'єднання, запис), `ha_limits` (заборони), `ha_check` (перевірка чернеток), `ha_look` (читання) | обмеження — лише в `ha_limits` |
 | Інструменти агентів (шлюз) | `agent_gateway.py` — запити на схвалення; `standing_rules.py` — сталі дозволи; `gateway_parts.py` — який модуль відповідає за який інструмент | свій модуль із `MCP_TOOLS` і рядок у `PARTS` |
 | Друга думка про запити | `second_opinion.py` (запуск, межі, режим), `chat_opinion.py` (запити розмов), `tg_opinion.py` (кнопка й текст у Telegram), `lib/approvals/`, `lib/settings/OpinionMode.svelte` | у частину за темою |
