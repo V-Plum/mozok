@@ -17,6 +17,13 @@ on:
       - core/requirements-linux.lock
       - core/aihome_cc/agent_place/**
       - core/tests/linux/**
+      - core/aihome_cc/web_access.py
+      - core/aihome_cc/web_tls.py
+      - core/aihome_cc/owner_*.py
+      - app/src-tauri/**
+      - app/src/lib/here.svelte.ts
+      - app/src/lib/pages/Here.svelte
+      - app/src/lib/pages/Connect.svelte
 permissions:
   contents: read
   actions: read      # the jobs hand the archive over through the run
@@ -70,6 +77,60 @@ jobs:
         run: sudo GITHUB_ACTIONS=true /usr/bin/python3 -X utf8 core/tests/linux/package.py target/linux/mozok-linux-x86_64.tar.gz
       - name: Update, and back when the new version does not work
         run: sudo GITHUB_ACTIONS=true /usr/bin/python3 -X utf8 core/tests/linux/package_update.py target/linux/mozok-linux-x86_64.tar.gz
+  package:
+    # The window for a desktop, with the same archive of the service inside. Built on the oldest system it is for.
+    needs: build
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download ${{ github.run_id }} -n mozok-linux -D target/linux
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+      - name: System libraries
+        run: sudo apt-get update -q && sudo apt-get install -y -q libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libasound2-dev
+      # As with the installer for Windows: no build cache, a release is built from the sources alone
+      - name: Package
+        working-directory: app
+        run: |
+          chmod 755 ../packaging/linux/window/owner ../packaging/linux/window/install
+          bun install --frozen-lockfile
+          bun run tauri build --bundles deb
+          mv src-tauri/target/release/bundle/deb/*.deb ../target/linux/mozok-desktop_amd64.deb
+          dpkg-deb -I ../target/linux/mozok-desktop_amd64.deb
+          dpkg-deb -c ../target/linux/mozok-desktop_amd64.deb
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mozok-desktop
+          path: target/linux/mozok-desktop_amd64.deb
+          compression-level: 0
+          retention-days: 7
+  window:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download ${{ github.run_id }} -n mozok-desktop -D target/linux && sudo apt-get update -q
+      - name: From the package to the owner's window
+        run: sudo GITHUB_ACTIONS=true /usr/bin/python3 -X utf8 core/tests/linux/window_app.py target/linux/mozok-desktop_amd64.deb shots
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: window-${{ matrix.os }}
+          path: shots
+          if-no-files-found: ignore
+          retention-days: 7
   debian:
     # Debian has no runner of its own: a container with systemd as its first process
     needs: build

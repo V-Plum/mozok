@@ -1,0 +1,9 @@
+#!/bin/sh
+# Run by Mozok's window through pkexec (app.mozok.policy): installs the service from the archive that came in this package,
+# then makes the window the owner's device. --uk: words in Ukrainian.
+umask 077
+work=$(mktemp -d /var/tmp/mozok-install.XXXXXXXX) || exit 1
+trap 'rm -rf "$work"' EXIT
+trap '' HUP PIPE
+tar -xzf /usr/lib/mozok-desktop/mozok-linux-x86_64.tar.gz --no-same-owner -C "$work" || { echo '{"error": "tar"}'; exit 1; }
+"$work"/mozok-*/install --window "$@"

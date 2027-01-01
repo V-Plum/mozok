@@ -13,11 +13,11 @@ import record                        # noqa: E402
 import server                        # noqa: E402
 import units                         # noqa: E402
 import vault_key                     # noqa: E402
-from words import Fail, main, say, t      # noqa: E402
+from words import WINDOW, Fail, main, say, t      # noqa: E402
 
 
 def install(argv: list[str]) -> int:
-    if argv:
+    if set(argv) - ({"--window", "--uk"} if WINDOW else set()):
         print("sudo ./install")
         return 2
     src = HERE.parent
@@ -45,6 +45,8 @@ def install(argv: list[str]) -> int:
         raise Fail(run.stderr.strip()[:600])
     units.wait(new)
     say(t("Mozok працює. Далі налаштовують його з браузера.", "Mozok is running. The rest is set up from a browser."))
+    if WINDOW:                       # the password has been given: let the window in right away
+        os.execv(layout.COMMAND, ["mozok", "window", *(a for a in argv if a == "--uk")])
     if sys.stdin.isatty():
         sys.stdout.flush()
         os.execv(layout.COMMAND, ["mozok", "owner"])

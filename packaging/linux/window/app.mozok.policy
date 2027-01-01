@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Mozok</vendor>
+  <vendor_url>https://github.com/V-Plum/mozok</vendor_url>
+  <action id="app.mozok.owner">
+    <description>Let this window manage Mozok</description>
+    <description xml:lang="uk">Дозволити цьому вікну керувати Mozok</description>
+    <message>Mozok's window asks for the owner's rights on this computer</message>
+    <message xml:lang="uk">Вікно Mozok просить права власника на цьому комп'ютері</message>
+    <icon_name>mozok-desktop</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/mozok-desktop/owner</annotate>
+  </action>
+  <action id="app.mozok.install">
+    <description>Install Mozok on this computer</description>
+    <description xml:lang="uk">Встановити Mozok на цей комп'ютер</description>
+    <message>Installing Mozok as a service on this computer needs an administrator's password</message>
+    <message xml:lang="uk">Щоб встановити Mozok службою на цей комп'ютер, потрібен пароль адміністратора</message>
+    <icon_name>mozok-desktop</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/mozok-desktop/install</annotate>
+  </action>
+</policyconfig>

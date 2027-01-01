@@ -2,18 +2,20 @@
   // Власна сторінка оболонки (AH-185): вибір ролі, пошук сервера, очікування з'єднання.
   import { onMount } from "svelte";
   import { shutdownCore } from "$lib/core.svelte";
+  import { here, hereStart } from "$lib/here.svelte";
   import { t } from "$lib/i18n.svelte";
   import { applyPrefs, prefs, wearLook } from "$lib/prefs.svelte";
   import { findServers, loadMode, openServer, probeServer, setRole, shell, type FoundServer } from "$lib/shell.svelte";
   import { checkUpdate, installUpdate, upd } from "$lib/update.svelte";
   import Button from "$lib/ui/Button.svelte";
   import Mark from "$lib/ui/Mark.svelte";
+  import Here from "./Here.svelte";
   import Dot from "$lib/ui/Dot.svelte";
 
   const mode = $derived(shell.mode!);
   const serving = $derived(mode.role === "server"); // зараз цей комп'ютер веде дім
   type View = "role" | "find" | "wait";
-  let view = $state<View>(shell.mode?.role === "client" ? (shell.setup ? "find" : "wait") : "role");
+  let view = $state<View>(shell.mode?.role === "client" ? (!shell.setup ? "wait" : shell.mode.here ? "role" : "find") : "role");
   let servers = $state<FoundServer[]>([]);
   let looking = $state(false);
   let address = $state("");
@@ -34,6 +36,7 @@
     self: () => t("Це адреса цього самого комп'ютера."),
     save: () => t("Не вдалося зберегти вибір."),
   };
+  const isHere = $derived(!!mode.here && mode.url.startsWith("https://127.0.0.1:")); // вікно служби на цьому ж комп'ютері
   const say = (e: unknown) => WHY[String(e)]?.() ?? t("Не вдалося під'єднатись.");
   const isSelf = (s: FoundServer) => serving && s.name.toLowerCase() === mode.device.toLowerCase();
 
@@ -192,6 +195,22 @@
         {#if serving}<Button kind="danger" {busy} onclick={() => become(chosen!)}>{t("Зупинити й стати клієнтом")}</Button>
         {:else}<Button kind="accent" {busy} onclick={() => become(chosen!)}>{chosen.key ? t("Ключ збігається, під'єднати") : t("Під'єднати без шифрування")}</Button>{/if}
       </div>
+    {:else if here.step}
+      <Here />
+    {:else if view === "role" && mode.here}
+      <p class="muted">{t("Де працює Mozok?")}</p>
+      <button class="pick" disabled={busy || (!mode.here.service && !mode.here.package)} onclick={() => hereStart(!mode.here!.service)}>
+        <b>{t("На цьому комп'ютері")}</b>
+        <span class="muted">{mode.here.service ? t("Mozok {version} уже встановлено. Увійти як власник за паролем адміністратора.", { version: mode.here.service })
+          : mode.here.package ? t("Встановити його тут: він вестиме дім у фоні, навіть коли вікно закрите. Потрібен пароль адміністратора.")
+          : t("Тут його не встановлено. Як це зробити — у docs/LINUX.md.")}</span>
+      </button>
+      <button class="pick" disabled={busy} onclick={find}>
+        <b>{t("На іншому")}</b>
+        <span class="muted">{t("Лише вікно до Mozok, який працює на іншому комп'ютері вашої мережі.")}</span>
+      </button>
+      {#if here.error}<p class="err" role="alert">{here.error}</p>{/if}
+      {#if mode.role === "client"}<div class="row"><Button disabled={busy} onclick={() => { shell.setup = false; view = "wait"; }}>{t("Лишити {name}", { name: mode.name })}</Button></div>{/if}
     {:else if view === "role"}
       <p class="muted">{t("Що робитиме цей комп'ютер?")}</p>
       <button class="pick" disabled={!mode.core || busy} onclick={serve}>
@@ -239,12 +258,14 @@
         <p class="muted">{t("Так буває, коли на сервері повернули старішу версію Mozok. Оновіть його — і вікно відкриється само. Якщо версію ви не повертали, на цій адресі може відповідати інший комп'ютер.")}</p>
       {:else if refused}
         <p class="muted">{say(refused)}</p>
+      {:else if down && isHere}
+        <p class="muted">{t("Служба Mozok на цьому комп'ютері не працює або ще запускається. Її стан: systemctl status mozok. Пробую знову кожні кілька секунд.")}</p>
       {:else if down}
         <p class="muted">{t("Можливо, комп'ютер вимкнено, він перезавантажується або з Mozok на ньому вийшли. Пробую знову кожні кілька секунд.")}</p>
       {/if}
       <p class="muted small num selectable">{mode.url}</p>
       <div class="row">
-        <Button onclick={find}>{t("Вибрати інший сервер")}</Button>
+        <Button onclick={() => (mode.here ? (view = "role") : find())}>{t("Вибрати інший сервер")}</Button>
         {#if refused === "plain"}<Button {busy} onclick={() => pick({ name: mode.name, url: mode.url.replace(/^https/, "http"), key: "", newer: false })}>{t("Під'єднати без шифрування")}</Button>{/if}
         {#if newer && upd.status === "available"}<Button kind="accent" onclick={installUpdate}>{t("Оновити й перезапустити")}</Button>{/if}
       </div>

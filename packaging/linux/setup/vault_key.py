@@ -6,7 +6,8 @@ import pathlib
 import secrets
 
 from layout import CORE, ETC, run
-from words import Fail, ask, say, t
+import talk
+from words import WINDOW, Fail, ask, say, t
 
 KEY = ETC / "vault.key"
 MIN = 32                             # as in vault_file.py
@@ -56,7 +57,9 @@ def ensure(place: pathlib.Path, tty: bool) -> None:
     raw = base64.b32encode(secrets.token_bytes(32)).decode().rstrip("=")
     key = " ".join(raw[i:i + 4] for i in range(0, len(raw), 4))
     os.replace(_new(key), KEY)
-    if tty:                          # without a terminal it would stay in somebody's log
+    if WINDOW:
+        talk.tell(key=key)
+    elif tty:                        # without a terminal it would stay in somebody's log
         say()
         say(t("Ключ відновлення паролів Mozok. Збережіть його не на цьому сервері: без нього паролі з копії не відкрити.",
               "The recovery key for Mozok's passwords. Keep it somewhere else: without it the passwords in a backup cannot be opened."))
@@ -71,10 +74,14 @@ def ensure(place: pathlib.Path, tty: bool) -> None:
 
 def _old(place: pathlib.Path, tty: bool) -> None:
     say(t("Тут уже є файл паролів Mozok, а ключа, який його відкриває, немає.", "There is a Mozok password file here already, but no key that opens it."))
-    if not tty:
+    if not tty and not WINDOW:
         raise Fail(t("Запустіть установник у терміналі й введіть ключ відновлення.", "Run the installer in a terminal and enter the recovery key."))
+    wrong = False
     while True:                      # Ctrl+C ends it; nothing has been put in place
-        key = getpass.getpass(t("Ключ відновлення: ", "Recovery key: ")).strip()
+        key = talk.key(wrong) if WINDOW else getpass.getpass(t("Ключ відновлення: ", "Recovery key: "))
+        if key is None:
+            raise Fail(t("Ключ відновлення не введено.", "The recovery key was not entered."))
+        key, wrong = key.strip(), True
         if len("".join(key.split())) >= MIN and key.isascii():
             tmp = _new(key)
             if _opens(tmp, place):
@@ -83,4 +90,5 @@ def _old(place: pathlib.Path, tty: bool) -> None:
                 os.replace(tmp, KEY)
                 return
             tmp.unlink()
-        say(t("Цей ключ не відкриває паролів. Спробуйте ще раз (Ctrl+C — скасувати).", "This key does not open the passwords. Try again (Ctrl+C to cancel)."))
+        if not WINDOW:
+            say(t("Цей ключ не відкриває паролів. Спробуйте ще раз (Ctrl+C — скасувати).", "This key does not open the passwords. Try again (Ctrl+C to cancel)."))
