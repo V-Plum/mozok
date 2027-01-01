@@ -1,12 +1,14 @@
 <script lang="ts">
-  // Налаштування: картки по порядку; кожна — у своєму файлі.
-  import { core, isWeb, remote } from "$lib/core.svelte";
-  import { inShell, isClient } from "$lib/shell.svelte";
+  // Налаштування: вкладки з картками; кожна картка — у своєму файлі, розкладка — settings/places.svelte.ts (AH-357).
+  // Усі вкладки живуть водночас, видно одну: недописане у формі не губиться, коли зазирнули в сусідню.
+  import { untrack } from "svelte";
+  import { core } from "$lib/core.svelte";
   import About from "$lib/settings/About.svelte";
   import Advanced from "$lib/settings/Advanced.svelte";
   import Alerts from "$lib/settings/Alerts.svelte";
   import ErrandPolicy from "$lib/settings/ErrandPolicy.svelte";
   import AgentChoice from "$lib/settings/AgentChoice.svelte";
+  import { cardsOf, place, shown, TABS, TAB_TITLE, type Card } from "$lib/settings/places.svelte";
   import OpinionMode from "$lib/settings/OpinionMode.svelte";
   import Guide from "$lib/settings/Guide.svelte";
   import Look from "$lib/settings/Look.svelte";
@@ -29,36 +31,76 @@
   let { toast, onrequest, onwizard, ontour }: {
     toast: (ok: boolean, text: string) => void; onrequest: (id: string) => void; onwizard: () => void; ontour: () => void;
   } = $props();
+
+  let root = $state<HTMLElement>();
+  const cardAt = (c: Card) => root?.querySelector<HTMLElement>(`[data-card="${c}"] > *`) ?? null;
+
+  // Картки ховаються самі (немає прав, ядро старіше), тож порожню вкладку видно лише з того, що намальовано.
+  // Спершу даємо їм завантажитись, інакше вкладки блимали б щоразу.
+  $effect(() => {
+    if (!root) return;
+    const look = () => {
+      const empty = TABS.filter((tab) => !cardsOf(tab).some(cardAt));
+      if (empty.join() !== untrack(() => place.empty.join())) place.empty = empty;
+    };
+    const eye = new MutationObserver(look);
+    const wait = setTimeout(() => { look(); eye.observe(root!, { childList: true, subtree: true }); }, 1500);
+    return () => { clearTimeout(wait); eye.disconnect(); place.empty = []; };
+  });
+
+  // Перехід до картки: чекаємо, доки вона намалюється, і тримаємо її вгорі, поки довантажуються сусідні. Рух людини це спиняє.
+  $effect(() => {
+    const want = place.card;
+    if (!want || !root) return;
+    const go = () => cardAt(want)?.scrollIntoView({ block: "start" });
+    const eye = new MutationObserver(go);
+    const stop = () => { eye.disconnect(); clearTimeout(end); acts.forEach((a) => window.removeEventListener(a, stop, true)); if (place.card === want) place.card = null; };
+    const acts = ["wheel", "touchstart", "pointerdown", "keydown"];
+    const end = setTimeout(stop, 2500);
+    acts.forEach((a) => window.addEventListener(a, stop, { capture: true, passive: true }));
+    eye.observe(root, { childList: true, subtree: true });
+    requestAnimationFrame(go);
+    return stop;
+  });
 </script>
 
-<Look />
-<HomeLink {toast} />
-<Protect {toast} />
-<RouterLink {toast} />
-<VoiceCard {toast} agents={core.features?.agents !== false} />
-{#if !remote()}
-  <Guide {onwizard} {ontour} />
-  <Profile {toast} />
-{/if}
-{#if isWeb}<ThisDevice {toast} />{#if !inShell}<PushCard {toast} />{/if}{/if}
-<AgentRules {toast} />
-<Skills {toast} />
-{#if !remote()}<AgentLinks {toast} />{/if}
-<Plugins {toast} />
-<AgentChoice {toast} />
-<ErrandPolicy {toast} />
-<OpinionMode {toast} />
-{#if !remote()}<TgApprove {toast} /><AdaptCard {toast} />{/if}
-{#if !isWeb || isClient}
-  <Startup />
-{/if}
-<Alerts {toast} {onrequest} />
-{#if !remote()}
-  <NetAccess {toast} />
-{/if}
-{#if !isWeb || isClient}
-  <About />
-{/if}
-{#if !isWeb}
-  <Advanced />
-{/if}
+{#snippet card(id: Card)}
+  {#if id === "look"}<Look />
+  {:else if id === "guide"}<Guide {onwizard} {ontour} />
+  {:else if id === "voice"}<VoiceCard {toast} agents={core.features?.agents !== false} />
+  {:else if id === "startup"}<Startup />
+  {:else if id === "profile"}<Profile {toast} />
+  {:else if id === "about"}<About />
+  {:else if id === "advanced"}<Advanced />
+  {:else if id === "ha"}<HomeLink {toast} />
+  {:else if id === "plugins"}<Plugins {toast} />
+  {:else if id === "adapt"}<AdaptCard {toast} />
+  {:else if id === "protect"}<Protect {toast} />
+  {:else if id === "rules"}<AgentRules {toast} />
+  {:else if id === "errands"}<ErrandPolicy {toast} />
+  {:else if id === "telegram"}<TgApprove {toast} />
+  {:else if id === "choice"}<AgentChoice {toast} />
+  {:else if id === "opinion"}<OpinionMode {toast} />
+  {:else if id === "skills"}<Skills {toast} />
+  {:else if id === "links"}<AgentLinks {toast} />
+  {:else if id === "push"}<PushCard {toast} />
+  {:else if id === "notices"}<Alerts {toast} {onrequest} />
+  {:else if id === "access"}<NetAccess {toast} />
+  {:else if id === "device"}<ThisDevice {toast} />
+  {:else if id === "router"}<RouterLink {toast} />{/if}
+{/snippet}
+
+<div class="tabs" bind:this={root}>
+  {#each TABS as tab (tab)}
+    <div class="tab" role="group" aria-label={TAB_TITLE[tab]()} hidden={shown() !== tab}>
+      {#each cardsOf(tab) as id (id)}<div class="slot" data-card={id}>{@render card(id)}</div>{/each}
+    </div>
+  {/each}
+</div>
+
+<style>
+  .tabs, .tab { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); align-content: start; }
+  .tab[hidden] { display: none; }
+  .slot { display: contents; }
+  .slot > :global(*) { scroll-margin-top: var(--s3); }
+</style>

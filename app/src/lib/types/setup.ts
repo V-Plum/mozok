@@ -12,6 +12,8 @@ export interface ProtectInfo {
   reviewed: number | null; new: number; protected: number; error: string | null; broken: boolean;
   /** lost — записів у файлі не прочитано; hidden — кандидатів не вмістилось; stale — записів, яким зараз нічого не відповідає. */
   lost: number; hidden: number; stale: number;
+  /** Налаштувань пристроїв і камер, яких не підказуємо (старіше ядро поля не має). */
+  settings?: number;
   /** unsigned — список змінено не через Mozok; vanished — його файл зник; sealed — файл із печаткою; over — записи config.yaml понад межу. */
   unsigned?: boolean; vanished?: boolean; sealed?: boolean; over?: string[]; digest?: string;
 }

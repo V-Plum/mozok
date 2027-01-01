@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
+  import { MediaQuery } from "svelte/reactivity";
   import { fade } from "svelte/transition";
   import { chatAbout, chatNew, chatPost, core, home, isWeb, relang, remote, runAction, setupDo, ui, why } from "$lib/core.svelte";
   import { pin } from "$lib/ownerPin.svelte";
@@ -29,6 +30,8 @@
   import { phone } from "$lib/phone.svelte";
   import { applyPrefs, prefs } from "$lib/prefs.svelte";
   import { pushSync } from "$lib/push.svelte";
+  import { openSetting, settingPlaces } from "$lib/settings/places.svelte";
+  import SettingsTabs from "$lib/settings/SettingsTabs.svelte";
   import { inShell } from "$lib/shell.svelte";
   import { badge, together, type Badge } from "$lib/shell/badges";
   import { watchCards } from "$lib/shell/cards.svelte";
@@ -72,6 +75,8 @@
   const overall = $derived<Health>(!core.online && core.problem ? "crit" : !core.seen ? "unknown" : !core.online ? "crit" : (st?.state ?? "unknown"));
   const noHome = $derived(core.features?.home === false); // Home Assistant ще не під'єднано
   const head = $derived(headline(noHome));
+  const narrow = new MediaQuery("max-width: 1179px"), narrower = new MediaQuery("max-width: 1349px");
+  const tight = $derived(upd.status === "available" || upd.status === "installing" ? narrower.current : narrow.current);   // поруч ще пігулка оновлення
   const current = $derived(PAGES.find((p) => p.id === page)!);
 
   // Вхідна скринька (AH-209): скільки всього чекає на людину; запити агентів важливіші за новини.
@@ -118,11 +123,13 @@
     ...pages.map((p) => ({ id: p.id as string, page: p.id as string, title: p.title() })),
     ...(agentPage ? [{ id: "agents.chats", title: t("Розмови") }, { id: "agents.errands", title: t("Доручення") }, { id: "agents.roles", title: t("Ролі") }, { id: "agents.memory", title: t("Пам'ять") }, ...(core.features?.demo ? [] : [{ id: "agents.terminals", title: t("Термінали") }])].map((x) => ({ ...x, page: "agents", under: t("Агенти") })) : []),
     ...(pages.some((p) => p.id === "data") ? [{ id: "data.model", title: t("Модель будинку") }, { id: "data.collector", title: t("Колектор") }, { id: "data.store", title: t("База") }].map((x) => ({ ...x, page: "data", under: t("Дані") })) : []),
+    ...settingPlaces(),
   ]);
   function openPlace(id: string) {
     const [p, tab] = id.split(".");
     if (p === "agents" && tab) agentView = tab as typeof agentView;
     if (p === "data" && tab) dataTab = tab as typeof dataTab;
+    if (p === "settings") openSetting(tab);
     page = p as PageId;
   }
   // Питання з палітри — звичайна нова розмова: та сама довідка про дім і ті самі запити дозволів.
@@ -197,6 +204,7 @@
     if (id && PAGES.some((x) => x.id === id)) {
       page = id as PageId;
       sub = tab;
+      if (id === "settings") openSetting(tab);
     }
     if (action && core.actions[action]) request(action);
   }
@@ -227,16 +235,18 @@
   <Sidebar bind:page bind:slim bind:more {overall} {mainPages} {restPages} {marks} {restMark} onpalette={openPalette} />
 
   <main>
-    <header class="bar">
+    <header class={["bar", { two: page === "settings" && tight }]}>
       <h1>{current.title()}</h1>
       {#if page === "agents"}
         <Seg bind:value={agentView} label={t("Агенти")} options={[["chats", t("Розмови")], ["errands", t("Доручення")], ["roles", t("Ролі")], ["memory", t("Пам'ять")], ...(core.features?.demo ? [] : [["terminals", core.features?.helper ? t("Термінали й {name}", { name: core.features.helper }) : t("Термінали")] as [typeof agentView, string]])]} />
       {:else if page === "data"}
         <Seg bind:value={dataTab} label={t("Дані")} options={[["model", t("Модель будинку")], ["collector", t("Колектор")], ["store", t("База")]]} />
+      {:else if page === "settings"}
+        <SettingsTabs />
       {/if}
       <div class="grow"></div>
       {#if upd.status === "available" || upd.status === "installing"}
-        <button class="pill new" title={t("Є версія {v}", { v: upd.next })} onclick={() => (page = "settings")} transition:fade={{ duration: 140 }}>
+        <button class="pill new" title={t("Є версія {v}", { v: upd.next })} onclick={() => openPlace("settings.about")} transition:fade={{ duration: 140 }}>
           <Icon name="updates" size={16} />
           <span class="num">{upd.status === "installing" ? t("Оновлююсь…") : phone.current ? upd.next : t("Є версія {v}", { v: upd.next })}</span>
         </button>
@@ -257,7 +267,7 @@
         {#if page === "setup"}
           <Setup {toast} onclose={() => { page = "overview"; home().catch(() => {}); if (!tourSeen()) tour = true; }} />
         {:else if page === "overview"}
-          <Overview {overall} headline={head} subline={subline(noHome)} {noHome} {canAsk} {asking} {toast} onrequest={request} onask={askAgent} onconnect={() => (page = core.features?.setup ? "setup" : "settings")} />
+          <Overview {overall} headline={head} subline={subline(noHome)} {noHome} {canAsk} {asking} {toast} onrequest={request} onask={askAgent} onconnect={() => openPlace(core.features?.setup ? "setup" : "settings.ha")} />
         {:else if page === "inbox"}
           <Inbox {toast} onchat={openChat} onoverview={() => (page = "overview")} onboard={() => { localStorage.setItem("cc.errands", "board"); openPlace("agents.errands"); }} onask={canAsk ? askAgent : undefined} {asking} />
         {:else if page === "jobs"}
@@ -265,7 +275,7 @@
         {:else if page === "backups"}
           <Backups {toast} />
         {:else if page === "updates"}
-          <Updates {toast} onsetup={() => (page = "settings")} onchat={openChat} />
+          <Updates {toast} onsetup={() => openPlace("settings.ha")} onchat={openChat} />
         {:else if page === "agents"}
           {#if agentView === "chats"}<Chats {toast} onsetup={remote() ? undefined : openWizard} />{:else if agentView === "errands"}<Errands {toast} onchat={openChat} />{:else if agentView === "roles"}<Roles {toast} />{:else if agentView === "memory"}<Memory {toast} />{:else}<Agents {toast} />{/if}
         {:else if page === "data"}
@@ -273,7 +283,7 @@
         {:else if page === "journal"}
           <Journal {toast} {agentPage} {canAsk} {asking} onchat={openChat} onask={askAgent} />
         {:else if page === "network"}
-          <Network {toast} onsetup={() => (page = "settings")} />
+          <Network {toast} onsetup={() => openPlace("settings.router")} />
         {:else if page === "settings"}
           <Settings {toast} onrequest={request} onwizard={openWizard} ontour={() => (tour = true)} />
         {:else}
@@ -325,6 +335,10 @@
      Правий відступ вмісту = 2px + смуга прокрутки 10px, тож теж --s3. */
   .bar { display: flex; align-items: center; gap: var(--s3); padding: var(--s5) var(--s3) var(--s2) var(--s4); }
   .bar :global(.seg) { margin-left: var(--s2); }
+  /* Шість вкладок налаштувань поруч із назвою не вміщаються: окремим рядком */
+  .bar.two { flex-wrap: wrap; row-gap: var(--s1); }
+  .bar.two::before { content: ""; order: 2; flex: 0 0 100%; }
+  .bar.two :global(.seg) { order: 3; margin-left: 0; }
   h1 { font-size: var(--f-l); font-weight: 500; letter-spacing: -0.02em; }
   section { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding: var(--s3) 2px var(--s3) var(--s4); display: grid; grid-auto-rows: max-content; gap: var(--s4); align-content: start; }
   /* Сторінка на всю висоту (розмови): без власної прокрутки, нижній край — на рівні бічної панелі */
@@ -349,6 +363,7 @@
     .bar { padding: calc(var(--s3) + env(safe-area-inset-top)) var(--s3) var(--s1) var(--s4); flex-wrap: wrap; gap: var(--s2); }
     .bar > .grow { display: none; }
     h1 { font-size: 22px; }
+    .bar.two { row-gap: 0; }
     .bar :global(.seg) { order: 3; flex: 1 0 100%; margin: 0; }
     .bar .pill { padding: 0 var(--s3); min-height: 40px; white-space: nowrap; }
     section { padding: var(--s3) var(--s3) var(--s5); scrollbar-gutter: auto; }

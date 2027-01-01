@@ -9,7 +9,7 @@
   import type { ChatMeta } from "$lib/types";
   import Icon from "./Icon.svelte";
 
-  type Place = { id: string; page: string; title: string; under?: string };
+  type Place = { id: string; page: string; title: string; under?: string; typed?: boolean };      // typed — лише під час набору: без нього перелік був би задовгий
   let { places, text = "", agents, canAct, onclose, onplace, onaction, onchat, onask }: {
     places: Place[]; text?: string; agents: boolean; canAct: boolean; onclose: () => void;
     onplace: (id: string) => void; onaction: (id: string) => void; onchat: (id: string) => void; onask: (text: string) => void;
@@ -42,7 +42,7 @@
   }
   const rows = $derived.by<Row[]>(() => {
     const typed = !!q.trim();
-    const go = pick(places.map((p) => ({ key: "p:" + p.id, group: t("Перейти"), icon: p.page, title: p.title, note: p.under ?? "", run: () => onplace(p.id) })), typed ? 6 : 20);
+    const go = pick(places.filter((p) => typed || !p.typed).map((p) => ({ key: "p:" + p.id, group: t("Перейти"), icon: p.page, title: p.title, note: p.under ?? "", run: () => onplace(p.id) })), typed ? 6 : 20);
     const acts = !canAct || !core.online ? [] : pick(Object.values(core.actions).map((a) => ({
       key: "a:" + a.id, group: t("Дії"), icon: "play", title: a.title, note: core.running[a.id] ? t("виконується") : a.target, risk: a.risk, off: !!core.running[a.id], run: () => onaction(a.id),
     })), typed ? 8 : 5);

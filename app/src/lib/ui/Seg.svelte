@@ -4,9 +4,17 @@
     onchange?: (v: T) => void; // якщо задано — значення міняє власник (напр. після відповіді системи)
     disabled?: boolean;
   } = $props();
+  let box = $state<HTMLElement>();
+  // На телефоні довгий ряд прокручується: обране завжди на видноті.
+  $effect(() => {
+    void value;
+    const on = box?.querySelector<HTMLElement>(".on");
+    if (!box || !on || box.scrollWidth <= box.clientWidth) return;
+    box.scrollLeft = on.offsetLeft - box.offsetLeft - (box.clientWidth - on.offsetWidth) / 2;
+  });
 </script>
 
-<div class="seg" role="radiogroup" aria-label={label}>
+<div class="seg" bind:this={box} role="radiogroup" aria-label={label}>
   {#each options as [id, text] (id)}
     <button type="button" role="radio" aria-checked={value === id} class={{ on: value === id }} {disabled}
             onclick={() => (onchange ? onchange(id) : (value = id))}>{text}</button>

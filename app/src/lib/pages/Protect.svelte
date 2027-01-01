@@ -41,7 +41,7 @@
   onMount(async () => {
     try {
       take(await load());
-      open = bare || !info?.reviewed || !!info?.broken || !!info?.unsigned || !!info?.over?.length;
+      open = bare; // у налаштуваннях — завжди згорнуто (AH-357): що не так, кажуть підсумок і попередження
     } catch {
       failed = true; // ядро старіше за цю сторінку або мовчить
     }
@@ -73,12 +73,12 @@
     {#if !bare}
       <div class="field">
         <h3>{t("Що небезпечно вмикати")}</h3>
-        <Button kind="ghost" expanded={open} onclick={() => (open = !open)}>{open ? t("Згорнути") : t("Переглянути")}</Button>
+        <Button kind={needAgain && !open ? "accent" : "ghost"} expanded={open} onclick={() => (open = !open)}>{open ? t("Згорнути") : t("Переглянути")}</Button>
       </div>
     {/if}
-    <p class="muted">
+    {#if open}<p class="muted">
       {t("Замки, ворота, клапани, сигналізація й сирени закриті для агентів завжди. Але реле воріт чи насос — звичайний вимикач: відмітьте тут те, чого агенти не мають чіпати ніколи, навіть із вашого дозволу.")}
-    </p>
+    </p>{/if}
     {#if info.unsigned}
       <p class="warn">{t("Файл списку змінено не через Mozok: можливо, його правили напряму, відновили зі старої копії або сховище паролів саме тоді не відповідало. Записи з файла діють, і разом із ними агентам закрито всі вимикачі, кнопки, скрипти й автоматизації. Перегляньте список нижче: чи нічого не зникло й чи немає зайвого, — і підтвердьте.")}</p>
     {:else if info.broken && info.vanished}
@@ -88,13 +88,13 @@
     {:else if info.lost}
       <p class="warn">{t("Не прочитано записів списку: {n}. Решта діє; перегляньте, чи нічого не бракує.", { n: info.lost })}</p>
     {/if}
+    {#if info.over?.length}<p class="warn">{t("Ці записи не вмістились у список і лежать лише в config.yaml — файлі, який агент може правити. Вони діють, але надійніше об'єднати схожі шаблоном і додати сюди:")} <span class="selectable">{info.over.join(", ")}</span></p>{/if}
     {#if !open}
       <p class="muted num">
         {t("Захищено записів: {n}", { n: info.protected })}{#if info.new}{" · " + t("нових кандидатів: {n}", { n: info.new })}{/if}{#if info.stale}{" · " + t("записів, яким нічого не відповідає: {n}", { n: info.stale })}{/if}{#if !info.reviewed}{" · " + t("ще не переглянуто")}{/if}
       </p>
     {:else}
       {#if info.error}<p class="muted">{info.error}</p>{/if}
-      {#if info.over?.length}<p class="warn">{t("Ці записи не вмістились у список і лежать лише в config.yaml — файлі, який агент може правити. Вони діють, але надійніше об'єднати схожі шаблоном і додати сюди:")} <span class="selectable">{info.over.join(", ")}</span></p>{/if}
       {#each info.groups as g (g.id)}
         {#if byGroup[g.id]?.length}
           <fieldset disabled={!canAct || busy}>
@@ -112,6 +112,7 @@
         {/if}
       {/each}
       {#if info.hidden}<p class="muted">{t("Ще {n} кандидатів не вмістилось у перелік: додайте потрібні нижче за id або шаблоном.", { n: info.hidden })}</p>{/if}
+      {#if info.settings}<p class="muted">{t("Налаштувань пристроїв і камер не показано: {n}. Якщо якесь із них варте захисту, додайте його нижче за id.", { n: info.settings })}</p>{/if}
       {#if !info.candidates.length && !info.error}<p class="muted">{t("За назвами нічого небезпечного не знайдено. Якщо таке є, додайте його нижче за id.")}</p>{/if}
       {#if info.extra.length}
         <fieldset disabled={!canAct || busy}>
