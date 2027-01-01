@@ -1,26 +1,30 @@
 <script lang="ts">
   // Сторонні сервери MCP для агентів. Mozok свого сховища не має: усе робить офіційний CLI,
-  // тому сесії тут і у VS Code бачать той самий набір. Значень секретів інтерфейс не отримує —
+  // тому сесії тут і поза Mozok бачать той самий набір. Значень секретів інтерфейс не отримує —
   // лише назви змінних і заголовків; при зміні порожнє поле значення означає «лишити як є».
   import { onMount } from "svelte";
   import { slide } from "svelte/transition";
-  import { core, mcpAction, mcpAdd, mcpList, why } from "$lib/core.svelte";
+  import { mcpAction, mcpAdd, mcpList, type McpAgent, type McpBoth, type McpServer } from "$lib/agents/mcp";
+  import { cli } from "$lib/chat/names";
+  import { core, why } from "$lib/core.svelte";
   import { locale, t } from "$lib/i18n.svelte";
   import { prefs } from "$lib/prefs.svelte";
-  import type { ActionDef, Health, McpInfo, McpServer } from "$lib/types";
+  import type { ActionDef, Health } from "$lib/types";
   import Button from "$lib/ui/Button.svelte";
   import Dialog from "$lib/ui/Dialog.svelte";
   import Dot from "$lib/ui/Dot.svelte";
+  import Seg from "$lib/ui/Seg.svelte";
 
   let { toast, canAct = true }: { toast: (ok: boolean, text: string) => void; canAct?: boolean } = $props();
 
   type Pair = { k: string; v: string; kept: boolean };
   type Form = {
-    edit: string | null; name: string; transport: string; scope: string; command: string; args: string; url: string;
+    agent: McpAgent | "both"; edit: string | null; name: string; transport: string; scope: string; command: string; args: string; url: string;
     env: Pair[]; headers: Pair[]; argsHidden: boolean; urlHidden: boolean;
   };
 
-  let info = $state<McpInfo | null>(null);
+  let info = $state<McpBoth | null>(null);
+  let chosen = $state<McpAgent | null>(null);
   let error = $state("");
   let loading = $state(false);
   let busy = $state(false);
@@ -28,9 +32,12 @@
   let ask = $state<{ def: ActionDef; run: () => void } | null>(null);
   let showPlugins = $state(false);
 
-  const own = $derived(info?.servers.filter((s) => s.scope !== "plugin") ?? []);
-  const plugins = $derived(info?.servers.filter((s) => s.scope === "plugin") ?? []);
-  const waiting = $derived(info?.servers.some((s) => s.login && !s.login.done) ?? false);
+  const agents = $derived<McpAgent[]>([...(info?.available ? ["claude" as const] : []), ...(info?.codex?.available ? ["codex" as const] : [])]);
+  const agent = $derived<McpAgent>(chosen && agents.includes(chosen) ? chosen : (agents[0] ?? "claude"));
+  const shown = $derived(agent === "codex" ? (info?.codex ?? null) : info);      // сервери вибраного агента
+  const own = $derived(shown?.servers.filter((s) => s.scope !== "plugin") ?? []);
+  const plugins = $derived(shown?.servers.filter((s) => s.scope === "plugin") ?? []);
+  const waiting = $derived([...(info?.servers ?? []), ...(info?.codex?.servers ?? [])].some((s) => s.login && !s.login.done));
 
   const PRESETS: { title: string; fill: Partial<Form> }[] = [
     { title: "GitHub", fill: { name: "github", transport: "http", url: "https://api.githubcopilot.com/mcp/" } },
@@ -44,7 +51,7 @@
   function stateName(s: McpServer): string {
     if (s.login && !s.login.done) return t("Вхід: завершіть його в браузері на комп'ютері");
     return ({
-      ok: t("З'єднано"), auth: t("Потрібен вхід"), fail: t("Не з'єднується"), off: t("Не налаштовано"),
+      ok: t("З'єднано"), auth: t("Потрібен вхід"), fail: t("Не з'єднується"), off: s.status === "Disabled" ? t("Вимкнено") : t("Не налаштовано"), unknown: t("Не перевірено"),
       pending: t("Чекає схвалення в Claude Code"),
     } as Record<string, string>)[s.state] ?? s.status;
   }
@@ -67,7 +74,7 @@
       loading = false;
     }
   }
-  async function act(fn: () => Promise<McpInfo>, done?: string) {
+  async function act(fn: () => Promise<McpBoth>, done?: string) {
     ask = null;
     busy = true;
     try {
@@ -83,12 +90,12 @@
   }
 
   function blank(): Form {
-    return { edit: null, name: "", transport: "stdio", scope: "user", command: "", args: "", url: "", env: [], headers: [],
+    return { agent: agents.length > 1 ? "both" : agent, edit: null, name: "", transport: "stdio", scope: "user", command: "", args: "", url: "", env: [], headers: [],
              argsHidden: false, urlHidden: false };
   }
   function startEdit(s: McpServer) {
     form = {
-      edit: s.name, name: s.name, transport: s.transport, scope: s.scope ?? "user", command: s.command,
+      agent, edit: s.name, name: s.name, transport: s.transport, scope: s.scope ?? "user", command: s.command,
       args: s.args_hidden ? "" : s.args.join("\n"), url: s.url_hidden ? "" : s.url,
       env: s.env.map((k) => ({ k, v: "", kept: true })), headers: s.headers.map((k) => ({ k, v: "", kept: true })),
       argsHidden: !!s.args_hidden, urlHidden: !!s.url_hidden,
@@ -112,22 +119,27 @@
       body.headers = pairs(f.headers);
     }
     const ok = f.edit
-      ? await act(() => mcpAction(f.edit!, { update: body }), t("Сервер змінено. Сесії побачать це після перезапуску."))
-      : await act(() => mcpAdd({ ...body, name: f.name.trim(), scope: f.scope }), t("Сервер додано. Сесії побачать його після перезапуску."));
-    if (ok) form = null;
+      ? await act(() => mcpAction(f.agent as McpAgent, f.edit!, { update: body }), t("Сервер змінено. Сесії побачать це після перезапуску."))
+      : await act(() => mcpAdd(f.agent, { ...body, name: f.name.trim(), scope: f.agent === "claude" ? f.scope : "user" }), t("Сервер додано. Сесії побачать його після перезапуску."));
+    if (ok) {
+      if (f.agent !== "both") chosen = f.agent;
+      form = null;
+    }
   }
   function remove(s: McpServer) {
+    const who = agent;
     ask = {
       def: { id: "mcp.remove", title: t("Вилучити сервер MCP"), target: s.name, risk: "confirm", running: false,
-             summary: t("Запис зникне з конфігурації Claude Code — і для сесій у VS Code теж. Збережені в ньому ключі буде втрачено.") },
-      run: () => act(() => mcpAction(s.name, { remove: true }), t("Сервер вилучено.")),
+             summary: t("Запис зникне з конфігурації {cli} — і для сесій поза Mozok теж. Збережені в ньому ключі буде втрачено.", { cli: cli(agent) }) },
+      run: () => act(() => mcpAction(who, s.name, { remove: true }), t("Сервер вилучено.")),
     };
   }
   function login(s: McpServer) {
+    const who = agent;
     ask = {
       def: { id: "mcp.login", title: t("Увійти на сервер"), target: s.name, risk: "confirm", running: false,
              summary: t("На комп'ютері з Mozok відкриється сторінка входу в браузері. Завершіть вхід там протягом 5 хвилин.") },
-      run: () => act(() => mcpAction(s.name, { login: true })),
+      run: () => act(() => mcpAction(who, s.name, { login: true })),
     };
   }
   const valid = $derived(!!form && (form.edit !== null || /^[A-Za-z0-9_-]{1,64}$/.test(form.name.trim()))
@@ -141,12 +153,12 @@
   });
   let seen: Record<string, number> = {};
   $effect(() => {
-    for (const s of info?.servers ?? []) {
-      if (s.login?.done && seen[s.name] !== s.login.done) {
-        if (seen[s.name] !== undefined || Date.now() / 1000 - s.login.done < 10) {
+    for (const [key, s] of [...(info?.servers ?? []).map((s) => ["claude:" + s.name, s] as const), ...(info?.codex?.servers ?? []).map((s) => ["codex:" + s.name, s] as const)]) {
+      if (s.login?.done && seen[key] !== s.login.done) {
+        if (seen[key] !== undefined || Date.now() / 1000 - s.login.done < 10) {
           toast(!!s.login.ok, s.login.ok ? t("Вхід на «{n}» виконано.", { n: s.name }) : t("Вхід на «{n}» не вдався: {e}", { n: s.name, e: s.login.text }));
         }
-        seen[s.name] = s.login.done;
+        seen[key] = s.login.done;
       }
     }
   });
@@ -172,7 +184,7 @@
         {#if s.can_login && s.state !== "ok"}
           <Button busy={busy || !!(s.login && !s.login.done)} onclick={() => login(s)}>{t("Увійти")}</Button>
         {:else if s.can_login && s.scope !== "plugin"}
-          <Button kind="ghost" {busy} onclick={() => act(() => mcpAction(s.name, { logout: true }), t("Вихід виконано."))}>{t("Вийти")}</Button>
+          <Button kind="ghost" {busy} onclick={() => act(() => mcpAction(agent, s.name, { logout: true }), t("Вихід виконано."))}>{t("Вийти")}</Button>
         {/if}
         {#if s.editable}<Button kind="ghost" {busy} onclick={() => startEdit(s)}>{t("Змінити")}</Button>{/if}
         {#if s.removable}<Button kind="ghost" {busy} onclick={() => remove(s)}>{t("Вилучити")}</Button>{/if}
@@ -197,17 +209,20 @@
     <div class="grow">
       <h3>{t("Сервери MCP")}</h3>
       <p class="muted small">
-        {t("Інструменти для агентів: знімки екрана, Jira, GitHub тощо. Набір спільний із Claude Code у VS Code.")}
-        {#if info?.checked}{t("Перевірено о {t}.", { t: when(info.checked) })}{/if}
+        {t("Інструменти для агентів: знімки екрана, Jira, GitHub тощо. Набір спільний із сесіями {cli} поза Mozok.", { cli: cli(agent) })}
+        {#if shown?.checked}{t("Перевірено о {t}.", { t: when(shown.checked) })}{/if}
       </p>
     </div>
     <Button kind="ghost" busy={loading} onclick={() => load(true)}>{t("Перевірити")}</Button>
-    {#if canAct && !form}<Button kind="accent" onclick={() => (form = blank())}>{t("Додати сервер")}</Button>{/if}
+    {#if canAct && !form && agents.length}<Button kind="accent" onclick={() => (form = blank())}>{t("Додати сервер")}</Button>{/if}
   </header>
 
-  {#if error}<p class="err">{error}</p>{/if}
-  {#if info && !info.available}
-    <p class="muted">{t("Claude Code не знайдено на цьому комп'ютері.")}</p>
+  {#if agents.length > 1 && !form}
+    <div><Seg value={agent} options={agents.map((a) => [a, cli(a)] as const)} label={t("Чиї сервери показувати")} onchange={(v) => (chosen = v)} /></div>
+  {/if}
+  {#if error || shown?.error}<p class="err">{error || shown?.error}</p>{/if}
+  {#if info && !agents.length}
+    <p class="muted">{t("На цьому комп'ютері немає ні Claude Code, ні Codex.")}</p>
   {:else if info === null && !error}
     <p class="muted">{t("Перевіряю з'єднання із серверами…")}</p>
   {/if}
@@ -219,26 +234,35 @@
         <div class="field"><span>{t("Заготовки")}</span>
           <div class="chips">
             {#each PRESETS as p (p.title)}
-              <button class="chip" onclick={() => (form = { ...blank(), ...p.fill })}>{p.title}</button>
+              <button class="chip" onclick={() => (form = { ...blank(), agent: form!.agent, ...p.fill })}>{p.title}</button>
             {/each}
           </div>
         </div>
+        {#if agents.length > 1}
+          <div class="field"><span>{t("Для кого")}</span>
+            <div class="chips">
+              {#each [["both", t("обидва агенти")], ["claude", "Claude Code"], ["codex", "Codex"]] as const as [v, label] (v)}
+                <button class={["chip", { on: form.agent === v }]} onclick={() => { form!.agent = v; if (v !== "claude" && form!.transport === "sse") form!.transport = "http"; }}>{label}</button>
+              {/each}
+            </div>
+          </div>
+        {/if}
         <label class="field"><span>{t("Назва")}</span>
           <input type="text" bind:value={form.name} maxlength="64" spellcheck="false" autocomplete="off" placeholder="github" />
         </label>
         <div class="field"><span>{t("Тип")}</span>
           <div class="chips">
-            {#each [["stdio", t("Програма на цьому комп'ютері")], ["http", "HTTP"], ["sse", "SSE"]] as [v, label] (v)}
+            {#each [["stdio", t("Програма на цьому комп'ютері")], ["http", "HTTP"], ...(form.agent === "claude" ? [["sse", "SSE"]] : [])] as [v, label] (v)}
               <button class={["chip", { on: form.transport === v }]} onclick={() => (form!.transport = v)}>{label}</button>
             {/each}
           </div>
         </div>
-        <div class="field"><span>{t("Доступний")}</span>
+        {#if form.agent === "claude"}<div class="field"><span>{t("Доступний")}</span>
           <div class="chips">
             <button class={["chip", { on: form.scope === "user" }]} onclick={() => (form!.scope = "user")}>{t("в усіх проєктах")}</button>
             <button class={["chip", { on: form.scope === "local" }]} onclick={() => (form!.scope = "local")} title={info?.cwd}>{t("лише в цьому проєкті")}</button>
           </div>
-        </div>
+        </div>{/if}
       {/if}
       {#if form.transport === "stdio"}
         <label class="field"><span>{t("Команда")}</span>
@@ -259,21 +283,21 @@
         </div>
       {/if}
       <div class="row">
-        <p class="muted small grow">{t("Значення ключів зберігає Claude Code у своїй конфігурації; Mozok їх потім не показує.")}</p>
+        <p class="muted small grow">{form.agent === "both" ? t("Значення ключів зберігають Claude Code і Codex, кожен у своїй конфігурації; Mozok їх потім не показує.") : t("Значення ключів зберігає {cli} у своїй конфігурації; Mozok їх потім не показує.", { cli: cli(form.agent) })}</p>
         <Button kind="ghost" onclick={() => (form = null)}>{t("Скасувати")}</Button>
         <Button kind="accent" {busy} disabled={!valid} onclick={save}>{form.edit ? t("Зберегти") : t("Додати")}</Button>
       </div>
     </div>
   {/if}
 
-  {#if info?.available}
+  {#if shown?.available && !shown.error}
     <div class="list">
       {#each own as s (s.name)}{@render row(s)}{/each}
       {#if own.length === 0}<p class="muted">{t("Власних серверів ще немає.")}</p>{/if}
     </div>
     {#if plugins.length}
       <button class="fold" onclick={() => (showPlugins = !showPlugins)} aria-expanded={showPlugins}>
-        {t("Сервери плагінів Claude Code")} · {plugins.length} <span class="muted">{showPlugins ? "▾" : "▸"}</span>
+        {t("Сервери плагінів {cli}", { cli: cli(agent) })} · {plugins.length} <span class="muted">{showPlugins ? "▾" : "▸"}</span>
       </button>
       {#if showPlugins}
         <div class="list" transition:slide={{ duration: prefs.motion ? 180 : 0 }}>

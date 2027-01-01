@@ -331,33 +331,6 @@ export interface WebAccessInfo {
   changed?: ("sessions" | "settings")[];
   sessions: WebSession[];
 }
-export interface McpServer {
-  name: string;
-  state: "ok" | "auth" | "fail" | "off" | "pending" | "unknown";
-  status: string; // текст стану від CLI
-  transport: string;
-  target: string;
-  scope: "user" | "local" | "project" | "plugin" | null;
-  editable: boolean;
-  removable: boolean;
-  can_login: boolean;
-  command: string;
-  args: string[];
-  url: string;
-  env: string[]; // лише назви; значень інтерфейс не отримує
-  headers: string[];
-  args_hidden?: boolean;
-  url_hidden?: boolean;
-  login?: { started: number; done: number | null; ok: boolean | null; text: string };
-}
-export interface McpInfo {
-  available: boolean;
-  servers: McpServer[];
-  checked: number | null;
-  transports: string[];
-  scopes: string[];
-  cwd: string;
-}
 export interface AgentProvider {
   id: "claude" | "codex" | "shell" | "custom";
   title: string;

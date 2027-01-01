@@ -52,6 +52,7 @@ from .data import BehaviorData, HouseModel
 from .vitals import Vitals
 from .chats import ChatRegistry
 from .codex_cli import CodexCli
+from .codex_mcp import CodexMcp
 from .skills import AgentKit
 from .beat import Beat
 from .assistant import Assistant, AssistantEngine
@@ -127,6 +128,8 @@ class AppCore:
             from .agent_place.terminals import PlaceRegistry
             self.facade.agents = PlaceRegistry(self.log, place, make_ready=lambda: self.facade.kit.make_ready())
         self.facade.mcp = McpRegistry(self.log)
+        codex = CodexCli(self.log) if place is None else CodexCli(self.log, exe=place.codex, spawn=place.spawn)      # AH-237, AH-326
+        self.facade.mcp_codex = CodexMcp(self.log, codex, own_login=place is None)
         self.notifier = Notifier(self.log, self.config, self.facade.mute_until, self.facade.telegram)
         self.facade.journal = Journal()
         from .unknowns import Unknowns
@@ -172,8 +175,7 @@ class AppCore:
         self.facade.adapt = adapt_mod.Adapt(self.facade, self.log, seal=self.seal)
         adapt_mod.register(self.facade.checks, self.facade.adapt)
         self.facade.vitals = Vitals(self.facade, self.log)
-        self.facade.chats = ChatRegistry(self.log, f"http://127.0.0.1:{self.config.get('http.port', 8787)}", place=place, seal=self.seal,
-                                         codex=CodexCli(self.log) if place is None else CodexCli(self.log, exe=place.codex, spawn=place.spawn))   # AH-237, AH-326
+        self.facade.chats = ChatRegistry(self.log, f"http://127.0.0.1:{self.config.get('http.port', 8787)}", place=place, seal=self.seal, codex=codex)
         self.facade.chats.perms.tell = lambda action, ok, text: self.facade.journal.add("ядро", action, ok, text)
         for action, ok, text in self.facade.chats.perms.notes:                       # що печатка сказала про дозволи розмов
             self.facade.journal.add("ядро", action, ok, text)

@@ -43,6 +43,7 @@ class ServiceFacade:
         self.push = None                      # web_push.WebPush — сповіщення на під'єднані телефони (AH-210)
         self.agents = None                    # AgentRegistry — ставить ядро
         self.mcp = None                       # McpRegistry — ставить ядро
+        self.mcp_codex = None                 # CodexMcp — те саме для Codex (AH-346)
         self.gateway = None                   # AgentGateway — ставить ядро
         self.ops = None                       # HaOps — ставить ядро
         self.model = None                     # data.HouseModel — ставить ядро

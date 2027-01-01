@@ -7,13 +7,17 @@
   import { locale, t } from "$lib/i18n.svelte";
   import type { AgentLink, AgentLinksInfo } from "$lib/types";
   import Button from "$lib/ui/Button.svelte";
+  import Seg from "$lib/ui/Seg.svelte";
 
   let { toast }: { toast: (ok: boolean, text: string) => void } = $props();
 
   let info = $state<AgentLinksInfo | null>(null);
   let name = $state("");
   let busy = $state(false);
-  let fresh = $state<{ name: string; command: string; ca: string } | null>(null); // щойно видане: команда з токеном
+  let fresh = $state<{ name: string; url: string; token: string; ca: string } | null>(null); // щойно видане, разом із токеном
+  let who = $state<"claude" | "codex">("claude"); // який агент на тому комп'ютері
+  const command = $derived(!fresh ? "" : who === "claude" ? `claude mcp add --transport http mozok ${fresh.url} --header "Authorization: Bearer ${fresh.token}"`
+    : `[mcp_servers.mozok]\nurl = "${fresh.url}"\nhttp_headers = { Authorization = "Bearer ${fresh.token}" }`);
 
   onMount(async () => {
     try {
@@ -35,7 +39,7 @@
       const r = await createAgentLink(name.trim());
       info = r;
       const url = r.urls[r.urls.length - 1] ?? "";
-      fresh = { name: r.created.name, ca: r.tls ? url.replace(/\/mcp$/, "/mozok-ca.crt") : "", command: `claude mcp add --transport http mozok ${url} --header "Authorization: Bearer ${r.token}"` };
+      fresh = { name: r.created.name, ca: r.tls ? url.replace(/\/mcp$/, "/mozok-ca.crt") : "", url, token: r.token };
       name = "";
     } catch (e) {
       toast(false, why(e, t("Не вдалося створити під'єднання: ядро не відповіло.")));
@@ -57,8 +61,8 @@
   }
   function copy() {
     if (!fresh) return;
-    copyText(fresh.command).then(
-      () => toast(true, t("Команду скопійовано.")),
+    copyText(command).then(
+      () => toast(true, who === "claude" ? t("Команду скопійовано.") : t("Рядки скопійовано.")),
       () => toast(false, t("Не вдалося скопіювати.")),
     );
   }
@@ -67,7 +71,7 @@
 {#if info}
   <article class="card glass-2 rise form" style:--i={5}>
     <h3>{t("Агенти з інших комп'ютерів")}</h3>
-    <p class="muted">{t("Claude Code на іншому комп'ютері вдома може керувати Mozok через MCP. Дії з підтвердженням він так само просить у цьому вікні.")}</p>
+    <p class="muted">{t("Claude Code або Codex на іншому комп'ютері вдома може керувати Mozok через MCP. Дії з підтвердженням він так само просить у цьому вікні.")}</p>
     {#if !info.enabled}
       <p class="muted">{t("Запрацює, коли ввімкнете доступ із мережі.")}</p>
     {/if}
@@ -81,18 +85,20 @@
     {/each}
     {#if fresh}
       <div class="fresh">
-        <p>{t("Виконайте цю команду на комп'ютері агента «{name}». Токен у ній показується лише зараз.", { name: fresh.name })}</p>
-        <code class="selectable">{fresh.command}</code>
-        {#if fresh.ca}<p class="muted">{t("З'єднання зашифроване сертифікатом Mozok. Збережіть на тому комп'ютері файл {url} і вкажіть шлях до нього у змінній середовища NODE_EXTRA_CA_CERTS, перш ніж запускати Claude Code.", { url: fresh.ca })}</p>{/if}
+        <div><Seg bind:value={who} options={[["claude", "Claude Code"], ["codex", "Codex"]] as const} label={t("Агент")} /></div>
+        <p>{who === "claude" ? t("Виконайте цю команду на комп'ютері агента «{name}». Токен у ній показується лише зараз.", { name: fresh.name })
+          : t("Додайте ці рядки в кінець файлу .codex/config.toml у теці користувача на комп'ютері агента «{name}». Токен у них показується лише зараз.", { name: fresh.name })}</p>
+        <code class="selectable">{command}</code>
+        {#if fresh.ca}<p class="muted">{t("З'єднання зашифроване сертифікатом Mozok. Збережіть на тому комп'ютері файл {url} і вкажіть шлях до нього у змінній середовища {env}, перш ніж запускати {cli}.", { url: fresh.ca, env: who === "claude" ? "NODE_EXTRA_CA_CERTS" : "CODEX_CA_CERTIFICATE", cli: who === "claude" ? "Claude Code" : "Codex" })}</p>{/if}
         <div class="row">
           <Button onclick={() => (fresh = null)}>{t("Готово")}</Button>
-          <Button kind="accent" onclick={copy}>{t("Скопіювати команду")}</Button>
+          <Button kind="accent" onclick={copy}>{who === "claude" ? t("Скопіювати команду") : t("Скопіювати рядки")}</Button>
         </div>
       </div>
     {:else}
       <div class="field">
         <input type="text" bind:value={name} maxlength="40" autocomplete="off" spellcheck="false"
-               placeholder={t("Назва, наприклад «Claude Code на Office-PC»")} aria-label={t("Назва під'єднання")}
+               placeholder={t("Назва, наприклад «Агент на Office-PC»")} aria-label={t("Назва під'єднання")}
                onkeydown={(e) => e.key === "Enter" && name.trim() && add()} />
         <Button kind="accent" {busy} disabled={!name.trim()} onclick={add}>{t("Під'єднати агента")}</Button>
       </div>

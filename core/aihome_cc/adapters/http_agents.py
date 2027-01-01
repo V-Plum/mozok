@@ -1,4 +1,4 @@
-"""Агенти: термінали, пам'ять, скіли, інструменти MCP, сторонні сервери MCP і під'єднання з мережі."""
+"""Агенти: термінали, пам'ять, скіли, інструменти MCP і під'єднання з мережі."""
 from __future__ import annotations
 import asyncio
 import json
@@ -272,45 +272,6 @@ def routes(facade: ServiceFacade, g) -> list:
         # Токен віддається один раз — у цій відповіді; у журнал і лог не йде.
         return _Json(dict(await run_in_threadpool(links_info), created=rec, token=tok))
 
-    # ---- сторонні сервери MCP ----
-    async def mcp_get(r):
-        from ..mcp_servers import McpError
-        try:
-            return _Json(await run_in_threadpool(facade.mcp.list, r.query_params.get("refresh") == "1"))
-        except McpError as e:
-            return _Json({"error": str(e)}, status_code=502)
-
-    async def mcp_post(r):
-        from ..mcp_servers import McpError
-        try:
-            body = await r.json()
-        except ValueError:
-            body = {}
-        name = r.path_params.get("name")
-        mcp = facade.mcp
-        try:
-            if name is None:
-                done = await run_in_threadpool(mcp.add, body)
-                facade.journal.add(r.state.actor, "mcp.add", True, f"Додано сервер MCP «{done['name']}»")
-            elif body.get("remove"):
-                await run_in_threadpool(mcp.remove, name)
-                facade.journal.add(r.state.actor, "mcp.remove", True, f"Вилучено сервер MCP «{name}»")
-            elif body.get("login"):
-                await run_in_threadpool(mcp.login, name)
-                facade.journal.add(r.state.actor, "mcp.login", True, f"Вхід на сервер MCP «{name}»")
-            elif body.get("logout"):
-                await run_in_threadpool(mcp.logout, name)
-                facade.journal.add(r.state.actor, "mcp.logout", True, f"Вихід із сервера MCP «{name}»")
-            elif isinstance(body.get("update"), dict):
-                done = await run_in_threadpool(mcp.update, name, body["update"])
-                if done["changed"]:
-                    facade.journal.add(r.state.actor, "mcp.update", True, f"Змінено сервер MCP «{name}»")
-            else:
-                return _Json({"error": "remove, login, logout або update"}, status_code=400)
-            return _Json(await run_in_threadpool(mcp.list, not body.get("login")))
-        except McpError as e:
-            return _Json({"error": str(e)}, status_code=400)
-
     return [
         Route("/api/v1/memory", v1(memory_get, "agents-read"), methods=["GET"]),
         Route("/api/v1/memory", v1(memory_post, "agents"), methods=["POST"]),
@@ -319,9 +280,6 @@ def routes(facade: ServiceFacade, g) -> list:
         Route("/api/v1/agents", v1(agents_open, "agents"), methods=["POST"]),
         Route("/api/v1/agents/{session_id}", v1(agent_post, "agents"), methods=["POST"]),
         WebSocketRoute("/api/v1/agents/{session_id}/io", agent_io),
-        Route("/api/v1/mcp", v1(mcp_get, "agents-read"), methods=["GET"]),
-        Route("/api/v1/mcp", v1(mcp_post, "agents"), methods=["POST"]),
-        Route("/api/v1/mcp/{name:path}", v1(mcp_post, "agents"), methods=["POST"]),
         Route("/api/v1/skills", v1(skills_get), methods=["GET"]),
         Route("/api/v1/skills", v1(skills_set, "local"), methods=["POST"]),
         Route("/api/v1/agent-links", v1(links_get, "local"), methods=["GET"]),

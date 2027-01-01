@@ -4,7 +4,7 @@ import { deviceKey, deviceSocket, keepDeviceKey } from "./deviceKey";
 import { lang, t } from "./i18n.svelte";
 import { askPin, forgetPin, ownerKey } from "./ownerPin.svelte";
 import { inShell, isClient } from "./shell.svelte";
-import type { ErrandsInfo, ActionDef, AgentLink, AgentLinksInfo, AgentsInfo, AgentSkills, Approval, ApprovalRule, BackupSnapshot, BackupsInfo, Job, JournalEntry, McpInfo, OpPlan, OpRequest, OpsInfo, OpsTargets, ChatsInfo, ChatView, SystemState, TelegramInfo, UpdatesInfo, VitalsInfo, WebAccessInfo, ActivityInfo, ServicesInfo, ProfileSummary } from "./types";
+import type { ErrandsInfo, ActionDef, AgentLink, AgentLinksInfo, AgentsInfo, AgentSkills, Approval, ApprovalRule, BackupSnapshot, BackupsInfo, Job, JournalEntry, OpPlan, OpRequest, OpsInfo, OpsTargets, ChatsInfo, ChatView, SystemState, TelegramInfo, UpdatesInfo, VitalsInfo, WebAccessInfo, ActivityInfo, ServicesInfo, ProfileSummary } from "./types";
 
 /** Вікно застосунку на самому сервері: токен ядра дає оболонка. */
 export const inTauri = inShell && !isClient;
@@ -689,20 +689,6 @@ export async function webCode(level?: WebLevel): Promise<WebAccessInfo> {
 }
 export async function webSession(id: string, body: { revoke?: boolean; level?: WebLevel }): Promise<WebAccessInfo> {
   return call<WebAccessInfo>(`/api/v1/web/sessions/${id}`, body);
-}
-
-// ---- Сторонні сервери MCP ----
-
-export async function mcpList(refresh = false): Promise<McpInfo> {
-  return call<McpInfo>("/api/v1/mcp" + (refresh ? "?refresh=1" : ""));
-}
-export async function mcpAdd(body: Record<string, unknown>): Promise<McpInfo> {
-  return call<McpInfo>("/api/v1/mcp", body);
-}
-export async function mcpAction(
-  name: string, body: { remove?: boolean; login?: boolean; logout?: boolean; update?: Record<string, unknown> },
-): Promise<McpInfo> {
-  return call<McpInfo>("/api/v1/mcp/" + name.split("/").map(encodeURIComponent).join("/"), body);
 }
 
 // ---- Агенти: сесії в хості терміналів ----

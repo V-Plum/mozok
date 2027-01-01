@@ -95,6 +95,10 @@ def parse_list(text: str) -> list[dict]:
 
 
 class McpRegistry:
+    """Сервери Claude Code; ті самі дії для Codex — codex_mcp.CodexMcp."""
+    NAME = "Claude Code"
+    TRANSPORTS, SCOPES = TRANSPORTS, SCOPES
+
     def __init__(self, log, cwd: str = DEFAULT_CWD, exe: str | None = None, config_dir: str | None = None,
                  runner=None):
         self.log = log
@@ -164,12 +168,12 @@ class McpRegistry:
 
     def _public(self, row: dict, defs: dict) -> dict:
         name = row["name"]
-        plugin = name.startswith("plugin:")
+        plugin = row.get("plugin") or name.startswith("plugin:")
         scope, d = defs.get(name, (None, None))
         out = {"name": name, "state": row["state"], "status": row["status"], "transport": row["transport"],
                "target": safe_url(row["target"]), "scope": "plugin" if plugin else scope,
-               "editable": bool(d) and not plugin and scope in SCOPES,
-               "removable": not plugin and scope != "project",
+               "editable": bool(d) and not plugin and scope in self.SCOPES and bool(_NAME.match(name)),
+               "removable": not plugin and scope != "project" and (self.NAME == "Claude Code" or bool(_NAME.match(name))),
                "env": [], "headers": [], "command": "", "args": [], "url": ""}
         if d and not plugin:
             out["transport"] = self._transport(d)
@@ -197,15 +201,21 @@ class McpRegistry:
             now = time.time()
             if refresh or not self._cache or now - self._cache["checked"] > CACHE_SEC:
                 if not self.exe() and self._runner == self._run_cli:
-                    return {"available": False, "servers": [], "checked": None, "transports": list(TRANSPORTS),
-                            "scopes": list(SCOPES), "cwd": self.cwd}
-                rows = parse_list(self._cli(["list"], timeout=120))
+                    return {"available": False, "servers": [], "checked": None, "transports": list(self.TRANSPORTS),
+                            "scopes": list(self.SCOPES), "cwd": self.cwd}
+                rows = self._rows()
                 self._cache = {"rows": rows, "checked": now}
             defs = self._definitions()
             servers = [self._public(r, defs) for r in self._cache["rows"]]
             servers.sort(key=lambda s: (s["scope"] == "plugin", s["name"].lower()))
             return {"available": True, "servers": servers, "checked": self._cache["checked"],
-                    "transports": list(TRANSPORTS), "scopes": list(SCOPES), "cwd": self.cwd}
+                    "transports": list(self.TRANSPORTS), "scopes": list(self.SCOPES), "cwd": self.cwd}
+
+    def _rows(self) -> list[dict]:
+        return parse_list(self._cli(["list"], timeout=120))
+
+    def _fresh(self) -> None:
+        """Перед зміною — чинні визначення; тут їх щоразу читають із файла."""
 
     # ---- зміни ----
     @staticmethod
@@ -225,8 +235,8 @@ class McpRegistry:
     def _build(self, body: dict, old: dict | None = None) -> dict:
         """Визначення сервера для CLI з того, що прислав інтерфейс. Порожнє значення = лишити старе."""
         transport = str(body.get("transport") or (self._transport(old) if old else "stdio")).lower()
-        if transport not in TRANSPORTS:
-            raise McpError("Невідомий тип сервера.")
+        if transport not in self.TRANSPORTS:
+            raise McpError("Codex не підтримує серверів SSE." if transport == "sse" else "Невідомий тип сервера.")
         old = old if old and self._transport(old) == transport else None
 
         def keep(new: dict[str, str], prev, what: str) -> dict[str, str]:
@@ -274,9 +284,10 @@ class McpRegistry:
         if not _NAME.match(name):
             raise McpError("Назва: лише латинські літери, цифри, дефіс і підкреслення.")
         scope = str(body.get("scope") or "user")
-        if scope not in SCOPES:
-            raise McpError("Невідома область.")
+        if scope not in self.SCOPES:
+            raise McpError("Codex не має серверів для одного проєкту: вони спільні для всіх." if scope in SCOPES else "Невідома область.")
         with self._lock:
+            self._fresh()
             if name in self._definitions():
                 raise McpError(f"Сервер «{name}» уже є.")
             self._add(name, scope, self._build(body))
@@ -285,34 +296,44 @@ class McpRegistry:
 
     def update(self, name: str, body: dict) -> dict:
         with self._lock:
+            self._fresh()
             scope, old = self._definitions().get(name, (None, None))
-            if not old or scope not in SCOPES or name.startswith("plugin:"):
+            if not old or scope not in self.SCOPES or name.startswith("plugin:") or not _NAME.match(name):
                 raise McpError("Цей сервер звідси змінити не можна. Вилучіть його й додайте заново.")
             new = self._build(body, old)
             if new == old:
                 return {"name": name, "scope": scope, "changed": False}
-            self._cli(["remove", name, "-s", scope])
             try:
-                self._add(name, scope, new)
-            except McpError as e:
-                try:                                       # нове не прийнялось — повернути, як було
-                    self._add(name, scope, old)
-                except McpError as e2:
-                    self.log.error("mcp: сервер «%s» вилучено, а повернути не вдалося: %s", name, e2)
-                    raise McpError(f"Зміну не прийнято ({e}), і старий запис не повернувся. Додайте сервер заново.") from e
-                raise
+                self._swap(name, scope, old, new)
             finally:
                 self._cache = None
         return {"name": name, "scope": scope, "changed": True}
+
+    def _swap(self, name: str, scope: str, old: dict, new: dict) -> None:
+        self._cli(["remove", name, "-s", scope])
+        try:
+            self._add(name, scope, new)
+        except McpError as e:
+            try:                                           # нове не прийнялось — повернути, як було
+                self._add(name, scope, old)
+            except McpError as e2:
+                self.log.error("mcp: сервер «%s» вилучено, а повернути не вдалося: %s", name, e2)
+                raise McpError(f"Зміну не прийнято ({e}), і старий запис не повернувся. Додайте сервер заново.") from e
+            raise
+
+    def _drop(self, name: str, scope: str | None) -> None:
+        self._cli(["remove", name] + (["-s", scope] if scope in SCOPES else []))
 
     def remove(self, name: str) -> dict:
         if name.startswith("plugin:"):
             raise McpError("Сервером плагіна керує сам плагін.")
         with self._lock:
+            self._fresh()
             scope = self._definitions().get(name, (None, None))[0]
             if scope == "project":
-                raise McpError("Сервер записано у файлі проєкту .mcp.json — правте його там.")
-            self._cli(["remove", name] + (["-s", scope] if scope in SCOPES else []))
+                raise McpError("Сервер записано у файлі проєкту .mcp.json — правте його там." if self.NAME == "Claude Code" else
+                               "Сервер записано у файлі проєкту .codex/config.toml — правте його там.")
+            self._drop(name, scope)
             self._cache = None
             self._logins.pop(name, None)
         return {"name": name, "scope": scope}
