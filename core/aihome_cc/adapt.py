@@ -58,6 +58,7 @@ class Adapt:
     def __init__(self, facade, log, seal=None, state: pathlib.Path = _STATE, boot: pathlib.Path = _BOOT, now=time.time, timer: bool = True):
         self.facade, self.log, self.seal, self._file, self._boot, self._now = facade, log, seal, state, boot, now
         self._lock = threading.RLock()
+        self._unsure = False                     # файла немає, а сховище мовчить: чи його не стерли, спитаємо згодом (AH-332)
         self.changed = ""                        # "" | "bad" — змінено не через Mozok | "off" — сховище паролів мовчить
         self._try = threading.local()            # шар-кандидат: пробне завантаження бачить лише свій потік
         self._d = self._load()
@@ -103,10 +104,12 @@ class Adapt:
         return {"rev": 0, "layer": {}, "meta": {}, "snaps": [], "standard": False, "reason": ""}
 
     def _load(self) -> dict:
+        self._unsure = False
         try:
             raw = json.loads(self._file.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            self.changed = "bad" if self.seal is not None and self.seal.missing(SEAL) else ""
+            gone = self.seal.missing(SEAL) if self.seal is not None else False
+            self._unsure, self.changed = gone is None, "bad" if gone else ""
             return self._empty()
         except (OSError, ValueError):
             raw = None
@@ -157,7 +160,7 @@ class Adapt:
                 except OSError:
                     pass
             raise AdaptError("Зміну не записано на диск. Спробуйте ще раз.") from None
-        self._d, self.changed = d, ""
+        self._d, self.changed, self._unsure = d, "", False
 
     # ---- старт ----
     def _count_start(self) -> None:
@@ -523,7 +526,7 @@ class Adapt:
         self._retired = {k for k in known if k.startswith(PREFIX) and k != LAYER and (k not in now or self._told.get(k.removeprefix(PREFIX), now[k]) != now[k])}
 
     def run(self, _wd=None, mem=None, _auth=True) -> list[tuple[str, str]]:
-        if self.changed == "off":                    # сховище паролів могло прокинутись
+        if self.changed == "off" or self._unsure:      # сховище паролів могло прокинутись
             with self._lock:
                 self._d = self._load()
         known = (mem or {}).get("known") or {}

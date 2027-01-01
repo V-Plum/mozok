@@ -14,7 +14,7 @@ export interface PluginRow {
 }
 export interface PluginOffer { id: string; name: string; version: string; summary: string; en: Record<string, string> }
 export interface PluginsInfo {
-  folder: string; api: number; plugins: PluginRow[]; offers?: PluginOffer[]; unsigned?: boolean; unreadable?: boolean; ignored?: string[]; sealed?: boolean;
+  folder: string; api: number; plugins: PluginRow[]; offers?: PluginOffer[]; unsigned?: boolean; stray?: boolean; unreadable?: boolean; ignored?: string[]; sealed?: boolean;
 }
 
 const one = (id: string, body: unknown): Promise<PluginsInfo> => call("/api/v1/plugins/" + encodeURIComponent(id), body);

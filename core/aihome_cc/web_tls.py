@@ -34,6 +34,7 @@ import time
 from asyncio import sslproto
 
 from . import paths
+from .file_seal import FileSeal, SealDown
 
 SEAL = "web_tls"
 SERVICE = "Mozok"
@@ -182,7 +183,7 @@ class Tls:
 
     def __init__(self, log, used_before: bool, path: pathlib.Path | None = None, seal=None, vault=None,
                  clock=time.time, host=None, addresses=None):
-        self.log, self._now, self.seal = log, clock, seal
+        self.log, self._now, self.seal = log, clock, FileSeal(seal, SEAL)
         self._path = path or paths.STATE / "web_tls.json"
         self._vault = vault or (seal.vault if seal is not None else self._keyring)
         self._user = "tls:" + hashlib.sha256(str(paths.DATA).lower().encode("utf-8")).hexdigest()[:16]
@@ -197,16 +198,37 @@ class Tls:
         self._sig = None                          # для яких імен і адрес випущено чинний сертифікат
         self._tried = 0.0
         data, there = self._read()
-        st = "off" if seal is None else seal.check(SEAL, _payload(data))
+        st = self.seal.check(_payload(data))
         if st == "bad" or (st == "ok" and there and not data):
-            self.log.error("доступ із мережі: файл шифрування змінено не через Mozok — без шифрування не приймаємо")
-            self.changed = True
-            self.notes.append(("web.unsigned", False, CHANGED))
+            self._unsigned()
             data = {**data, "plain": False}       # сертифікати однаково звіряються з ключами зі сховища
         # Файла ще немає: установка, де доступом із мережі вже користувались, лишається з HTTP.
         self._plain = data["plain"] if isinstance(data.get("plain"), bool) else (used_before and not self.changed)
         self._data = data
-        self._disk = _payload(data) if st == "ok" else None
+        self._was = _payload(data)                # прочитане: поки сховище не відповіло — неперевірене (AH-332)
+        self._disk = self._was if st == "ok" else None
+
+    def _unsigned(self) -> None:
+        self.log.error("доступ із мережі: файл шифрування змінено не через Mozok — без шифрування не приймаємо")
+        self.changed = True
+        self.notes.append(("web.unsigned", False, CHANGED))
+
+    def _verify(self, force: bool = False) -> None:
+        """Сховище мовчало на старті: щойно воно відповість, звірити прочитане."""
+        if not self.seal.waiting:
+            return
+        with self._lock:
+            st = self.seal.again(force)
+            if st == "bad":
+                self._unsigned()
+                self._plain, self._data = False, {**self._data, "plain": False}
+            elif st == "ok" and _payload(self._data) == self._was:
+                self._disk = self._was
+            elif st == "ok" or st == "new" and self._path.exists():      # переписано без печатки або ще з версії без неї
+                try:
+                    self._save(self._plain)
+                except (OSError, TlsError) as e:
+                    self.log.error("доступ із мережі: файл шифрування не запечатано (%r)", e)
 
     @staticmethod
     def _keyring():
@@ -237,14 +259,11 @@ class Tls:
     def _save(self, plain: bool, certs: dict | None = None) -> None:
         """Печатка, потім файл — як у web_access. Не вийшло — у роботі лишається попереднє. Без certs сертифікати у файлі
         лишаються ті самі (зокрема коли сховище мовчить і в роботу їх ще не взято)."""
-        from .seal import SealDown
         data = {"plain": plain, **{k: (certs if certs is not None else self._data).get(k) for k in ("ca", "leaf", "named")}}
-        mac = None
-        if self.seal is not None:
-            try:
-                mac = self.seal.stamp(SEAL, _payload(data))
-            except SealDown as e:
-                raise TlsError(str(e)) from None
+        try:
+            mac = self.seal.stamp(_payload(data))
+        except SealDown as e:
+            raise TlsError(str(e)) from None
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self._path.with_suffix(".tmp")
@@ -253,7 +272,7 @@ class Tls:
         except OSError:
             if mac and self._disk is not None:
                 try:
-                    self.seal.stamp(SEAL, self._disk)
+                    self.seal.stamp(self._disk)
                 except OSError:
                     pass
             raise
@@ -263,10 +282,12 @@ class Tls:
     # ---- дозвіл на HTTP ----
     @property
     def plain(self) -> bool:
+        self._verify()
         return self._plain
 
     def set_plain(self, on: bool) -> None:
         with self._lock:
+            self._verify(True)
             if not on and self.context is None:
                 raise TlsError("Шифрування ще не працює: без нього вимкнути звичайні з'єднання не можна.")
             self._save(bool(on))
@@ -275,6 +296,7 @@ class Tls:
     def accept(self) -> None:
         """Власник прочитав «змінено не через Mozok»: запечатати те, що діє зараз."""
         with self._lock:
+            self._verify(True)
             self._save(self._plain)
             self.changed = False
 
@@ -360,6 +382,7 @@ class Tls:
 
     def _build(self, sig, host: str, now: float, renew: bool) -> None:
         names, ips = sig
+        self._verify(True)                        # нижче сертифікати пишуться у файл разом із дозволом на HTTP
         ca_key, key, made = self._keys(renew)
         old = [self._load(self._data.get("ca"))]
         had = old[0] is not None or self._ca is not None

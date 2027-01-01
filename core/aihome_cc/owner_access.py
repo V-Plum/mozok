@@ -138,7 +138,10 @@ class OwnerAccess:
         with self._lock:
             if reset:
                 for s in self.web.owners():
-                    self.web.revoke(s["id"])
+                    try:
+                        self.web.revoke(s["id"])
+                    except KeyError:              # сховище щойно відповіло, і сеанс зник разом з усім неперевіреним
+                        pass
             if not self.web.enabled:
                 self.web.configure(enabled=True)
             secret = secrets.token_urlsafe(24)

@@ -633,6 +633,10 @@ EN = {
         "The list was changed outside Mozok. Review it and confirm in the Mozok window that you accept it as it is.",
     "Перелік увімкнених плагінів змінено не через Mozok: жоден плагін не завантажено. Увімкніть потрібні заново в налаштуваннях":
         "The list of enabled plugins was changed outside Mozok: no plugin was loaded. Switch the ones you need on again in Settings",
+    "Це з'ясувалось уже після старту, бо сховище паролів мовчало: плагіни з цього переліку ще працюють. Перезапустіть Mozok, тоді ввімкніть потрібні заново в налаштуваннях.":
+        "This came to light only after the start, because the password store did not respond: the plugins from that list are still running. Restart Mozok, then enable the ones you need again in the settings.",
+    "Перелік увімкнених плагінів змінено не через Mozok, і з'ясувалось це вже після старту: плагіни з нього ще працюють. Перезапустіть Mozok, тоді ввімкніть потрібні заново в налаштуваннях":
+        "The list of enabled plugins was changed outside Mozok, and this came to light only after the start: the plugins from it are still running. Restart Mozok, then enable the ones you need again in the settings",
     "Перелік увімкнених плагінів змінено не через Mozok":
         "The list of enabled plugins was changed outside Mozok",
     "Жоден плагін не завантажено. Увімкніть потрібні заново в налаштуваннях.":

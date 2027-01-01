@@ -32,6 +32,8 @@ import threading
 import time
 
 from . import paths
+from . import seal as sl
+from .file_seal import FileSeal
 from .snapshot import _line
 
 FILE = paths.STATE / "ha_protected.json"
@@ -173,6 +175,8 @@ class Protect:
     def __init__(self, facade, log, path: pathlib.Path = FILE, states=None, now=time.time, seal=None):
         self.facade, self.log, self.path, self._now = facade, log, path, now
         self.seal = seal                           # seal.Seal або None (тести без печатки)
+        self._fs = FileSeal(seal, SEAL)
+        self._loose = False                        # файл записано без печатки вже за цей запуск
         self.unsealed = False                      # печатка є, але файл зараз без неї (сховище паролів недоступне)
         self.unsigned = False                      # файл читається, але змінений не через Mozok
         self.vanished = False                      # запечатаний файл зник
@@ -252,10 +256,24 @@ class Protect:
     def _check_seal(self, raw: dict) -> None:
         if self.seal is None:
             return
-        from . import seal as sl
-        st = self.seal.state(SEAL, self._payload(raw), raw.get("seal"))
+        self._judge(self._fs.state(self._payload(raw), raw.get("seal")))
+
+    def _verify(self, force: bool = False) -> None:
+        """Сховище мовчало під час читання (AH-332): щойно воно відповість, звірити прочитане. Список, з якого щось викреслили,
+        відчинив би агентам викреслене."""
+        st = self._fs.again(force)
+        if st is None:
+            return
+        self._judge(st)
+        if st == sl.OK and self._loose:                      # поки сховище мовчало, список змінювали: на диску він без печатки
+            try:
+                self._write(self._data)
+            except OSError as e:
+                self.log.error("захист від агентів: список не запечатано (%r)", e)
+
+    def _judge(self, st: str) -> None:
         was = self.unsigned
-        self.unsigned = st == sl.BAD
+        self.unsigned = st == sl.BAD or st == sl.OFF and was      # сховище змовкло: уже помічене не стає довіреним
         self.unsealed = st == sl.OFF or (st == sl.NEW and self.path.exists())      # нового дому без файла це не стосується
         if st == sl.NEW and self.path.exists() and not self.lost:      # файл із версії без печатки: приймаємо й запечатуємо
             try:                                             # (із нечитаними записами — ні: запис стер би їх; це зробить власник)
@@ -274,6 +292,7 @@ class Protect:
     def _heal(self, force: bool = False) -> None:
         """Поки файл не читається — пробувати знову: його міг тримати антивірус чи бекап, або його відновили з копії."""
         with self._lock:
+            self._verify(force)
             if not (self.broken or self.unsigned) or (not force and 0 <= self._now() - self._tried < 30):
                 return
             was = self.broken
@@ -367,7 +386,7 @@ class Protect:
 
     def _write(self, data: dict) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        mac = self.seal.stamp(SEAL, self._payload(data)) if self.seal is not None else None
+        mac = self._fs.stamp(self._payload(data))
         tmp = self.path.with_suffix(".tmp")
         try:
             tmp.write_text(json.dumps(dict(data, seal=mac) if mac else data, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -379,7 +398,7 @@ class Protect:
                 except OSError:
                     pass
             raise
-        self.unsealed = self.seal is not None and not mac
+        self.unsealed = self._loose = self.seal is not None and not mac
         self._disk_at = self._now()
 
     def _digest(self) -> str:
@@ -392,7 +411,6 @@ class Protect:
         Лише коли пам'ять сама в порядку (список не зламаний і не чекає на перегляд)."""
         if self.seal is None or self.unsealed:
             return
-        from . import seal as sl
         with self._lock:
             now = self._now()
             if self.broken or self.unsigned or 0 <= now - self._disk_at < DISK_EVERY:

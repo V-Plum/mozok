@@ -9,6 +9,7 @@ import threading
 import time
 
 from . import paths
+from .file_seal import FileSeal
 from .gateway_error import GatewayError
 
 _RULES = paths.STATE / "approval_rules.json"
@@ -17,6 +18,7 @@ MAX_RULE_MINUTES = 24 * 60     # довший «тимчасовий» дозв�
 SEAL_RULES = "approval_rules"
 RULES_CHANGED = ("Сталі дозволи агентів змінено не через Mozok: жоден із них не діє, агенти знову питають про кожну дію. "
                  "Потрібні дозволи дайте заново, коли агент попросить")
+RULES_SEALED = "Сталі дозволи агентів запечатано: зміни не через Mozok тепер буде видно"
 
 
 class Rules:
@@ -25,9 +27,10 @@ class Rules:
     def __init__(self, path: pathlib.Path = _RULES, now=time.time, seal=None):
         self.path, self._now = path, now
         self._lock = threading.RLock()
-        self.seal = seal                    # seal.Seal або None (тести без печатки)
+        self.seal = FileSeal(seal, SEAL_RULES)      # seal.Seal або None (тести без печатки)
         self.changed = False                # файл змінено чи стерто не через Mozok: жоден дозвіл із нього не діє (AH-287)
         self.notes: list[tuple[str, bool, str]] = []      # рядки журналу; забирає AgentGateway
+        self.tell = None                    # журнал, коли ядро вже працює: (дія, ок, текст)
         raw, there = None, True
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
@@ -38,14 +41,16 @@ class Rules:
         listed = raw if isinstance(raw, list) else []
         # Запис із незрозумілим терміном не стає сталим дозволом — він просто не діє.
         self._items: list[dict] = [r for r in listed if isinstance(r, dict) and r.get("key") and ("until" not in r or self._timed(r["until"]))]
+        self._file = {r["key"] for r in self._items}      # що прийшло з файла, а не від власника за цей запуск
+        self._was = self._payload(listed)
         self._disk: bytes | None = None     # вміст, який лежить на диску й відомий сховищу; None — змінено не через Mozok або печатки немає
         if seal is None:
             return
         # Сталий дозвіл, дописаний у файл не через Mozok, — це дія агента без запиту власникові. Печатка (seal.py)
         # лежить лише в сховищі паролів: вигляд файла той самий, що й раніше. Відсутній файл і порожній — одне й те
         # саме, і перший запуск із печаткою запечатує й «порожньо»: файл, якого не було, не з'явиться «як зі старої версії».
-        was = self._payload(listed)
-        st = seal.check(SEAL_RULES, was)
+        was, seal = self._was, self.seal
+        st = seal.check(was)
         if st == "bad" or (st == "ok" and there and not isinstance(raw, list)):
             self.changed, self._items = True, []
             self.notes.append(("mcp.rules.unsigned", False, RULES_CHANGED))
@@ -54,19 +59,51 @@ class Rules:
             self._disk = was
         try:
             if st == "new" and not there:
-                if seal.stamp(SEAL_RULES, was):
+                if seal.stamp(was):
                     self._disk = was
             elif there and (st == "new" or (st == "ok" and listed != self._items)):      # файл із версії без печатки або з непридатними рядками: запечатуємо те, що діє
                 if st == "new":             # спершу печатка на те, що лежить: невдалий запис нижче поверне сховищу саме її
-                    if not seal.stamp(SEAL_RULES, was):
+                    if not seal.stamp(was):
                         return
                     self._disk = was
                 if listed != self._items:
                     self._save()
                 if st == "new" and self._disk is not None:
-                    self.notes.append(("mcp.rules.seal", True, "Сталі дозволи агентів запечатано: зміни не через Mozok тепер буде видно"))
+                    self.notes.append(("mcp.rules.seal", True, RULES_SEALED))
         except OSError:
             pass
+
+    def _say(self, *row) -> None:
+        if self.tell is None:
+            self.notes.append(row)
+        else:
+            self.tell(*row)
+
+    def _verify(self, force: bool = False) -> None:
+        """Сховище мовчало на старті (AH-332): щойно воно відповість, звірити прочитане. Force — перед кожною зміною дозволів."""
+        st = self.seal.again(force)
+        if st is None:
+            return
+        try:
+            if st == "bad":
+                self._items = [r for r in self._items if r["key"] not in self._file]
+                if self._items:             # дозволи, які власник дав уже за цей запуск, лишаються
+                    self._save()
+                self.changed = True
+                self._say("mcp.rules.unsigned", False, RULES_CHANGED)
+            elif st == "new":
+                if self.path.exists():
+                    self._save()
+                elif self.seal.stamp(self._was):
+                    self._disk = self._was
+                if self._file:
+                    self._say("mcp.rules.seal", True, RULES_SEALED)
+            elif self._payload(self._items) == self._was:
+                self._disk = self._was
+            else:                           # поки сховище мовчало, дозволи змінювали: на диску вже нове, без печатки
+                self._save()
+        except OSError:                     # сховище чи диск знову підвели: запечатається з наступною зміною
+            self.changed = self.changed or st == "bad"
 
     @staticmethod
     def _payload(items) -> bytes:
@@ -78,7 +115,7 @@ class Rules:
         інакше підмінений файл, який не дає себе переписати, отримав би печатку від самого ядра."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = self._payload(self._items)
-        mac = self.seal.stamp(SEAL_RULES, payload) if self.seal is not None else None
+        mac = self.seal.stamp(payload)
         tmp = self.path.with_suffix(".tmp")
         try:
             tmp.write_text(json.dumps(self._items, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -86,7 +123,7 @@ class Rules:
         except OSError:
             if mac and self._disk is not None:
                 try:
-                    self.seal.stamp(SEAL_RULES, self._disk)
+                    self.seal.stamp(self._disk)
                 except OSError:
                     pass
             raise
@@ -96,6 +133,7 @@ class Rules:
     def accept(self) -> None:
         """Власник прочитав «змінено не через Mozok» і лишає те, що діє зараз (зі зміненого файла не взято нічого)."""
         with self._lock:
+            self._verify(True)
             self._save()
 
     @staticmethod
@@ -117,6 +155,7 @@ class Rules:
     def has(self, key: str, errand: bool = False) -> bool:
         """errand — питає розмова доручення (AH-244): їй досить лише дозволу, який власник окремо позначив для доручень."""
         with self._lock:
+            self._verify()
             self._sweep()
             return any(r["key"] == key and (not errand or r.get("errands") is True) for r in self._items)
 
@@ -124,6 +163,7 @@ class Rules:
         """Чи діє цей дозвіл і в дорученнях, які агент виконує без власника. Позначає той, хто може давати сталі
         дозволи: власник у вікні або пристрій із повним доступом."""
         with self._lock:
+            self._verify(True)
             self._sweep()
             for r in self._items:
                 if r["key"] == key:
@@ -148,6 +188,7 @@ class Rules:
 
     def list(self) -> list[dict]:
         with self._lock:
+            self._verify()
             self._sweep()
             return [dict(r) for r in self._items]
 
@@ -155,6 +196,7 @@ class Rules:
         """`minutes` — тимчасовий дозвіл. Сталий важить більше: тимчасовим його не вкоротити; повторний тимчасовий
         лише подовжує термін. Повертає правило, яким воно стало."""
         with self._lock:
+            self._verify(True)
             self._sweep()
             until = round(self._now() + minutes * 60) if minutes else None
             for r in self._items:
@@ -183,6 +225,7 @@ class Rules:
 
     def remove(self, key: str) -> dict:
         with self._lock:
+            self._verify(True)
             for r in self._items:
                 if r["key"] == key:
                     at = self._items.index(r)

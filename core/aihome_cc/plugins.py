@@ -28,12 +28,20 @@ import time
 import yaml
 
 from . import paths, plugin_early, plugin_settings, plugin_shelf
+from . import seal as sl
 from .extensions import Helper, ext
+from .file_seal import FileSeal
 from .home import HomeError, link
 from .plugin_checks import entity_problems, http_problem, tcp_problem
 
 API = 1
 SEAL = "plugins"
+UNSIGNED = "Перелік увімкнених плагінів змінено не через Mozok: жоден плагін не завантажено. Увімкніть потрібні заново в налаштуваннях"
+STRAY = ("Це з'ясувалось уже після старту, бо сховище паролів мовчало: плагіни з цього переліку ще працюють. "
+         "Перезапустіть Mozok, тоді ввімкніть потрібні заново в налаштуваннях.")
+STRAY_NOTE = ("Перелік увімкнених плагінів змінено не через Mozok, і з'ясувалось це вже після старту: плагіни з нього ще працюють. "
+              "Перезапустіть Mozok, тоді ввімкніть потрібні заново в налаштуваннях")
+SEALED = "Перелік увімкнених плагінів запечатано: зміни не через Mozok тепер буде видно"
 RETRY = (0, 2, 5)                              # паузи перед спробами ранньої фази, с
 EARLY_SEC = 45                                 # довше за це на повторні спроби старт ядра не чекає
 CORE_ENGINES = ("watchdog", "collector")       # двигуни ядра, які вмикає config.yaml; решту дають плагіни
@@ -177,19 +185,22 @@ class Plugins:
         self.root = root or paths.PLUGINS
         self.file = state_file or paths.STATE / "plugins.json"
         self.seal = seal                           # seal.Seal або None (тести без печатки)
+        self._fs = FileSeal(seal, SEAL)
         self.unsigned = False                      # файл стану змінено чи стерто не через Mozok: нічого не вмикаємо
         self.unreadable = False                    # файл є, але не читається (тоді перед першим записом лишаємо його копію)
         self.unsealed = False                      # печатка є, але файл зараз без неї (сховище паролів недоступне)
         self.ignored: list[str] = []               # записи plugins.trusted у config.yaml, які вже не діють
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self.engines: list = []
         self.status: list[tuple] = []
         self.loaded: dict[str, dict] = {}
         self._on: dict[str, str] = {}
         self._trust: set[str] = set()
         self._notes: list[tuple] = []              # рядки журналу, поки його ще немає (рання фаза)
+        self._loose = False                        # поки сховище паролів мовчало, файл переписали без печатки
         self._read()
         self._blind = self.unsigned                # цей запуск ядра плагінів не завантажив
+        self._stray = False                        # а цей — завантажив, і лише потім з'ясувалось, що перелік змінено не через Mozok (AH-332)
 
     @staticmethod
     def _payload(on: dict, trust) -> bytes:
@@ -197,7 +208,6 @@ class Plugins:
 
     def _read(self) -> None:
         """Прочитати файл стану (новий вигляд або давній плаский), звірити печатку, один раз перенести plugins.trusted."""
-        from . import seal as sl
         moved, raw, exists = False, None, True
         try:
             raw = json.loads(self.file.read_text(encoding="utf-8"))
@@ -223,18 +233,17 @@ class Plugins:
         st = None
         if self.seal is not None:
             if not exists:
-                st = sl.BAD if self.seal.missing(SEAL) else sl.NEW
+                st = self._fs.state(b"?", None)
             elif moved:
                 listed = raw.get("trusted")
                 whole = isinstance(raw.get("on"), dict) and isinstance(listed, list) and all(isinstance(x, str) for x in listed)
-                st = self.seal.state(SEAL, self._payload(raw["on"], listed) if whole else b"?", raw.get("seal"))
+                st = self._fs.state(self._payload(raw["on"], listed) if whole else b"?", raw.get("seal"))
             else:
-                st = self.seal.state(SEAL, b"?", None)       # давній файл: або ще не запечатували, або підклали замість запечатаного
+                st = self._fs.state(b"?", None)              # давній файл: або ще не запечатували, або підклали замість запечатаного
             if st == sl.BAD:
                 self.unsigned = True
                 self.log.error("плагіни: файл стану змінено чи стерто не через Mozok — жоден плагін не вмикається, доки людина не ввімкне їх заново")
-                self._say("plugin.unsigned", False, "Перелік увімкнених плагінів змінено не через Mozok: жоден плагін не завантажено. "
-                          "Увімкніть потрібні заново в налаштуваннях")
+                self._say("plugin.unsigned", False, UNSIGNED)
                 return
             self.unsealed = True                   # до першого вдалого запису з печаткою
         self._on, self._trust = on, trust
@@ -259,7 +268,7 @@ class Plugins:
                 try:
                     self._write()
                     if not self.unsealed:
-                        self._say("plugin.seal", True, "Перелік увімкнених плагінів запечатано: зміни не через Mozok тепер буде видно")
+                        self._say("plugin.seal", True, SEALED)
                 except OSError as e:
                     self.log.error("плагіни: файл стану не запечатано (%r)", e)
             extra = sorted(set(listed) - self._trust)
@@ -274,6 +283,29 @@ class Plugins:
             except Exception as e:                           # noqa: BLE001
                 self.log.info("плагіни: plugins.trusted не прибрано з config.yaml: %r", e)
 
+    def _verify(self, force: bool = False) -> None:
+        """Сховище мовчало на старті (AH-332): щойно воно відповість, звірити прочитане. Під замком. Уже завантажений код назад
+        не забрати, але й далі він не вмикається: перелік порожній, доки людина не ввімкне потрібне заново й не перезапустить ядро."""
+        st = self._fs.again(force)
+        if st is None:
+            return
+        if st == sl.BAD:
+            self._stray = bool(self.loaded)
+            self.unsigned, self._blind = True, not self._stray
+            self._on, self._trust = {}, set()
+            self.log.error("плагіни: сховище паролів відповіло — файл стану змінено чи стерто не через Mozok")
+            self._say("plugin.unsigned", False, STRAY_NOTE if self._stray else UNSIGNED)
+            return
+        if st == sl.OK and not self._loose:
+            self.unsealed = False
+            return
+        try:
+            self._write()
+            if st == sl.NEW and not self.unsealed:
+                self._say("plugin.seal", True, SEALED)
+        except OSError as e:
+            self.log.error("плагіни: файл стану не запечатано (%r)", e)
+
     def _say(self, action: str, ok: bool, text: str) -> None:
         journal = getattr(self.facade, "journal", None)
         if journal is None:
@@ -287,7 +319,7 @@ class Plugins:
     def _write(self) -> None:
         self.file.parent.mkdir(parents=True, exist_ok=True)
         data = {"_v": 2, "on": dict(self._on), "trusted": sorted(self._trust)}
-        mac = self.seal.stamp(SEAL, self._payload(data["on"], data["trusted"])) if self.seal is not None else None
+        mac = self._fs.stamp(self._payload(data["on"], data["trusted"]))
         if mac:
             data["seal"] = mac
         if self.unreadable:                        # нечитаний файл не стираємо: з нього, можливо, ще щось видно
@@ -299,7 +331,7 @@ class Plugins:
         tmp = self.file.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         tmp.replace(self.file)
-        self.unsealed = self.seal is not None and not mac
+        self.unsealed = self._loose = self.seal is not None and not mac
 
     def _manifest(self, folder: pathlib.Path) -> dict:
         try:
@@ -347,6 +379,8 @@ class Plugins:
     def load_early(self) -> None:
         """Рання фаза (AH-248): до модулів ядра, лише для плагінів із early.py. Помилка — плагін далі не завантажується."""
         ext.clear()
+        with self._lock:
+            self._verify(True)
         limit = time.time() + EARLY_SEC
         for folder in self._scan():
             pid = folder.name
@@ -394,6 +428,8 @@ class Plugins:
         notes, self._notes = self._notes, []
         for n in notes:
             self._say(*n)
+        with self._lock:
+            self._verify(True)
         for folder in self._scan():
             pid = folder.name
             if pid not in self._on and not self._trusted(pid):
@@ -525,9 +561,13 @@ class Plugins:
 
     def broken(self) -> dict[str, str]:
         """Збої, про які має сказати вартовий: {ключ: текст}. Решта видна лише на огляді."""
+        with self._lock:
+            self._verify()
         out = {f"plugin:{pid}": f"Плагін «{pid}» не працює: {self.loaded[pid]['error']}" for pid in self.failed() if self._base(pid)}
         if self._blind and any(self._base(p.name) for p in self._scan()):      # і після «почати заново»: завантажить їх лише перезапуск
             out["plugin:unsigned"] = "Плагіни не завантажено: перелік увімкнених змінено не через Mozok або він не читається. Увімкніть потрібні заново в налаштуваннях"
+        if self._stray:
+            out["plugin:unsigned"] = STRAY_NOTE
         if not out:
             out = {f"plugin:engine:{n}": f"Двигун «{n}» увімкнено в config.yaml, але жоден плагін його не дав" for n in self.missing_engines()}
         return out
@@ -536,7 +576,7 @@ class Plugins:
         """Чи справді минув збій із broken(): інша причина або вимкнений плагін — ще не «відновлено»."""
         kind = key.removeprefix("plugin:")
         if kind == "unsigned":
-            return not self._blind
+            return not (self._blind or self._stray)
         if kind.startswith("engine:"):
             return kind.removeprefix("engine:") in getattr(self.facade, "_engine_objs", {})
         return kind in self.loaded and not self.loaded[kind]["error"]
@@ -549,7 +589,9 @@ class Plugins:
                 for k, text in self.broken().items() if k.startswith("plugin:engine:")]
         if self._blind and not self.unsigned:      # людина вже підтвердила перелік, та плагіни завантажує лише перезапуск
             out.append(row("plugin:unsigned", "Плагіни ще не завантажено", "Перезапустіть Mozok, щоб увімкнені плагіни запрацювали.", "crit"))
-        if self.unsigned:
+        if self._stray:
+            out.append(row("plugin:unsigned", "Перелік увімкнених плагінів змінено не через Mozok", STRAY, "crit"))
+        elif self.unsigned:
             out.append(row("plugin:unsigned", "Перелік увімкнених плагінів не читається" if self.unreadable else "Перелік увімкнених плагінів змінено не через Mozok",
                            "Жоден плагін не завантажено. Увімкніть потрібні заново в налаштуваннях."))
         if self.ignored:
@@ -559,6 +601,8 @@ class Plugins:
 
     # ---- для інтерфейсу ----
     def describe(self) -> dict:
+        with self._lock:
+            self._verify()
         rows = []
         for folder in self._scan():
             pid, live, vals = folder.name, self.loaded.get(folder.name), None
@@ -581,12 +625,13 @@ class Plugins:
                 row["reload"] = row["enabled"] and not row["changed"] and vals is not None and live.get("applied", vals) != vals      # форму змінено
             row["restart"] = row.pop("reload", False) or row["enabled"] != bool(live) or bool(live and live["error"] and not row["changed"] and self._confirmed_since(pid))
             rows.append(row)
-        return {"folder": str(self.root), "api": API, "plugins": rows, "offers": plugin_shelf.offers(self.root), "unsigned": self.unsigned, "unreadable": self.unreadable,
+        return {"folder": str(self.root), "api": API, "plugins": rows, "offers": plugin_shelf.offers(self.root), "unsigned": self.unsigned, "stray": self._stray, "unreadable": self.unreadable,
                 "ignored": list(self.ignored), "sealed": self.seal is not None and not self.unsigned and not self.unsealed}
 
     def reset(self, by: str) -> dict:
         """Власник побачив «змінено не через Mozok» і починає перелік заново: нічого не ввімкнено, файл знову з печаткою."""
         with self._lock:
+            self._verify(True)
             if not self.unsigned:
                 return self.describe()
             was = dict(self._on), set(self._trust)
@@ -611,6 +656,7 @@ class Plugins:
             except plugin_settings.SettingsError as e:
                 raise PluginError(str(e)) from None
         with self._lock:
+            self._verify(True)
             was = dict(self._on), set(self._trust)
             if on:
                 self._on[pid] = fingerprint(folder)
@@ -651,6 +697,7 @@ class Plugins:
     def add(self, pid: str, by: str) -> dict:
         """Додати плагін із каталогу Mozok: лише файли, вмикає його людина окремо."""
         with self._lock:
+            self._verify(True)
             if (pid in self._on or pid in self._trust) and not (self.root / pid).exists():
                 was = dict(self._on), set(self._trust)       # дозвіл колишнього плагіна з тією самою назвою нового не вмикає
                 self._on.pop(pid, None)
@@ -672,7 +719,7 @@ class Plugins:
             self._on, self._trust = was
             if self.seal is not None and not self.unsigned:      # сховище могло вже взяти новий відбиток, а файл лишився старим
                 try:
-                    self.seal.stamp(SEAL, self._payload(self._on, self._trust))
+                    self._fs.stamp(self._payload(self._on, self._trust))
                 except OSError:
                     pass
             raise PluginError(f"Не записано на диск: {e}") from None
@@ -685,6 +732,7 @@ class Plugins:
             raise PluginError("Такого плагіна немає.")
         m = self._manifest(folder)
         with self._lock:
+            self._verify(True)
             if pid not in self._on and pid not in self._trust:       # і для «зняти довіру»: інакше це ввімкнуло б плагін без попередження
                 raise PluginError("Спершу ввімкніть плагін.")
             was = dict(self._on), set(self._trust)

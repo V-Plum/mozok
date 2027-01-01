@@ -77,6 +77,7 @@ class TgApprove(Engine):
         self.pair = Pairing(api=api, now=now)
         self.error, self._retry, self._fails = "", 0.0, 0
         self.changed: str                    # чому збережені налаштування не діють
+        self._unsure = False                 # файла немає, а сховище мовчить: чи його не стерли, ще спитаємо (AH-332)
         self.told: set[str] = set()          # про ці запити вже сказано звичайним сповіщенням
         self._offset = 0
         self._open: dict[str, dict] = {}     # запит → {message, chat, shown, body, key, allow}; ключі — лише в пам'яті
@@ -89,10 +90,13 @@ class TgApprove(Engine):
     # ---- налаштування ----
     def _load(self, waiting: bool = False) -> tuple[dict, str]:
         """(налаштування, чому збережені не діють). waiting — ми вже чекаємо на сховище: зайнятий на мить файл цього не скасовує."""
+        self._unsure = False
         try:
             raw = json.loads(self._file.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            return {}, CHANGED if self.seal is not None and self.seal.missing(SEAL) else ""
+            gone = self.seal.missing(SEAL) if self.seal is not None else False
+            self._unsure = gone is None
+            return {}, CHANGED if gone else ""
         except OSError:
             return {}, NO_VAULT if waiting else CHANGED
         except ValueError:
@@ -108,13 +112,13 @@ class TgApprove(Engine):
         """Сховище паролів на старті не відповіло (AH-310): налаштування цілі, лише не перевірені. Раз на хвилину питаємо
         знову; зіпсованої печатки це не стосується — з нею вирішує людина. Поки під'єднують бота, не вмикаємось: цей самий бот
         забрав би код собі."""
-        if self.changed != NO_VAULT or self._now() < self._again or self.pair.public() is not None or not self._turn.acquire(blocking=False):
+        if not (self.changed == NO_VAULT or self._unsure) or self._now() < self._again or self.pair.public() is not None or not self._turn.acquire(blocking=False):
             return
         try:
-            if self.changed == NO_VAULT and self.pair.public() is None:      # поки чекали черги, людина могла взятись під'єднувати бота
+            if (self.changed == NO_VAULT or self._unsure) and self.pair.public() is None:      # поки чекали черги, людина могла взятись під'єднувати бота
                 self._again = self._now() + AGAIN
                 self._conf, self.changed = self._load(waiting=True)
-                if not self.changed:
+                if self._conf and not self.changed:
                     if getattr(self.facade, "gateway", None) is not None:      # про ці вже сказано звичайним сповіщенням
                         self.told |= {r["id"] for r in self.facade.gateway.approvals.pending()}
                     self.log.info("схвалення в Telegram: сховище паролів відповіло, налаштування знову діють")
@@ -135,7 +139,7 @@ class TgApprove(Engine):
             tmp.replace(self._file)
         except OSError:
             raise TelegramError("Налаштування не записались на диск. Спробуйте ще раз.") from None
-        self._conf, self.changed, self._retry, self._fails = conf, "", 0.0, 0
+        self._conf, self.changed, self._unsure, self._retry, self._fails = conf, "", False, 0.0, 0
 
     def _load_open(self) -> list[dict]:
         try:

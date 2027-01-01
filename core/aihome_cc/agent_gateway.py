@@ -281,16 +281,19 @@ class AgentGateway:
         self.log = log
         self.approvals = approvals or Approvals()
         self.rules = rules or Rules()
-        for action, ok, text in getattr(self.rules, "notes", ()):      # печатка сталих дозволів (AH-287)
-            if not ok:
-                self.log.error("сталі дозволи агентів: файл змінено не через Mozok — жоден із них не діє")
-            try:
-                self.facade.journal.add("ядро", action, ok, text)
-            except Exception as e:                # noqa: BLE001
-                self.log.warning("сталі дозволи: рядок журналу не записано: %r", e)
+        for row in getattr(self.rules, "notes", ()):      # печатка сталих дозволів (AH-287)
+            self._rules_say(*row)
         if hasattr(self.rules, "notes"):
-            self.rules.notes = []
+            self.rules.notes, self.rules.tell = [], self._rules_say
         approval_origin.interrupted(facade, self.approvals, log)
+
+    def _rules_say(self, action: str, ok: bool, text: str) -> None:
+        if not ok:
+            self.log.error("сталі дозволи агентів: файл змінено не через Mozok — жоден із них не діє")
+        try:
+            self.facade.journal.add("ядро", action, ok, text)
+        except Exception as e:                    # noqa: BLE001
+            self.log.warning("сталі дозволи: рядок журналу не записано: %r", e)
 
     @staticmethod
     def _rule(tool: str, clean: dict, title: str, target: str) -> dict | None:

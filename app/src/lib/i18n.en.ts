@@ -1499,6 +1499,7 @@ export const EN: Record<string, string> = {
   "Раз на рік варто відновити все з копії на іншому комп'ютері: щомісячна вибірка файлів не доводить, що з копії підніметься вся система.": "Once a year it is worth restoring everything from a copy on another computer: the monthly sample of files does not prove that the whole system comes back from a copy.",
   "Позначити: перевірено": "Mark as tested",
   "Перелік увімкнених плагінів змінено не через Mozok (або Mozok встановлено заново в ту саму теку), тому жоден плагін не завантажено. Увімкніть потрібні заново.": "The list of enabled plugins was changed outside Mozok (or Mozok was installed again into the same folder), so no plugin was loaded. Switch the ones you need on again.",
+  "Перелік увімкнених плагінів змінено не через Mozok, і з'ясувалось це вже після старту: плагіни з нього ще працюють. Перезапустіть Mozok, тоді ввімкніть потрібні заново.": "The list of enabled plugins was changed outside Mozok, and this came to light only after the start: the plugins from it are still running. Restart Mozok, then enable the ones you need again.",
   "Рядок plugins.trusted у config.yaml більше не діє, його прибрано. За ним не завантажено: {list}. Якщо плагін потрібен, увімкніть його тут.": "The plugins.trusted line in config.yaml no longer applies and has been removed. Not loaded by it: {list}. If you need the plugin, switch it on here.",
   "Знову підтверджувати зміни": "Confirm changes again",
   "Довіряти змінам…": "Trust changes…",

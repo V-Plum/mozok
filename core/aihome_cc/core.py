@@ -139,7 +139,7 @@ class AppCore:
         builtin_actions.register(self.facade)
         for action, ok, text in self.facade.web.notes:                         # що печатка сказала про файли доступу з мережі
             self.facade.journal.add("ядро", action, ok, text)
-        self.facade.web.notes = []
+        self.facade.web.notes, self.facade.web.tell = [], lambda action, ok, text: self.facade.journal.add("ядро", action, ok, text)
         try:                                                                   # оболонка повернула попередню версію (AH-280): слід у журналі
             from . import shell_update
             shell_update.note(self.facade.journal, self.log)
