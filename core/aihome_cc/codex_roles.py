@@ -31,10 +31,13 @@ NO_TYPING = "features.unified_exec_tty=false"
 MARK = "$null = 0\n" if os.name == "nt" else "MOZOK_ASKS=1\n"
 # У PowerShell ці слова діють лише на самому початку: після позначки `param($Dry=$true)` стало б невідомою командою, а скрипт пішов би далі з
 # порожніми змінними — не те, що людина прочитала. Таку команду хук відхиляє ще до питання.
-_FIRST = re.compile(r"^(?:[\s\ufeff]|`\r?\n|#[^\n]*(?:\n|$)|<#.*?#>)*(?:(?:param|using|begin|process|end|dynamicparam|clean)\b|\[.*?\][\s]*param\b)", re.I | re.S)
+# Рядок і коментар PowerShell закінчує й на самотньому \r; повтор тут без вкладеного перебору, щоб рядок із самих коментарів не завісив хук.
+_GAP = r"(?:[\s\ufeff;]|`\s|#[^\r\n]*(?=[\r\n]|$)|<#(?:[^#]|#(?!>))*#>)*"
+_FIRST = re.compile(rf"^{_GAP}(?:(?:param|using|begin|process|end|dynamicparam|clean)(?=[\s(`{{#<]|$)|\[.*?\]{_GAP}param\b)", re.I | re.S)
 FIRST = ("Mozok: команду, що починається з param, using чи begin/process/end, тут не виконати дослівно. Власника не питали. "
          "Загорніть її: & { param(…) … }, або запишіть скрипт у файл через apply_patch і запустіть його.")
 # Можливості в розробці, які людина могла ввімкнути: їх вимикаємо в самій розмові — там незнайома назва Codex не спиняє.
+# multi_env_copy_file звідси поки не вимикається (перевірено на Codex 26.1218); йому потрібні два середовища, а в розмові Mozok воно одне.
 _NEW = ("request_permissions_tool", "config_tools", "multi_agent_v2", "host_skills_read", "multi_env_copy_file")
 
 
