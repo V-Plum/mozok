@@ -139,6 +139,7 @@ EN = {
     "Другий агент перевіряє запит…": "A second agent is checking the request…", "Друга думка не вийшла.": "The second opinion did not work out.",
     "Друга думка — проти": "Second opinion — against", "Друга думка — є сумніви": "Second opinion — doubts",
     "Друга думка — заперечень немає": "Second opinion — no objections", "Друга думка": "Second opinion", "прочитайте її у вікні Mozok": "read it in the Mozok window",
+    "Другу думку вже спитано: шукайте її в цьому повідомленні.": "A second opinion has already been asked for: look for it in this message.",
     "Питаю другого агента. Думка з'явиться в цьому повідомленні.": "Asking the second agent. The opinion will appear in this message.",
     "Друга думка про запити агентів: для кожного запиту": "A second opinion on agents' requests: for every request",
     "Друга думка про запити агентів: лише кнопкою": "A second opinion on agents' requests: only by button",

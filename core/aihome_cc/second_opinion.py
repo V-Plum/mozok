@@ -96,6 +96,7 @@ class SecondOpinion:
         self._slots, self._lock, self._auto = threading.BoundedSemaphore(AT_ONCE), threading.Lock(), []
         self._busy: set[str] = set()
         self._words: dict[str, tuple[dict, str]] = {}      # id запиту → слова розмови на мить запиту й модель для думки
+        self._heard: dict[str, tuple[dict, str]] = {}      # те саме для запитів розмов: їх багато, і слів запитів на дії вони не витісняють
 
     # ---- налаштування ----
     def mode(self) -> str:
@@ -128,9 +129,18 @@ class SecondOpinion:
             self.log.warning("слова розмови для %s не збережено: %r", rec.get("id"), e)
 
     def _keep(self, rid: str, words: tuple) -> None:
-        self._words[rid] = words
-        while len(self._words) > KEEP_WORDS:
-            self._words.pop(next(iter(self._words)))
+        rows = self._heard if rid.startswith(chat_opinion.PREFIX) else self._words
+        rows[rid] = words
+        while len(rows) > KEEP_WORDS:
+            rows.pop(next(iter(rows)))
+
+    def _said(self, rid: str) -> tuple[dict, str] | None:
+        return self._heard.get(rid) or self._words.get(rid)
+
+    def words(self, rid: str) -> str:
+        """Слова розмови, які прочитав другий агент: у думці він міг їх процитувати."""
+        said = (self._said(rid) or ({}, ""))[0]
+        return "\n".join(str(v) for v in said.values() if v)
 
     def consider(self, rec: dict) -> None:
         """Новий запит, наслідки вже пораховано. Не чекає й ніколи не заважає самому запитові."""
@@ -185,7 +195,7 @@ class SecondOpinion:
         return True
 
     def _note(self, rid: str, opinion: dict) -> dict | None:
-        why = self._words.get(rid, ({}, ""))[0].get("agent") or self._why(rid)
+        why = (self._said(rid) or ({}, ""))[0].get("agent") or self._why(rid)
         return self._store(rid).note(rid, opinion={**opinion, "at": round(self._now()), **({"why": why} if why else {})})
 
     def _why(self, rid: str) -> str:
@@ -201,7 +211,7 @@ class SecondOpinion:
                 rec = self._store(rid).get(rid)
                 if rec["state"] != "pending":         # власник вирішив, доки чекали черги
                     return
-                said, model = self._words.get(rid) or ({"agent": self._why(rid)}, "sonnet")
+                said, model = self._said(rid) or ({"agent": self._why(rid)}, "sonnet")
                 self._note(rid, {"state": "running"})      # відлік — від початку роботи, а не від черги
                 try:
                     got = {"state": "done", **parse(self._run(argv(self._exe() or "claude", model), self._data(rec, said))), "model": model}

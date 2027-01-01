@@ -107,7 +107,7 @@
           <Button kind="accent" busy={busy === "token"} disabled={!token.trim() || !!busy}>{t("Далі")}</Button></span>
       </form>
     {/if}
-    <p class="muted">{t("Текст запиту проходить через сервери Telegram.")}</p>
+    <p class="muted">{t("Текст запиту й другої думки про нього проходить через сервери Telegram.")}</p>
   </article>
 {/if}
 

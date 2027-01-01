@@ -124,6 +124,7 @@
         {#if a.plan}
           <p class="who">{t("Розмова «{name}»: агент подав план", { name: a.name ?? "" })}<span class="left">{waits(a.since)}</span></p>
           {#if a.body}<div class="sum selectable">{a.body}</div>{/if}
+          {#if full}<SecondOpinion id={a.id} opinion={a.opinion} {toast} />{/if}
           <div class="row">
             {#if onchat}<Button kind="accent" disabled={busy !== null} onclick={() => onchat?.(a.chat ?? "")}>{t("Прочитати план у розмові")}</Button>{/if}
           </div>

@@ -5,6 +5,7 @@
   import { prefs } from "$lib/prefs.svelte";
   import { toolName } from "$lib/tool";
   import type { Opinion } from "$lib/approvals/opinion";
+  import { steady } from "$lib/approvals/steady";
   import SecondOpinion from "$lib/approvals/SecondOpinion.svelte";
   import { questionsOf } from "$lib/types";
   import type { AgentQuestion } from "$lib/types";
@@ -82,7 +83,7 @@
     {/if}
   </button>
   {#if b.ask?.plan}
-    <div class="askbox">
+    <div class="askbox" {@attach waiting && steady}>
       {#if b.ask.plan_text}
         <Markdown plan text={b.ask.plan_text} folded={!waiting && !open[tid(b)]} />
         {#if b.ask.plan_cut}<span class="muted">{t("План задовгий: показано початок. Повний текст — у файлі плану, який назвав агент.")}</span>{/if}
@@ -135,7 +136,7 @@
       {:else}<span class="muted">{b.answer.by === "mozok" ? (b.answer.message ?? t("Без відповіді.")) : t("Ви пропустили питання.")}</span>{/if}
     </div>
   {:else if waiting}
-    <div class="askbox" transition:slide={{ duration: prefs.motion ? 160 : 0 }}>
+    <div class="askbox" {@attach steady} transition:slide={{ duration: prefs.motion ? 160 : 0 }}>
       <span>{t("Агент просить дозволу на цю дію.")}</span>
       {#if diffOf(b)}<Diff diff={diffOf(b)!} limit={40} />{/if}
       {#if !diffOf(b) || rawToo(b)}<pre class="selectable">{pretty(b.ask?.input)}</pre>{/if}

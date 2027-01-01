@@ -27,7 +27,7 @@ from .approval_origin import origin_of
 from .engines.base import Engine
 from .telegram import TelegramError, TelegramSettings, _keyring
 from .tg_chats import ChatAsks, PREFIX as ASK
-from .tg_opinion import CODE as OPINION, TgOpinion
+from .tg_opinion import CODE as OPINION, THERE, TgOpinion
 from .tg_pair import Pairing, same_bot
 from .tg_text import line as _line, units as _units, visible
 
@@ -300,7 +300,7 @@ class TgApprove(Engine):
     def render(self, rec: dict) -> tuple[str, bool]:
         """Текст запиту, друга думка про нього, якщо є, і чи можна дозволити його звідси."""
         text, allow = self._request(rec)
-        return self.opinion.add(rec, text, self._conf.get("lang") or "uk"), allow
+        return self.opinion.add(rec, text, self._conf.get("lang") or "uk", allow), allow
 
     def _request(self, rec: dict) -> tuple[str, bool]:
         """Рівно те саме, що на картці у вікні."""
@@ -332,7 +332,7 @@ class TgApprove(Engine):
             row.append({"text": self._tr("Дозволити"), "callback_data": key + ":y"})
         rows = self.chats.rows(rec, key, allow) if rec.get("ask") else [row]
         if allow and (ask := self.opinion.button(rec, key)):
-            rows = [*rows, ask]
+            rows = [ask, *rows]               # зверху: коли цей ряд зникне, «Дозволити» не стане під палець на його місце
         p = {"chat_id": self._conf["chat"], "text": body, "link_preview_options": '{"is_disabled": true}', "reply_markup": json.dumps({"inline_keyboard": rows})}
         if o:
             o["next"] = body                  # відповідь на зміну може загубитись, а людина вже бачитиме новий текст
@@ -523,6 +523,9 @@ class TgApprove(Engine):
             return "Це може вирішити лише власник.", None
         key, _, verdict = str(q.get("data") or "").partition(":")
         rid, o = next(((r, o) for r, o in self._open.items() if secrets.compare_digest(o["key"].encode(), key.encode())), (None, None))
+        if o is not None and verdict == OPINION and OPINION not in o["codes"] and o["message"] == m.get("message_id") and o["allow"] and not o.get("pressed") \
+                and (self._record(rid) or {}).get("state") == "pending":
+            return THERE, None                # другий дотик до кнопки, якої вже немає: запит при цьому живий
         if o is None or o["message"] != m.get("message_id") or verdict not in o["codes"] or o.get("pressed") or verdict != "n" and not o["allow"]:
             return DEAD, None
         rec = self._record(rid)

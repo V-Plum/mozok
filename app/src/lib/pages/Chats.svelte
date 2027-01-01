@@ -316,7 +316,7 @@
   // Стрічка тримається низу: і коли приходить нове, і коли сама стрічка з'явилась пізніше за дані.
   let shownFor = "";
   $effect(() => {
-    void events.length; void view?.partial; void view?.pending.length;
+    void events.length; void view?.partial; void view?.pending.length; void view?.opinions;
     if (!feed || !stick) return;
     const first = shownFor !== active;
     shownFor = active ?? "";
