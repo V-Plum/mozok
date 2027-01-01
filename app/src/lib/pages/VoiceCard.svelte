@@ -144,10 +144,10 @@
       {#if stt?.note}<p class="muted">{stt.note}</p>{/if}
       {#if stt?.needs_key}
         {#if stt.has_key}
-          <div class="field"><span class="muted">{t("Ключ збережено у сховищі облікових даних Windows.")}</span>
+          <div class="field"><span class="muted">{t("Ключ збережено у сховищі паролів.")}</span>
             {#if !remote()}<Button kind="ghost" disabled={busy} onclick={() => saveKey(stt, "")}>{t("Прибрати ключ")}</Button>{/if}</div>
         {:else if remote()}
-          <p class="muted">{t("Ключ уводять у вікні Mozok на сервері.")}</p>
+          <p class="muted">{t("Ключ уводить лише власник.")}</p>
         {:else}
           <form class="field" onsubmit={(e) => { e.preventDefault(); if (key.trim()) void saveKey(stt, key.trim()); }}>
             <input type="password" bind:value={key} autocomplete="off" spellcheck="false" placeholder={t("Ключ сервісу")} aria-label={t("Ключ сервісу")} />

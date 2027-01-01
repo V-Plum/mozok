@@ -101,7 +101,7 @@
     {/each}
     {#if editing === null}
       {#if remote() && !info.routers.length}
-        <p class="muted">{t("Роутер не під'єднано. Адресу й пароль вводять у вікні Mozok на сервері.")}</p>
+        <p class="muted">{t("Роутер не під'єднано. Адресу й пароль уводить власник.")}</p>
       {:else if !remote()}
         <div class="field">
           <span class="muted">{info.routers.length ? "" : t("З роутером Mozok бачить, хто де під'єднаний і чому пристрій відпадає від Wi-Fi.")}</span>
@@ -133,7 +133,7 @@
           <input type="password" bind:value={password} autocomplete="off" spellcheck="false" placeholder={editing === "new" ? "" : t("без змін")} />
         </label>
         {#if kind?.hint}<p class="muted">{kind.hint}</p>{/if}
-        <p class="muted">{t("Пароль зберігається у сховищі облікових даних Windows; агенти його не бачать.")}</p>
+        <p class="muted">{t("Пароль зберігається у сховищі паролів; агенти його не бачать.")}</p>
         {#if error}<p class="error" role="alert">{error}</p>{/if}
         <div class="row">
           <Button disabled={busy} onclick={() => (editing = null)}>{t("Скасувати")}</Button>

@@ -353,7 +353,7 @@ av(json.dumps({"products": ["Windows Defender"], "realtime": True})); n_av = len
 check("preflight: PowerShell is not started again by polls or clicks", len(av_runs) == n_av and "UTF8" in av_runs[-1][-1])
 tot = s.preflight()
 check("preflight: the summary counts only real problems; it is part of the wizard's state", tot["state"] == "ok" and tot["problems"] == 0 and s.describe()["preflight"]["items"][0]["id"] == "agent"
-      and [x["id"] for x in tot["items"]] == list(o.PREFLIGHT))
+      and [x["id"] for x in tot["items"]] == [x for x in o.PREFLIGHT if x not in ("machine", "sandbox")])      # ті два — лише там, де агенти є окремою службою
 s._disk = lambda p: types.SimpleNamespace(free=3 << 30); ha.on, ha.down = True, True; reset(); tot = s.preflight()
 check("preflight: the worst state wins", tot["state"] == "bad" and tot["problems"] == 2)
 ha.on, ha.down = was_on, was_down; s._disk = lambda p: types.SimpleNamespace(free=80 << 30); reset()

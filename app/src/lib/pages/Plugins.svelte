@@ -121,7 +121,7 @@
     {:else}
       <p class="muted">{t("Плагінів поки немає.")}</p>
     {/each}
-    {#if info.sealed === false && !info.unsigned && info.plugins.some((p) => p.enabled)}<p class="muted">{t("Печатки на переліку ввімкнених плагінів немає: сховище паролів Windows недоступне.")}</p>{/if}
+    {#if info.sealed === false && !info.unsigned && info.plugins.some((p) => p.enabled)}<p class="muted">{t("Печатки на переліку ввімкнених плагінів немає: сховище паролів недоступне.")}</p>{/if}
     {#if restart && !remote()}
       <div class="field"><span>{t("Зміни діятимуть після перезапуску ядра (кілька секунд, агенти теж перезапустяться).")}</span>
         <Button kind="accent" busy={restarting} onclick={apply}>{t("Перезапустити ядро")}</Button></div>

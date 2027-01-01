@@ -97,7 +97,7 @@ class Assistant:
         try:
             self._kr().set_password(_SERVICE, _ACCOUNT, token)
         except Exception:                       # noqa: BLE001
-            raise AssistantError("Не вдалося зберегти токен у сховищі облікових даних Windows.") from None
+            raise AssistantError("Не вдалося зберегти токен у сховищі паролів.") from None
         CHANNEL.mkdir(parents=True, exist_ok=True)
         (CHANNEL / "access.json").write_text(json.dumps({"dmPolicy": "allowlist", "allowFrom": [str(owner)], "groups": {}, "pending": {}}), encoding="utf-8")
         self.facade.config.set("assistant", {"enabled": True, "name": name, "owner": str(owner)})

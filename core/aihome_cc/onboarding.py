@@ -251,7 +251,7 @@ class Onboarding:
         if d.get("enabled") and d.get("listening"):
             used.append(f"доступ із мережі ({d.get('port')})")
         elif d.get("enabled") and d.get("error"):
-            bad.append(f"Порт {d.get('port')} для доступу з мережі не відкрився: його тримає інша програма або Windows зарезервувала його для себе. "
+            bad.append(f"Порт {d.get('port')} для доступу з мережі не відкрився: його тримає інша програма або його зарезервувала система. "
                        "Змініть порт у налаштуваннях доступу з мережі.")
         if bad:                                  # друга проблема — окремим полем: кожен текст перекладається цілим
             return {"state": "bad", "detail": bad[0], **({"note": bad[1]} if len(bad) > 1 else {}), **({"fix": fix} if fix else {})}

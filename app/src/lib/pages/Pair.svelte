@@ -49,6 +49,6 @@
   </label>
   {#if error}<p class="err" role="alert">{error}</p>{/if}
   <Button kind="accent" {busy} disabled={!ready}>{t("Під'єднати")}</Button>
-  <p class="muted small">{t("Що цей пристрій зможе робити, вирішено, коли видавали код: перегляд, дії або повний рівень. Змінити це можна у вікні застосунку на самому комп'ютері.")}</p>
+  <p class="muted small">{t("Що цей пристрій зможе робити, вирішено, коли видавали код: перегляд, дії або повний рівень. Змінити це може власник: Налаштування → Доступ із мережі.")}</p>
   {#if core.ownerDoor}<Button kind="ghost" onclick={() => (entry.open = true)}>{t("Я власник")}</Button>{/if}
 </EntryCard>

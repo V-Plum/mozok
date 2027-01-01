@@ -194,7 +194,7 @@ class Network(Engine):
         try:
             self._kr().set_password(_SERVICE, "router:" + rid, password)
         except Exception:                         # noqa: BLE001
-            raise NetError("Не вдалося зберегти пароль у сховищі облікових даних Windows.") from None
+            raise NetError("Не вдалося зберегти пароль у сховищі паролів.") from None
         rec = {**(old or {}), "id": rid, "type": kind, "url": url, "user": probe.user, "pin": pin, "name": info.get("name") or cls.title,
                "model": info.get("model") or "", "version": info.get("version") or ""}
         rows = [rec if r["id"] == rid else r for r in self._records()]
