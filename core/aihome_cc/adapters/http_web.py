@@ -156,7 +156,8 @@ def device_routes(facade: ServiceFacade, g) -> list:
 
     async def web_hello(_r):
         tls = getattr(web, "tls", None)
-        return _Json(discovery.hello(await run_in_threadpool(ui_id), tls is not None and tls.context is not None, getattr(web, "plain_ok", True)))     # без входу: лише назва комп'ютера
+        return _Json(discovery.hello(await run_in_threadpool(ui_id), tls is not None and tls.context is not None, getattr(web, "plain_ok", True))
+                     | ({"owner": True} if getattr(facade, "owner", None) is not None else {}))     # без входу: лише назва комп'ютера й чи входить тут власник браузером
 
     async def web_ca(_r):
         """Кореневий сертифікат установки: пристрій, на який його додано, не попереджає про з'єднання."""

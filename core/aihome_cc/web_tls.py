@@ -419,6 +419,12 @@ class Tls:
     def ca_pem(self) -> str | None:
         return _pem(self._ca) if self._ca is not None else None
 
+    def fingerprints(self) -> dict:
+        """SHA-256 сертифікатів, як їх показує браузер: server — той, що бачить прийшлий за адресою, ca — кореневий."""
+        def text(cert):
+            return ":".join(f"{b:02X}" for b in hashlib.sha256(_der(cert)).digest()) if cert is not None else ""
+        return {"server": text(self._leaf), "ca": text(self._ca)}
+
     def describe(self) -> dict:
         """Без замка: ensure() тримає його, доки відповідає сховище паролів, а вікно й запити чекати не мають."""
         ca, sig = self._ca, self._sig

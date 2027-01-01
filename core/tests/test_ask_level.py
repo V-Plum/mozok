@@ -26,7 +26,7 @@ class Vo:
     def submit(self, device, actor, **kw): Vo.asked.append((device, actor, kw)); return type("T", (), {"public": lambda s: {"id": "t1", "state": "thinking"}})()
     def turn(self, tid, state, wait, guest=""): return {"id": tid, "state": "done", "guest": guest}
 f.voice = Vo(); w.set_level(sid, "ask"); opened, closed_, sockets = set(), 0, set()
-MINE = {("GET", "/api/v1/web/hello"), ("POST", "/api/v1/web/pair"), ("GET", "/mozok-ca.crt"), ("GET", "/api/v1/web/me"), ("POST", "/api/v1/web/logout"), ("GET", "/api/v1/ha/info"),
+MINE = {("GET", "/api/v1/web/hello"), ("POST", "/api/v1/web/pair"), ("GET", "/mozok-ca.crt"), ("GET", "/api/v1/web/me"), ("POST", "/api/v1/web/logout"), ("POST", "/api/v1/web/owner"), ("GET", "/api/v1/ha/info"),
         ("POST", "/api/v1/voice/turn"), ("GET", "/api/v1/voice/turn/{turn_id}")}
 OWN_KEY = {("GET", "/mcp"), ("POST", "/mcp"), ("DELETE", "/mcp"), ("POST", "/api/v1/chats/{chat_id}/permission")}      # інший ключ, сеанс пристрою там нічого не дає
 def every(app):

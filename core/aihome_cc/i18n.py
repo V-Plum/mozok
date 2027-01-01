@@ -448,6 +448,24 @@ EN = {
     "Під'єднано забагато пристроїв. Відкличте зайві у вікні застосунку.":
         "Too many devices are connected. Revoke the ones you do not need in the app window.",
     "Доступ із мережі ввімкнено": "Network access turned on",
+    # owner_access.py, owner_console.py, http_owner.py (AH-317): вхід власника без вікна застосунку
+    "Посилання власника не підходить або вже не діє. Отримайте нове на сервері: sudo mozok owner.":
+        "The owner's link is wrong or no longer valid. Get a new one on the server: sudo mozok owner.",
+    "Це посилання вже відкрили на іншому пристрої. Якщо це були не ви, натисніть у консолі Enter без цифр і отримайте нове: sudo mozok owner.":
+        "This link has already been opened on another device. If that was not you, press Enter in the console without the digits and get a new one: sudo mozok owner.",
+    "У консолі сервера цей браузер не підтвердили. Отримайте нове посилання: sudo mozok owner.": "This browser was not confirmed in the server's console. Get a new link: sudo mozok owner.",
+    "PIN ще не задано. Задайте його на сервері: sudo mozok owner.": "There is no PIN yet. Set it on the server: sudo mozok owner.",
+    "PIN не підходить.": "Wrong PIN.",
+    "PIN має бути від 6 до 64 знаків.": "The PIN must be 6 to 64 characters long.",
+    "Забагато хибних спроб. Зачекайте перед наступною.": "Too many wrong attempts. Wait before the next one.",
+    "Власник входить лише шифрованим з'єднанням: адреса має починатися з https.": "The owner signs in over an encrypted connection only: the address must start with https.",
+    "У цього комп'ютера немає адреси в домашній мережі: посиланню нікуди вести.": "This computer has no address in the home network: the link would lead nowhere.",
+    "Мережевий порт не відкрився. Причина — у журналі служби: journalctl -u mozok.": "The network port did not open. The reason is in the service log: journalctl -u mozok.",
+    "Це пристрій власника: рівень у нього завжди повний. Його можна лише відкликати.": "This is the owner's device: its level is always full. It can only be revoked.",
+    "Вхід власника відхилено в консолі": "The owner's sign-in was refused in the console",
+    "PIN власника змінено": "The owner's PIN was changed",
+    "Усі пристрої власника відкликано": "Every owner's device was revoked",
+    "Видано посилання для входу власника": "A link for the owner to sign in was issued",
     # web_push.py (AH-210): тексти самих сповіщень і відмови
     "просить дозволу": "asks for permission",
     "Агент питає": "The agent asks",
@@ -472,6 +490,7 @@ EN = {
     "Сховище паролів Windows зараз не відповідає: сповіщення не ввімкнено. Спробуйте ще раз.": "The Windows password store is not answering: notifications were not turned on. Try again.",
     "Не вдалося записати налаштування сповіщень. Спробуйте ще раз.": "The notification settings could not be saved. Try again.",
     "Доступ із мережі вимкнено": "Network access turned off",
+    "Доступ із мережі вимкнено: порт не відкрився": "Network access turned off: the port did not open",
     "Доступ із мережі: з'єднання без шифрування дозволено": "Network access: unencrypted connections allowed",
     "Доступ із мережі: приймаються лише зашифровані з'єднання": "Network access: only encrypted connections are accepted",
     "Файл доступу з мережі, змінений не через Mozok, переглянуто: без шифрування не приймаємо":
@@ -1519,6 +1538,7 @@ _PATTERNS = [
     (re.compile(r"^Остання автоматична копія Home Assistant зроблена (\d+) дн\. тому$"), "The last automatic Home Assistant backup was made {0} days ago", ()),
     (re.compile(r"^На диску (\S+) лишилось ([\d.]+) ГБ$"), "Disk {0} has {1} GB left", ()),
     (re.compile(r"^За цією адресою відповів не Home Assistant \(код (\d+)\)\.$"), "Something other than Home Assistant answered at this address (code {0}).", ()),
+    (re.compile(r"^Увійшов власник: «(.+)» \((.+)\)$"), "The owner signed in: “{0}” ({1})", ()),
     (re.compile(r"^Пристрій «(.+)» відкликано$"), "Device “{0}” revoked", ()),
     (re.compile(r"^Пристрій «(.+)»: дії дозволено$"), "Device “{0}”: actions allowed", ()),
     (re.compile(r"^Пристрій «(.+)»: лише перегляд$"), "Device “{0}”: view only", ()),

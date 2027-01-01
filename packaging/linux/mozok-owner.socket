@@ -1,0 +1,14 @@
+# Channel for `sudo mozok owner` (AH-317). Root alone may connect: whoever gets a link here becomes the owner of Mozok.
+[Unit]
+Description=Mozok: channel for the owner's console command
+
+[Socket]
+Service=mozok.service
+ListenStream=/run/mozok-owner.sock
+SocketUser=root
+SocketGroup=root
+SocketMode=0600
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

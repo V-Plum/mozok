@@ -34,6 +34,8 @@ from .services import ServiceSupervisor
 from .lifecycle import Lifecycle
 from .web_access import WebAccess, lan_addresses
 from .web_push import WebPush
+from .owner_access import OwnerAccess
+from .owner_console import PATH as OWNER_PATH, OwnerConsole
 from .web_tls import Tls
 from .agents import AgentRegistry
 from .mcp_servers import McpRegistry
@@ -104,7 +106,8 @@ class AppCore:
         self.facade.lifecycle = Lifecycle(self.facade, self.log)
         self.facade.jobs.hold_fn = self.facade.lifecycle.held
         self.facade.web = web = WebAccess(self.log, seal=self.seal, need_key=os.name != "nt")            # AH-287: і сеансів пристроїв
-        web.tls = Tls(self.log, web.used(), seal=self.seal, addresses=lan_addresses)      # AH-187
+        web.tls = Tls(self.log, web.used() and not owner.closed(OWNER_KEY), seal=self.seal, addresses=lan_addresses)      # AH-187
+        self.facade.owner = OwnerAccess(web, self.log, self.seal.vault) if owner.closed(OWNER_KEY) else None      # AH-317: вікна немає, власник — браузер
         # agents.enabled: false — агентів немає зовсім: хост терміналів не запускається, запити до агентів відхиляє API.
         from .agent_place import place as agent_place
         self.facade.agents_why = agent_place.refusal(bool(OWNER_KEY) or owner.closed(OWNER_KEY))          # AH-321: на Linux — лише окремим користувачем
@@ -319,6 +322,9 @@ class AppCore:
         tasks.append(asyncio.create_task(self._heartbeat_loop(stop)))
         if self.http:
             tasks.append(asyncio.create_task(self.http.serve(stop)))
+        channel = systemd_sockets.channel(OWNER_PATH) if self.facade.owner is not None else None
+        if channel is not None:
+            tasks.append(asyncio.create_task(OwnerConsole(self.facade.owner, self.facade.journal, self.log).serve(stop, channel)))
         self.log.info("двигунів активно: %d; адаптери піднято", len(self.engines))
 
         try:

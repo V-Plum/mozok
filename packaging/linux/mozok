@@ -1,0 +1,159 @@
+#!/opt/mozok/venv/bin/python -IS
+"""`sudo mozok owner` - let a browser in as the owner of Mozok (AH-317).
+
+    sudo mozok owner           a link for one browser; the first time it also asks for a PIN
+    sudo mozok owner --pin     the same, with a new PIN
+    sudo mozok owner --reset   the same, after revoking every owner's device; asks for a new PIN
+
+Runs as root, so it loads nothing but the standard library and only talks to the core through its socket.
+"""
+import datetime
+import getpass
+import json
+import os
+import socket
+import sys
+
+PATH = "/run/mozok-owner.sock"
+UK = "uk" in (os.environ.get("LC_ALL") or os.environ.get("LC_MESSAGES") or os.environ.get("LANG") or "").lower()[:2]
+
+
+def t(uk, en):
+    return uk if UK else en
+
+
+class Link:
+    def __init__(self, path=PATH):
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.settimeout(60)
+        self.sock.connect(path)
+        self.file = self.sock.makefile("rb")
+
+    def __call__(self, **ask):
+        self.sock.sendall(json.dumps({**ask, "lang": "uk" if UK else "en"}).encode() + b"\n")
+        line = self.file.readline()
+        if not line:
+            raise OSError(t("Mozok закрив з'єднання: можливо, він перезапускається. Спробуйте ще раз.", "Mozok closed the connection: it may be restarting. Try again."))
+        return json.loads(line)
+
+
+class Refused(Exception):
+    pass
+
+
+def clean(text):
+    """What came from a browser must not steer root's terminal."""
+    return "".join(c if c.isprintable() else " " for c in str(text))
+
+
+def good(answer):
+    if answer.get("error"):
+        raise Refused(answer["error"])
+    return answer
+
+
+def new_pin(secret, say):
+    say(t("PIN власника: від 6 знаків. Mozok питатиме його перед важливими змінами.", "The owner's PIN: 6 characters or more. Mozok asks for it before important changes."))
+    while True:
+        pin = secret(t("Новий PIN: ", "New PIN: "))
+        if not 6 <= len(pin) <= 64:
+            say(t("Має бути від 6 до 64 знаків.", "It must be 6 to 64 characters long."))
+        elif secret(t("Ще раз: ", "Once more: ")) != pin:
+            say(t("Не збігається.", "They do not match."))
+        else:
+            return pin
+
+
+def yes(ask, question):
+    while True:
+        a = ask(question + t(" [так/ні]: ", " [yes/no]: ")).strip().lower()
+        if a in ("так", "т", "yes", "y"):
+            return True
+        if a in ("ні", "н", "no", "n"):
+            return False
+
+
+def drop_typed():
+    """Forget what was typed before the question."""
+    if sys.stdin.isatty():
+        import termios
+        termios.tcflush(sys.stdin, termios.TCIFLUSH)
+
+
+def owner(talk, ask, secret, say, pin=False, reset=False, fresh=lambda: None):
+    """The whole conversation; returns the exit code."""
+    now = good(talk(do="status"))
+    for o in now["owners"]:
+        seen = datetime.datetime.fromtimestamp(o["seen"]).strftime("%d.%m.%Y %H:%M")
+        say(t(f"Пристрій власника: «{o['name']}», {o['ip']}, востаннє {seen}", f"Owner's device: “{o['name']}”, {o['ip']}, last seen {seen}"))
+    if reset and not yes(ask, t("Відкликати всі пристрої власника й задати новий PIN?", "Revoke every owner's device and set a new PIN?")):
+        return 1
+    if not now["access"] and not yes(ask, t(f"Доступ із домашньої мережі вимкнено, а власник входить браузером. Увімкнути його (лише шифрований, порт {now['port']})?",
+                                          f"Access from the home network is off, and the owner comes in with a browser. Turn it on (encrypted only, port {now['port']})?")):
+        return 1
+    code = new_pin(secret, say) if pin or reset or not now["pin"] else None
+    got = good(talk(do="invite", pin=code, reset=reset))
+    say("")
+    say(t(f"Відкрийте в браузері посилання (діє {got['minutes']} хв, один раз):", f"Open this link in a browser (valid for {got['minutes']} min, once):"))
+    for link in got["links"]:
+        say("  " + link)
+    say("")
+    say(t("Браузер попередить, що не знає сертифіката. Перш ніж погодитись, звірте в ньому відбиток SHA-256:",
+          "The browser will warn that it does not know the certificate. Before you go on, compare its SHA-256 fingerprint:"))
+    say("  " + got["keys"]["server"])
+    say(t("Кореневий сертифікат Mozok: ", "Mozok root certificate: ") + got["keys"]["ca"])
+    say("")
+    say(t("Чекаю на браузер… (Ctrl+C — скасувати)", "Waiting for the browser… (Ctrl+C to cancel)"))
+    state = ""
+    while True:
+        r = good(talk(do="wait", state=state))
+        state, before = r["state"], state
+        if state == "claim" and before != "claim":
+            say(t(f"Посилання відкрив «{r['name']}», адреса {r['ip']}", f"The link was opened by “{r['name']}”, address {r['ip']}"))
+            say("  " + r["agent"])
+            if r["here"]:
+                say(t("Увага: цей браузер працює на самому сервері. Там працюють і агенти: продовжуйте, лише якщо відкрили посилання там самі.",
+                      "Careful: this browser runs on the server itself. Agents run there too: go on only if you opened the link there yourself."))
+            fresh()                              # Enter pressed while waiting is not a refusal
+            said = "again"
+            while said == "again":
+                digits = ask(t("Введіть чотири цифри з екрана вашого браузера (порожньо — відмовити): ", "Type the four digits your browser shows (empty to refuse): "))
+                said = good(talk(do="answer", digits=digits))["state"]
+                if said == "again":
+                    say(t("Не ті цифри.", "Those are not the digits."))
+            if said == "gone":
+                continue
+            if said == "no":
+                say(t("Відмовлено. Посилання більше не діє.", "Refused. The link is no longer valid."))
+                return 1
+        elif state == "in":
+            say(t("Готово: цей браузер — пристрій власника. Якщо сторінка каже інше, повторіть команду.", "Done: this browser is the owner's device. If the page says otherwise, run the command again."))
+            return 0
+        elif state == "gone":
+            say(t("Вхід не відбувся. Посилання більше не діє.", "Nobody came in. The link is no longer valid."))
+            return 1
+
+
+def main(argv):
+    if argv[:1] != ["owner"] or set(argv[1:]) - {"--pin", "--reset"}:
+        print(__doc__.strip())
+        return 2
+    try:
+        talk = Link()
+    except PermissionError:
+        print(t("Потрібні права root: sudo mozok owner", "Root is needed: sudo mozok owner"), file=sys.stderr)
+        return 1
+    except OSError as e:
+        print(t("Mozok не відповідає", "Mozok does not answer") + f" ({PATH}: {e.strerror or e}). systemctl status mozok", file=sys.stderr)
+        return 1
+    try:
+        return owner(talk, input, getpass.getpass, lambda s: print(clean(s), flush=True), pin="--pin" in argv, reset="--reset" in argv, fresh=drop_typed)
+    except (Refused, OSError) as e:
+        print(clean(e), file=sys.stderr)
+    except (KeyboardInterrupt, EOFError):
+        print()
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
