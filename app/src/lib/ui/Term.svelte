@@ -2,9 +2,11 @@
   // Термінал сесії з хоста: лише показує й передає клавіші. Нова сесія чи її перезапуск — новий екземпляр ({#key}).
   import { onMount } from "svelte";
   import { FitAddon } from "@xterm/addon-fit";
+  import { WebLinksAddon } from "@xterm/addon-web-links";
   import { Terminal } from "@xterm/xterm";
   import "@xterm/xterm/css/xterm.css";
-  import { agentSocket } from "$lib/core.svelte";
+  import { agentSocket, isWeb } from "$lib/core.svelte";
+  import { inShell } from "$lib/shell.svelte";
   import { N } from "$lib/i18n.svelte";
   import { canPaste, copyText, menu, type MenuItem } from "$lib/menu";
   import { prefs } from "$lib/prefs.svelte";
@@ -40,6 +42,8 @@
     });
     const fit = new FitAddon();
     tm.loadAddon(fit);
+    // Посилання входу в Claude Code чи Codex на сервері відкриває той, хто за браузером. Сторінка не дізнається, звідки прийшли.
+    if (isWeb && !inShell) tm.loadAddon(new WebLinksAddon((_e, url) => { if (/^https:\/\//.test(url)) window.open(url, "_blank", "noopener,noreferrer"); }));
     tm.open(box);
     fit.fit();
     term = tm;

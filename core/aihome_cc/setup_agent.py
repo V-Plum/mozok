@@ -64,11 +64,13 @@ def lost(provider: str, claude: dict, codex: dict) -> bool:
     return not mine["signed_in"] and not mine.get("checking") and not mine.get("note") and not mine.get("silent") and bool(step(claude, codex)["ready"])
 
 
-def preflight(claude: dict, codex: dict) -> dict:
+def preflight(claude: dict, codex: dict, by_link: bool = False) -> dict:
+    """by_link — CLI стоїть на сервері без браузера: сторінку входу людина відкриває за посиланням із термінала."""
     if claude["signed_in"] or codex["signed_in"]:
         return {"state": "ok", "detail": "Встановлено, вхід виконано"}
     if claude["installed"]:
-        return {"state": "info", "detail": "Встановлено, лишилось увійти: це перший крок майстра. У свій обліковий запис Claude ви входите самі, сторінка відкриється в браузері.",
+        return {"state": "info", "detail": "Встановлено, лишилось увійти: це перший крок майстра. " + ("Термінал дасть посилання: відкрийте його у своєму браузері й увійдіть самі." if by_link else
+                                                                                                  "У свій обліковий запис Claude ви входите самі, сторінка відкриється в браузері."),
                 "fix": {"label": "Увійти", "action": "terminal", "params": {"what": "claude_login"}, "step": "agent"}}
     if codex.get("checking"):
         return {"state": "info", "detail": "Перевіряю…"}

@@ -20,7 +20,7 @@ import time
 from xml.sax.saxutils import escape
 
 from . import beat as beat_mod
-from . import ha_tools, paths, safe_json, setup_agent
+from . import ha_tools, paths, safe_json, setup_agent, setup_linux
 from .agent_cli import codex_exe
 from .agents import AgentError, _claude_exe
 from .assistant import AssistantError, FOLDER
@@ -49,7 +49,7 @@ STEPS = {
     "assistant": ("Помічник у Telegram", "З ним можна говорити з телефону. Ім'я обираєте ви.", True),
 }
 # Передстартова перевірка (AH-216): те, без чого кроки майстра впираються в незрозумілу помилку.
-PREFLIGHT = {"agent": "Агент", "ports": "Порти Mozok", "home": "Зв'язок із Home Assistant", "disk": "Місце на диску", "antivirus": "Антивірус"}
+PREFLIGHT = {"machine": "Комп'ютер", "sandbox": "Пісочниця агентів", "agent": "Агент", "ports": "Порти Mozok", "home": "Зв'язок із Home Assistant", "disk": "Місце на диску", "antivirus": "Антивірус"}
 DISK_BAD, DISK_WARN = 1 << 30, 5 << 30          # вільного місця на диску з даними, байт
 _RANK = {"ok": 0, "info": 0, "warn": 1, "bad": 2}
 _AV_SCRIPT = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
@@ -172,7 +172,7 @@ class Onboarding:
     def _agent(self) -> dict:
         if self._no_agents():
             return {"state": "na", "detail": getattr(self.facade, "agents_why", "") or "Агентів вимкнено", "installed": False, "signed_in": False, "plan": "", "ready": []}
-        return setup_agent.step(self._login(), self._codex())
+        return setup_agent.step(self._login(), self._codex()) | ({"by_link": True} if self._place() is not None else {})      # браузера поруч із CLI немає
 
     def _codex(self) -> dict:
         v = setup_agent.codex_state(self.facade.chats, self._busy_with("codex") or not self._login()["signed_in"])
@@ -222,8 +222,15 @@ class Onboarding:
         with self._slow_lock:
             return hit["value"], hit["has"]
 
+    def _pf_machine(self) -> dict:
+        return self._cached("machine", 600, setup_linux.computer)
+
+    def _pf_sandbox(self) -> dict:
+        v, known = self._slowly("sandbox", lambda v: 600 if v and v["state"] == "ok" else 60, lambda: setup_linux.sandbox(self._place().run))
+        return dict(v) if v else {"state": "info", "detail": "Не вдалося перевірити" if known else "Перевіряю…"}
+
     def _pf_agent(self) -> dict:
-        return setup_agent.preflight(self._login(), self._codex())
+        return setup_agent.preflight(self._login(), self._codex(), self._place() is not None)
 
     def _pf_ports(self) -> dict:
         agents, bad, fix, used, starting = self.facade.agents, [], None, ["ядро"], time.time() - self._born < 90
@@ -322,7 +329,9 @@ class Onboarding:
         for pid, title in PREFLIGHT.items():
             if pid == "antivirus" and not WINDOWS:      # перевірка питає Центр безпеки Windows
                 continue
-            if pid == "agent" and self._no_agents():
+            if pid in ("machine", "sandbox") and self._place() is None:      # лише там, де агенти — окрема служба Linux
+                continue
+            if pid in ("machine", "sandbox", "agent") and self._no_agents():
                 continue
             try:
                 r = getattr(self, "_pf_" + pid)()
