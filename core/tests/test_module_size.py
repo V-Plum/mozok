@@ -15,7 +15,6 @@ DICTIONARIES = {"core/aihome_cc/i18n.py", "app/src/lib/i18n.en.ts"}      # са�
 SLACK = 40                                 # файл зменшився помітно — число нижче теж зменшити, інакше він відросте назад
 # Більші за межу з часів до правила: їм можна лише меншати. Розділили — прибрати рядок звідси.
 OLD = {
-    "core/aihome_cc/profile.py": 1060,
     "core/tests/test_web_access.py": 1038,
     "app/src-tauri/src/voice.rs": 912,
     "core/tests/test_chats.py": 896,

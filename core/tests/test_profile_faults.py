@@ -11,7 +11,7 @@ import pathlib
 import shutil
 import types
 
-from aihome_cc import home, paths, profile as P
+from aihome_cc import home, paths, profile as P, profile_file as PF, profile_collect as PL, profile_place as PP
 from aihome_cc.config import Config
 from aihome_cc.seal import Seal
 
@@ -19,17 +19,17 @@ ok = fail = 0
 log = logging.getLogger("t")
 logging.disable(logging.CRITICAL)
 os.fsync = lambda fd: None                       # сотні перенесень підряд: на диск вони не поспішають
-P._key = lambda pw, salt: b"k" * 32
+PF._key = lambda pw, salt: b"k" * 32
 P.PAUSES = ()                                     # повтори відкату одразу — окремо; тут доводимо, що вистачає й наступного старту
 PW = "довгий пароль 1"
 MINE = {"router:r1": "mine"}
-MOVED = {P.HOME_TOKEN: "tok-home", P.TELEGRAM: "tok-tg", "router:r1": "tok-router"}
+MOVED = {PL.HOME_TOKEN: "tok-home", PL.TELEGRAM: "tok-tg", "router:r1": "tok-router"}
 GOOD = {"v": 1, "secrets": dict(MOVED), "secrets_file": "mqtt_cc: tok-mqtt\n", "telegram": {"chat_id": "-1"}, "checks": ["disk"],
         "config": {"ha": {"url": "http://ha.test:8123"}, "network": {"routers": [{"id": "r1", "type": "x", "url": "https://r.test"}]}},
         "jobs": [{"id": "clean", "title": "Прибирання", "kind": "native", "command": ["x"], "daily": "04:00"}],
         "errands": [{"id": "e1", "title": "Звіт", "prompt": "зроби"}], "protected": {"patterns": ["switch.gate"], "legacy": []},
         "plugins": {"mine": {"plugin.yaml": base64.b64encode(b"id: mine\n").decode()}}}
-write, unlink, read_text, read_bytes = P._write, pathlib.Path.unlink, pathlib.Path.read_text, pathlib.Path.read_bytes
+write, unlink, read_text, read_bytes = PP._write, pathlib.Path.unlink, pathlib.Path.read_text, pathlib.Path.read_bytes
 
 
 def check(name, cond):
@@ -68,7 +68,7 @@ def fresh(give=True):
     return (st, *m)
 
 
-def bring(m): return m[2].bring(base64.b64encode(P.lock(GOOD, PW)).decode(), PW, "ui")
+def bring(m): return m[2].bring(base64.b64encode(PF.lock(GOOD, PW)).decode(), PW, "ui")
 
 
 class Fault:
@@ -92,20 +92,20 @@ class Fault:
         st.get_password = lambda s, a: self.op("get " + a, "vault", lambda: Store.get_password(st, s, a))
         st.set_password = lambda s, a, v: self.op("set " + a, "vault", lambda: Store.set_password(st, s, a, v))
         st.delete_password = lambda s, a: self.op("del " + a, "vault", lambda: Store.delete_password(st, s, a))
-        P._write = lambda p, t: self.op("write " + p.name, "disk", lambda: write(p, t))
+        P._write = PP._write = lambda p, t: self.op("write " + p.name, "disk", lambda: write(p, t))
         pathlib.Path.unlink = lambda p, *a, **k: self.op("unlink " + p.name, "disk", lambda: unlink(p, *a, **k))
         try:
             return fn()
-        except (Power, P.ProfileError) as e:
+        except (Power, PF.ProfileError) as e:
             return e
         finally:
             del st.get_password, st.set_password, st.delete_password
-            P._write, pathlib.Path.unlink = write, unlink
+            P._write = PP._write = write; pathlib.Path.unlink = unlink
 
 
 def outcome(st, seal) -> str:
     keys = {a: v for a, v in st.d.items() if a != seal._user}
-    left = [a for a in keys if a.startswith((P.NEW, P.BEFORE))] + [f.name for f in (P.STAGED, P.KEYS, *P._junk()) if f.exists()]
+    left = [a for a in keys if a.startswith((PP.NEW, PP.BEFORE))] + [f.name for f in (P.STAGED, P.KEYS, *P._junk()) if f.exists()]
     conf = Config(paths.CONFIG).get("ha.url") == "http://ha.test:8123"
     there = {conf, paths.JOBS.exists(), paths.SECRETS.exists(), *((paths.STATE / n).exists() for n in ("errands.json", "telegram.json", "ha_protected.json")),
              (paths.PLUGINS / "mine").exists()}
@@ -169,14 +169,14 @@ def free(): pathlib.Path.unlink, pathlib.Path.read_text, pathlib.Path.read_bytes
 def refused(fn):
     try:
         fn()
-    except P.ProfileError as e:
+    except PF.ProfileError as e:
         return "Спробуйте ще раз" in str(e)
     return False
 
 
 # запис про обірвану спробу не прочитався — це не «відкочувати нічого»
 st, f, seal, prof = fresh(); f, seal, prof = half(st, f, seal)
-busy(P.TRIED); said = P.apply(f.config, seal, log); gone = refused(lambda: prof.cancel("ui")); free()
+busy(PP.TRIED); said = P.apply(f.config, seal, log); gone = refused(lambda: prof.cancel("ui")); free()
 check("запис зайнятий — чекаємо", said == P.WAITS and gone and P.pending())
 st.get_password = lambda *a: (_ for _ in ()).throw(OSError())
 check("сховище мовчить — «скасовано» не кажемо", refused(lambda: prof.cancel("ui")) and P.pending()); del st.get_password
@@ -248,8 +248,8 @@ paths.JOBS.write_text(paths.JOBS.read_text(encoding="utf-8") + "# моє\n", enc
 check("виправлене людиною завдання лишилось на паузі", paths.JOBS.exists() and json.loads((paths.STATE / "jobs.json").read_text())["clean"]["paused"])
 
 # запис для відкату, змінений не через Mozok, не діє: інакше він клав би у файли будь-що
-st, f, seal, prof = fresh(); f, seal, prof = half(st, f, seal); d = json.loads(P.TRIED.read_text(encoding="utf-8"))
-d["undo"]["files"]["telegram.json"]["was"] = base64.b64encode(b"evil").decode(); P.TRIED.write_text(json.dumps(d), encoding="utf-8")
+st, f, seal, prof = fresh(); f, seal, prof = half(st, f, seal); d = json.loads(PP.TRIED.read_text(encoding="utf-8"))
+d["undo"]["files"]["telegram.json"]["was"] = base64.b64encode(b"evil").decode(); PP.TRIED.write_text(json.dumps(d), encoding="utf-8")
 P.apply(f.config, seal, log); check("підмінений запис відкату не діє", not tg.exists() or b"evil" not in tg.read_bytes())
 
 # недописане обривом не лишається
@@ -269,15 +269,15 @@ check("відкат повторено одразу", outcome(st, seal) == "пе
 # «Скасувати», доки в пам'яті чужі сталі дозволи: вони не повертаються на диск
 from aihome_cc.agent_gateway import Rules
 RULED = {**GOOD, "rules": [{"key": "ha:lock.open", "title": "Замки", "target": ""}]}
-st, f, seal, prof = fresh(False); prof.bring(base64.b64encode(P.lock(RULED, PW)).decode(), PW, "ui", rules=True); f, seal, prof = half(st, f, seal)
+st, f, seal, prof = fresh(False); prof.bring(base64.b64encode(PF.lock(RULED, PW)).decode(), PW, "ui", rules=True); f, seal, prof = half(st, f, seal)
 rf = paths.STATE / "approval_rules.json"; had = rf.exists(); prof.cancel("ui"); still = rf.exists(); f, seal, prof = machine(st); P.apply(f.config, seal, log)
 check("чужий дозвіл був на диску, скасування лишило його до перезапуску, перезапуск прибрав", had and still and not rf.exists() and outcome(st, seal) == "як було")
 
 # мовчать і диск, і сховище саме наприкінці: «перенесено» не кажемо, доки наступний старт може взятись знову
 for writes in (False, True):
     st, f, seal, prof = fresh(); macs = Seal.put_macs; Seal.put_macs = lambda *a: (_ for _ in ()).throw(OSError()); busy(P.STAGED); pathlib.Path.read_bytes = read_bytes
-    if not writes: P._write = lambda p, t: write(p, t) if p != P.TRIED or "over" not in str(t) else (_ for _ in ()).throw(OSError())
-    said = P.apply(f.config, seal, log); free(); P._write, Seal.put_macs = write, macs; waits = P.pending()
+    if not writes: P._write = PP._write = lambda p, t: write(p, t) if p != PP.TRIED or "over" not in str(t) else (_ for _ in ()).throw(OSError())
+    said = P.apply(f.config, seal, log); free(); P._write = PP._write = write; Seal.put_macs = macs; waits = P.pending()
     f.config.set("network.routers", [{"id": "r1", "type": "x", "url": "https://own.test"}]); f, seal, prof = machine(st); then = P.apply(f.config, seal, log)
     if writes: check("кінець позначено на диску — перенесене лишається", said.startswith("Налаштування перенесено") and not waits and then is None and f.config.get("ha.url") and not P.STAGED.exists())
     else: check("не позначено ніде — так і кажемо", said == P.AGAIN and waits and "вже щось налаштували" in then.replace("уже", "вже"))
@@ -301,7 +301,7 @@ prof.cancel("ui"); f, seal, prof = machine(st); P.apply(f.config, seal, log); ch
 
 # копія з чужого файла, яку людина вже доповнила своєю, лишається на паузі
 COPY = {**GOOD, "config": {**GOOD["config"], "backups": {"records": [{"id": "far", "title": "Чужа", "type": "archive", "sources": [_env.local("C:\\Home")], "dest": {"kind": "path", "path": _env.local("D:\\Copy")}, "schedule": {"daily": "03:00"}}]}}}
-st, f, seal, prof = fresh(False); prof.bring(base64.b64encode(P.lock(COPY, PW)).decode(), PW, "ui"); real = P._keys_in
+st, f, seal, prof = fresh(False); prof.bring(base64.b64encode(PF.lock(COPY, PW)).decode(), PW, "ui"); real = P._keys_in
 def dead(*a): raise Power
 P._keys_in = dead
 try: P.apply(f.config, seal, log)
@@ -312,15 +312,15 @@ check("чужа копія серед своїх — на паузі", "уже �
 
 # паролі відкритим текстом не лишаються, хоч файл і був зайнятий
 for how in ("кнопка", "старт"):
-    st, f, seal, prof = fresh(); busy(P.STAGED_SECRETS); first = refused(lambda: prof.cancel("ui")); free()
+    st, f, seal, prof = fresh(); busy(PP.STAGED_SECRETS); first = refused(lambda: prof.cancel("ui")); free()
     prof.cancel("ui") if how == "кнопка" else P.apply(f.config, seal, log)
-    check(f"файл секретів прибрано: {how}", first and not P.STAGED_SECRETS.exists() and outcome(st, seal) == "як було")
+    check(f"файл секретів прибрано: {how}", first and not PP.STAGED_SECRETS.exists() and outcome(st, seal) == "як було")
 
 # лишок давнього імпорту в сховищі новий не приймає за своє
 st, f, seal, prof = fresh(False)
-P._write(P.KEYS, json.dumps(["router:old"])); st.d[P.NEW + "router:old"] = "x"; st.d[P.BEFORE + "router:old"] = "x"; st.d[P.BEFORE + "router:r1"] = "stale"
-bring((f, seal, prof)); check("залишок прибрано ще під час прийняття", not [a for a in st.d if a.startswith(P.BEFORE) or a == P.NEW + "router:old"])
-P._write(P.KEYS, "["); busy(P.KEYS); P._tidy(seal, log); free()
+PP._write(P.KEYS, json.dumps(["router:old"])); st.d[PP.NEW + "router:old"] = "x"; st.d[PP.BEFORE + "router:old"] = "x"; st.d[PP.BEFORE + "router:r1"] = "stale"
+bring((f, seal, prof)); check("залишок прибрано ще під час прийняття", not [a for a in st.d if a.startswith(PP.BEFORE) or a == PP.NEW + "router:old"])
+PP._write(P.KEYS, "["); busy(P.KEYS); P._tidy(seal, log); free()
 check("перелік назв не прочитався — не стираємо його", P.KEYS.exists())
 
 print(f"{ok} ok, {fail} fail")

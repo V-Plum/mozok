@@ -189,9 +189,9 @@ for r in e2._items[:4]:
     except ef.ErrandError as x: ran_ok.append("виберіть роль" in str(x))
 check("…even by hand", ran_ok == [True] * 4 and len(reg.chats) == n)
 fixed = e2.save(dict(raw, id="e0", role="watcher"), "ui"); check("…until a role is picked", len(e2.problems()) >= 3 and fixed["role"] == "watcher" and not any(x["id"] == "errand:e0" and "виберіть роль" in x["detail"] for x in e2.problems()))
-from aihome_cc import profile
+from aihome_cc import profile_check
 from aihome_cc import i18n
-said = profile.summary(profile.check({"v": 1, "errands": [{"id": "a", "title": 5, "prompt": "п"}, {"id": "b", "title": "Звіт", "prompt": "зроби", "role": "watcher"}, {"id": "c", "title": "В", "role": None}]}))["errands"]
+said = profile_check.summary(profile_check.check({"v": 1, "errands": [{"id": "a", "title": 5, "prompt": "п"}, {"id": "b", "title": "Звіт", "prompt": "зроби", "role": "watcher"}, {"id": "c", "title": "В", "role": None}]}))["errands"]
 check("a profile carries the role and names it", said == ["5 → п", "Звіт (роль: Наглядач) → зроби", "В (роль: невідома)"] and i18n.localize({"errands": said}, "en")["errands"][1:] == ["Звіт (role: Watcher) → зроби", "В (role: unknown)"] or print(said))
 check("the problem has an English title", i18n.tr("Доручення «B» не запускається", "en") == "Errand “B” does not start")
 print(f"{ok} ok, {fail} fail")
