@@ -134,7 +134,18 @@ check("after a crash its name is in the row, in both languages", row["ok"] is No
 check("the unknown outcome waits in the inbox, also after a restart", [x["text"] for x in u.Unknowns(log, tmp / "u.json").rows()] == [row["result"]])
 j7.add("ui", "profile.import", None, "скасовано"); j7.add("ui", "x", True, "ok"); check("a cancelled import and a success are not unknown", len(box.rows()) == 1)
 rid = box.rows()[0]["id"]; check("checked by a person: gone for good", box.done("nope") is None and box.done(rid)["action"] == "mcp.call" and box.rows() == [] and u.Unknowns(log, tmp / "u.json").rows() == [])
+from aihome_cc import state as st_
+cut_ = st_.trim({"inbox": [{"id": "unknown:1", "kind": "unknown", "action": "mcp.call", "detail": "x"}, {"id": "unknown:2", "kind": "unknown", "action": "backups.restore", "detail": "y"}]}, "act")
+check("a device without the full level sees unknown outcomes, but not those of agents", [i["id"] for i in cut_["inbox"]] == ["unknown:2"] and cut_["badges"]["inbox"]["n"] == 1)
 (tmp / "u.json").write_text("{", encoding="utf-8"); check("a spoiled list is an empty one", u.Unknowns(log, tmp / "u.json").rows() == [])
+(tmp / "u.json").write_text(json.dumps([{"id": "a", "action": "x", "text": "давнє", "ts": 1}]), encoding="utf-8"); read_ = pathlib.Path.read_text
+def busy(p, *a_, **k_):
+    if p.name == "u.json": raise PermissionError("busy")
+    return read_(p, *a_, **k_)
+pathlib.Path.read_text = busy
+try: box = u.Unknowns(log, tmp / "u.json"); box.add({"ts": 2, "action": "x", "result": "нове"}); seen_ = [x["text"] for x in box.rows()]
+finally: pathlib.Path.read_text = read_
+check("the list is busy at the start: what is in it is not lost, what is new is added", seen_ == ["нове"] and [x["text"] for x in box.rows()] == ["давнє", "нове"] and [x["text"] for x in u.Unknowns(log, tmp / "u.json").rows()] == ["давнє", "нове"])
 r11.register(a.Action("x.last", "Остання", "safe", "", lambda p: (seen.update(on=r11.running()), "ok")[1])); write_, late = r11._write_intents, []
 def no_clear():
     if not r11._intents: raise PermissionError("busy")

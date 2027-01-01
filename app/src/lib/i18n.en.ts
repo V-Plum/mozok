@@ -5,6 +5,8 @@ export const EN: Record<string, string> = {
   "Завдання": "Jobs",
   "Бекапи": "Backups",
   "Оновлення": "Updates",
+  "Встановлення оновлення": "Installing an update",
+  "Перезапуск із Mozok": "Restart from Mozok",
   "Агенти": "Agents",
   "Дані": "Data",
   "Журнал": "Journal",

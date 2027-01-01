@@ -15,6 +15,8 @@ from . import os_child
 from .os_process import NO_WINDOW
 
 LOG_KEEP = 256 * 1024           # байт журналу на завдання
+MAX_OUT = 200 * 2 ** 20         # байт виводу за один запуск: більше — завдання зациклилось і заповнює диск
+NOISY = "вивід понад 200 МБ: зупинено"
 INTERRUPTED = "ядро перезапустилось під час запуску: підсумок невідомий"
 
 
@@ -35,16 +37,57 @@ class JobRun:
                 if out is not None:
                     out.close()
             self._child(jid, p.pid, name, limit)
-            try:
-                code = p.wait(limit)
-            except subprocess.TimeoutExpired:
-                note = "таймаут"
+            def over(sec: float) -> bool:
+                try:
+                    p.wait(sec)
+                    return True
+                except subprocess.TimeoutExpired:
+                    return False
+            note = self._watch(over, limit, name)
+            if note:
                 p.kill()
                 p.wait(10)
+            else:
+                code = p.returncode
         except Exception as e:           # noqa: BLE001 — підсумок має дійти до людини
             note = note or f"не запустилось: {e!r}"[:200]
         text = self._said(name)
         self._finish(jid, t0, code, note, text, d)
+
+    def _watch(self, over, limit: float, name: str) -> str:
+        """Чекати кінця; over(с) — чи вже скінчилось. Повертає, чому час зупинити, або порожньо."""
+        end = time.monotonic() + limit
+        while True:
+            left = end - time.monotonic()
+            if over(max(0.0, min(left, 5.0))):
+                return ""
+            if left <= 0:
+                return "таймаут"
+            try:
+                if name and (self._logs / name).stat().st_size > MAX_OUT:
+                    return NOISY
+            except OSError:
+                pass
+
+    def _sweep(self) -> None:
+        """Вивід завдань, яких уже ніхто не чекає (завдання прибрали чи файл тримав його нащадок)."""
+        busy = {(st.get("child") or {}).get("out") for st in self._st.values() if isinstance(st, dict) and isinstance(st.get("child"), dict)}
+        for p in self._logs.glob("*.out"):
+            try:
+                if p.name not in busy and p.name[:-4].rpartition(".")[2].isdigit() and time.time() - p.stat().st_mtime > 86400:
+                    p.unlink()
+            except OSError:
+                pass
+
+    def retry(self) -> None:
+        """Кінець завдання не ліг на диск: записати тепер, інакше наступне ядро назве відомий підсумок невідомим."""
+        if self._unsaved:
+            with self._lock:
+                try:
+                    self._save()
+                    self._unsaved = False
+                except OSError:
+                    pass
 
     def _out(self, jid: str, name: str):
         """Файл для виводу. Не створився — завдання однаково запускається, лише без журналу."""
@@ -106,7 +149,12 @@ class JobRun:
                 st["last_fail"] = t0
             if not d.get("every_sec"):
                 self._copy.stale()                  # за старою копією добовий запуск «надолужили» б удруге
-            self._save()
+            try:
+                self._save()
+                self._unsaved = False
+            except OSError as e:
+                self._unsaved = True
+                self.log.warning("завдання '%s': підсумок не записано, спробую ще: %r", jid, e)
         if code != 0:
             self.log.warning("завдання '%s': %s", jid, note or f"код {code}")
 
@@ -130,9 +178,15 @@ class JobRun:
         limit = float(limit) if isinstance(limit, (int, float)) and not isinstance(limit, bool) else 600.0
         note, unknown = "", False
         try:
-            over, code = proc.wait(since + limit - time.time())
-            if not over:
-                note, code = "таймаут", None
+            code = None
+
+            def over(sec: float) -> bool:
+                nonlocal code
+                done, code = proc.wait(sec)
+                return done
+            note = self._watch(over, max(0.0, since + limit - time.time()), self._name(jid, child))
+            if note:
+                code = None
                 proc.kill()
                 proc.wait(10)
             elif code is None:

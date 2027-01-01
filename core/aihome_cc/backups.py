@@ -145,25 +145,45 @@ class Backups:
         self._check_file = check_file
         self._checking = False                      # перевірка йде в ЦЬОМУ процесі
         self.verify = None                          # перевірка відновлення (backup_verify.Verify) — ставить ядро
+        self._unsaved: dict[str, tuple] = {}        # підсумки перевірок, які не лягли на диск
         self._register_check()
-        self._recover()
 
-    def _recover(self) -> None:
-        """Перевірка чи відновлення, які застало завершення їхнього процесу (AH-270): підсумок невідомий — так і кажемо."""
+    def recover(self) -> None:
+        """Перевірка чи відновлення, які застало завершення їхнього процесу (AH-270): підсумок невідомий — так і кажемо.
+        Кличе лише ядро: на старті й щоразу, як дивиться на копії."""
         for tid in [t["id"] for t in self.targets if "restic" in t]:
-            st = self._check_read(tid)
-            if st and st.get("state") == "running" and st.get("owner") and not os_child.here(st["owner"]):
-                self._write_check(dict(st, state="unknown", ok=None, result=CHECK_LOST, finished=self._now()), tid)
-                self._tell(CHECK_ACTION, f"Перевірка сховища restic: {CHECK_LOST}")
-        try:
-            st = json.loads(self._restore_file().read_text(encoding="utf-8"))
-            if not isinstance(st, dict) or os_child.here(st.pop("owner", None)):
+            self._lost_check(tid)
+        with self._lock:
+            for st, tid in [] if self._checking else list(self._unsaved.values()):
+                self._write_check(st, tid, 1)
+        with self._lock:                            # позначка нового відновлення з'являється під цим самим замком
+            try:
+                st = json.loads(self._restore_file().read_text(encoding="utf-8"))
+                if not isinstance(st, dict):
+                    return
+                owner = st.pop("owner", None)
+                mine = isinstance(owner, dict) and owner == os_child.mark()
+                if os_child.here(owner) and not mine or mine and self.restore and self.restore["state"] == "running":
+                    return
+                self._restore_file().unlink()
+                if mine:                            # відновлення скінчилось, лише позначка тоді не прибралась
+                    return
+                text = f"Відновлення знімка {st['snapshot']}: {RESTORE_LOST}"
+                self.restore = self.restore or dict(st, state="unknown", ok=None, result=RESTORE_LOST, finished=self._now())
+            except (OSError, ValueError, KeyError):
                 return
-            self._restore_file().unlink()
-            self.restore = dict(st, state="unknown", ok=None, result=RESTORE_LOST, finished=self._now())
-            self._tell("backups.restore", f"Відновлення знімка {st['snapshot']}: {RESTORE_LOST}")
-        except (OSError, ValueError, KeyError):
-            pass
+        self._tell("backups.restore", text)
+
+    def _gone(self, st: dict) -> bool:
+        """Чи скінчився процес, що вів цю перевірку. Не видно (запущена з вищими правами) — чекаємо не довше за її межу."""
+        alive = os_child.here(st["owner"]) if st.get("owner") else None
+        return not alive if alive is not None else self._now() - st.get("started", 0) > CHECK_TIMEOUT + 300
+
+    def _lost_check(self, tid: str | None) -> None:
+        st = self._check_read(tid)
+        if st and st.get("state") == "running" and st.get("owner") and not self._checking and self._gone(st):
+            self._write_check(dict(st, state="unknown", ok=None, result=CHECK_LOST, finished=self._now()), tid)
+            self._tell(CHECK_ACTION, f"Перевірка сховища restic: {CHECK_LOST}")
 
     def _tell(self, action: str, text: str) -> None:
         self.log.warning("бекапи: %s", text)
@@ -179,13 +199,15 @@ class Backups:
 
     def _mark_restore(self, st: dict | None) -> None:
         """Позначка «відновлення почато» на диску; не лягла — відновлюємо однаково."""
-        try:
-            if st is None:
-                self._restore_file().unlink(missing_ok=True)
-            else:
-                write(self._restore_file(), json.dumps(dict(st, owner=os_child.mark()), ensure_ascii=False))
-        except OSError as e:
-            self.log.warning("відновлення: позначку не записано: %r", e)
+        for n in range(20):
+            try:
+                if st is None:
+                    return self._restore_file().unlink(missing_ok=True)
+                return write(self._restore_file(), json.dumps(dict(st, owner=os_child.mark()), ensure_ascii=False))
+            except OSError as e:
+                if n == 19 or st is not None:        # прибрати не дали — recover() спробує ще
+                    return self.log.warning("відновлення: позначку не записано: %r", e)
+                time.sleep(0.05)
 
     def _register_check(self) -> None:
         actions = getattr(self.facade, "actions", None)
@@ -427,31 +449,38 @@ class Backups:
         return st if isinstance(st, dict) else None
 
     def check_state(self, tid: str | None = None) -> dict | None:
+        key = str(self._check_path(tid))
+        if key in self._unsaved and not self._checking:
+            return dict(self._unsaved[key][0])
         st = self._check_read(tid)
-        if st and st.get("state") == "running" and not self._checking and (
-                not os_child.here(st["owner"]) if st.get("owner") else self._now() - st.get("started", 0) > CHECK_TIMEOUT + 300):
+        if st and st.get("state") == "running" and not self._checking and (self._gone(st) or st.get("owner") == os_child.mark()):
             st.update(state="unknown", ok=None, result=CHECK_LOST)      # процес зник, не дописавши
         if st:
             st.pop("owner", None)
         return st
 
-    def _write_check(self, st: dict, tid: str | None = None) -> None:
+    def _write_check(self, st: dict, tid: str | None = None, tries: int = 8) -> None:
         path = self._check_path(tid)
-        for attempt in range(8):         # Windows не дає замінити файл, поки його саме читають: повторити
+        for attempt in range(tries):         # Windows не дає замінити файл, поки його саме читають: повторити
             try:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 tmp = path.with_suffix(f".{os.getpid()}.tmp")
                 tmp.write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
                 tmp.replace(path)
+                self._unsaved.pop(str(path), None)
                 return
             except OSError as e:
-                if attempt == 7:
+                if attempt == tries - 1:
                     self.log.warning("перевірка сховища: стан не записався: %r", e)
+                    if st["state"] != "running":
+                        self._unsaved[str(path)] = (st, tid)      # підсумок пам'ятаємо й допишемо, коли файл звільниться
+                    return
                 time.sleep(0.05)
 
     def start_check(self, by: str = "ui", tid: str | None = None) -> dict:
         cfg = self._cfg(tid)
         with self._lock:
+            self._lost_check(tid)
             st = self.check_state(tid)
             if self._checking or (st and st.get("state") == "running"):
                 raise BackupError("Перевірка сховища вже виконується.")
@@ -466,6 +495,7 @@ class Backups:
     def run_check(self, by: str, tid: str | None = None) -> dict:
         """Те саме, але в цьому потоці — для завдання за розкладом (окремий процес)."""
         cfg = self._cfg(tid)
+        self._lost_check(tid)
         st = self.check_state(tid)
         if st and st.get("state") == "running":
             raise BackupError("Перевірка сховища вже виконується.")
@@ -495,8 +525,9 @@ class Backups:
         journal = getattr(self.facade, "journal", None)
         if journal is not None:
             journal.add("ядро" if st["by"] == "ui" else st["by"], CHECK_ACTION, ok, f"Перевірка сховища restic: {text}")
-        self._checking = False
-        self._write_check(st, tid)
+        with self._lock:                 # побачив «завершено» раніше — start_check() зачекає тут, доки ми справді скінчимо
+            self._write_check(st, tid, 40)
+            self._checking = False
         self.log.info("перевірка сховища restic: %s", text)
         return st
 
@@ -718,10 +749,11 @@ class Backups:
                     d.rmdir()
                 except OSError:
                     pass
-        with self._lock:
-            self.restore.update(state="done" if ok else "failed", ok=ok, result=text, finished=self._now())
+        # «Завершено» — останнім: доки його немає, нового відновлення не почнуть, і позначка на диску точно ще ця.
         self.facade.journal.add("ядро", "backups.restore", ok, f"Відновлення знімка {sid}: {text}")
         self._mark_restore(None)
+        with self._lock:
+            self.restore.update(state="done" if ok else "failed", ok=ok, result=text, finished=self._now())
         self.log.info("відновлення %s у %s: %s", sid, target, text)
 
 
@@ -740,7 +772,7 @@ def register(reg, backups: Backups) -> None:
         if "backup:full-restore" in bad:
             out.append({"id": "backup:full-restore", "title": bad["backup:full-restore"], "state": "warn", "detail": ""})
         return out
-    reg.register(Check("backups", "Свіжість копій", "backups", ("backup:",), "Копії свіжі", lambda _wd, _mem, _auth: backups.problems(),
+    reg.register(Check("backups", "Свіжість копій", "backups", ("backup:",), "Копії свіжі", lambda _wd, _mem, _auth: (backups.recover(), backups.problems())[1],
                        "Кожна копія: чи робилась вчасно й чи не зупинив її запобіжник.", rows))
 
 

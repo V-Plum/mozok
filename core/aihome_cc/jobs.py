@@ -197,6 +197,7 @@ class JobRegistry(JobRun):
         self._told: list[tuple[bool | None, str]] = []
         self._copy = jobs_state.Copy(state, now)
         self._interrupted: list[tuple[str, float]] = []
+        self._unsaved = False                      # кінець завдання ще не на диску
         for pause in (0, 0.2, 0.5):
             time.sleep(pause)
             if self._load():
@@ -221,12 +222,15 @@ class JobRegistry(JobRun):
                 v.pop("next", None)
         # Завдання, яке застав збій ядра (AH-260): підсумок невідомий — так і показуємо, а не мовчимо.
         for jid, st in self._st.items():
-            since = st.pop("running_since", None) if isinstance(st, dict) else None
-            child = st.pop("child", None) if isinstance(st, dict) else None
-            if isinstance(since, (int, float)) and not isinstance(since, bool):
-                if self._adopt(jid, since, child):      # процес пережив ядро й досі працює: другого не запускаємо (AH-270)
-                    st.update(running_since=since, child=child)
-                    continue
+            if not isinstance(st, dict):
+                continue
+            since, child = st.get("running_since"), st.get("child")
+            real = isinstance(since, (int, float)) and not isinstance(since, bool)
+            if real and self._adopt(jid, since, child):      # процес пережив ядро й досі працює: другого не запускаємо (AH-270)
+                continue
+            for k in ("running_since", "child"):
+                st.pop(k, None)
+            if real:
                 self._leftover(jid, since, child)
                 st.update(last_start=since, last_end=None, last_code=None, last_ms=None, last_note=INTERRUPTED, last_unknown=True)
                 st.pop("catching", None)                # надолуження теж обірвалось: наступний запуск — звичайний
@@ -239,6 +243,7 @@ class JobRegistry(JobRun):
         elif not how:
             self._spare()
         self._hold_unknown(self._defs)
+        self._sweep()
         return True
 
     def _unseen(self) -> bool:

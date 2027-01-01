@@ -13,7 +13,7 @@ _QUERY, _TERMINATE, _SYNC, _ALIVE = 0x1000, 0x0001, 0x00100000, 0x102      # 0x1
 
 def _k32():
     import ctypes
-    k = ctypes.WinDLL("kernel32")
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
     k.OpenProcess.restype, k.OpenProcess.argtypes = ctypes.c_void_p, [ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
     k.GetProcessTimes.argtypes = [ctypes.c_void_p] + [ctypes.c_void_p] * 4
     k.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
@@ -113,11 +113,29 @@ def find(m) -> Child | None:
     return None
 
 
-def here(m) -> bool:
-    c = find(m)
-    if c is not None:
-        c.close()
-    return c is not None
+def here(m) -> bool | None:
+    """Чи працює досі процес із цими прикметами. None — процес із таким номером є, але придивитись до нього не дають
+    (запущений з вищими правами)."""
+    pid, born = (m.get("pid"), m.get("born")) if isinstance(m, dict) else (None, None)
+    if os.name != "nt" or any(isinstance(x, bool) or not isinstance(x, int) or x <= 0 for x in (pid, born)) or pid >= 2 ** 32:
+        return find(m) is not None
+    import ctypes
+    k = _k32()
+    h = k.OpenProcess(_QUERY | _SYNC, False, pid)            # лише подивитись: право зупиняти тут ні до чого
+    wait = bool(h)
+    if not h and ctypes.get_last_error() == 5:               # чужий або з вищими правами: мить народження буває видно й так
+        h = k.OpenProcess(_QUERY, False, pid)
+        if not h:
+            return None if ctypes.get_last_error() == 5 else False
+    if not h:
+        return False
+    try:
+        if _born_handle(k, h) != born:
+            return False
+        code = ctypes.c_ulong()
+        return k.WaitForSingleObject(h, 0) == _ALIVE if wait else bool(k.GetExitCodeProcess(h, ctypes.byref(code))) and code.value == 259
+    finally:
+        k.CloseHandle(h)
 
 
 def booted() -> float | None:

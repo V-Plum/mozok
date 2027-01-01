@@ -409,7 +409,7 @@ EN = {
     "щохвилини": "every minute", "вручну або за потребою": "manually or on demand",
     "при вході в систему": "at sign-in", "за подією системи": "on a system event",
     "Завдання на паузі.": "The job is paused.", "Завдання ввімкнено.": "The job is on.", "потрібне підтвердження": "confirmation required",
-    "таймаут": "timed out", "не запущено": "not running", "ще не опитано": "not polled yet",
+    "вивід понад 200 МБ: зупинено": "more than 200 MB of output: stopped", "таймаут": "timed out", "не запущено": "not running", "ще не опитано": "not polled yet",
     # AH-177: служби під наглядом ядра, дві подоби завдання, пауза всього
     "Службу перезапущено.": "The service was restarted.", "Службу зупинено.": "The service was stopped.",
     "Службу ввімкнено.": "The service is on.", "Наглядач служб не працює.": "The service supervisor is not running.",
@@ -1863,7 +1863,7 @@ def tr_log(line: str, lang: str = "uk") -> str:
     return m.group(1) + m.group(2) + (_log_text(m.group(3)) or tr(m.group(3), lang)) if m else line
 
 
-_RUN = re.compile(r"^(--- \d{4}-\d\d-\d\d \d\d:\d\d:\d\d · [\d.]+) с · (?:(ok)|код (-?\d+)|(таймаут)|не запустилось: (.*))$")
+_RUN = re.compile(r"^(--- \d{4}-\d\d-\d\d \d\d:\d\d:\d\d · [\d.]+) с · (?:(ok)|код (-?\d+)|(таймаут)|не запустилось: (.*)|(вивід понад 200 МБ: зупинено))$")
 
 
 def tr_run(line: str, lang: str = "uk") -> str:
@@ -1871,7 +1871,7 @@ def tr_run(line: str, lang: str = "uk") -> str:
     m = _RUN.match(line) if lang != "uk" else None
     if not m:
         return line
-    return f"{m.group(1)} s · " + ("ok" if m.group(2) else f"code {m.group(3)}" if m.group(3) else "timeout" if m.group(4) else f"did not start: {m.group(5)}")
+    return f"{m.group(1)} s · " + ("ok" if m.group(2) else f"code {m.group(3)}" if m.group(3) else "timeout" if m.group(4) else "more than 200 MB of output: stopped" if m.group(6) else f"did not start: {m.group(5)}")
 
 
 def pick(header: str | None, query: str | None = None) -> str:

@@ -16,6 +16,7 @@ class JobsEngine(Engine):
     def tick(self) -> dict:
         reg = self.facade.jobs
         reg.reload()
+        reg.retry()
         for jid in reg.due(time.time()):
             try:
                 reg.start(jid)

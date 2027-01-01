@@ -146,6 +146,7 @@ class AppCore:
         self.facade.gateway = AgentGateway(self.facade, self.log, rules=Rules(seal=self.seal))      # AH-287: і сталих дозволів
         self.facade.links = Links()
         self.facade.backups = Backups(self.facade, self.log)
+        self.facade.backups.recover()                                          # AH-270: лише ядро: завданням за розкладом «Вхідних» не видно
         backups_mod.register(self.facade.checks, self.facade.backups)
         from . import backup_verify                                            # AH-262: чи з копій справді відновлюється
         self.facade.backups.verify = backup_verify.Verify(self.facade.backups, self.log)

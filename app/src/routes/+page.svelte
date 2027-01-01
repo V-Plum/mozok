@@ -70,7 +70,7 @@
 
   // Вхідна скринька (AH-209): скільки всього чекає на людину; запити агентів важливіші за новини.
   const inbox = $derived(st?.inbox ?? []);
-  const needs = $derived(inbox.filter((i) => i.kind === "ask" || i.kind === "approval").length);
+  const needs = $derived(inbox.filter((i) => i.kind === "ask" || i.kind === "approval" || i.kind === "unknown").length);
   const unread = $derived(inbox.filter((i) => i.kind === "done" || i.kind === "failed").length);
   const marks = $derived(Object.fromEntries(pages.map((p) => [p.id, badge(p.id, needs, unread)])) as Record<string, Badge | null>);
   const mainPages = $derived(!phone.current || pages.length <= 5 ? pages : MAIN.map((id) => pages.find((p) => p.id === id)).filter((p) => !!p).slice(0, 4));

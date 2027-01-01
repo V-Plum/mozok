@@ -96,6 +96,24 @@ check("the job died too: the outcome is unknown, what it had said is kept", r9.i
 (l9 / "long.log").unlink(); (tmp / "s9.json").write_text(json.dumps({"long": {"running_since": time.time() - 5, "child": {"pid": os.getpid(), "born": 1, "out": "..\\s9.json"}}}), encoding="utf-8")
 r9 = j.JobRegistry(logging.getLogger("t"), d9, tmp / "s9.json", l9); check("another process with that number is not ours, a foreign file name is not read", not r9._running and not (l9 / "long.log").exists())
 
+d8 = tmp / "d8.yaml"; l8 = tmp / "l8"; l8.mkdir(); job8 = lambda i, code, **k: {"id": i, "title": i, "kind": "native", "category": "schedule", "risk": "safe", "daily": "04:00", "timeout_sec": 60, "command": ["python", "-c", code], **k}      # noqa: E731
+d8.write_text(json.dumps({"jobs": [job8("quick", "print(1)"), job8("noisy", "import time\nprint('x' * 5000, flush=True); time.sleep(40)")]}), encoding="utf-8")
+(l8 / "gone.123.out").write_text("x"); os.utime(l8 / "gone.123.out", (1, 1)); (l8 / "gone.124.out").write_text("x")
+r8 = j.JobRegistry(logging.getLogger("t"), d8, tmp / "s8.json", l8); check("old output nobody waits for is swept away, fresh is not", not (l8 / "gone.123.out").exists() and (l8 / "gone.124.out").exists())
+def ends(r_, jid):
+    for _ in range(300):
+        if not r_._running.get(jid): return {x["id"]: x for x in r_.list()}[jid]
+        time.sleep(0.05)
+write_ = j.jobs_state.write
+def full(path, text):
+    if path.name == "s8.json" and "last_end" in text: raise PermissionError("busy")
+    return write_(path, text)
+j.jobs_state.write = full; r8.start("quick"); row = ends(r8, "quick"); time.sleep(0.2); stale_ = json.loads((tmp / "s8.json").read_text(encoding="utf-8"))["quick"]; j.jobs_state.write = write_
+check("the end of a job did not get to the disk: known here, and written as soon as it can be", row["state"] == "ok" and "running_since" in stale_ and r8._unsaved and (r8.retry(), json.loads((tmp / "s8.json").read_text(encoding="utf-8"))["quick"].get("last_code"))[1] == 0 and not r8._unsaved)
+from aihome_cc import jobs_run as jr_
+max_, jr_.MAX_OUT = jr_.MAX_OUT, 1000; t_ = time.time(); r8.start("noisy"); row = ends(r8, "noisy"); jr_.MAX_OUT = max_
+check("a job that floods the disk is stopped", "понад 200 МБ" in row["result"] and time.time() - t_ < 15)
+
 # a busy jobs.json is not an empty one: whose pause it holds is unknown, so nothing runs and nothing is written over it
 s7 = tmp / "s7.json"; s7.write_text('{"d": {"paused": true}}', encoding="utf-8"); real_read = pathlib.Path.read_text
 def held(p, *a, **k):
