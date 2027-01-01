@@ -29,7 +29,7 @@ EN = {
     "⏳ Дозволено, виконую…": "⏳ Allowed, running…",
     "❌ Відхилено": "❌ Rejected",
     "⌛ Час минув, нічого не виконано": "⌛ Time ran out, nothing was done",
-    "Сховище облікових даних Windows недоступне: налаштування не збережено.": "Windows Credential Manager is unavailable: the settings were not saved.",
+    "Сховище паролів недоступне: налаштування не збережено.": "The password store is unavailable: the settings were not saved.",
     "Налаштування не записались на диск. Спробуйте ще раз.": "The settings could not be written to disk. Try again.",
     "Схвалення в Telegram вимкнено.": "Approvals in Telegram are turned off.",
     "Схвалення агентів у Telegram від'єднано": "Agent approvals in Telegram disconnected",
@@ -84,7 +84,7 @@ EN = {
     "Власні перевірки": "Own checks", "Власні перевірки: усе гаразд": "Own checks: all is well", "сутності більше немає": "the entity is gone",
     "Умови, додані саме для цього дому, поверх стандартних перевірок. Перевіряються з кожним обходом вартового, типово раз на 15 хвилин.": "Conditions added for this home on top of the standard checks. They run with every pass of the watchdog, by default every 15 minutes.",
     "Перевіряється з кожним обходом вартового, типово раз на 15 хвилин.": "Checked with every pass of the watchdog, by default every 15 minutes.",
-    "Сховище облікових даних Windows не відповідає, тож адаптацію не перевірити: поки вона не діє. Mozok спробує ще раз сам.": "Windows Credential Manager does not answer, so the adaptation cannot be verified and has no effect for now. Mozok will try again by itself.",
+    "Сховище паролів не відповідає, тож адаптацію не перевірити: поки вона не діє. Mozok спробує ще раз сам.": "The password store does not answer, so the adaptation cannot be verified and has no effect for now. Mozok will try again by itself.",
     "Показники на «Огляді»": "Figures on the Overview", "Порядок карток": "Order of the cards",
     "споживання": "consumption", "мережа": "grid", "сонце": "solar", "батарея дому, рівень": "home battery, level", "батарея дому, потужність": "home battery, power",
     "авто, рівень": "car, level", "авто, заряджання": "car, charging", "авто, назва": "car, name", "погода": "weather",
@@ -102,10 +102,10 @@ EN = {
     "Зміну не записано на диск. Спробуйте ще раз.": "The change was not written to disk. Try again.",
     "Такого знімка вже немає.": "That snapshot no longer exists.", "Нічого міняти.": "Nothing to change.",
     "стан на": "as of",
-    "Сховище облікових даних Windows недоступне: схвалення в Telegram поки не діють.": "Windows Credential Manager is not available: approvals in Telegram do not work for now.",
+    "Сховище паролів недоступне: схвалення в Telegram поки не діють.": "The password store is not available: approvals in Telegram do not work for now.",
     "Telegram не прийняв одне з повідомлень. Цей запит можна вирішити лише у вікні Mozok.": "Telegram refused one of the messages. That request can only be decided in the Mozok window.",
     "Цього бота вже під'єднано. Щоб змінити власника, спершу від'єднайте його.": "This bot is already connected. To change the owner, disconnect it first.",
-    "Схвалення від'єднано, але токен бота лишився у сховищі облікових даних Windows. Відкличте його в @BotFather.": "Approvals are disconnected, but the bot token is still in Windows Credential Manager. Revoke it in @BotFather.",
+    "Схвалення від'єднано, але токен бота лишився у сховищі паролів. Відкличте його в @BotFather.": "Approvals are disconnected, but the bot token is still in the password store. Revoke it in @BotFather.",
     "Цей запит уже не діє. Якщо нижче є новіше повідомлення, дивіться його.": "This request is no longer active. If there is a newer message below, use that one.",
     "Схвалення в Telegram під'єднано заново.": "Approvals in Telegram were connected again.",
     "Повідомлення із запитом у Telegram змінено не ядром: відкличте токен бота в @BotFather": "A request message in Telegram was changed by something other than the core: revoke the bot token in @BotFather",
@@ -163,7 +163,7 @@ EN = {
     "Цю задачу запропонував агент, і власник ще не погодився. Братися за неї не можна.": "An agent proposed this task and the owner has not agreed yet. It cannot be taken.",
     "Посилання: адреса http(s) або ключ задачі, наприклад AH-234.": "Link: an http(s) address or a ticket key, for example AH-234.",
     "у вікні Mozok": "in the Mozok window",
-    "Токен бота зі сховища облікових даних Windows зник. Під'єднайте бота заново.": "The bot token is gone from Windows Credential Manager. Connect the bot again.",
+    "Токен бота зі сховища паролів зник. Під'єднайте бота заново.": "The bot token is gone from the password store. Connect the bot again.",
     "Це може вирішити лише власник.": "Only the owner can decide this.",
     "Цей запит уже не діє.": "This request is no longer active.",
     "Текст запиту в Telegram змінено не ядром: натискання «Дозволити» відкинуто": "The text of a request in Telegram was changed by someone else: the “Allow” press was refused",
@@ -353,7 +353,7 @@ EN = {
     "Вкажіть адресу Home Assistant.": "Enter the Home Assistant address.", "Порт в адресі записано неправильно.": "The port in the address is not valid.",
     "Це не схоже на адресу Home Assistant. Приклад: http://homeassistant.local:8123": "This does not look like a Home Assistant address. Example: http://homeassistant.local:8123",
     "Home Assistant ще не під'єднано.": "Home Assistant is not connected yet.", "Для нової адреси потрібен новий вхід або токен.": "A new address needs a new sign-in or a token.",
-    "Не вдалося зберегти токен у сховищі облікових даних Windows.": "Could not save the token in Windows Credential Manager.",
+    "Не вдалося зберегти токен у сховищі паролів.": "Could not save the token in the password store.",
     "Home Assistant не прийняв токен. Створіть новий і вставте його повністю.": "Home Assistant did not accept the token. Create a new one and paste all of it.",
     "Ця адреса переспрямовує на іншу. Вкажіть кінцеву адресу Home Assistant (можливо, https://).": "This address redirects to another one. Enter the final Home Assistant address (perhaps https://).",
     "У токені є зайві символи. Скопіюйте його ще раз.": "The token has extra characters. Copy it again.",
@@ -453,8 +453,8 @@ EN = {
     "Це не схоже на токен бота. Він має вигляд 123456789:AA… — його дає @BotFather.":
         "This does not look like a bot token. It looks like 123456789:AA… and comes from @BotFather.",
     "Разом із токеном вкажіть чат.": "Enter the chat together with the token.",
-    "Не вдалося зберегти токен у сховищі облікових даних Windows.":
-        "Could not save the token to Windows Credential Manager.",
+    "Не вдалося зберегти токен у сховищі паролів.":
+        "Could not save the token to the password store.",
     "Щоб змінити чат, вкажіть і токен бота: нинішній токен дає плагін дому, "
     "а нові налаштування зберігаються окремо.":
         "To change the chat, enter the bot token as well: the current token comes from the house plugin, "
@@ -462,10 +462,10 @@ EN = {
     "Telegram не прийняв токен бота.": "Telegram rejected the bot token.",
     "Telegram не налаштовано.": "Telegram is not set up.",
     # доступ із мережі
-    "Цей пристрій під'єднано лише для запитань до агента. Змінити рівень можна у вікні застосунку на самому комп'ютері.":
-        "This device is connected only for questions to the agent. The level can be changed in the app window on the computer itself.",
-    "Цей пристрій під'єднано лише для перегляду. Дозволити дії можна у вікні застосунку на самому комп'ютері.":
-        "This device is connected for viewing only. Actions can be allowed in the app window on the computer itself.",
+    "Цей пристрій під'єднано лише для запитань до агента. Змінити рівень може власник: Налаштування → Доступ із мережі.":
+        "This device is connected only for questions to the agent. The owner can change the level: Settings → Network access.",
+    "Цей пристрій під'єднано лише для перегляду. Дозволити дії може власник: Налаштування → Доступ із мережі.":
+        "This device is connected for viewing only. The owner can allow actions: Settings → Network access.",
     "Це доступно лише у вікні застосунку на самому комп'ютері.":
         "This is only available in the app window on the computer itself.",
     "Порт — число від 1024 до 65535.": "The port is a number from 1024 to 65535.",
@@ -487,10 +487,10 @@ EN = {
         "Too many attempts from this device. Try again in 10 minutes.",
     "Цей пристрій просить доступ старим способом, без другого ключа. Перечитайте сторінку або оновіть інтеграцію Mozok у Home Assistant і введіть код ще раз.":
         "This device asks for access the old way, without a second key. Reload the page or update the Mozok integration in Home Assistant, then enter the code again.",
-    "Код не підходить або вже не діє. Отримайте новий у вікні застосунку.":
-        "The code is wrong or has expired. Get a new one in the app window.",
-    "Під'єднано забагато пристроїв. Відкличте зайві у вікні застосунку.":
-        "Too many devices are connected. Revoke the ones you do not need in the app window.",
+    "Код не підходить або вже не діє. Новий дає власник: Налаштування → Доступ із мережі.":
+        "The code is wrong or has expired. The owner gives a new one: Settings → Network access.",
+    "Під'єднано забагато пристроїв. Зайві відкликає власник: Налаштування → Доступ із мережі.":
+        "Too many devices are connected. The owner can revoke the ones not needed: Settings → Network access.",
     "Доступ із мережі ввімкнено": "Network access turned on",
     # owner_access.py, owner_console.py, http_owner.py (AH-317): вхід власника без вікна застосунку
     "Посилання власника не підходить або вже не діє. Отримайте нове на сервері: sudo mozok owner.":
@@ -531,7 +531,7 @@ EN = {
     "Сповіщення на пристрій увімкнено": "Notifications on the device turned on",
     "Сповіщення на пристрій вимкнено": "Notifications on the device turned off",
     "Браузер дав підписку, якої Mozok не розуміє.": "The browser gave a subscription Mozok does not understand.",
-    "Сховище паролів Windows зараз не відповідає: сповіщення не ввімкнено. Спробуйте ще раз.": "The Windows password store is not answering: notifications were not turned on. Try again.",
+    "Сховище паролів зараз не відповідає: сповіщення не ввімкнено. Спробуйте ще раз.": "The password store is not answering: notifications were not turned on. Try again.",
     "Не вдалося записати налаштування сповіщень. Спробуйте ще раз.": "The notification settings could not be saved. Try again.",
     "Доступ із мережі вимкнено": "Network access turned off",
     "Доступ із мережі вимкнено: порт не відкрився": "Network access turned off: the port did not open",
@@ -542,19 +542,27 @@ EN = {
     "Зупинити Mozok можна лише на сервері: sudo systemctl stop mozok.": "Mozok can be stopped only on the server: sudo systemctl stop mozok.",
     "Перезапуск ядра з пристрою власника": "Core restarted from the owner's device",
     "Вхід через браузер працює лише у вікні застосунку. Тут вставте токен доступу Home Assistant.": "Signing in with the browser works only in the app window. Paste a Home Assistant access token here.",
+    "Пісочниця агентів": "The agents' sandbox",
+    "Процесор не показує інструкцій AVX: Claude Code на ньому може не запуститись. Якщо це віртуальна машина, виберіть у її налаштуваннях тип процесора «host».": "The processor shows no AVX instructions: Claude Code may not start on it. If this is a virtual machine, set its processor type to “host”.",
+    "Немає bubblewrap: у ньому Codex запускає команди, не даючи їм зайвого. На сервері: sudo apt install bubblewrap": "There is no bubblewrap: Codex runs commands inside it so that they get nothing extra. On the server: sudo apt install bubblewrap",
+    "bubblewrap встановлено, але система не дає йому працювати, тож Codex не зможе запускати команди в пісочниці. В Ubuntu 24.04 його спиняє AppArmor: потрібен профіль bwrap-userns-restrict із пакета apparmor-profiles.": "bubblewrap is installed, but the system does not let it work, so Codex cannot run commands in a sandbox. On Ubuntu 24.04 AppArmor stops it: it needs the bwrap-userns-restrict profile from the apparmor-profiles package.",
+    "Служба агентів не відповідає, тож пісочницю не перевірити. Подробиці — journalctl -u mozok-agent.": "The agents' service does not answer, so the sandbox cannot be checked. Details: journalctl -u mozok-agent.",
+    "Працює: команди Codex ізольовано": "Works: Codex's commands are isolated",
+    "Встановлено, лишилось увійти: це перший крок майстра. Термінал дасть посилання: відкрийте його у своєму браузері й увійдіть самі.": "Installed, sign-in is left: it is the wizard's first step. The terminal gives a link: open it in your browser and sign in yourself.",
+    "Комп'ютер": "Computer",
     "Порт і з'єднання без шифрування з браузера не змінюються.": "The port and unencrypted connections cannot be changed from a browser.",
     "Доступ із мережі: з'єднання без шифрування дозволено": "Network access: unencrypted connections allowed",
     "Доступ із мережі: приймаються лише зашифровані з'єднання": "Network access: only encrypted connections are accepted",
     "Файл доступу з мережі, змінений не через Mozok, переглянуто: без шифрування не приймаємо":
         "The network access file changed outside Mozok was reviewed: unencrypted connections stay off",
-    "Налаштування шифрування доступу з мережі змінено не через Mozok: з'єднання без шифрування вимкнено. Дозвольте їх заново у вікні застосунку, якщо вони потрібні":
-        "The encryption settings of network access were changed outside Mozok: unencrypted connections are off. Allow them again in the app window if you need them",
+    "Налаштування шифрування доступу з мережі змінено не через Mozok: з'єднання без шифрування вимкнено. Дозвольте їх заново, якщо вони потрібні":
+        "The encryption settings of network access were changed outside Mozok: unencrypted connections are off. Allow them again if you need them",
     "Створено новий сертифікат доступу з мережі: клієнти Mozok попросять під'єднатись заново, а доданий на пристрої старий сертифікат більше не діє":
         "A new network access certificate was created: Mozok clients will ask to connect again, and the old certificate added to devices no longer works",
     "Шифрування ще не працює: без нього вимкнути звичайні з'єднання не можна.":
         "Encryption is not working yet: plain connections cannot be turned off without it.",
-    "Не вдалося підготувати сертифікат: сховище паролів Windows або диск не відповідає.":
-        "Could not prepare the certificate: the Windows password store or the disk is not responding.",
+    "Не вдалося підготувати сертифікат: сховище паролів або диск не відповідає.":
+        "Could not prepare the certificate: the password store or the disk is not responding.",
     # AH-171: прогони оновлень і перезапусків — кроки, примітки, підсумки, плани
     "Знімок стану до": "State snapshot before", "Перевірка конфігурації": "Configuration check", "Вікно тиші": "Quiet window",
     "Дія": "Action", "Очікування": "Waiting", "Стабілізація": "Settling", "Порівняння «до» й «після»": "Before and after comparison",
@@ -604,8 +612,8 @@ EN = {
     "Що небезпечно вмикати": "What is dangerous to switch",
     "Реле воріт, насоси, кнопки машини: відмітьте, чого агенти не мають чіпати ніколи.": "Gate relays, pumps, car buttons: mark what agents must never touch.",
     "Список не читається: почніть його заново": "The list cannot be read: start it again",
-    "Цей пристрій не має права на розмови й термінал агентів. Дати його можна у вікні застосунку на самому комп'ютері.":
-        "This device has no right to agents' conversations and terminal. It can be granted in the app window on the computer itself.",
+    "Цей пристрій не має права на розмови й термінал агентів. Дати його може власник: Налаштування → Доступ із мережі.":
+        "This device has no right to agents' conversations and terminal. The owner can grant it: Settings → Network access.",
     "Рівень пристрою: view, act або full.": "Device level: view, act or full.",
     "Файл списку захищеного від агентів зник: агентам закрито всі вимикачі, кнопки, скрипти й автоматизації, доки власник не почне список заново":
         "The file with the list protected from agents is gone: every switch, button, script and automation is closed to agents until the owner starts the list anew",
@@ -643,8 +651,8 @@ EN = {
         "The file of the list protected from agents was changed or deleted outside Mozok while the core was running: the list was put back from memory, nothing was opened",
     "Список на диску змінився, поки ви його переглядали. Перегляньте ще раз і підтвердьте.":
         "The list on disk changed while you were reviewing it. Review it again and confirm.",
-    "Сховище паролів Windows зараз не відповідає: зміну не збережено. Спробуйте ще раз.":
-        "The Windows password store is not answering right now: the change was not saved. Try again.",
+    "Сховище паролів зараз не відповідає: зміну не збережено. Спробуйте ще раз.":
+        "The password store is not answering right now: the change was not saved. Try again.",
     "Список змінено не через Mozok: перегляньте його":
         "The list was changed outside Mozok: review it",
     "Список захищеного від агентів змінено не через Mozok":
@@ -661,8 +669,8 @@ EN = {
         "The list protected from agents was started anew: the old file was gone",
     "Перелік увімкнених плагінів запечатано: зміни не через Mozok тепер буде видно":
         "The list of enabled plugins is sealed: changes made outside Mozok will now be noticed",
-    "Для цього потрібен повний рівень пристрою. Дати його можна у вікні застосунку на самому комп'ютері.":
-        "This needs the full level for the device. It can be given in the application window on the computer itself.",
+    "Для цього потрібен повний рівень пристрою. Дати його може власник: Налаштування → Доступ із мережі.":
+        "This needs the full level for the device. The owner can give it: Settings → Network access.",
     "Доручення агентові не запустилось": "An errand for an agent did not start",
     "Розмова з агентом": "A conversation with an agent", "Термінал агента": "An agent's terminal",
     'Порти Mozok': "Mozok's ports",
@@ -725,10 +733,10 @@ EN = {
     'Жодного файла повернути не вдалося.': 'No file could be restored.',
     "Агентів у цьому Mozok вимкнено (agents.enabled у налаштуваннях ядра).":
         "Agents are switched off in this Mozok (agents.enabled in the core's settings).",
-    "Перелік під'єднаних пристроїв змінено не через Mozok: жоден пристрій із нього не має доступу. Під'єднайте потрібні пристрої заново у вікні застосунку":
-        "The list of paired devices was changed outside Mozok: no device from it has access. Pair the devices you need again in the app window",
-    "Налаштування доступу з мережі змінено не через Mozok: доступ вимкнено. Увімкніть його заново у вікні застосунку, якщо він потрібен":
-        "The network access settings were changed outside Mozok: access is off. Switch it on again in the app window if you need it",
+    "Перелік під'єднаних пристроїв змінено не через Mozok: жоден пристрій із нього не має доступу. Під'єднайте потрібні пристрої заново":
+        "The list of paired devices was changed outside Mozok: no device from it has access. Pair the devices you need again",
+    "Налаштування доступу з мережі змінено не через Mozok: доступ вимкнено. Увімкніть його заново, якщо він потрібен":
+        "The network access settings were changed outside Mozok: access is off. Switch it on again if you need it",
     "Сеанси під'єднаних пристроїв запечатано: зміни не через Mozok тепер буде видно":
         "The paired devices' sessions are sealed: a change made outside Mozok will now show",
     "Налаштування доступу з мережі запечатано: зміни не через Mozok тепер буде видно":
@@ -1087,7 +1095,7 @@ EN = {
     "Введіть пароль роутера.": "Enter the router password.",
     "Цей роутер уже під'єднано.": "This router is already connected.",
     "За цією адресою ніхто не відповідає.": "Nothing answers at this address.",
-    "Не вдалося зберегти пароль у сховищі облікових даних Windows.": "Could not save the password in Windows Credential Manager.",
+    "Не вдалося зберегти пароль у сховищі паролів.": "Could not save the password in the password store.",
     "Роутер відповів незрозуміло.": "The router gave an unexpected answer.",
     "Роутер не відповідає.": "The router does not respond.",
     "Цей роутер такого не вміє або Mozok не вміє цього з ним.": "This router cannot do that, or Mozok cannot do it with this router.",
@@ -1127,9 +1135,9 @@ EN = {
     "Тут Mozok уже налаштовано. Профіль переноситься лише на нове встановлення, щоб нічого не затерти.": "Mozok is already set up here. A profile can only be brought to a new installation, so that nothing is overwritten.",
     "Пароль закороткий: щонайменше 10 символів. У файлі — ключі від вашого дому.": "The password is too short: at least 10 characters. The file holds the keys to your home.",
     "Теки плагінів завеликі для профілю (понад 8 МБ). Приберіть із них дані або перенесіть вручну.": "The plugin folders are too large for a profile (over 8 MB). Move the data out of them or copy them by hand.",
-    "Сховище паролів Windows не відповідає: профіль без ключів не роблю. Спробуйте ще раз.": "The Windows password store does not answer, and a profile without the keys would be of no use. Try again.",
+    "Сховище паролів не відповідає: профіль без ключів не роблю. Спробуйте ще раз.": "The password store does not answer, and a profile without the keys would be of no use. Try again.",
     "У профілі є плагін із неприпустимою назвою файла. Такий профіль не відкриваю.": "The profile has a plugin with a file name that is not allowed. It will not be opened.",
-    "Профіль не збережено: сховище паролів Windows або диск не відповідає. Тут нічого не змінилось.": "The profile was not accepted: the Windows password store or the disk does not answer. Nothing has changed here.",
+    "Профіль не збережено: сховище паролів або диск не відповідає. Тут нічого не змінилось.": "The profile was not accepted: the password store or the disk does not answer. Nothing has changed here.",
     "Профіль для перенесення збережено у файл (із ключами, під паролем)": "A profile for moving was saved to a file (with the keys, under a password)",
     "Профіль з іншого комп'ютера прийнято: налаштування почнуть діяти після перезапуску Mozok": "A profile from another computer was accepted: the settings take effect after Mozok restarts",
     "Перенесення профілю відкинуто: підготовлений файл змінено не через Mozok": "The move was rejected: the prepared file was changed outside Mozok",
@@ -1193,9 +1201,9 @@ EN = {
     "Оберіть у налаштуваннях, чим розпізнавати й озвучувати мову.": "Choose in the settings what recognizes and speaks.",
     "Без голосу": "No voice",
     "Відповідь лише текстом у розмові.": "The reply is text only, in the chat.",
-    "Ключ уводять у вікні Mozok на сервері.": "The key is entered in the Mozok window on the server.",
+    "Ключ уводить лише власник.": "Only the owner enters the key.",
     "Цьому сервісу ключ не потрібен.": "This service needs no key.",
-    "Не вдалося зберегти ключ у сховищі облікових даних Windows.": "Could not save the key in Windows Credential Manager.",
+    "Не вдалося зберегти ключ у сховищі паролів.": "Could not save the key in the password store.",
     "Такого адресата немає.": "There is no such addressee.",
     "Мова: код на кшталт uk-UA.": "Language: a code like uk-UA.",
     "Довжина озвученої відповіді: від 100 до 2000 знаків.": "Spoken reply length: 100 to 2000 characters.",
@@ -1211,7 +1219,7 @@ EN = {
     "не завершено": "not finished",
     "Зупинено за бюджетом.": "Stopped by the budget.",
     "не запустилось": "did not run",
-    "Сховище облікових даних Windows зараз не відповідає.": "The Windows credential store does not answer now.",
+    "Сховище паролів зараз не відповідає.": "The password store does not answer now.",
     "Подробиці — у вікні Mozok, розділ «Доручення».": "Details are in the Mozok window, in Errands.",
     "Підсумок чекав понад добу: сповіщення було вимкнено або Mozok не працював.": "The summary waited for more than a day: notifications were off or Mozok was not running.",
     "Не вдалося надіслати підсумок у Telegram.": "Could not send the summary to Telegram.",
@@ -1407,12 +1415,14 @@ _PATTERNS = [
     (re.compile('^Збої одразу в кількох розділах \\(«([^»]+)», «([^»]+)», «([^»]+)»\\): схоже на спільну причину — живлення або мережу$'), 'Failures in several sections at once (“{0}”, “{1}”, “{2}”): looks like a common cause — power or the network', (0, 1, 2)),
     (re.compile('^Збої одразу в кількох розділах \\(«([^»]+)», «([^»]+)», «([^»]+)», «([^»]+)»\\): схоже на спільну причину — живлення або мережу$'), 'Failures in several sections at once (“{0}”, “{1}”, “{2}”, “{3}”): looks like a common cause — power or the network', (0, 1, 2, 3)),
     (re.compile('^Порт (\\d+) зайнятий, але служба терміналів агентів на ньому не відповідає: його тримає інша програма або служба зависла\\. Перезапустіть Mozok; не допоможе — закрийте програму, що тримає порт\\.$'), 'Port {0} is taken, but the agent terminal service does not answer on it: another program holds it or the service is stuck. Restart Mozok; if that does not help, close the program that holds the port.', ()),
-    (re.compile('^Порт (\\S+) для доступу з мережі не відкрився: його тримає інша програма або Windows зарезервувала його для себе\\. Змініть порт у налаштуваннях доступу з мережі\\.$'), 'Port {0} for network access did not open: another program holds it or Windows has reserved it. Change the port in the network access settings.', ()),
+    (re.compile('^Порт (\\S+) для доступу з мережі не відкрився: його тримає інша програма або його зарезервувала система\\. Змініть порт у налаштуваннях доступу з мережі\\.$'), 'Port {0} for network access did not open: another program holds it or the system has reserved it. Change the port in the network access settings.', ()),
     (re.compile("^У Windows зареєстровано: (.+)\\. Якщо\\ антивірус\\ блокує\\ Mozok\\ чи\\ агента,\\ додайте\\ теку\\ програми\\ у\\ винятки\\ самі:\\ Mozok\\ цього\\ не\\ робить,\\ бо\\ виняток\\ послаблює\\ захист\\ комп'ютера\\.$"), "Registered in Windows: {0}. If the antivirus blocks Mozok or the agent, add the program folder to the exclusions yourself: Mozok does not do it, because an exclusion weakens the computer's protection.", ()),
     (re.compile('^Не відповідає або відмовляє за адресою (\\S+)\\. Перевірте, чи працює Home Assistant, чи не змінилась адреса й чи чинний вхід або токен\\.$'), 'No answer, or a refusal, at {0}. Check that Home Assistant is running, that the address has not changed and that the sign-in or token is valid.', ()),
     (re.compile('^Відповідає: (\\S+)$'), 'Answers: {0}', ()),
     (re.compile('^На диску з даними Mozok вільно ([\\d,]+) ГБ: журнали й налаштування можуть не записатись\\. Звільніть місце\\.$'), "{0} GB free on the disk with Mozok's data: logs and settings may fail to save. Free up some space.", ()),
     (re.compile('^На диску з даними Mozok вільно ([\\d,]+) ГБ: цього мало для копій і журналів\\. Звільніть місце\\.$'), "{0} GB free on the disk with Mozok's data: too little for backups and logs. Free up some space.", ()),
+    (re.compile(r"^Підходить для агентів, пам'яті ([\d,]+) ГБ$"), "Fit for agents, {0} GB of memory", ()),
+    (re.compile(r"^Пам'яті ([\d,]+) ГБ: Claude Code просить щонайменше 4 ГБ\. З меншою великі розмови можуть обриватись\.$"), "{0} GB of memory: Claude Code asks for at least 4 GB. With less, long conversations may break off.", ()),
     (re.compile('^Вільно ([\\d,]+) ГБ$'), '{0} GB free', ()),
     (re.compile('^Працюють: ядро$'), 'Running: the core', ()),
     (re.compile('^Працюють: ядро, термінали агентів \\((\\d+)\\)$'), 'Running: the core, agent terminals ({0})', ()),

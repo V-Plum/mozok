@@ -330,7 +330,7 @@ class Link:
                     except Exception:       # noqa: BLE001
                         pass
                 raise HomeError("Не вдалося записати налаштування Mozok на диск." if isinstance(e, OSError) else
-                                "Не вдалося зберегти токен у сховищі облікових даних Windows.") from None
+                                "Не вдалося зберегти токен у сховищі паролів.") from None
             finally:
                 self._reset()
         if (token or login) and old and old["url"] == url:      # на стару адресу не шлемо: там уже може бути хтось інший

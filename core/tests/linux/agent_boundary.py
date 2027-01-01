@@ -384,6 +384,25 @@ def sandbox():
     """CLI агентів будують власну пісочницю з просторів імен: юніт не має їй заважати."""
     r = core("print(A.run(['/usr/bin/unshare', '--user', '--map-root-user', '/usr/bin/id', '-u'], '', 20))")
     print("note user namespaces inside the unit:", r.stdout.strip()[:300])
+    # Те, що побачить людина в майстрі (setup_linux.py): спершу як є, далі зі встановленим bubblewrap, далі з профілем AppArmor.
+    look = lambda: json.loads(core("from aihome_cc import setup_linux as s\nprint(json.dumps(s.sandbox(A.run)))").stdout or "{}")
+    print("note the machine:", core("from aihome_cc import setup_linux as s\nprint(json.dumps(s.computer(), ensure_ascii=False))").stdout.strip())
+    shutil.move("/usr/bin/bwrap", "/usr/bin/bwrap.away") if os.path.exists("/usr/bin/bwrap") else None
+    got = look()
+    check("without bubblewrap the wizard says what to install", "apt install bubblewrap" in got.get("detail", ""), got)
+    shutil.move("/usr/bin/bwrap.away", "/usr/bin/bwrap") if os.path.exists("/usr/bin/bwrap.away") else None
+    must("apt-get", "update", "-q")
+    must("apt-get", "install", "-y", "-q", "bubblewrap", "apparmor-profiles")
+    strict = sh("sysctl", "-n", "kernel.apparmor_restrict_unprivileged_userns").stdout.strip()
+    got = look()
+    print("note bubblewrap as installed:", got, "restricted:", strict or "-")
+    extra = pathlib.Path("/usr/share/apparmor/extra-profiles/bwrap-userns-restrict")
+    if got.get("state") != "ok" and extra.exists():
+        check("a sandbox the system stops is called so", "AppArmor" in got.get("detail", ""), got)
+        shutil.copy(extra, "/etc/apparmor.d/bwrap-userns-restrict")
+        must("apparmor_parser", "-r", "/etc/apparmor.d/bwrap-userns-restrict")
+        got = look()
+    check("with bubblewrap and its profile the agents' sandbox works inside the unit", got.get("state") == "ok", got)
 
 
 def control():
@@ -396,6 +415,29 @@ def control():
     got = json.loads(r.stdout or "{}").get("got") or {}
     for name in ("reads the core's token", "lists the core's folder", "writes into the core's folder", "connects to the core's channel", "shares the core's port", "sees the core's process", "sees the core's /tmp"):
         check(f"control: under the core's user it {name}", got.get(name) is True, got or r.stderr)
+
+
+def official_cli():
+    """THROWAWAY: the real installers and sign-in commands, through the real service."""
+    r = core("""
+        import re
+        from aihome_cc import setup_agent as sa
+        hide = lambda t: re.sub(r'(https://[^?\\s]+\\?)\\S+', r'\\1...', re.sub(r'\\x1b\\[[0-9;?]*[a-zA-Z]', '', t))
+        def go(name, sec, cmd):
+            try: c, o, e = A.run(['/bin/bash', '-c', cmd], '', sec)
+            except Exception as x: c, o, e = repr(x), '', ''
+            print('PROBE', name, c, '|', hide(o)[-900:], '|', hide(e)[-600:], flush=True)
+        go('env', 20, 'env | cut -d= -f1 | tr "\\\\n" " "; id; ls -la ~')
+        go('clean', 20, 'rm -rf ~/.local/bin/claude ~/.local/share/claude')
+        for w in ('claude_install',):
+            go(w, 240, sa.TERMINALS[w][2].split("'")[1].replace('; exec bash', ''))
+        go('where', 20, 'ls -la ~/.local/bin ~/.claude/local ~/.codex 2>&1; for x in claude codex; do ~/.local/bin/$x --version; done')
+        go('claude login pty', 45, 'script -qec "stty cols 100 rows 30; timeout --foreground 25 $HOME/.local/bin/claude auth login" /dev/null < <(sleep 27)')
+        go('claude login narrow', 45, 'script -qec "stty cols 60 rows 30; timeout --foreground 25 $HOME/.local/bin/claude auth login" /dev/null < <(sleep 27) | cat -v | cut -c1-70')
+        go('claude login plain', 45, 'timeout 25 ~/.local/bin/claude auth login < <(sleep 27)')
+        go('claude status', 45, 'timeout 25 ~/.local/bin/claude auth status; echo; timeout 10 ~/.local/bin/claude auth login --help')
+    """, 600)
+    print(r.stdout, r.stderr[-1500:])
 
 
 if __name__ == "__main__":
@@ -411,6 +453,7 @@ if __name__ == "__main__":
     crash_loop()
     core_dies()
     sandbox()
+    official_cli()
     control()
     print(f"{ok} ok, {fail} fail")
     if fail:

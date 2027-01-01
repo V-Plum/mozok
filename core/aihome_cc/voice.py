@@ -147,7 +147,7 @@ class Voice:
         c = self.conf()
         if "key" in b:
             if not local:
-                raise VoiceError("Ключ уводять у вікні Mozok на сервері.")
+                raise VoiceError("Ключ уводить лише власник.")
             pid, key = str(b.get("provider") or ""), b.get("key")
             cls = speech.STT.get(pid) or speech.TTS.get(pid)
             if cls is None or not cls.needs_key:
@@ -159,7 +159,7 @@ class Voice:
                     self._kr().delete_password(_SERVICE, "speech:" + pid)
             except Exception:                    # noqa: BLE001
                 if key:
-                    raise VoiceError("Не вдалося зберегти ключ у сховищі облікових даних Windows.") from None
+                    raise VoiceError("Не вдалося зберегти ключ у сховищі паролів.") from None
         if "enabled" in b:
             c["enabled"] = b["enabled"] is True
         if "target" in b:

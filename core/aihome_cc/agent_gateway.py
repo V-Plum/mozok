@@ -622,7 +622,7 @@ class AgentGateway:
             return self._part("execute", tool, args, actor)
         if tool == "action_run":
             if self._action(args["id"])["risk"] == "dangerous":   # стала небезпечною, поки запит чекав на власника
-                raise GatewayError("Відколи запит створено, дія стала небезпечною: її виконує лише власник у вікні застосунку.")
+                raise GatewayError("Відколи запит створено, дія стала небезпечною: її виконує лише власник у Mozok.")
             rec = f.actions.run(args["id"], actor, args["params"], confirmed=True)
             if not rec["ok"]:
                 raise GatewayError(rec["result"])
@@ -637,7 +637,7 @@ class AgentGateway:
         if tool == "job_pause":
             j = self._job(args["id"])
             if j["risk"] == "dangerous":                          # стало небезпечним, поки запит чекав на власника
-                raise GatewayError("Відколи запит створено, завдання стало небезпечним: ним керує лише власник у вікні застосунку.")
+                raise GatewayError("Відколи запит створено, завдання стало небезпечним: ним керує лише власник у Mozok.")
             f.jobs.set_paused(args["id"], args["paused"])
             text = f"Завдання «{j['title']}» " + ("поставлено на паузу" if args["paused"] else "увімкнено")
             f.journal.add(actor, "jobs.pause", True, text)
@@ -742,7 +742,7 @@ class AgentGateway:
         clean, risk, title, target, summary = self._plan(tool, args)
         if risk == "dangerous":
             self.facade.journal.add(actor, "mcp." + tool, False, f"Відмовлено: «{title}» ({target}) — лише з вікна застосунку")
-            raise GatewayError("Ця дія небезпечна й агентам недоступна: її виконує лише власник у вікні застосунку.")
+            raise GatewayError("Ця дія небезпечна й агентам недоступна: її виконує лише власник у Mozok.")
         if risk == "safe" and roles_mod.asks_always(role):      # про кожну зміну — то про кожну
             risk = "confirm"
         if risk == "safe":
@@ -804,7 +804,7 @@ class AgentGateway:
         rule = self._rule(tool, clean, title, target) if risk == "confirm" and not roles_mod.asks_always(role) else None
         would = "refuse" if risk == "dangerous" else "run" if risk == "safe" or rule and self.rules.has(rule["key"], errand) else "ask"
         return {"would": would, "title": title, "target": target, "summary": summary, "effects": [] if risk == "dangerous" else self._effects(tool, clean),
-                "note": "Нічого не виконано." + (" Ця дія агентам недоступна: її виконує лише власник у вікні застосунку." if would == "refuse" else "")}
+                "note": "Нічого не виконано." + (" Ця дія агентам недоступна: її виконує лише власник у Mozok." if would == "refuse" else "")}
 
     def notify_lost(self, rec: dict) -> None:
         self._notify(rec, lost=True)

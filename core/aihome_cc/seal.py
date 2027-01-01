@@ -44,7 +44,7 @@ class SealDown(OSError):
 
 
 def _keyring():
-    """Сховище паролів Windows напряму, без вибору бекенда з оточення чи файла налаштувань."""
+    """Сховище паролів напряму, без вибору бекенда з оточення чи файла налаштувань."""
     if sys.platform == "win32":
         from keyring.backends.Windows import WinVaultKeyring
         return WinVaultKeyring()
@@ -155,7 +155,7 @@ class Seal:
                 return mac
             except Exception as e:               # noqa: BLE001
                 if self._alive and not fresh:
-                    raise SealDown("Сховище паролів Windows зараз не відповідає: зміну не збережено. Спробуйте ще раз.") from None
+                    raise SealDown("Сховище паролів зараз не відповідає: зміну не збережено. Спробуйте ще раз.") from None
                 self._warn(e)
                 return None
 
@@ -203,4 +203,4 @@ class Seal:
     def _warn(self, e: Exception) -> None:
         if self.log is not None and not self._warned:
             self._warned = True
-            self.log.warning("печатка файлів стану: сховище паролів Windows недоступне (%s) — файли читаються без перевірки", type(e).__name__)
+            self.log.warning("печатка файлів стану: сховище паролів недоступне (%s) — файли читаються без перевірки", type(e).__name__)

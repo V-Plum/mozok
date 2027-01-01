@@ -115,6 +115,6 @@ def mcp_execute(facade, tool: str, args: dict, actor: str) -> str:
         return f"Висновок збережено для версії {rec['version']}: власник бачить його біля оновлення в Mozok."
     plan = _mcp_plan(facade, tool, args)
     if plan["risk"] == "dangerous":
-        raise OpsError("Ця дія небезпечна й агентам недоступна: її виконує лише власник у вікні застосунку.")
+        raise OpsError("Ця дія небезпечна й агентам недоступна: її виконує лише власник у Mozok.")
     run = facade.ops.start(plan, actor)
     return f"Прогін розпочато: {plan['title']} — {plan['target']} ({run['id']}). Перебіг і підсумок — ops_status."
