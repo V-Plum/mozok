@@ -4,7 +4,7 @@ import base64
 import math
 import re
 
-from . import agent_roles
+from . import profile_roles
 from .profile_file import NEWER, ProfileError, WRONG
 from .profile_collect import CONFIG, ERRAND, HOME_LOGIN, MAX_PLUGINS, TELEGRAM, _PLUGIN, _accounts, _dig, _put, _rows
 
@@ -158,13 +158,14 @@ def check(data: dict) -> dict:
         size += sum(map(len, plugins[pid].values()))
     if size > MAX_PLUGINS:
         raise ProfileError(WRONG)
+    errands = [{**{k: e[k] for k in ERRAND if k in e}, "paused": True} for e in _rows(data.get("errands")) if e.get("id") and e.get("title")]
     guarded = data.get("protected") if isinstance(data.get("protected"), dict) else {}
     return {
         "app": str(data.get("app") or "")[:40], "made": data["made"] if isinstance(data.get("made"), int) else None, "config": conf,
         "secrets": {k: v for k, v in secrets.items() if k in known and isinstance(v, str) and 0 < len(v) <= 4000},
         "secrets_file": data["secrets_file"] if isinstance(data.get("secrets_file"), str) else "",
         "jobs": jobs, "job_modes": _rows(data.get("job_modes"), str),
-        "errands": [{**{k: e[k] for k in ERRAND if k in e}, "paused": True} for e in _rows(data.get("errands")) if e.get("id") and e.get("title")],
+        "errands": errands, "roles": profile_roles.checked(data.get("roles"), errands),
         "rules": [{k: r[k] for k in ("key", "title", "target", "by", "created", "errands") if k in r} for r in _rows(data.get("rules"))
                   if isinstance(r.get("key"), str) and isinstance(r.get("title"), str) and "target" in r and "until" not in r][:100],
         "protected": {k: _rows(guarded.get(k), str) for k in ("patterns", "legacy")}, "checks": _rows(data.get("checks"), str),
@@ -209,6 +210,7 @@ def summary(p: dict) -> dict:
     """Що у профілі — для людини, яка вирішує, чи приймати файл: не лише назви, а й куди, якою командою, який саме дозвіл."""
     from . import backup_records as br
     from .config import DEFAULTS
+    from .own_roles import role_words
     conf = p["config"]
     from .home import _login
     login = (_login(p["secrets"].get(HOME_LOGIN)) or {}).get("url")      # вхід, якого ядро не прийме, адреси не дає
@@ -227,7 +229,8 @@ def summary(p: dict) -> dict:
                                   ("incidents", _dig(conf, "incidents.enabled"))) if on is not None and not on],
         "checks": sorted(p["checks"]), "ignored": [_line(r.get("name") or r.get("id"), r.get("comment")) for r in _rows(_dig(conf, "network.ignored"))],
         "chat": str(p["telegram"].get("chat_id") or ""), "errand_allow": _dig(conf, "agents.errand_allow") or "",
-        "errands": [_line(str(e["title"]) + (f" (роль: {agent_roles.title(agent_roles.role_of(e))})" if "role" in e else ""), e.get("prompt")) for e in p["errands"]],
+        "errands": [_line(str(e["title"]) + (f" (роль: {profile_roles.title(e, p['roles'])})" if "role" in e else ""), e.get("prompt")) for e in p["errands"]],
+        "own_roles": p["roles"], "role_words": role_words() if p["roles"] else None, "homeless": profile_roles.homeless(p["errands"], p["roles"]),
         "rules": [_line(r["title"], r["key"]) for r in p["rules"]],
         "plugins": sorted(p["plugins"]), "protected": len({*p["protected"]["patterns"], *p["protected"]["legacy"]}),
         "telegram": bool(p["secrets"].get(TELEGRAM) and p["telegram"].get("chat_id")), "secrets": len(p["secrets"]) + bool(p["secrets_file"].strip()),

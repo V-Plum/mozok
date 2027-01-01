@@ -144,11 +144,13 @@ def collect(facade, keyring_fn=_keyring, now=time.time) -> dict:
                 secrets[account] = v
     except Exception as e:                       # noqa: BLE001 — профіль без ключів виглядав би повним, а не був би таким
         raise ProfileError("Сховище паролів не відповідає: профіль без ключів не роблю. Спробуйте ще раз.") from e
+    from .profile_roles import carried
+    errands = [{k: e[k] for k in ERRAND if k in e} for e in _rows(_own("errands.json", list))]
     jobs_state, guarded = _own("jobs.json", dict), _own("ha_protected.json", dict)
     return {
         "v": 1, "app": __version__, "made": round(now()), "config": conf, "secrets": secrets, "secrets_file": _text(paths.SECRETS),
         "jobs": _own_jobs(), "job_modes": sorted(k for k, v in jobs_state.items() if isinstance(v, dict) and v.get("mode") == "native"),
-        "errands": [{k: e[k] for k in ERRAND if k in e} for e in _rows(_own("errands.json", list))],
+        "errands": errands, "roles": carried(errands),
         "rules": [r for r in facade.gateway.rules.list() if "until" not in r],
         "protected": {k: _rows(guarded.get(k), str) for k in ("patterns", "legacy")},
         "checks": _rows(_own("checks.json", dict).get("paused"), str),

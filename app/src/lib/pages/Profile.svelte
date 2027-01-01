@@ -2,6 +2,8 @@
   // Перенесення на інший комп'ютер (AH-218): у налаштуваннях — зберегти файл, у майстрі на новому місці — відкрити.
   import { profileCancel, profileExport, profileImport, profileOpen, shutdownCore, why } from "$lib/core.svelte";
   import { t } from "$lib/i18n.svelte";
+  import { allows } from "$lib/roles/words";
+  import type { OwnRole, RoleWords } from "$lib/roles/types";
   import type { ProfileSummary } from "$lib/types";
   import Button from "$lib/ui/Button.svelte";
 
@@ -73,9 +75,14 @@
     done = false;
     toast(true, t("Перенесення скасовано."));
   });
+  /** Роль чужого файла показуємо цілком: вона вирішує, що агент зможе. */
+  function role(r: OwnRole, w: RoleWords): string[] {
+    return [`${r.title} → ${allows(r, w)}${r.ask ? " · " + t("питає про кожну зміну") : ""}`, ...(r.note ? [r.note] : []), ...(r.text ? [t("Вказівки: {x}", { x: r.text })] : [])];
+  }
   function rows(s: ProfileSummary): [string, string[]][] {
     const all: [string, string | string[]][] = [
       ["Home Assistant", s.home], [t("Роутери"), s.routers], [t("Копії"), s.backups], [t("Завдання"), s.jobs], [t("Доручення"), s.errands],
+      [t("Власні ролі агентів"), s.own_roles.flatMap((r) => role(r, s.role_words!))], [t("Доручення, яким треба вибрати роль"), s.homeless],
       [t("Сталі дозволи агентів"), s.rules], [t("З них діють і в дорученнях, без людини поруч"), s.errand_rules], [t("Плагіни"), s.plugins], [t("Захищено від агентів"), s.protected ? String(s.protected) : ""],
       [t("Завдання, які агенти запускають без запиту"), s.free_jobs],
       [t("Дозволи доручень"), s.errand_allow === "run" ? t("Лише в цьому запуску") : s.errand_allow === "errand" ? t("У всіх запусках доручення") : ""],
@@ -158,7 +165,7 @@
   .pick { display: flex; gap: var(--s2); align-items: baseline; }
   .error { color: var(--crit); }
   dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--s1) var(--s4); }
-  dd { margin: 0; overflow-wrap: anywhere; }
+  dd { margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
   input[type="password"] {
     width: min(340px, 100%); min-height: 32px; padding: var(--s1) var(--s4); border: 0; border-radius: 999px;
     background: var(--hover); color: var(--text); box-shadow: inset 0 0 0 1px var(--line); font: inherit;

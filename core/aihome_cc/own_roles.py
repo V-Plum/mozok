@@ -76,6 +76,12 @@ def find(role: str) -> dict | None:
     return _rows.get(role) or _unwire(role)
 
 
+def role_words() -> dict:
+    """Назви розділів і можливостей: ними вікно каже людині, що роль дозволяє."""
+    return {"areas": [{"id": k, "title": t, "note": n} for k, (t, n, _names) in AREAS.items()],
+            "cli": [{"id": k, "title": t, "note": n} for k, (t, n) in CLI.items()]}
+
+
 def wire(role: str) -> str:
     """Назва ролі для запуску CLI: вбудована — як є, власна — разом із визначенням, без тексту для агента."""
     r = _rows.get(role)

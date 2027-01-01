@@ -64,7 +64,7 @@ def _keys_back(kr, had: dict) -> None:
 
 def _files(config) -> dict[str, pathlib.Path]:
     """Файли, які змінюються цілком. config.yaml і jobs.json — окремо: у них поруч лежить і наше, і людини."""
-    names = ("errands.json", "telegram.json", "radio.json", "checks.json", "ha_protected.json", "approval_rules.json", "plugins.json", "setup.json")
+    names = ("errands.json", "telegram.json", "radio.json", "checks.json", "ha_protected.json", "approval_rules.json", "plugins.json", "setup.json", "agent_roles.json")
     return {"jobs": paths.JOBS, "secrets": paths.SECRETS, **{n: paths.STATE / n for n in names}}
 
 
@@ -72,7 +72,8 @@ def _seals() -> dict[str, str]:
     from .standing_rules import SEAL_RULES
     from .plugins import SEAL as PLUGINS
     from .protect import SEAL as GUARD
-    return {"approval_rules.json": SEAL_RULES, "plugins.json": PLUGINS, "ha_protected.json": GUARD}
+    from .role_store import SEAL as ROLES
+    return {"agent_roles.json": ROLES, "approval_rules.json": SEAL_RULES, "plugins.json": PLUGINS, "ha_protected.json": GUARD}
 
 
 def _peek(f: pathlib.Path) -> bytes | None:
@@ -97,25 +98,30 @@ def _part(v) -> str:
     return hashlib.sha256(json.dumps(v, default=str).encode()).hexdigest()
 
 
-def _plan(p: dict, config) -> dict:
+def _plan(p: dict, config, seal) -> dict:
     """Усе, що ляже на диск, — ще до першого запису: відкат має знати наше в обличчя."""
     from . import backup_records as br, backup_verify
     from .standing_rules import Rules
     from .config import _deep_merge
     from .jobs import read_defs
     from .plugins import Plugins
+    from .profile_roles import settle
     from .protect import Protect
+    from .role_store import RoleStore
 
     def dump(v) -> bytes:
         return json.dumps(v, ensure_ascii=False, indent=1).encode("utf-8")
     files, sealed = {}, {}
+    roles, errands = settle(p.get("roles") or [], p["errands"], _peek(paths.STATE / "agent_roles.json"), seal)
+    if roles:
+        files["agent_roles.json"], sealed["agent_roles.json"] = dump(roles), RoleStore._payload(roles)
     if p["plugins"]:                             # довіра від колишнього плагіна з тією самою назвою
         files["plugins.json"], sealed["plugins.json"] = dump({"_v": 2, "on": {}, "trusted": []}), Plugins._payload({}, [])
     records = br.load(_dig(p["config"], "backups.records"))
     if p["jobs"]:
         files["jobs"] = yaml.safe_dump({"jobs": p["jobs"]}, allow_unicode=True, sort_keys=False).encode("utf-8")
     held = {*(br.job_id(r) for r in records), *(read_defs(yaml.safe_load(files["jobs"])["jobs"]) if p["jobs"] else ()), *([backup_verify.JOB] if records else [])}
-    for name, value in (("errands.json", p["errands"]), ("telegram.json", p["telegram"]), ("radio.json", p["radio"]),
+    for name, value in (("errands.json", errands), ("telegram.json", p["telegram"]), ("radio.json", p["radio"]),
                         ("checks.json", {"paused": sorted(p["checks"])} if p["checks"] else None)):
         if value:
             files[name] = dump(value)
@@ -270,7 +276,7 @@ def _spread(plan: dict, config, seal) -> None:
     for n, b in plan["files"].items():
         if n in plan["sealed"]:
             mac = seal.stamp(_seals()[n], plan["sealed"][n])
-            if mac and n != "approval_rules.json":      # цей файл відбитка в собі не носить
+            if mac and n not in ("approval_rules.json", "agent_roles.json"):      # ці відбитка в собі не носять
                 b = json.dumps({**json.loads(b), "seal": mac}, ensure_ascii=False, indent=1).encode("utf-8")
         _write(where[n], b)
     _write(config.path, yaml.safe_dump({**config.all(), **plan["config"]}, allow_unicode=True, sort_keys=False))

@@ -138,8 +138,7 @@ class RoleStore:
             # own — слова людини: переклад їх не чіпає (i18n._RAW)
             return {"own_roles": [dict(r, used=self._used(r["id"])) for r in own_roles.listed()], "detail": self.problem, "changed": self.problem == CHANGED, "max": MAX,
                     "builtin": [r for r in agent_roles.describe() if not r.get("own") and not r.get("hidden")],
-                    "areas": [{"id": k, "title": t, "note": n} for k, (t, n, _names) in own_roles.AREAS.items()],
-                    "cli": [{"id": k, "title": t, "note": n} for k, (t, n) in own_roles.CLI.items()],
+                    **own_roles.role_words(),
                     "limits": {"title": own_roles.MAX_TITLE, "note": own_roles.MAX_NOTE, "text": own_roles.MAX_TEXT}}
 
     def _chats(self, role: str) -> list:

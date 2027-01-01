@@ -1,4 +1,5 @@
 // Майстер першого запуску (AH-183), під'єднання дому, захищене від агентів і профіль.
+import type { OwnRole, RoleWords } from "../roles/types";
 import type { Features } from "../types";
 
 // Майстер першого запуску (AH-183)
@@ -34,6 +35,8 @@ export interface ProfileSummary {
   rules: string[]; plugins: string[]; protected: number; telegram: boolean; secrets: number;
   free_jobs: string[]; mqtt: string; checks: string[]; ignored: string[]; chat: string; errand_allow: string;
   voice: string; muted: string[]; errand_rules: string[];
+  /** AH-350: власні ролі доручень; homeless — доручення, роль яких доведеться вибрати самому. */
+  own_roles: OwnRole[]; role_words: RoleWords | null; homeless: string[];
 }
 export interface SetupInfo {
   fresh?: boolean;                 // тут ще нічого не налаштовано: можна прийняти профіль з іншого комп'ютера

@@ -10,6 +10,7 @@
   import Dialog from "$lib/ui/Dialog.svelte";
   import RoleForm from "./RoleForm.svelte";
   import type { OwnRole, RolesInfo } from "./types";
+  import { allows } from "./words";
 
   let { toast }: { toast: (ok: boolean, text: string) => void } = $props();
   const canAct = $derived(!isWeb || core.web.level === "full");
@@ -40,10 +41,6 @@
     } finally {
       busy = false;
     }
-  }
-  function has(r: OwnRole): string {
-    const areas = info!.areas.filter((a) => r.areas[a.id]).map((a) => a.title + " (" + (r.areas[a.id] === "act" ? t("зі змінами") : t("лише читання")) + ")");
-    return [...areas, ...info!.cli.filter((c) => r.cli.includes(c.id)).map((c) => c.title)].join(" · ");
   }
   function used(r: OwnRole): string {
     if (!r.used?.chats && !r.used?.errands) return t("Ніде не використано");
@@ -86,7 +83,7 @@
         <div class="grow">
           <strong class="selectable">{r.title}</strong>
           {#if r.note}<p class="selectable">{r.note}</p>{/if}
-          <p class="muted">{has(r)}{r.ask ? " · " + t("питає про кожну зміну") : ""}</p>
+          <p class="muted">{allows(r, info)}{r.ask ? " · " + t("питає про кожну зміну") : ""}</p>
           <p class="muted">{used(r)}</p>
         </div>
         {#if canAct}

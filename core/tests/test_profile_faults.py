@@ -27,7 +27,8 @@ MOVED = {PL.HOME_TOKEN: "tok-home", PL.TELEGRAM: "tok-tg", "router:r1": "tok-rou
 GOOD = {"v": 1, "secrets": dict(MOVED), "secrets_file": "mqtt_cc: tok-mqtt\n", "telegram": {"chat_id": "-1"}, "checks": ["disk"],
         "config": {"ha": {"url": "http://ha.test:8123"}, "network": {"routers": [{"id": "r1", "type": "x", "url": "https://r.test"}]}},
         "jobs": [{"id": "clean", "title": "Прибирання", "kind": "native", "command": ["x"], "daily": "04:00"}],
-        "errands": [{"id": "e1", "title": "Звіт", "prompt": "зроби"}], "protected": {"patterns": ["switch.gate"], "legacy": []},
+        "errands": [{"id": "e1", "title": "Звіт", "prompt": "зроби", "role": "own-0000000a"}],
+        "roles": [{"id": "own-0000000a", "title": "Оглядач", "areas": {"home": "read"}, "cli": [], "ask": True}], "protected": {"patterns": ["switch.gate"], "legacy": []},
         "plugins": {"mine": {"plugin.yaml": base64.b64encode(b"id: mine\n").decode()}}}
 write, unlink, read_text, read_bytes = PP._write, pathlib.Path.unlink, pathlib.Path.read_text, pathlib.Path.read_bytes
 
@@ -107,7 +108,7 @@ def outcome(st, seal) -> str:
     keys = {a: v for a, v in st.d.items() if a != seal._user}
     left = [a for a in keys if a.startswith((PP.NEW, PP.BEFORE))] + [f.name for f in (P.STAGED, P.KEYS, *P._junk()) if f.exists()]
     conf = Config(paths.CONFIG).get("ha.url") == "http://ha.test:8123"
-    there = {conf, paths.JOBS.exists(), paths.SECRETS.exists(), *((paths.STATE / n).exists() for n in ("errands.json", "telegram.json", "ha_protected.json")),
+    there = {conf, paths.JOBS.exists(), paths.SECRETS.exists(), *((paths.STATE / n).exists() for n in ("errands.json", "agent_roles.json", "telegram.json", "ha_protected.json")),
              (paths.PLUGINS / "mine").exists()}
     if left or len(there) > 1:
         return f"половина: {left} {there}"
