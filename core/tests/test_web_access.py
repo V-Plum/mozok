@@ -467,17 +467,17 @@ check("hello says nothing more", set(h.json()) == {"product", "name", "shell", "
 check("hello only on lan app", la.get("/api/v1/web/hello", headers=H).status_code == 404)
 out = TestClient(app, base_url="http://192.168.1.2:8790", client=("8.8.8.8", 5))
 check("hello not for internet", out.get("/api/v1/web/hello").status_code == 403)
-async def find(probe, listen=18788):
-    tr = await discovery.start(8790, listen)
+async def find(probe, wait=10):
+    tr = await discovery.start(8790, 0); listen = tr.get_extra_info("sockname")[1]      # вільний порт: набір ганяють і кілька сесій водночас
     s = so.socket(so.AF_INET, so.SOCK_DGRAM); s.setblocking(False); s.bind(("127.0.0.1", 0))
     try:
         s.sendto(probe, ("127.0.0.1", listen))
-        return json.loads(await asyncio.wait_for(asyncio.get_running_loop().sock_recv(s, 2000), 1))
+        return json.loads(await asyncio.wait_for(asyncio.get_running_loop().sock_recv(s, 2000), wait))
     except asyncio.TimeoutError: return None
     finally: s.close(); tr.close()
 got = asyncio.run(find(discovery.PROBE))
 check("discover answers", got and got["port"] == 8790 and got["product"] == "mozok")
-check("discover ignores noise", asyncio.run(find(b"hello")) is None)
+check("discover ignores noise", asyncio.run(find(b"hello", 1)) is None)
 class T:
     sent = []
     def sendto(self, d, a): self.sent.append(a)

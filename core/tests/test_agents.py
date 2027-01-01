@@ -76,9 +76,13 @@ try:
                     ("empty custom", dict(provider="custom", command="  "))):
         try: reg.open(**kw); check(bad, False)
         except ag.AgentError: check(bad, True)
-    c = reg.open("custom", "", str(tmp), SHOW); time.sleep(1.5)
-    w = connect(f"ws://127.0.0.1:{PORT}/sessions/{c['id']}/io?token={tok}"); w.recv()
-    check("custom command", "custom-ok" in json.loads(w.recv(timeout=5))["d"]); w.close()
+    c = reg.open("custom", "", str(tmp), SHOW)
+    w = connect(f"ws://127.0.0.1:{PORT}/sessions/{c['id']}/io?token={tok}"); w.recv(); buf, t0 = "", time.time()
+    while "custom-ok" not in buf and time.time() - t0 < 30:      # першим може прийти саме керування екраном
+        try: m = json.loads(w.recv(timeout=2))
+        except TimeoutError: continue
+        buf += m.get("d", "")
+    check("custom command", "custom-ok" in buf); w.close()
     # відновлення після нового хоста: вкладки лишились у файлі, хост — свіжий
     reg2 = ag.AgentRegistry(log, PORT, tmp / "tabs.json", spawn_host=False)
     check("restore: nothing to do while sessions live", reg2.restore_after_host_start() == 0)

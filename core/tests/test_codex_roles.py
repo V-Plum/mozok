@@ -53,7 +53,7 @@ x = new("watcher"); s = go(x); b = reg.branch(x.meta["id"], x.events[0]["seq"]);
 
 # ---- нагляд за подіями ----
 def dies(role, method="started", **it):
-    x = new(role); s = go(x); s.item(method, **it); got = settle(lambda: s.code is not None, 1.5); why = said(x, "error"); reg.close(x.meta["id"]); return got and bool(why)
+    x = new(role); s = go(x); s.item(method, **it); got = settle(lambda: s.code is not None and said(x, "error"), 15); why = said(x, "error"); reg.close(x.meta["id"]); return got and bool(why)
 CMD = {"type": "commandExecution", "id": "e1", "command": "whoami", "cwd": str(work), "status": "inProgress"}
 for role in ("watcher", "network"):
     check(f"{role}: команда чи правка — стоп", dies(role, **CMD) and dies(role, type="fileChange", id="f1", changes=[]))

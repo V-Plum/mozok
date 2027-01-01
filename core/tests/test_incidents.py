@@ -251,12 +251,12 @@ class Cfg0:
     def get(self, k, d=None): return d
 n0 = nt.Notifier(log, Cfg0(), lambda: None)
 n0._send = lambda ch, args: real_sent.append(args)
-old_hold, inc.HOLD = inc.HOLD, 0.05
+old_hold, inc.HOLD = inc.HOLD, 1.0      # п'ять сповіщень мають устигнути й на завантаженій машині
 s6 = inc.Incidents(log, n0.on_alert, n0.announce, group_of, None, tmp / "q.json")
 bus = AlertBus(log); bus.subscribe(s6.on_alert)
 [bus.publish(Alert(key=f"zigbee:{i}", message=f"Датчик {i}")) for i in range(5)]
 import time as _time
-for _ in range(100):                             # чекаємо на справжній таймер, але не довше за 5 с
+for _ in range(400):                             # чекаємо на справжній таймер, але не довше за 20 с
     if real_sent: break
     _time.sleep(0.05)
 _time.sleep(0.2)

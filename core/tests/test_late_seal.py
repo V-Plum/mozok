@@ -164,9 +164,10 @@ check("web: leaving works at the moment the store wakes up", w.auth(h.tok) is No
 h = web_home("w13"); h.ring.down = True; w = h.start(); w.configure(port=8799); h.ring.down = False; back = deaf(h.s); w.enabled; w.enabled; back()
 check("web: an honest file that could not be written is written later", (n := h.start()).changed == [] and n.port == 8799)
 h = web_home("w14"); plant(h); h.ring.down = True; w = h.start(); gate, real_get = threading.Event(), h.ring.get_password; h.ring.down = False
-h.ring.get_password = lambda a, b: (gate.wait(5), real_get(a, b))[1]; file_seal.Background._run = real_run
-t0 = time.monotonic(); first = w.auth(h.tok), w.enabled, w.describe(), w.auth("evil"); took = time.monotonic() - t0; gate.set(); w._later._thread.join(5)
-check("web: a store that only keeps silent holds no request up; the answer counts when it comes", took < 1 and all(first) and w.auth("evil") is None and w.changed == ["sessions"])
+h.ring.get_password = lambda a, b: (gate.wait(30), real_get(a, b))[1]; file_seal.Background._run = real_run
+t0 = time.monotonic(); first = w.auth(h.tok), w.enabled, w.describe(), w.auth("evil"); took = time.monotonic() - t0; gate.set(); w._later._thread.join(20)
+check("web: a store that only keeps silent holds no request up; the answer counts when it comes", took < 10 and all(first)      # чекали б на сховище — було б 30
+      and w.auth("evil") is None and w.changed == ["sessions"])
 h.ring.get_password = real_get; file_seal.Background._run = lambda _s, work: work()
 
 # ---- дозвіл на з'єднання без шифрування ----

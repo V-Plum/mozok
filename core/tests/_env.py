@@ -46,4 +46,30 @@ try:
         keyring.backends.Windows.WinVaultKeyring = _Vault
 except ImportError:
     pass
+
+
+def _free_ports():
+    """AH-355. Закрите з'єднання Windows тримає ще кілька хвилин разом із портом, а портів на весь комп'ютер 16 тисяч. Повний прогін
+    відкриває тисячі з'єднань сам із собою (кожен цикл asyncio — теж), тож кілька прогонів поспіль забирали всі, і падало що завгодно.
+    Тут з'єднання закривається одразу (RST): відповідь HTTP на ту мить прочитано, а пара сокетів asyncio нікому більше не потрібна."""
+    import http.client
+    import socket
+    import struct
+    at_once = struct.pack("hh", 1, 0)
+    pair, connect = socket.socketpair, http.client.HTTPConnection.connect
+
+    def socketpair(*a, **k):
+        both = pair(*a, **k)
+        for s in both:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, at_once)
+        return both
+
+    def connected(self):
+        connect(self)
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, at_once)
+    socket.socketpair, http.client.HTTPConnection.connect = socketpair, connected
+
+
+if sys.platform == "win32":
+    _free_ports()
 atexit.register(lambda: shutil.rmtree(DATA, ignore_errors=True))
