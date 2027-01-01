@@ -138,6 +138,7 @@ jr.due(time.time()); n0 = jr._st["backup.arc"].get("next")
 edit = {**[x for x in d["records"] if x["id"] == "arc"][0], "schedule": {"daily": "04:44"}}
 bk.save_record(edit); check("new time: job rescheduled at once, file saved", jr._defs["backup.arc"]["daily"] == "04:44" and "next" not in jr._st["backup.arc"] and n0 and Config(cfgp).get("backups.records")[0]["schedule"] == {"daily": "04:44"})
 check("fewer archives need a confirmation", len(reasons(bk.save_record, {**edit, "keep": {"count": 1}})) == 1 and bk.records[0]["keep"]["count"] == 2 and bk.save_record({**edit, "keep": {"count": 1}}, True) and bk.records[0]["keep"]["count"] == 1)
+src_ = bk.records[0]["sources"]; (T / "more").mkdir(exist_ok=True); bk.save_record({**edit, "sources": [*src_, str(T / "more")]}, confirmed=True); check("the folders were changed: the restore check is told", bool(run.read_state(bk.records[0]["id"]).get("sources_at"))); bk.save_record({**edit, "sources": src_}, confirmed=True)
 check("place taken by another copy", refused(bk.save_record, rec(dest={"kind": "path", "path": str(T / "mir" / "sub")}), part="вже займає"))
 check("place that does not answer", refused(bk.save_record, rec(dest={"kind": "path", "path": W("Q:\\нема\\тут")}), part="немає"))
 bk.save_record(rec(title="Друге", dest={"kind": "path", "path": str(T / "two")}))

@@ -67,6 +67,16 @@ class RepoError(BackupError):
     """Програма restic запустилась, але сховища не відкрила."""
 
 
+def _last_words(err: str | None) -> str:
+    """Останній рядок помилки restic; із --json він теж JSON."""
+    row = ((err or "").strip().splitlines() or ["невідома помилка"])[-1]
+    try:
+        m = json.loads(row)
+        return m["message"].strip().splitlines()[0] if isinstance(m, dict) else row
+    except (ValueError, KeyError, AttributeError, IndexError):
+        return row
+
+
 class NeedsConfirmation(Exception):
     """Зміна послаблює захист: спершу показати, чим саме."""
 
@@ -258,6 +268,8 @@ class Backups(RepoCheck):
                 rec["id"] = f"{rec['type']}-{uuid.uuid4().hex[:6]}"
                 rec["create"] = True
                 run.write_state(rec["id"], since=self._now())
+            if old and old["sources"] != rec["sources"]:    # у нинішній копії нових тек ще немає: перевірка відновлення на них не чекає
+                run.write_state(rec["id"], sources_at=self._now())
             rows = [rec if r["id"] == rec["id"] else r for r in self.records] + ([] if old else [rec])
             self._store("records", rows, by, f"Копію «{rec['title']}» {'змінено' if old else 'додано'}")
             return self.describe()
@@ -442,7 +454,7 @@ class Backups(RepoCheck):
         except OSError as e:
             raise BackupError(f"Не вдалося запустити restic: {e}") from None
         if code != 0:
-            raise RepoError("Сховище не відкрилось: " + (err.strip().splitlines() or ["невідома помилка"])[-1][:200])
+            raise RepoError("Сховище не відкрилось: " + _last_words(err)[:200])
         snaps = []
         for s in json.loads(out or "[]"):
             try:

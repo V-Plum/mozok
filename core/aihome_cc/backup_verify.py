@@ -86,11 +86,11 @@ class Left:
 
     def __init__(self, st: dict):
         self._paths = {br.norm(run.plain(x)) for x in st.get("skipped") or [] if isinstance(x, str) and x}
-        self._more = bool(st.get("skipped_more"))           # перелік не вліз: чого в ньому бракує — невідомо
+        self.more = bool(st.get("skipped_more"))            # перелік не вліз: чого в ньому бракує — невідомо
 
     def __contains__(self, full: str) -> bool:
         p = pathlib.PurePath(br.norm(full))
-        return self._more or any(str(x) in self._paths for x in (p, *p.parents))
+        return any(str(x) in self._paths for x in (p, *p.parents))
 
 
 def sha(path, chunk: int = 1 << 20) -> str:
@@ -424,6 +424,8 @@ class Verify:
         if isinstance(st.get("last_start"), (int, float)) and st["last_start"] > (st.get("last_end") or 0) \
                 and self._now() - st["last_start"] < 12 * 3600:
             return {"ok": None, "result": BUSY}              # копія пишеться: дзеркало наполовину нове, restic зайнятий
+        if (st.get("sources_at") or 0) > (st.get("last_ok") or 0):
+            return {"ok": None, "result": "Перелік тек змінено після останньої копії: перевірку відкладено до наступної."}
         copies = [c for c in self._copies(t) if isinstance(c.get("time"), (int, float))]
         if not copies and not st.get("last_ok"):
             return {"ok": None, "result": "Копії ще немає: перевіряти нічого."}
@@ -480,6 +482,9 @@ class Verify:
                 names.append(p["arc"])
             else:
                 n["matched"] += 1
+        if n["missing"] and not n["differ"] and left.more:
+            return {"ok": None, "checked": len(picks), **n, "copy": copy["id"],
+                    "result": "Копія не прочитала забагато файлів: чи бракує в ній ще чогось, сказати не можна."}
         bad = n["missing"] + n["differ"]
         if bad:
             text = (f"Із {len(picks)} файлів у копії немає {n['missing']}, відрізняються {n['differ']}. Наприклад: " + "; ".join(names[:3]))[:400]

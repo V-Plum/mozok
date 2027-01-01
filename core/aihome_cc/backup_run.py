@@ -285,8 +285,7 @@ class Runner:
                     self.log(f"  {what}: {row}")
                 if len(rows) > 10:
                     self.log(f"  {what}: ще {len(rows) - 10}")
-            (self.put_ssh if self.root is None else self.put_dir)(staging, name, size)
-            self.skipped = [plain(x) for x in (*unread, *changed)]
+            (self.put_ssh if self.root is None else self.put_dir)(staging, name, size, [plain(x) for x in (*unread, *changed)])
         finally:
             staging.unlink(missing_ok=True)
 
@@ -327,7 +326,7 @@ class Runner:
         mine = re.compile(re.escape(br.prefix(self.rec)) + r"-\d{8}\.tar\.gz")
         return sorted((n for n in names if mine.fullmatch(n)), reverse=True)[self.rec["keep"]["count"]:]
 
-    def put_dir(self, staging, name, size) -> None:
+    def put_dir(self, staging, name, size, skipped) -> None:
         if size > shutil.disk_usage(self.root).free:
             raise Stop(f"на сховищі мало місця для архіву {size / GB:.1f} ГБ")
         part = self.root / (name + ".part")
@@ -336,6 +335,7 @@ class Runner:
             if part.stat().st_size != size:
                 raise Stop("архів записався не повністю")
             part.replace(self.root / name)
+            self.skipped = skipped                   # архів уже на місці, навіть коли старі не приберуться
         finally:
             part.unlink(missing_ok=True)
         old = self.outdated([p.name for p in self.root.iterdir()])
@@ -354,7 +354,7 @@ class Runner:
         if r.returncode:
             raise Stop("передати через SSH не вдалося: " + ((r.stderr or "").strip().splitlines() or ["невідома помилка"])[-1][:200])
 
-    def put_ssh(self, staging, name, size) -> None:
+    def put_ssh(self, staging, name, size, skipped) -> None:
         d = self.rec["dest"]["path"]
         full, part = f"{d}/{name}", f"{d}/{name}.part"
         if self.ssh(f"mkdir -p {shlex.quote(d)}").returncode:
@@ -366,6 +366,7 @@ class Runner:
                 raise Stop("архів передався не повністю")
             if self.ssh(f"mv -f {shlex.quote(part)} {shlex.quote(full)}").returncode:
                 raise Stop("архів передано, але не вдалося перейменувати")
+            self.skipped = skipped
         except Stop:
             self.sh(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", self.rec["dest"]["host"], f"rm -f {shlex.quote(part)}"], 60)
             raise

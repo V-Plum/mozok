@@ -860,6 +860,8 @@ EN = {
     "Перевірка відновлення вже виконується.": "A restore check is already running.",
     "Копій, які веде Mozok, ще немає: перевіряти нічого.": "There are no copies run by Mozok yet: nothing to check.",
     "Копія не відповіла вчасно: перевірку зупинено.": "The copy did not answer in time: the check was stopped.",
+    "Перелік тек змінено після останньої копії: перевірку відкладено до наступної.": "The list of folders was changed after the last copy: the check waits for the next one.",
+    "Копія не прочитала забагато файлів: чи бракує в ній ще чогось, сказати не можна.": "The copy could not read too many files: whether anything else is missing cannot be told.",
     "Копії робились, а у сховищі їх немає.": "Copies have been made, but the storage has none.",
     "Перевірку не вдалося запустити. Спробуйте ще раз.": "The check could not be started. Try again.",
     "Файли вибірки не потрапили в копію, бо їх тримала інша програма: звірити не вдалося. Запустіть ще раз.":

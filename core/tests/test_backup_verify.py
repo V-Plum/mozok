@@ -133,7 +133,8 @@ r = ver.run("тест", ["bv-mir"])["bv-mir"]
 check("a file the copy itself could not read is not «missing»", r["ok"] is True and r["missing"] == 0 and r["changed"] == 0 and r["skipped"] == 1 and "тримала інша програма: 1." in r["result"] and not cyr(i18n.tr(r["result"], "en")))
 run.write_state("bv-mir", skipped=[str(H / "docs")]); check("…nor one from a folder it could not open", ver.run("тест", ["bv-mir"])["bv-mir"]["ok"] is True)
 run.write_state("bv-mir", skipped=[str(gone) + ".bak", str(gone)[:-1], f"open {gone}: busy", str(H / "do")]); check("…a name that only looks alike hides nothing", ver.run("тест", ["bv-mir"])["bv-mir"]["missing"] == 1)
-run.write_state("bv-mir", skipped=[], skipped_more=5); check("…when the list did not fit, a missing file proves nothing", ver.run("тест", ["bv-mir"])["bv-mir"]["skipped"] == 1)
+run.write_state("bv-mir", skipped=[], skipped_more=5); check("…when the list did not fit, a missing file proves nothing", (lambda r_: r_["ok"] is None and "забагато" in r_["result"])(ver.run("тест", ["bv-mir"])["bv-mir"]))
+run.write_state("bv-mir", sources_at=time.time() + 9); check("…folders changed after the copy: the check waits", (lambda r_: r_["ok"] is None and "Перелік тек" in r_["result"])(ver.run("тест", ["bv-mir"])["bv-mir"])); run.write_state("bv-mir", sources_at=None)
 run.write_state("bv-mir", skipped=[], skipped_more=0); check("…but any other one is", ver.run("тест", ["bv-mir"])["bv-mir"]["missing"] == 1); (T / "b.off").rename(M / "docs/b.bin"); ver.run("тест", ["bv-mir"])
 check("restic's own words about unread files become plain paths", run.restic_unread('{"message_type":"error","error":{"message":"x"},"during":"archival","item":"\\\\\\\\?\\\\C:\\\\Дім\\\\a.txt"}\nFatal: y\n[1]\n{"message_type":"status"}') == ["C:\\Дім\\a.txt"]
       and run.plain("\\\\?\\UNC\\nas\\b") == "\\\\nas\\b")
@@ -147,7 +148,9 @@ if os.name == "nt":
     done = [go(ar)] + ([go(rr)] if have else []); let(h_)
     check("a file held by another program: the copy is made and remembers its name", done == [0] * len(done) and all(run.read_state(i)["skipped"] == [str(busy)] for i in ["bv-arc"] + (["bv-res"] if have else [])))
     res_ = ver.run("тест", ["bv-arc"] + (["bv-res"] if have else [])); check("…and the check does not call it lost", all(r["ok"] is True and r["missing"] == 0 and r["skipped"] == 1 for r in res_.values()))
-    busy.unlink(); arc_file = next((T / "arc").glob("*.tar.gz")); whole = arc_file.read_bytes()
+    h_ = held(busy); out_, run.Runner.outdated = run.Runner.outdated, lambda *a: ["немає.tar.gz"]; run.write_state("bv-arc", skipped=[]); failed = go(ar); run.Runner.outdated = out_; let(h_)
+    check("old archives could not be removed: the new one still has its own list", failed == 1 and run.read_state("bv-arc")["skipped"] == [str(busy)])
+    busy.unlink(); go(ar); arc_file = next((T / "arc").glob("*.tar.gz")); whole = arc_file.read_bytes()
 if have:
     sh_, run.Runner.sh = run.Runner.sh, lambda self, cmd, *a: types.SimpleNamespace(returncode=1, stdout="", stderr="зайнято") if "forget" in cmd else sh_(self, cmd, *a)
     run.write_state("bv-res", skipped=["давнє"]); failed = go(rr); run.Runner.sh = sh_
@@ -169,7 +172,7 @@ if have:
     bk.snapshots = flaky; r = ver.run("тест", ["bv-res"])["bv-res"]; bk.snapshots = snaps_
     check("the storage did not open once: asked again, no alarm", r["ok"] is True and len(tries) == 2 and tries[0][0] is True)
     (T / "res/repo/config").rename(T / "cfg"); r = ver.run("тест", ["bv-res"])["bv-res"]; (T / "cfg").rename(T / "res/repo/config")
-    check("the folder is there, the storage in it is spoiled: a failed check", r["ok"] is False and r["result"].startswith("Сховище не відкрилось"))
+    check("the folder is there, the storage in it is spoiled: a failed check", r["ok"] is False and r["result"].startswith("Сховище не відкрилось: Fatal") and "{" not in r["result"])
     t_res["rec"] = dict(t_res["rec"], sources=[*t_res["rec"]["sources"], str(H2)]); r = ver.run("тест", ["bv-res"])["bv-res"]; t_res["rec"] = dict(t_res["rec"], sources=t_res["rec"]["sources"][:-1])
     check("a folder added after the snapshot is not expected in it", r["ok"] is True and r["missing"] == 0 and r["checked"] == 4)
     pull_, ver._pull_restic = ver._pull_restic, lambda *a: ((T / "res").rename(T / "res-off"), pull_(*a)); r = ver.run("тест", ["bv-res"])["bv-res"]; ver._pull_restic = pull_; (T / "res-off").rename(T / "res")
@@ -319,7 +322,12 @@ check("no thread was given: said, and the lock is free again", "не вдало�
 import threading as th_
 writers = [th_.Thread(target=lambda i=i: [v.Verify(bk, log, path=T / "verify.json", now=lambda: clock[0]).mark_full("t") for _ in range(5)]) for i in range(4)]
 rows_was = ver._read()["rows"]; [w.start() for w in writers]; [w.join() for w in writers]; check("several writers at once lose nothing", ver._read()["rows"] == rows_was)
-d_ = ver._read(); d_.pop("full"); ver._write(d_)
+def bump():
+    x = v.Verify(bk, log, path=T / "verify.json", now=lambda: clock[0])
+    for _ in range(3):
+        with x._file(): d = x._read(True); time.sleep(0.02); x._write(dict(d, n=d.get("n", 0) + 1))
+writers = [th_.Thread(target=bump) for _ in range(4)]; [w.start() for w in writers]; [w.join() for w in writers]; check("…and each waits for the other", ver._read()["n"] == 12)
+d_ = ver._read(); d_.pop("full"); d_.pop("n"); ver._write(d_)
 rt_ = pathlib.Path.read_text
 def locked(p, *a, **k):
     if p.name == "verify.json": raise PermissionError("busy")
