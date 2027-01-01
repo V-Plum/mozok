@@ -17,6 +17,8 @@ import sys
 import textwrap
 import time
 
+import first_setup
+
 if os.environ.get("GITHUB_ACTIONS") != "true" or os.getuid() != 0:
     raise SystemExit("Лише для одноразової машини CI, від root.")
 REPO, PYTHON = pathlib.Path(sys.argv[1]).resolve(), sys.argv[2]
@@ -253,7 +255,7 @@ def owner_command():
             with urllib.request.urlopen(req, context=ctx, timeout=20) as r:
                 return r.status, json.loads(r.read()), r.headers.get("set-cookie") or ""
         except urllib.error.HTTPError as e:
-            return e.code, {}, ""
+            return e.code, json.loads(e.read() or b"{}"), ""
     got = ask("/api/v1/web/owner", {"secret": secret, "name": "CI"})[1]
     waiting = ask("/api/v1/web/owner", {"ticket": got.get("ticket", "")})[1]
     p.stdin.write(got.get("check", "") + "\n")
@@ -266,6 +268,7 @@ def owner_command():
     check("the browser is in only after its digits were typed in the console", waiting == {"state": "wait"} and answer.get("state") == "in" and p.returncode == 0 and "Agents run there too" in rest, (waiting, answer.get("state"), rest))
     half = {"Cookie": cookie.split(";")[0]}
     check("the owner's cookie alone opens nothing", ask("/api/v1/web/me", headers=half)[0] == 401 and ask("/api/v1/web/me", headers={**half, "X-Mozok-Device": answer.get("device_key", "")})[0] == 200)
+    first_setup.run(ask, {**half, "X-Mozok-Device": answer.get("device_key", "")}, "123456", AGENT, check, f"{host}:{port}", str(OPT / "venv/bin/python"))
     check("the PIN is not in the log", "123456" not in sh("journalctl", "-u", "mozok", "--no-pager").stdout)
     must("systemctl", "stop", "mozok.service")
 
@@ -384,6 +387,25 @@ def sandbox():
     """CLI агентів будують власну пісочницю з просторів імен: юніт не має їй заважати."""
     r = core("print(A.run(['/usr/bin/unshare', '--user', '--map-root-user', '/usr/bin/id', '-u'], '', 20))")
     print("note user namespaces inside the unit:", r.stdout.strip()[:300])
+    # Те, що побачить людина в майстрі (setup_linux.py): спершу як є, далі зі встановленим bubblewrap, далі з профілем AppArmor.
+    look = lambda: json.loads(core("from aihome_cc import setup_linux as s\nprint(json.dumps(s.sandbox(A.run)))").stdout or "{}")
+    print("note the machine:", core("from aihome_cc import setup_linux as s\nprint(json.dumps(s.computer(), ensure_ascii=False))").stdout.strip())
+    shutil.move("/usr/bin/bwrap", "/usr/bin/bwrap.away") if os.path.exists("/usr/bin/bwrap") else None
+    got = look()
+    check("without bubblewrap the wizard says what to install", "apt install bubblewrap" in got.get("detail", ""), got)
+    shutil.move("/usr/bin/bwrap.away", "/usr/bin/bwrap") if os.path.exists("/usr/bin/bwrap.away") else None
+    must("apt-get", "update", "-q")
+    must("apt-get", "install", "-y", "-q", "bubblewrap", "apparmor-profiles")
+    strict = sh("sysctl", "-n", "kernel.apparmor_restrict_unprivileged_userns").stdout.strip()
+    got = look()
+    print("note bubblewrap as installed:", got, "restricted:", strict or "-")
+    extra = pathlib.Path("/usr/share/apparmor/extra-profiles/bwrap-userns-restrict")
+    if got.get("state") != "ok" and extra.exists():
+        check("a sandbox the system stops is called so", "AppArmor" in got.get("detail", ""), got)
+        shutil.copy(extra, "/etc/apparmor.d/bwrap-userns-restrict")
+        must("apparmor_parser", "-r", "/etc/apparmor.d/bwrap-userns-restrict")
+        got = look()
+    check("with bubblewrap and its profile the agents' sandbox works inside the unit", got.get("state") == "ok", got)
 
 
 def control():
