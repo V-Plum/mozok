@@ -115,6 +115,8 @@ pub struct Mode {
     fresh: AtomicBool,
     /// Корені серверів, з якими щойно знайомились: адреса → сертифікат. Сторінка бачить лише короткий ключ.
     met: Mutex<HashMap<String, Vec<u8>>>,
+    /// Нинішній сертифікат сервера, якому довіряємо: сервер міняє його разом зі своїми адресами, і WebKitGTK має знати новий.
+    leaf: Mutex<Vec<u8>>,
 }
 
 impl Mode {
@@ -130,7 +132,14 @@ impl Mode {
             beat: AtomicU64::new(0),
             fresh: AtomicBool::new(false),
             met: Mutex::new(HashMap::new()),
+            leaf: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Сертифікат, з яким сервер відповів востаннє: підписаний запам'ятованим коренем, тож вікно може його прийняти.
+    #[cfg(target_os = "linux")]
+    pub fn leaf(&self) -> Vec<u8> {
+        self.leaf.lock().unwrap().clone()
     }
 
     pub fn core_dir(&self) -> Option<String> {
@@ -283,6 +292,7 @@ pub fn open(app: &AppHandle) -> Result<(), String> {
         }
         normalize(&s.url)?
     };
+    crate::webview::accept(app);
     let origin = url.as_str().trim_end_matches('/').to_string();
     let mut cap = CapabilityBuilder::new(format!("server-{}", origin.replace(|c: char| !c.is_ascii_alphanumeric(), "-")))
         .local(false)
@@ -331,6 +341,7 @@ pub fn watch(app: AppHandle) {
             // Двічі поспіль: одна обірвана чи підроблена відповідь не варта відкритої сторінки.
             if beat != 0 && round % 15 == 0 {
                 lost = if mode.lost_trust() { lost + 1 } else { 0 };
+                crate::webview::accept(&app);
                 last = Instant::now(); // перевірка могла тривати довго — це не сон комп'ютера
                 if lost >= 2 && mode.epoch.load(Ordering::Relaxed) == epoch {
                     lost = 0;
@@ -408,7 +419,7 @@ fn greet(raw: &[u8], url: &Url, key: String) -> Result<Server, String> {
 /// шифрованого каналу; без нього — лише коли адресу не названо як https і сервер шифрування не вміє (старіша версія).
 /// Помилка — код: address, unreachable, other, key (сертифікат не той, якому довіряли), clock, plain (адресу названо як
 /// https, а сервер відповідає без шифрування: на ньому повернули старішу версію або відповідає не він).
-pub fn probe(address: &str, trusted: Option<(Url, Vec<u8>)>) -> Result<(Server, Vec<u8>), String> {
+pub fn probe(address: &str, trusted: Option<(Url, Vec<u8>)>) -> Result<(Server, Option<pin::Seen>), String> {
     let text = address.trim();
     let named_https = text.to_ascii_lowercase().starts_with("https://");
     let mut url = normalize(address)?;
@@ -417,14 +428,14 @@ pub fn probe(address: &str, trusted: Option<(Url, Vec<u8>)>) -> Result<(Server, 
     let request = format!("GET /api/v1/web/hello HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n\r\n");
     let _ = url.set_scheme("https");
     let ca = trusted.filter(|(u, _)| *u == url).map(|(_, ca)| ca);
-    match pin::secure(&addr, &request, ca) {
-        Ok((raw, ca)) => Ok((greet(&raw, &url, pin::short(&ca))?, ca)),
+    match pin::secure(&addr, &host, &request, ca) {
+        Ok((raw, seen)) => Ok((greet(&raw, &url, pin::short(&seen.ca))?, Some(seen))),
         Err(pin::Fail::Cert(pin::Bad::Clock)) => Err("clock".into()),
         Err(pin::Fail::Cert(pin::Bad::Key)) => Err("key".into()),
         Err(pin::Fail::NotTls | pin::Fail::Cut) if !named_https => {
             let _ = url.set_scheme("http");
             let raw = pin::plain(&addr, &request).map_err(|_| "unreachable")?;
-            Ok((greet(&raw, &url, String::new())?, Vec::new()))
+            Ok((greet(&raw, &url, String::new())?, None))
         }
         Err(pin::Fail::NotTls) => Err("plain".into()),
         Err(_) => Err("unreachable".into()),
@@ -434,9 +445,12 @@ pub fn probe(address: &str, trusted: Option<(Url, Vec<u8>)>) -> Result<(Server, 
 impl Mode {
     /// Знайомство з сервером. fresh — людина під'єднується заново: запам'ятаний сертифікат не питаємо, вона звірить новий ключ.
     pub fn probe(&self, address: &str, fresh: bool) -> Result<Server, String> {
-        let (server, ca) = probe(address, if fresh { None } else { self.trusted() })?;
-        if !ca.is_empty() {
-            self.met.lock().unwrap().insert(server.url.clone(), ca);
+        let (server, seen) = probe(address, if fresh { None } else { self.trusted() })?;
+        if let Some(seen) = seen {
+            if self.trusted().is_some_and(|(url, ca)| url.as_str() == server.url && ca == seen.ca) {
+                *self.leaf.lock().unwrap() = seen.leaf;
+            }
+            self.met.lock().unwrap().insert(server.url.clone(), seen.ca);
         }
         Ok(server)
     }
@@ -538,8 +552,8 @@ mod tests {
     #[test]
     fn a_server_without_encryption_is_never_a_silent_downgrade() {
         let port = old_server(3);
-        let (s, ca) = probe(&format!("127.0.0.1:{port}"), None).unwrap();
-        assert!(s.url.starts_with("http://") && s.key.is_empty() && ca.is_empty() && s.plain && s.name == "old");
+        let (s, seen) = probe(&format!("127.0.0.1:{port}"), None).unwrap();
+        assert!(s.url.starts_with("http://") && s.key.is_empty() && seen.is_none() && s.plain && s.name == "old");
         let port = old_server(1);
         assert_eq!(probe(&format!("https://127.0.0.1:{port}"), None).unwrap_err(), "plain");
         // Обірване рукостискання — збій, а не «сервер більше не шифрує».
@@ -583,6 +597,7 @@ mod tests {
             beat: AtomicU64::new(0),
             fresh: AtomicBool::new(false),
             met: Mutex::new(HashMap::new()),
+            leaf: Mutex::new(Vec::new()),
         };
         let url = normalize("home-pc").unwrap();
         assert_eq!(m.trusted().unwrap(), (url.clone(), ca.clone()));

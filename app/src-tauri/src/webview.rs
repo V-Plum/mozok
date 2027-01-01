@@ -19,7 +19,11 @@ mod linux;
 #[cfg(target_os = "linux")]
 use linux::tune;
 #[cfg(target_os = "linux")]
-pub use linux::forget;
+pub use linux::{accept, forget};
+
+/// Сертифікат, який сервер має зараз. WebView2 питає про кожен сам, тож там робити нічого.
+#[cfg(not(target_os = "linux"))]
+pub fn accept(_app: &AppHandle) {}
 
 pub fn start(app: AppHandle) {
     std::thread::spawn(move || {

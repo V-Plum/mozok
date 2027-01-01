@@ -283,6 +283,7 @@ fn scrub_env() {
         "WEBKIT_INSPECTOR_HTTP_SERVER",
         "WEBKIT_EXEC_PATH",
         "WEBKIT_INJECTED_BUNDLE_PATH",
+        "TAURI_WEBVIEW_AUTOMATION",
     ] {
         // SAFETY: перший рядок run() — інших потоків у процесі ще немає, оточення ніхто не читає.
         unsafe { std::env::remove_var(name) };
