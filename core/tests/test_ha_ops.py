@@ -210,6 +210,13 @@ for feats in (9, 11):
     r = run(ops, ops.plan_update("update.zigbee2mqtt_update"))
     check("another version got installed: neither done nor failed, both named, the comparison is made", r["state"] == "unknown" and steps(r)[3:] == [("wait", "unknown"), ("settle", "done"), ("compare", "done")] and r["report"] is not None and "2.15.0" in r["result"] and "2.16.0" in r["result"] and x.journal[-1][2] is None)
 
+ops, ha, x = make(); ha.becomes = "2.16.0"
+real_snap = o.snapshot; o.snapshot = lambda h: real_snap(h) if not ops.runs[-1].get("unsure") else (_ for _ in ()).throw(ConnectionError("down"))
+r = run(ops, ops.plan_update("update.zigbee2mqtt_update")); o.snapshot = real_snap
+check("the comparison failed after another version: both versions stay in the outcome", r["state"] == "unknown" and "2.16.0" in r["result"] and "Порівняти" in r["result"] and steps(r)[-1] == ("compare", "failed") and x.journal[-1][2] is None)
+ops, ha, x = make(on_sleep=lambda op: setattr(ha, "unavail", 9)); ha.becomes = "2.16.0"
+r = run(ops, ops.plan_update("update.zigbee2mqtt_update"))
+check("…and nothing promises to keep watching", r["state"] == "unknown" and r["report"]["worse"] == 4 and "стежу" not in r["steps"][-2]["note"] and "не повернулись" in r["steps"][-2]["note"] and "follow_until" not in r)
 for code, off in ((400, True), (500, False)):
     def refuse(ha, code=code): ha.install_fails, ha.fails_code = "Backup is not supported", code
     r, ha, x, left = between(refuse)

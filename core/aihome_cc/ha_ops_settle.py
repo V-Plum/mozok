@@ -204,7 +204,7 @@ class Settle:
                 self._learn(kind, {e: s for e, s in back.items() if not missing or e not in missing}, missed=missing or ())
                 if missing is None:
                     return f"Недоступних сутностей: ? (було {len(was)}) — далі не чекаю"
-                return f"Недоступних сутностей: {n} (було {len(was)}): {len(missing)} не повернулись за {_mins(gone)} хв — стежу далі"
+                return f"Недоступних сутностей: {n} (було {len(was)}): {len(missing)} не повернулись за {_mins(gone)} хв" + ("" if run.get("unsure") else " — стежу далі")
             if missing:
                 self._step(run, "settle", "running", f"Чекаю на сутності, що ще не повернулись: {len(missing)}"
                            + (f" (зазвичай їм треба до {_mins(want)} хв)" if known else ""))

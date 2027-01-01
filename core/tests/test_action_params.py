@@ -61,7 +61,10 @@ check("another agent does not read the words of a failure", (lambda e: "error" n
 check("…nor a parameter of an old row that is called like a field of the journal; old results are cleaned too", (lambda a, b: a["params"] == {"chat": "c"} and SEC not in a["result"] and b["params"] == {} and SEC not in b["result"])(
     ap.slim_row({"action": "old", "result": f"Невідоме значення: {SEC}", "params": {"password": SEC, "title": SEC, "chat": "c"}}), ap.slim_row({"action": "old", "result": f"ні: {SEC}", "params": {"id": {"password": SEC}}})))
 say = lambda p, text: ap.scrubbed(f, p, text)      # noqa: E731
-odd = 'Kal\\yna"7\n7x'; check("a quoted secret is found as repr and as JSON write it", not any("yna" in say({"password": odd}, t) for t in (f"ні: {odd}", f"ні: {odd!r}", "ні: " + json.dumps({"p": odd}))))
+odd = 'Kal\\yna"7\n7x'; big2 = {"password": "pass.word77", "actions": [{"target": "light.room_7", "note": "слово " * 4000}]}
+check("…nor the names of entities, but a password that looks like one goes", say(big2, "light.room_7 не знайдено, light.turn_on, pass.word77") == "light.room_7 не знайдено, light.turn_on, •••")
+old_fail = ap.slim_row({"action": "failed.ha_call", "result": f"Дія — password: {SEC}", "params": {"title": "Дія", "target": "x", "error": f"password: {SEC}"}}); check("an old failure is cleaned for a device too", SEC not in json.dumps(old_fail) and old_fail["params"]["title"] == "Дія")
+check("a quoted secret is found as repr and as JSON write it", not any("yna" in say({"password": odd}, t) for t in (f"ні: {odd}", f"ні: {odd!r}", "ні: " + json.dumps({"p": odd}))))
 check("a short value does not open the tail of a longer one", say({"password": "abcd12", "token": "abcd12-XYZ99"}, "x abcd12-XYZ99 y abcd12") == "x ••• y •••")
 check("a tiny value is hidden only as a whole word", say({"pin": 1, "password": "ab"}, "Готово: 11 з 21 за 10:15, tab, ab") == "Готово: 11 з 21 за 10:15, tab, •••")
 big = {"password": SEC, "config": {"text": "слово " * 4000}}; check("too big to check: the words of the error stay, its values do not", say(big, f"Home Assistant не відповідає: {SEC}") == "Home Assistant не відповідає: •••")

@@ -24,6 +24,7 @@ MAX = 8000                 # знаків на всі параметри: кар
 MAX_ROWS = 100
 MAX_KEY = 300              # довші параметри сталого дозволу не дістають: у переліку дозволів їх не прочитати
 HIDDEN = chat_text.HIDDEN
+_ENTITY = re.compile(r"[a-z_]+\.[a-z0-9_]+")
 _NAME = re.compile(r"[\w\-]+")
 _GAP = re.compile(r"(\n{4,})|((?: *\n){4,})|( {9,})")
 
@@ -133,8 +134,8 @@ def _unquoted(params: dict, text: str, known) -> str:
     found = _leaves(params)
     try:
         secret = [v for (_p, _o, _n, v), hide in zip(found, _secret(params, found, known)) if hide]
-    except TooBig:                    # завеликі, щоб звірити: вважаємо секретом кожне довше значення, а решту слів помилки лишаємо
-        secret = [v for _p, _o, _n, v in found if len(str(v)) >= 6]
+    except TooBig:                    # завеликі, щоб звірити разом: вважаємо секретом кожне довше значення, крім назв сутностей і служб
+        secret = [v for _p, own, _n, v in found if len(str(v)) >= 6 and (not _ENTITY.fullmatch(str(v)) or holds_secret({own: v}, known, f"{own}: {v}"[:MAX]))]
     forms = {f for v in secret if v is not None and not isinstance(v, bool) for f in _forms(v)} - {""}
     if forms:                         # одним проходом і від найдовшого: коротке значення не відкриє хвоста довшого
         text = re.sub("|".join(re.escape(f) if len(f) > 3 else rf"(?<!\w){re.escape(f)}(?!\w)" for f in sorted(forms, key=len, reverse=True)), HIDDEN, text)
@@ -219,6 +220,9 @@ def slim_row(row: dict, agent: bool = False) -> dict:
         return row
     own = ("title", "target", *(() if agent else ("error",))) if name.startswith("failed.") else _OWN.get(name, ())
     row = dict(row, params={k: v for k, v in p.items() if k in ("chat", "approval", *own)})
+    if name.startswith("failed.") and not agent:      # помилка старого рядка могла цитувати пароль
+        row["result"] = chat_text.mask(str(row.get("result") or ""))
+        row["params"] = {k: chat_text.mask(v) if k == "error" and isinstance(v, str) else v for k, v in row["params"].items()}
     if old := {k: v for k, v in p.items() if k not in row["params"] and k not in ("args", "rule", "error")}:      # рядок до AH-340: підсумок міг їх цитувати
         try:
             row["result"] = _unquoted(old, str(row.get("result") or ""), ())

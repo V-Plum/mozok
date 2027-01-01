@@ -375,6 +375,8 @@ class HaOps(Watch, Settle):
         text = str(e) if isinstance(e, OpsError) else f"Збій: {e!r}"
         state = "unknown" if isinstance(e, OpsUnknown) else "failed"      # команда пішла: «не вдалося» було б неправдою (AH-260)
         self._step(run, step, state, text)
+        if run.get("unsure"):            # стала інша версія — це головне, а не збій порівняння після неї
+            state, text = "unknown", run["unsure"] + " Порівняти стан «до» й «після» не вдалося."
         self._finish(run, state, text)
 
     def _after(self, run: dict, plan: dict, before: dict, start: str, cur: list, resumed: dict | None = None) -> None:
