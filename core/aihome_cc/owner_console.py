@@ -81,7 +81,7 @@ class OwnerConsole:
         do, owner = ask.get("do"), self.owner
         if do == "status":
             return {"pin": await asyncio.to_thread(owner.has_pin), "access": owner.web.enabled, "port": owner.web.port,
-                    "owners": [{k: s[k] for k in ("name", "ip", "seen")} for s in owner.web.owners()]}
+                    "owners": [{k: s[k] for k in ("name", "ip", "seen")} for s in await asyncio.to_thread(owner.web.owners)]}
         if mine is None or not owner.mine(mine):
             return {"state": "gone"}
         if do == "answer":

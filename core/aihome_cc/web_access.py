@@ -45,6 +45,8 @@ SESSIONS_CHANGED = ("Перелік під'єднаних пристроїв з�
                     "Під'єднайте потрібні пристрої заново у вікні застосунку")
 SETTINGS_CHANGED = ("Налаштування доступу з мережі змінено не через Mozok: доступ вимкнено. "
                     "Увімкніть його заново у вікні застосунку, якщо він потрібен")
+CONSOLE_CHANGED = {"settings": "Налаштування доступу з мережі змінено не через Mozok: доступ вимкнено. Нічого не зроблено; щоб видати посилання, повторіть команду.",
+                   "sessions": "Перелік під'єднаних пристроїв змінено не через Mozok: жоден пристрій із нього не має доступу. Нічого не зроблено; щоб видати посилання, повторіть команду."}
 SEALED = {"sessions": "Сеанси під'єднаних пристроїв запечатано: зміни не через Mozok тепер буде видно",
           "settings": "Налаштування доступу з мережі запечатано: зміни не через Mozok тепер буде видно"}
 
@@ -200,6 +202,7 @@ class WebAccess:
         self._seals = {n: FileSeal(seal, n) for n in (SEAL_SETTINGS, SEAL_SESSIONS)}
         self.tell = None                          # журнал, коли ядро вже працює: (дія, ок, текст)
         self._later = Background()                # звірка для циклу подій: сам він на сховище не чекає
+        self._untold: set[str] = set()            # про це ще не сказано в консолі власника (verify_first)
         self._just: set[str] = set()              # щойно виявлене посеред зміни: та сама зміна позначки не знімає
         self.changed: list[str] = []              # що з файлів змінено не через Mozok: "sessions", "settings" — для вікна
         self.notes: list[tuple[str, bool, str]] = []      # рядки журналу; ядро забирає їх, щойно журнал готовий
@@ -286,6 +289,7 @@ class WebAccess:
     def _unsigned(self, part: str) -> None:
         if part not in self.changed:
             self.changed.append(part)
+        self._untold.add(part)
         self.log.error("доступ із мережі: файл налаштувань змінено не через Mozok — доступ вимкнено" if part == "settings"
                        else "доступ із мережі: файл сеансів змінено не через Mozok — жоден пристрій із нього не має доступу")
         self._say("web.unsigned", False, SETTINGS_CHANGED if part == "settings" else SESSIONS_CHANGED)
@@ -365,12 +369,14 @@ class WebAccess:
         self._settled(part)
 
     def verify_first(self) -> None:
-        """Перед дією з кількох кроків (запрошення власника з консолі): якщо саме зараз з'ясувалось, що файл змінено не
-        через Mozok, сказати про це й не робити нічого — інакше наступні кроки тієї ж дії прибрали б попередження."""
+        """Перед запрошенням власника з консолі: якщо файл змінено не через Mozok, а консолі про це ще не сказано, —
+        сказати й не робити нічого. Вікна, де видно позначку, там немає, а вмикання доступу її б прибрало."""
         with self._lock:
             self._verify(True)
-            if self._just:
-                raise WebAccessError(SETTINGS_CHANGED if "settings" in self._just else SESSIONS_CHANGED)
+            if self._untold:
+                part = "settings" if "settings" in self._untold else "sessions"
+                self._untold.clear()
+                raise WebAccessError(CONSOLE_CHANGED[part])
 
     def accept(self, part: str) -> None:
         """Власник прочитав «змінено не через Mozok» і лишає те, що Mozok має зараз (зі зміненого файла не взято
@@ -391,6 +397,7 @@ class WebAccess:
         """Власник щойно сам змінив цю частину у вікні — позначка «змінено не через Mozok» своє відслужила."""
         if part in self.changed and part not in self._just:
             self.changed.remove(part)
+            self._untold.discard(part)
 
     # ---- налаштування ----
     @property

@@ -116,8 +116,8 @@ t = c.post(U, json={"secret": s, "name": "Laptop"}).json()
 check("the page waits for the console", c.post(U, json={"ticket": t["ticket"]}).json() == {"state": "wait"} and "set-cookie" not in c.post(U, json={"ticket": t["ticket"]}).headers)
 own.answer(t["check"]); r = c.post(U, json={"ticket": t["ticket"]}); H = {"X-Mozok-Device": r.json().get("device_key", "")}
 check("then it is in, with both halves of a key", r.json()["state"] == "in" and "__Host-mozok_session" in r.headers["set-cookie"] and c.get("/api/v1/web/me", headers=H).status_code == 200 and c.get("/api/v1/web/me").status_code == 401)
-keep, web._just, web._verify = web._verify, {"settings"}, lambda force=False: None
-check("files changed outside Mozok: the console says so and gives no link", no(own.invite, part="не через Mozok")); web._just, web._verify = set(), keep
+web._untold.add("settings")
+check("files changed outside Mozok: the console says so and gives no link", no(own.invite, part="не через Mozok"))
 n = len(web._sessions); s = own.invite(); t = c.post(U, json={"secret": s, "name": "Laptop"}, headers=H).json(); own.answer(t["check"]); r = c.post(U, json={"ticket": t["ticket"]}, headers=H)
 check("the same browser once more replaces its old session", r.json()["state"] == "in" and len(web._sessions) == n and c.get("/api/v1/web/me", headers=H).status_code == 401)
 f.owner = None; check("where there is an app window there is no such door", c.post(U, json={"secret": "x"}).status_code == 404 and "owner" not in c.get("/api/v1/web/hello").json()); f.owner = own

@@ -737,6 +737,10 @@ EN = {
         "Agents are switched off in this Mozok (agents.enabled in the core's settings).",
     "Перелік під'єднаних пристроїв змінено не через Mozok: жоден пристрій із нього не має доступу. Під'єднайте потрібні пристрої заново у вікні застосунку":
         "The list of paired devices was changed outside Mozok: no device from it has access. Pair the devices you need again in the app window",
+    "Налаштування доступу з мережі змінено не через Mozok: доступ вимкнено. Нічого не зроблено; щоб видати посилання, повторіть команду.":
+        "The network access settings were changed outside Mozok: access is off. Nothing has been done; to get a link, run the command again.",
+    "Перелік під'єднаних пристроїв змінено не через Mozok: жоден пристрій із нього не має доступу. Нічого не зроблено; щоб видати посилання, повторіть команду.":
+        "The list of connected devices was changed outside Mozok: no device on it has access. Nothing has been done; to get a link, run the command again.",
     "Налаштування доступу з мережі змінено не через Mozok: доступ вимкнено. Увімкніть його заново у вікні застосунку, якщо він потрібен":
         "The network access settings were changed outside Mozok: access is off. Switch it on again in the app window if you need it",
     "Сеанси під'єднаних пристроїв запечатано: зміни не через Mozok тепер буде видно":
