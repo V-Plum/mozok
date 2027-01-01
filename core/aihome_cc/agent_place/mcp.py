@@ -71,7 +71,9 @@ class PlaceMcp(McpRegistry):
     def quick(self) -> dict:
         """Доки триває зміна, сторінка не чекає на неї: їй — останнє відоме."""
         if not self._lock.acquire(timeout=1.0):
-            return self._answer(list(self._last), None)
+            last, known = list(self._last), dict(self._known)
+            had = {r["name"] for r in last}
+            return self._answer(last + [dict(r, state="unknown", status="Not checked") for n, r in known.items() if n not in had], None)
         try:
             return super().quick()
         finally:
