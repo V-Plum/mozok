@@ -6,6 +6,7 @@ mod memory;
 mod mode;
 mod owner;
 mod pin;
+mod renew;
 mod rollback;
 mod supervisor;
 mod voice;

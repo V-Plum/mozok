@@ -68,6 +68,11 @@ def tell(result: str, old: str = "", new: str = "", why: str = "") -> None:
     _write(LAST, {"at": time.time(), "result": result, "from": old, "to": new, "why": why})
 
 
+def window(version: str, why: str = "") -> None:
+    """Add to the outcome what became of the window's package (desktop.py); why - it was not updated."""
+    _write(LAST, {**last(), "window": version, "window_why": why})
+
+
 def done() -> None:
     """Nothing is left to do. Always after `tell`: until then the next start has to bring the old version back."""
     UNFINISHED.unlink(missing_ok=True)

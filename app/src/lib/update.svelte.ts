@@ -1,8 +1,10 @@
 // Оновлення застосунку: підписані релізи з GitHub (оновлювач Tauri перевіряє підпис перед встановленням).
 import type { Update } from "@tauri-apps/plugin-updater";
 import { prefs } from "./prefs.svelte";
+import { loadMode } from "./shell.svelte";
 
-type Status = "idle" | "checking" | "none" | "available" | "skipped" | "installing" | "error";
+/** command — застосунок сам не оновлюється: Linux, де службу й вікно оновлює `sudo mozok update` (AH-322). */
+type Status = "idle" | "command" | "checking" | "none" | "available" | "skipped" | "installing" | "error";
 
 export const upd = $state({
   version: "", // встановлена
@@ -18,7 +20,7 @@ let found: Update | null = null;
 const inShell = () => "__TAURI_INTERNALS__" in window;
 
 export async function checkUpdate(): Promise<void> {
-  if (!inShell() || upd.status === "checking" || upd.status === "installing") return;
+  if (!inShell() || upd.status === "command" || upd.status === "checking" || upd.status === "installing") return;
   upd.status = "checking";
   try {
     const { check } = await import("@tauri-apps/plugin-updater");
@@ -94,6 +96,7 @@ export async function rollbackNow(): Promise<string> {
 export function initUpdates(): () => void {
   if (!inShell()) return () => {};
   import("@tauri-apps/api/app").then((a) => a.getVersion()).then((v) => (upd.version = v)).catch(() => {});
+  void loadMode().then((m) => { if (m.here) upd.status = "command"; }).catch(() => {});
   const first = setTimeout(checkUpdate, 15_000);
   const daily = setInterval(checkUpdate, 24 * 3600 * 1000);
   return () => { clearTimeout(first); clearInterval(daily); };

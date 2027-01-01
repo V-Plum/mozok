@@ -58,6 +58,12 @@ f.write_bytes(b"hi\n")
 check("a signature made by Tauri itself", signature.comment(SIG, PUB)["version"] == "1.2.3" and signature.check(f, SIG, PUB) is None)
 live = json.loads((ROOT / "app/src-tauri/tauri.conf.json").read_text(encoding="utf-8"))["plugins"]["updater"]["pubkey"]
 check("the key of the releases is of the same kind, and does not take a stranger's signature", base64.b64decode(base64.b64decode(live).splitlines()[1])[:2] == b"Ed" and refused(lambda: signature.comment(SIG, live)))
+import types
+for m in ("pwd", "grp", "fcntl"):      # у Windows їх немає, а тут вони й не потрібні
+    try: __import__(m)
+    except ImportError: sys.modules[m] = types.ModuleType(m)
+import desktop
+check("the window follows the service and never goes back", desktop.behind("1.2.3", "1.2.4") and desktop.behind("1.9.0", "1.10.0") and not desktop.behind("1.2.4", "1.2.4") and not desktop.behind("2.0.0", "1.9.9") and not desktop.behind(None, "1.0.0") and not desktop.behind("1.0-local", "1.0.1"))
 units = ROOT / "packaging/linux"
 core = {k: set(v.split()) for k, _, v in (x.partition("=") for x in (units / "mozok.service").read_text(encoding="utf-8").splitlines()) if k in ("Wants", "Requires", "After")}
 all_ = {p.name for p in units.glob("*.socket")}
